@@ -33,7 +33,7 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 class NoteIn(BaseModel):
     who: Literal["byeong", "claude", "meta"]
-    kind: Literal["질문", "제안", "결정", "반박", "메모"]
+    kind: Literal["질문", "제안", "결정", "반박", "메모", "결론", "수집"]
     body: str = Field(min_length=1)
     stage: Optional[str] = None
     basis: Optional[str] = None
