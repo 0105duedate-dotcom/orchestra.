@@ -47,8 +47,35 @@
   </section>
   <section class="tab" id="tab-problem" hidden>
     <h2>03 · 문제 정의<small>후보 → 1차 판정 → 결정</small></h2>
-    <p class="sub">후보를 올리고 보험가능성만 1차 판정합니다. 채택은 직접 결정하는 자리로 남겨둡니다.</p>
-    <div class="panel empty"><b>준비 중</b>5단계 · 2개월차</div>
+    <p class="sub">Claude가 후보를 올리고 보험가능성을 1차 판정합니다. 채택·보류·기각은 병철만, 근거와 함께 버튼으로 정합니다.</p>
+
+    <div class="panel">
+      <div class="filterbar">
+        <div class="filters" id="p-status" role="group" aria-label="상태"></div>
+        <div class="search">
+          <input id="p-keyword" type="search" placeholder="제목·내용에서 검색">
+          <span id="p-count" class="tiny"></span>
+        </div>
+      </div>
+    </div>
+
+    <details class="panel" id="p-add">
+      <summary>직접 후보 올리기</summary>
+      <form id="p-form">
+        <input id="pf-title" type="text" placeholder="문제 한 줄 (필수)" required>
+        <div class="grid2">
+          <textarea id="pf-victim" placeholder="누가 피해를 입나"></textarea>
+          <textarea id="pf-loss" placeholder="무엇을 잃나"></textarea>
+          <textarea id="pf-freq_severity" placeholder="빈도·심도 메모"></textarea>
+          <textarea id="pf-cost_bearer" placeholder="지금 누가 비용을 부담하나"></textarea>
+        </div>
+        <textarea id="pf-why_unsolved" placeholder="왜 시장이 안 풀었나"></textarea>
+        <textarea id="pf-sources" placeholder="출처 링크 (한 줄에 하나)"></textarea>
+        <div class="row"><button type="submit" class="send">후보로 올리기</button><span id="pf-error" class="error"></span></div>
+      </form>
+    </details>
+
+    <div id="problems"></div>
   </section>
   <section class="tab" id="tab-insurance" hidden>
     <h2>04 · 보험 개발 학습<small>기한 없음 · 단계 기반</small></h2>
@@ -94,5 +121,6 @@
 
 <script src="/static/app.js"></script>
 <script src="/static/memory.js"></script>
+<script src="/static/problem.js"></script>
 </body>
 </html>

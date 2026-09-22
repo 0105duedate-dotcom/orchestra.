@@ -5,6 +5,9 @@
 - finance: 거시 선행·후행 관계, 섹터 상대강도(거시×혁신), 해외상장사 분기 실적 궤적, 기업 관계 그래프
 - reference: Meta가 만든 인스타 게시물 엑셀을 자연어 분류축으로 재정렬
 - problem: 사회 문제 후보 수집 → 보험가능성 1차 판정 → 채택은 사용자가 결정
+  - 코드: app/modules/problem/ (store.py 로직, router.py API), 화면 static/problem.js, 테이블 problems·insurability (스키마 v3)
+  - 상태 변경은 store.decide() 하나뿐이고 화면 버튼에서만 부른다. 근거 필수, 결과는 byeong의 결정 note로 남는다
+  - MCP: add_problem_candidate(항상 '후보') / set_insurability / list_problems. 결정 도구는 MCP에 만들지 않는다
 - insurance: 보험 상품개발 실무 단계별 학습, 요율 산출 실습
 
 ## 기억 저장소 (모든 모듈의 바닥)

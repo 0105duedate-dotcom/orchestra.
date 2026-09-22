@@ -117,3 +117,45 @@ textarea { min-height: 88px; resize: vertical; line-height: 1.6; }
   .utt.open { margin: 0 -14px; padding: 12px 14px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
+
+/* ── 문제 정의 (5단계) ── */
+#p-add summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
+#p-add[open] summary { margin-bottom: 10px; color: var(--ink); }
+#p-form { display: grid; gap: 8px; }
+#p-form textarea { min-height: 56px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.prob { background: var(--card); border: 1px solid var(--line); border-radius: 4px; margin-bottom: 10px; }
+.prob > .ph { display: flex; gap: 10px; align-items: center; padding: 12px 16px; cursor: pointer; flex-wrap: wrap; }
+.prob > .ph h3 { flex: 1; min-width: 180px; margin: 0; font-family: var(--serif); font-size: 14px; }
+.badge { font-size: 10.5px; border-radius: 2px; padding: 1px 7px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.badge.s-후보 { color: var(--gold); border-color: var(--gold); }
+.badge.s-채택 { background: var(--pine); border-color: var(--pine); color: var(--card); }
+.badge.s-보류 { color: var(--indigo); border-color: var(--indigo); }
+.badge.s-기각 { color: var(--clay); border-color: var(--clay); text-decoration: line-through; }
+.grades { display: flex; gap: 3px; font-size: 12px; letter-spacing: 1px; }
+.g-○ { color: var(--pine); } .g-△ { color: var(--gold); } .g-✕ { color: var(--clay); } .g-none { color: var(--line); }
+.prob .pb { border-top: 1px solid var(--line); padding: 12px 16px 14px; display: grid; gap: 12px; }
+.prob dl { display: grid; grid-template-columns: 150px 1fr; gap: 4px 12px; margin: 0; font-size: 12.5px; }
+.prob dt { color: var(--muted); font-size: 11.5px; }
+.prob dd { margin: 0; white-space: pre-wrap; }
+.prob dd a { color: var(--indigo); word-break: break-all; }
+table.ins { width: 100%; border-collapse: collapse; font-size: 12px; }
+table.ins th, table.ins td { text-align: left; padding: 5px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+table.ins th { font-weight: 500; color: var(--muted); font-size: 11px; }
+table.ins td.gr { width: 38px; font-size: 15px; text-align: center; }
+table.ins td.lb { width: 150px; }
+.decide { background: var(--sunk); border-radius: 3px; padding: 10px 12px; display: grid; gap: 8px; }
+.decide textarea { min-height: 52px; }
+.decide .btns { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.decide .btns button { border: 1px solid var(--line); background: var(--card); border-radius: 3px; padding: 5px 14px; font-size: 12px; cursor: pointer; }
+.decide .btns button:disabled { opacity: .45; cursor: not-allowed; }
+.decide .btns button[data-d=채택]:not(:disabled) { border-color: var(--pine); color: var(--pine); }
+.decide .btns button[data-d=기각]:not(:disabled) { border-color: var(--clay); color: var(--clay); }
+.hist { font-size: 11.5px; color: var(--muted); display: grid; gap: 3px; }
+.hist b { color: var(--ink); font-weight: 500; }
+@media (max-width: 600px) {
+  .grid2 { grid-template-columns: 1fr; }
+  .prob dl { grid-template-columns: 1fr; }
+  .prob dt { margin-top: 4px; }
+  table.ins td.lb { width: auto; }
+}

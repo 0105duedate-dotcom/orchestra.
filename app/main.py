@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.core import memory
 from app.core.db import KIND_VALUES, ROOT_DIR, WHO_VALUES, init_db
+from app.modules.problem.router import router as problem_router
 
 load_dotenv(ROOT_DIR / ".env")
 
@@ -29,6 +30,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="orchestra", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.include_router(problem_router)  # 5단계 문제 정의
 
 
 @app.middleware("http")
