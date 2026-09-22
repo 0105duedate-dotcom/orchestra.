@@ -52,11 +52,10 @@ def index():
 
 @app.post("/api/notes", response_model=Note, status_code=201)
 def create_note(note: NoteIn):
-    if not note.body.strip():
-        raise HTTPException(400, "body는 비어 있을 수 없습니다.")
-    if note.replies_to is not None and memory.get_note(note.replies_to) is None:
-        raise HTTPException(400, f"replies_to={note.replies_to} note가 없습니다.")
-    return memory.add_note(**note.model_dump())
+    try:
+        return memory.add_note(**note.model_dump())
+    except memory.NoteRuleError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.get("/api/notes", response_model=list[Note])

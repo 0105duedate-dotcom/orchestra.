@@ -4,6 +4,20 @@ from typing import Optional
 from app.core.db import get_conn
 
 
+class NoteRuleError(ValueError):
+    """기억 저장소 규칙 위반. API는 400, MCP는 도구 오류로 돌려준다."""
+
+
+def check_note_rules(who: str, kind: str, body: str) -> None:
+    """모든 쓰기 경로(API, MCP, 모듈)가 거치는 규칙 검사."""
+    if not body or not body.strip():
+        raise NoteRuleError("body는 비어 있을 수 없습니다.")
+    if kind == "결정" and who != "byeong":
+        raise NoteRuleError("kind='결정'은 사용자(byeong)만 기록할 수 있습니다.")
+    if who == "meta" and kind != "수집":
+        raise NoteRuleError("meta는 수집 전용입니다. kind='수집'만 기록할 수 있습니다.")
+
+
 def add_note(
     who: str,
     kind: str,
@@ -12,6 +26,9 @@ def add_note(
     basis: Optional[str] = None,
     replies_to: Optional[int] = None,
 ) -> dict:
+    check_note_rules(who, kind, body)
+    if replies_to is not None and get_note(replies_to) is None:
+        raise NoteRuleError(f"replies_to={replies_to} 인 note가 없습니다.")
     conn = get_conn()
     try:
         with conn:

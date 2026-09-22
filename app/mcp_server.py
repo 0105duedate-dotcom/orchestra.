@@ -35,9 +35,11 @@ mcp = MCPServer(
 )
 
 
-def _check_replies_to(replies_to: Optional[int]) -> None:
-    if replies_to is not None and memory.get_note(replies_to) is None:
-        raise ToolError(f"replies_to={replies_to} 인 note가 없습니다.")
+def _add(**fields) -> dict:
+    try:
+        return memory.add_note(**fields)
+    except memory.NoteRuleError as e:
+        raise ToolError(str(e)) from None
 
 
 @mcp.tool()
@@ -82,10 +84,7 @@ def add_note(
 
     who는 항상 "claude"로 고정된다. kind="결정"은 거부된다. 결정은 사용자만 내린다.
     """
-    if not body.strip():
-        raise ToolError("body는 비어 있을 수 없습니다.")
-    _check_replies_to(replies_to)
-    return memory.add_note(who="claude", kind=kind, body=body, stage=stage, basis=basis, replies_to=replies_to)
+    return _add(who="claude", kind=kind, body=body, stage=stage, basis=basis, replies_to=replies_to)
 
 
 @mcp.tool()
@@ -99,9 +98,7 @@ def record_my_decision(
     사용자가 명시적으로 결정을 기록하라고 할 때만 호출한다.
     Claude가 스스로 판단해 결정을 대신 기록하거나, 대화 내용에서 결정을 추측해 기록하면 안 된다.
     """
-    if not body.strip():
-        raise ToolError("body는 비어 있을 수 없습니다.")
-    return memory.add_note(who="byeong", kind="결정", body=body, stage=stage, basis=basis)
+    return _add(who="byeong", kind="결정", body=body, stage=stage, basis=basis)
 
 
 if __name__ == "__main__":
