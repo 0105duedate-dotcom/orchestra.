@@ -52,6 +52,22 @@ def get_note(note_id: int) -> Optional[dict]:
         conn.close()
 
 
+# stage 로 쓰는 모듈 이름. 화면 드롭다운의 기본 선택지.
+STAGES = ("전체", "기억저장소", "문제정의", "금융", "레퍼런스", "보험")
+
+
+def list_stages() -> list[str]:
+    """기본 stage 목록 + DB에 이미 쓰인 다른 stage(자유 텍스트라 있을 수 있다)."""
+    conn = get_conn()
+    try:
+        used = [r[0] for r in conn.execute(
+            "SELECT DISTINCT stage FROM notes WHERE stage IS NOT NULL AND trim(stage) != '' ORDER BY stage"
+        )]
+    finally:
+        conn.close()
+    return list(STAGES) + [s for s in used if s not in STAGES]
+
+
 def list_notes() -> list[dict]:
     conn = get_conn()
     try:
@@ -66,9 +82,9 @@ def search_notes(
     who: Optional[str] = None,
     kind: Optional[str] = None,
     keyword: Optional[str] = None,
-    limit: int = 20,
+    limit: Optional[int] = 20,
 ) -> list[dict]:
-    """조건에 맞는 note를 최신순으로. keyword는 body와 basis에서 찾는다."""
+    """조건에 맞는 note를 최신순으로. keyword는 body와 basis에서 찾는다. limit=None 이면 전부."""
     where, params = [], []
     for col, val in (("stage", stage), ("who", who), ("kind", kind)):
         if val is not None:
@@ -82,7 +98,7 @@ def search_notes(
     if where:
         sql += " WHERE " + " AND ".join(where)
     sql += " ORDER BY id DESC LIMIT ?"
-    params.append(limit)
+    params.append(-1 if limit is None else limit)  # SQLite 에서 LIMIT -1 은 제한 없음
 
     conn = get_conn()
     try:

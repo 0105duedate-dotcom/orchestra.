@@ -8,13 +8,13 @@ from pathlib import Path
 from typing import Literal, Optional
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.core import memory
-from app.core.db import ROOT_DIR, init_db
+from app.core.db import KIND_VALUES, ROOT_DIR, WHO_VALUES, init_db
 
 load_dotenv(ROOT_DIR / ".env")
 
@@ -29,6 +29,15 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="orchestra", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.middleware("http")
+async def no_cache_static(request: Request, call_next):
+    # 화면 파일(js/css)을 고친 뒤 브라우저가 예전 사본을 쓰지 않게 매번 확인시킨다.
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 class NoteIn(BaseModel):
@@ -60,5 +69,30 @@ def create_note(note: NoteIn):
 
 
 @app.get("/api/notes", response_model=list[Note])
-def read_notes():
-    return memory.list_notes()
+def read_notes(
+    who: Optional[str] = None,
+    kind: Optional[str] = None,
+    stage: Optional[str] = None,
+    keyword: Optional[str] = None,
+    limit: Optional[int] = Query(None, ge=1),
+):
+    """조건 없이 부르면 전체 목록(최신순). 조건을 주면 모두 만족하는 note만."""
+    return memory.search_notes(
+        who=who or None, kind=kind or None, stage=stage or None,
+        keyword=keyword or None, limit=limit,
+    )
+
+
+@app.get("/api/notes/{note_id}/thread", response_model=list[Note])
+def read_thread(note_id: int):
+    """note_id가 속한 대화 묶음 전체 (MCP get_thread와 같은 로직)."""
+    thread = memory.get_thread(note_id)
+    if not thread:
+        raise HTTPException(404, f"id={note_id} 인 note가 없습니다.")
+    return thread
+
+
+@app.get("/api/meta")
+def read_meta():
+    """화면 드롭다운에 쓰는 선택지."""
+    return {"who": list(WHO_VALUES), "kind": list(KIND_VALUES), "stage": memory.list_stages()}
