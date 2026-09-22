@@ -47,7 +47,8 @@ class Note(NoteIn):
 
 @app.get("/", include_in_schema=False)
 def index():
-    return FileResponse(STATIC_DIR / "index.html")
+    # 화면을 고친 뒤 브라우저가 예전 index.html 을 캐시에서 쓰지 않게 한다.
+    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.post("/api/notes", response_model=Note, status_code=201)
