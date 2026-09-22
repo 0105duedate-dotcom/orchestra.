@@ -2,99 +2,114 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
+  const WHO_LABEL = { byeong: "병철", claude: "Claude", meta: "Meta" };
+  const whoLabel = (w) => WHO_LABEL[w] ?? w;
+  // "2026-09-22 14:43:29" → "09-22 14:43"
+  const when = (s) => (s && s.length >= 16 ? s.slice(5, 16) : s ?? "");
 
+  const filter = { who: "", kind: "", stage: "" };
   let started = false;     // init 을 한 번만 돌리기 위한 표시
   let loaded = false;
-  let openId = null;       // 대화 묶음을 펼친 note
+  let openId = null;       // 펼친 note
   let searchTimer = null;
 
-  function fillSelect(el, values, allLabel) {
-    el.innerHTML = (allLabel !== undefined ? `<option value="">${esc(allLabel)}</option>` : "")
-      + values.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+  function fillSelect(el, values, { blank, label = (v) => v } = {}) {
+    el.innerHTML = (blank !== undefined ? `<option value="">${esc(blank)}</option>` : "")
+      + values.map(v => `<option value="${esc(v)}">${esc(label(v))}</option>`).join("");
+  }
+
+  function fillPills(el, key, values, label = (v) => v) {
+    el.innerHTML = `<span class="lbl">${esc(el.getAttribute("aria-label"))}</span>`
+      + [["", "모두"], ...values.map(v => [v, label(v)])]
+        .map(([v, t]) => `<button type="button" data-v="${esc(v)}" aria-pressed="${filter[key] === v}">${esc(t)}</button>`)
+        .join("");
+    el.onclick = (e) => {
+      const b = e.target.closest("button[data-v]");
+      if (!b) return;
+      filter[key] = b.dataset.v;
+      el.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b));
+      loadNotes();
+    };
   }
 
   async function loadMeta() {
     const meta = await (await fetch("/api/meta")).json();
-    fillSelect($("f-who"), meta.who);
+    fillSelect($("f-who"), meta.who, { label: whoLabel });
     fillSelect($("f-kind"), meta.kind);
-    fillSelect($("f-stage"), meta.stage, "(없음)");
-    fillSelect($("q-who"), meta.who, "모든 사람");
-    fillSelect($("q-kind"), meta.kind, "모든 종류");
-    fillSelect($("q-stage"), meta.stage, "모든 stage");
+    fillSelect($("f-stage"), meta.stage, { blank: "(없음)" });
+    fillPills($("q-who"), "who", meta.who, whoLabel);
+    fillPills($("q-kind"), "kind", meta.kind);
+    fillPills($("q-stage"), "stage", meta.stage);
     $("f-who").value = "byeong";
     $("f-kind").value = "메모";
   }
 
-  function noteHtml(n, { clamp = false, current = false, depth = 0 } = {}) {
-    const cls = ["note", `who-${n.who}`, clamp ? "clamp" : "", current ? "current" : ""].join(" ");
-    const indent = depth ? ` style="margin-left:${Math.min(depth, 6) * 16}px"` : "";
+  function noteHtml(n, { clamp = false, inThread = false } = {}) {
     return `
-      <div class="${cls}" data-id="${n.id}" tabindex="0"${indent}>
-        <div class="meta">
-          <span>#${n.id}</span>
-          <span class="who">${esc(n.who)}</span>
-          <span class="tag">${esc(n.kind)}</span>
-          ${n.stage ? `<span class="tag">${esc(n.stage)}</span>` : ""}
-          ${n.replies_to ? `<span>↳ #${n.replies_to}</span>` : ""}
-          <span>${esc(n.created_at)}</span>
-          <span class="spacer"></span>
-          <button type="button" class="ghost small" data-reply="${n.id}">답글</button>
+      <div class="utt${clamp ? " clamp" : ""}" data-id="${n.id}"${inThread ? "" : ' tabindex="0"'}>
+        <span class="who ${esc(n.who)}"></span>
+        <div class="bd">
+          <div class="hd">
+            <span class="name ${esc(n.who)}">${esc(whoLabel(n.who))}</span>
+            <span class="kind">${esc(n.kind)}</span>
+            ${n.stage ? `<span class="kind">${esc(n.stage)}</span>` : ""}
+            <span class="ref">#${n.id}${n.replies_to ? ` ↳ #${n.replies_to}` : ""}</span>
+            <span class="when" title="${esc(n.created_at)}">${esc(when(n.created_at))}</span>
+            <button type="button" class="mini" data-reply="${n.id}">답글</button>
+          </div>
+          <p class="text">${esc(n.body)}</p>
+          ${n.basis ? `<p class="basis">근거 — ${esc(n.basis)}</p>` : ""}
         </div>
-        <div class="body">${esc(n.body)}</div>
-        ${n.basis ? `<div class="basis">근거: ${esc(n.basis)}</div>` : ""}
       </div>`;
   }
 
   function query() {
     const q = new URLSearchParams();
-    for (const [key, id] of [["who", "q-who"], ["kind", "q-kind"], ["stage", "q-stage"], ["keyword", "q-keyword"]]) {
-      const v = $(id).value.trim();
-      if (v) q.set(key, v);
-    }
+    for (const [k, v] of Object.entries(filter)) if (v) q.set(k, v);
+    const kw = $("q-keyword").value.trim();
+    if (kw) q.set("keyword", kw);
     return q;
   }
 
   async function loadNotes() {
     const q = query();
     const notes = await (await fetch("/api/notes?" + q)).json();
-    $("q-count").textContent = `${notes.length}개`;
+    $("q-count").textContent = `${notes.length}건`;
     if (!notes.length) {
-      $("notes").innerHTML = `<p class="muted">${[...q.keys()].length ? "조건에 맞는 note가 없습니다." : "아직 저장된 note가 없습니다."}</p>`;
+      $("notes").innerHTML = `<p class="tiny">${[...q.keys()].length ? "조건에 맞는 기록이 없습니다." : "아직 저장된 기록이 없습니다."}</p>`;
+      openId = null;
       return;
     }
     $("notes").innerHTML = notes.map(n => noteHtml(n, { clamp: true })).join("");
-    if (openId !== null && notes.some(n => n.id === openId)) await openThread(openId);
+    if (openId !== null && notes.some(n => n.id === openId)) await openThread(openId, { scroll: false });
     else openId = null;
   }
 
-  async function openThread(id) {
-    const card = $("notes").querySelector(`.note[data-id="${id}"]`);
+  // 누른 note를 전체 본문으로 펼쳐 맨 위에 두고, 이어진 대화는 그 아래 최신순으로 보여준다.
+  async function openThread(id, { scroll = true } = {}) {
+    const card = $("notes").querySelector(`:scope > .utt[data-id="${id}"]`);
     if (!card) return;
     const res = await fetch(`/api/notes/${id}/thread`);
     if (!res.ok) return;
-    const thread = await res.json();
-    const byId = Object.fromEntries(thread.map(n => [n.id, n]));
-    const depth = (n) => (n.replies_to in byId ? depth(byId[n.replies_to]) + 1 : 0);
+    const others = (await res.json()).filter(n => n.id !== id).sort((a, b) => b.id - a.id);
 
     closeThread();
     openId = id;
-    const box = document.createElement("div");
-    box.className = "thread";
-    if (thread.length === 1) {
-      // 이어진 대화가 없으면 카드 자체를 펼쳐 전체 본문을 보여준다.
-      card.classList.remove("clamp");
-      box.innerHTML = `<div class="title">이어진 대화가 없습니다.</div>`;
-    } else {
-      // 묶음 안에서 전체 본문을 보여주므로 카드는 접힌 채로 둔다.
-      box.innerHTML = `<div class="title">대화 묶음 ${thread.length}개 (오래된 순)</div>`
-        + thread.map(n => noteHtml(n, { current: n.id === id, depth: depth(n) })).join("");
+    card.classList.remove("clamp");
+    card.classList.add("open");
+    if (others.length) {
+      const box = document.createElement("div");
+      box.className = "thread";
+      box.innerHTML = `<div class="ttl">이어진 대화 ${others.length}건 · 최신순</div>`
+        + others.map(n => noteHtml(n, { inThread: true })).join("");
+      card.after(box);
     }
-    card.after(box);
+    if (scroll) card.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   function closeThread() {
-    document.querySelectorAll("#notes .thread").forEach(el => el.remove());
-    document.querySelectorAll("#notes > .note").forEach(el => el.classList.add("clamp"));
+    $("notes").querySelectorAll(":scope > .thread").forEach(el => el.remove());
+    $("notes").querySelectorAll(":scope > .utt").forEach(el => { el.classList.remove("open"); el.classList.add("clamp"); });
     openId = null;
   }
 
@@ -106,7 +121,7 @@
       window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
-    const card = e.target.closest("#notes > .note");
+    const card = e.target.closest("#notes > .utt");
     if (!card) return;
     const id = Number(card.dataset.id);
     if (openId === id) closeThread(); else openThread(id);
@@ -141,22 +156,24 @@
     // 답글이면 저장 뒤 그 대화 묶음을 펼쳐 보여준다.
     if (saved.replies_to) openId = saved.id;
     await loadNotes();
+    document.dispatchEvent(new Event("notes-changed"));
   }
 
   async function init() {
     await loadMeta();
     $("note-form").addEventListener("submit", onSubmit);
-    // meta는 수집만 할 수 있으니 고르면 종류를 '수집'으로 맞춘다 (서버에서도 막는다).
+    // Meta는 수집만 할 수 있으니 고르면 종류를 '수집'으로 맞춘다 (서버에서도 막는다).
     $("f-who").addEventListener("change", () => { if ($("f-who").value === "meta") $("f-kind").value = "수집"; });
-    for (const id of ["q-who", "q-kind", "q-stage"]) $(id).addEventListener("change", loadNotes);
     $("q-keyword").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadNotes, 250); });
     $("q-reset").addEventListener("click", () => {
-      for (const id of ["q-who", "q-kind", "q-stage", "q-keyword"]) $(id).value = "";
+      filter.who = filter.kind = filter.stage = "";
+      $("q-keyword").value = "";
+      document.querySelectorAll(".filters button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === ""));
       loadNotes();
     });
     $("notes").addEventListener("click", onNoteClick);
     $("notes").addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && e.target.matches("#notes > .note")) onNoteClick(e);
+      if (e.key === "Enter" && e.target.matches("#notes > .utt")) onNoteClick(e);
     });
     await loadNotes();
     loaded = true;

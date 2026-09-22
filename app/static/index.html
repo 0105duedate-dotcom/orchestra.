@@ -3,65 +3,92 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>orchestra</title>
+<title>오케스트레이션</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Nanum+Myeongjo:wght@400;700&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header class="topbar">
-  <span class="brand">orchestra</span>
-  <nav id="tabs">
-    <a href="#dashboard" data-tab="dashboard">대시보드</a>
-    <a href="#finance" data-tab="finance">금융</a>
-    <a href="#reference" data-tab="reference">레퍼런스</a>
-    <a href="#problem" data-tab="problem">문제 정의</a>
-    <a href="#insurance" data-tab="insurance">보험</a>
-    <a href="#memory" data-tab="memory">기억 저장소</a>
+<header>
+  <div class="top">
+    <h1>오케스트레이션<em>orchestra · 로컬</em></h1>
+    <div class="status">
+      <span><span class="dot"></span>로컬 서버</span>
+      <span><span class="dot"></span>저장소 <span id="note-count">–</span>건</span>
+      <button type="button" class="mini" id="theme">명암</button>
+    </div>
+  </div>
+  <nav id="tabs" role="tablist">
+    <a href="#dashboard" data-tab="dashboard" role="tab"><span class="n">00</span>대시보드</a>
+    <a href="#finance" data-tab="finance" role="tab"><span class="n">01</span>금융</a>
+    <a href="#reference" data-tab="reference" role="tab"><span class="n">02</span>레퍼런스</a>
+    <a href="#problem" data-tab="problem" role="tab"><span class="n">03</span>문제 정의</a>
+    <a href="#insurance" data-tab="insurance" role="tab"><span class="n">04</span>보험</a>
+    <a href="#memory" data-tab="memory" role="tab">기억 저장소</a>
   </nav>
 </header>
 
 <main>
   <section class="tab" id="tab-dashboard" hidden>
-    <div class="placeholder"><h2>대시보드</h2><p>준비 중 · 9단계(통합)에서 모듈별 요약 카드가 들어올 자리</p></div>
+    <h2>오늘의 상태<small>9단계에서 만듦</small></h2>
+    <p class="sub">모듈별 요약 카드와 최근 기억 저장소 기록이 들어올 자리입니다.</p>
+    <div class="panel empty"><b>준비 중</b>모듈이 하나씩 생기면 여기에 요약 카드가 붙습니다.</div>
   </section>
   <section class="tab" id="tab-finance" hidden>
-    <div class="placeholder"><h2>금융</h2><p>준비 중 · 6단계</p></div>
+    <h2>01 · 금융 분석<small>거시 → 산업 → 기업</small></h2>
+    <p class="sub">거시 선행·후행 → 섹터 상대강도 → 분기 실적 궤적 → 기업 관계 그래프 순서로 좁혀 내려갑니다. 해외 상장 기업 한정.</p>
+    <div class="panel empty"><b>준비 중</b>6단계 · 3개월차</div>
   </section>
   <section class="tab" id="tab-reference" hidden>
-    <div class="placeholder"><h2>레퍼런스</h2><p>준비 중 · 7단계</p></div>
+    <h2>02 · 레퍼런스<small>Meta 수집 → 재정렬</small></h2>
+    <p class="sub">Meta가 정리한 인스타그램 게시물 엑셀을 받아 자연어 분류축으로 재정렬합니다.</p>
+    <div class="panel empty"><b>준비 중</b>7단계 · 4개월차</div>
   </section>
   <section class="tab" id="tab-problem" hidden>
-    <div class="placeholder"><h2>문제 정의</h2><p>준비 중 · 5단계</p></div>
+    <h2>03 · 문제 정의<small>후보 → 1차 판정 → 결정</small></h2>
+    <p class="sub">후보를 올리고 보험가능성만 1차 판정합니다. 채택은 직접 결정하는 자리로 남겨둡니다.</p>
+    <div class="panel empty"><b>준비 중</b>5단계 · 2개월차</div>
   </section>
   <section class="tab" id="tab-insurance" hidden>
-    <div class="placeholder"><h2>보험</h2><p>준비 중 · 8단계</p></div>
+    <h2>04 · 보험 개발 학습<small>기한 없음 · 단계 기반</small></h2>
+    <p class="sub">상품기획 → 위험률 산출 → 요율 산출 → 책임준비금 → 수익성 분석 → 상품심사, 실무 순서대로 배웁니다.</p>
+    <div class="panel empty"><b>준비 중</b>8단계 · 4개월차부터</div>
   </section>
 
   <section class="tab" id="tab-memory" hidden>
+    <h2>기억 저장소<small>모든 메뉴의 바닥</small></h2>
+    <p class="sub">누가 한 말인지, 어떤 종류의 발언인지, 어떤 근거에서 나왔는지가 함께 쌓입니다.</p>
+
     <form id="note-form" class="panel">
       <div class="row">
-        <label>누가 <select id="f-who"></select></label>
-        <label>종류 <select id="f-kind"></select></label>
-        <label>stage <select id="f-stage"></select></label>
-        <label>답글 대상 # <input id="f-replies" type="number" min="1" placeholder="없음"></label>
+        <label class="field">누가 <select id="f-who"></select></label>
+        <label class="field">종류 <select id="f-kind"></select></label>
+        <label class="field">단계 <select id="f-stage"></select></label>
+        <label class="field">답글 대상 # <input id="f-replies" type="number" min="1" placeholder="없음"></label>
       </div>
       <textarea id="f-body" placeholder="내용" required></textarea>
       <input id="f-basis" type="text" placeholder="판단 근거 (선택)">
       <div class="row">
-        <button type="submit">저장</button>
+        <button type="submit" class="send">저장</button>
         <span id="f-error" class="error"></span>
       </div>
     </form>
 
-    <div class="panel filters">
-      <select id="q-who"></select>
-      <select id="q-kind"></select>
-      <select id="q-stage"></select>
-      <input id="q-keyword" type="search" placeholder="본문·근거에서 검색">
-      <button type="button" id="q-reset" class="ghost">초기화</button>
-      <span id="q-count" class="muted"></span>
+    <div class="panel">
+      <div class="filterbar">
+        <div class="filters" id="q-who" role="group" aria-label="누가"></div>
+        <div class="filters" id="q-kind" role="group" aria-label="종류"></div>
+        <div class="filters" id="q-stage" role="group" aria-label="단계"></div>
+        <div class="search">
+          <input id="q-keyword" type="search" placeholder="본문·근거에서 검색">
+          <button type="button" id="q-reset" class="mini">초기화</button>
+          <span id="q-count" class="tiny"></span>
+        </div>
+      </div>
     </div>
 
-    <div id="notes"></div>
+    <div class="panel" id="notes"></div>
   </section>
 </main>
 
