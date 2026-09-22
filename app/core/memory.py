@@ -42,3 +42,66 @@ def list_notes() -> list[dict]:
         return [dict(r) for r in rows]
     finally:
         conn.close()
+
+
+def search_notes(
+    stage: Optional[str] = None,
+    who: Optional[str] = None,
+    kind: Optional[str] = None,
+    keyword: Optional[str] = None,
+    limit: int = 20,
+) -> list[dict]:
+    """조건에 맞는 note를 최신순으로. keyword는 body와 basis에서 찾는다."""
+    where, params = [], []
+    for col, val in (("stage", stage), ("who", who), ("kind", kind)):
+        if val is not None:
+            where.append(f"{col} = ?")
+            params.append(val)
+    if keyword:
+        escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        where.append("(body LIKE ? ESCAPE '\\' OR basis LIKE ? ESCAPE '\\')")
+        params += [f"%{escaped}%"] * 2
+    sql = "SELECT * FROM notes"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY id DESC LIMIT ?"
+    params.append(limit)
+
+    conn = get_conn()
+    try:
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    finally:
+        conn.close()
+
+
+def get_thread(note_id: int) -> list[dict]:
+    """note_id가 속한 대화 묶음 전체(맨 처음 note와 그 아래 모든 답글)를 id순으로.
+
+    note가 없으면 빈 목록.
+    """
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM notes WHERE id = ?", (note_id,)).fetchone()
+        if row is None:
+            return []
+        # 위로 올라가 맨 처음 note를 찾는다.
+        seen = {row["id"]}
+        while row["replies_to"] is not None and row["replies_to"] not in seen:
+            parent = conn.execute("SELECT * FROM notes WHERE id = ?", (row["replies_to"],)).fetchone()
+            if parent is None:
+                break
+            row = parent
+            seen.add(row["id"])
+        # 아래로 내려가 모든 답글을 모은다.
+        thread = {row["id"]: dict(row)}
+        frontier = [row["id"]]
+        while frontier:
+            marks = ",".join("?" * len(frontier))
+            children = conn.execute(
+                f"SELECT * FROM notes WHERE replies_to IN ({marks})", frontier
+            ).fetchall()
+            frontier = [c["id"] for c in children if c["id"] not in thread]
+            thread.update({c["id"]: dict(c) for c in children})
+        return [thread[i] for i in sorted(thread)]
+    finally:
+        conn.close()

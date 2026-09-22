@@ -3,6 +3,7 @@
 스키마 버전은 PRAGMA user_version 에 기록한다.
 스키마를 바꿀 때는 SCHEMA_VERSION 을 올리고 MIGRATIONS 에 함수를 추가한다.
 """
+import os
 import shutil
 import sqlite3
 from datetime import datetime
@@ -10,8 +11,9 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 DATA_DIR = ROOT_DIR / "data"
-DB_PATH = DATA_DIR / "orchestra.db"
-BACKUP_DIR = DATA_DIR / "backups"
+# 테스트할 때 ORCHESTRA_DB 환경변수로 다른 DB 파일을 쓸 수 있다.
+DB_PATH = Path(os.environ.get("ORCHESTRA_DB") or DATA_DIR / "orchestra.db")
+BACKUP_DIR = DB_PATH.parent / "backups"
 
 WHO_VALUES = ("byeong", "claude", "meta")
 KIND_VALUES = ("질문", "제안", "결정", "반박", "메모", "결론", "수집")
