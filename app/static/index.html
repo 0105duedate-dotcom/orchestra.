@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>orchestra</title>
+<style>
+  body { font-family: sans-serif; max-width: 720px; margin: 24px auto; padding: 0 16px; }
+  form { display: grid; gap: 8px; margin-bottom: 24px; }
+  textarea { min-height: 80px; }
+  .note { border-top: 1px solid #ccc; padding: 8px 0; }
+  .meta { color: #666; font-size: 0.85em; }
+  .body { white-space: pre-wrap; margin-top: 4px; }
+  #error { color: #c00; }
+</style>
+</head>
+<body>
+<h1>기억 저장소</h1>
+
+<form id="note-form">
+  <div>
+    <select id="who">
+      <option value="byeong">byeong</option>
+      <option value="claude">claude</option>
+      <option value="meta">meta</option>
+    </select>
+    <select id="kind">
+      <option value="질문">질문</option>
+      <option value="제안">제안</option>
+      <option value="결정">결정</option>
+      <option value="반박">반박</option>
+      <option value="메모" selected>메모</option>
+    </select>
+  </div>
+  <textarea id="body" placeholder="내용" required></textarea>
+  <button type="submit">저장</button>
+  <div id="error"></div>
+</form>
+
+<div id="notes"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+function esc(s) {
+  const d = document.createElement("div");
+  d.textContent = s ?? "";
+  return d.innerHTML;
+}
+
+async function loadNotes() {
+  const res = await fetch("/api/notes");
+  const notes = await res.json();
+  $("notes").innerHTML = notes.map(n => `
+    <div class="note">
+      <div class="meta">#${n.id} · ${esc(n.who)} · ${esc(n.kind)}${n.stage ? " · " + esc(n.stage) : ""}${n.replies_to ? " · ↳#" + n.replies_to : ""} · ${esc(n.created_at)}</div>
+      <div class="body">${esc(n.body)}</div>
+      ${n.basis ? `<div class="meta">근거: ${esc(n.basis)}</div>` : ""}
+    </div>`).join("") || "<p>아직 저장된 note가 없습니다.</p>";
+}
+
+$("note-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("error").textContent = "";
+  const res = await fetch("/api/notes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ who: $("who").value, kind: $("kind").value, body: $("body").value }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    $("error").textContent = "저장 실패: " + JSON.stringify(err.detail ?? res.status);
+    return;
+  }
+  $("body").value = "";
+  loadNotes();
+});
+
+loadNotes();
+</script>
+</body>
+</html>
