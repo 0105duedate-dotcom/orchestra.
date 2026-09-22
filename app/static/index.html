@@ -4,81 +4,68 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>orchestra</title>
-<style>
-  body { font-family: sans-serif; max-width: 720px; margin: 24px auto; padding: 0 16px; }
-  form { display: grid; gap: 8px; margin-bottom: 24px; }
-  textarea { min-height: 80px; }
-  .note { border-top: 1px solid #ccc; padding: 8px 0; }
-  .meta { color: #666; font-size: 0.85em; }
-  .body { white-space: pre-wrap; margin-top: 4px; }
-  #error { color: #c00; }
-</style>
+<link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<h1>기억 저장소</h1>
+<header class="topbar">
+  <span class="brand">orchestra</span>
+  <nav id="tabs">
+    <a href="#dashboard" data-tab="dashboard">대시보드</a>
+    <a href="#finance" data-tab="finance">금융</a>
+    <a href="#reference" data-tab="reference">레퍼런스</a>
+    <a href="#problem" data-tab="problem">문제 정의</a>
+    <a href="#insurance" data-tab="insurance">보험</a>
+    <a href="#memory" data-tab="memory">기억 저장소</a>
+  </nav>
+</header>
 
-<form id="note-form">
-  <div>
-    <select id="who">
-      <option value="byeong">byeong</option>
-      <option value="claude">claude</option>
-      <option value="meta">meta</option>
-    </select>
-    <select id="kind">
-      <option value="질문">질문</option>
-      <option value="제안">제안</option>
-      <option value="결정">결정</option>
-      <option value="반박">반박</option>
-      <option value="메모" selected>메모</option>
-      <option value="결론">결론</option>
-      <option value="수집">수집</option>
-    </select>
-  </div>
-  <textarea id="body" placeholder="내용" required></textarea>
-  <button type="submit">저장</button>
-  <div id="error"></div>
-</form>
+<main>
+  <section class="tab" id="tab-dashboard" hidden>
+    <div class="placeholder"><h2>대시보드</h2><p>준비 중 · 9단계(통합)에서 모듈별 요약 카드가 들어올 자리</p></div>
+  </section>
+  <section class="tab" id="tab-finance" hidden>
+    <div class="placeholder"><h2>금융</h2><p>준비 중 · 6단계</p></div>
+  </section>
+  <section class="tab" id="tab-reference" hidden>
+    <div class="placeholder"><h2>레퍼런스</h2><p>준비 중 · 7단계</p></div>
+  </section>
+  <section class="tab" id="tab-problem" hidden>
+    <div class="placeholder"><h2>문제 정의</h2><p>준비 중 · 5단계</p></div>
+  </section>
+  <section class="tab" id="tab-insurance" hidden>
+    <div class="placeholder"><h2>보험</h2><p>준비 중 · 8단계</p></div>
+  </section>
 
-<div id="notes"></div>
+  <section class="tab" id="tab-memory" hidden>
+    <form id="note-form" class="panel">
+      <div class="row">
+        <label>누가 <select id="f-who"></select></label>
+        <label>종류 <select id="f-kind"></select></label>
+        <label>stage <select id="f-stage"></select></label>
+        <label>답글 대상 # <input id="f-replies" type="number" min="1" placeholder="없음"></label>
+      </div>
+      <textarea id="f-body" placeholder="내용" required></textarea>
+      <input id="f-basis" type="text" placeholder="판단 근거 (선택)">
+      <div class="row">
+        <button type="submit">저장</button>
+        <span id="f-error" class="error"></span>
+      </div>
+    </form>
 
-<script>
-const $ = (id) => document.getElementById(id);
+    <div class="panel filters">
+      <select id="q-who"></select>
+      <select id="q-kind"></select>
+      <select id="q-stage"></select>
+      <input id="q-keyword" type="search" placeholder="본문·근거에서 검색">
+      <button type="button" id="q-reset" class="ghost">초기화</button>
+      <span id="q-count" class="muted"></span>
+    </div>
 
-function esc(s) {
-  const d = document.createElement("div");
-  d.textContent = s ?? "";
-  return d.innerHTML;
-}
+    <div id="notes"></div>
+  </section>
+</main>
 
-async function loadNotes() {
-  const res = await fetch("/api/notes");
-  const notes = await res.json();
-  $("notes").innerHTML = notes.map(n => `
-    <div class="note">
-      <div class="meta">#${n.id} · ${esc(n.who)} · ${esc(n.kind)}${n.stage ? " · " + esc(n.stage) : ""}${n.replies_to ? " · ↳#" + n.replies_to : ""} · ${esc(n.created_at)}</div>
-      <div class="body">${esc(n.body)}</div>
-      ${n.basis ? `<div class="meta">근거: ${esc(n.basis)}</div>` : ""}
-    </div>`).join("") || "<p>아직 저장된 note가 없습니다.</p>";
-}
-
-$("note-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  $("error").textContent = "";
-  const res = await fetch("/api/notes", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ who: $("who").value, kind: $("kind").value, body: $("body").value }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    $("error").textContent = "저장 실패: " + JSON.stringify(err.detail ?? res.status);
-    return;
-  }
-  $("body").value = "";
-  loadNotes();
-});
-
-loadNotes();
-</script>
+<script src="/static/app.js"></script>
+<script src="/static/memory.js"></script>
 </body>
 </html>

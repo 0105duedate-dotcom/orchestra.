@@ -1,0 +1,74 @@
+/* 최소 스타일. 디자인은 나중에 따로 다듬는다. */
+:root {
+  --bg: #f6f6f4;
+  --card: #ffffff;
+  --text: #1f1f1f;
+  --muted: #6b6b6b;
+  --line: #e2e2de;
+  --accent: #1f1f1f;
+  --error: #c0392b;
+  --who-byeong: #2f6fdf;
+  --who-claude: #d97745;
+  --who-meta: #3a9d6a;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+       font-family: system-ui, "Malgun Gothic", sans-serif; font-size: 15px; }
+
+.topbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 24px;
+          padding: 0 16px; background: var(--card); border-bottom: 1px solid var(--line); overflow-x: auto; }
+.brand { font-weight: 700; white-space: nowrap; }
+#tabs { display: flex; gap: 4px; }
+#tabs a { padding: 14px 10px; color: var(--muted); text-decoration: none; white-space: nowrap;
+          border-bottom: 2px solid transparent; }
+#tabs a:hover { color: var(--text); }
+#tabs a.active { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+
+main { max-width: 860px; margin: 0 auto; padding: 16px; }
+.placeholder { padding: 48px 16px; text-align: center; color: var(--muted); }
+.placeholder h2 { color: var(--text); margin: 0 0 8px; }
+
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+         padding: 12px; margin-bottom: 12px; }
+#note-form { display: grid; gap: 8px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+label { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 13px; }
+select, input, textarea, button { font: inherit; }
+select, input, textarea { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+                          background: var(--card); color: var(--text); }
+textarea { min-height: 90px; resize: vertical; }
+#f-replies { width: 90px; }
+button { padding: 6px 14px; border: 1px solid var(--accent); border-radius: 6px;
+         background: var(--accent); color: #fff; cursor: pointer; }
+button.ghost { background: transparent; color: var(--text); border-color: var(--line); }
+button.small { padding: 2px 8px; font-size: 12px; }
+.error { color: var(--error); font-size: 13px; }
+.muted { color: var(--muted); font-size: 13px; }
+
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.filters input[type=search] { flex: 1; min-width: 160px; }
+
+/* note 카드: 왼쪽 색 막대로 who 구분 */
+.note { background: var(--card); border: 1px solid var(--line); border-left: 5px solid var(--line);
+        border-radius: 6px; padding: 10px 12px; margin-bottom: 8px; cursor: pointer; }
+.note:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.who-byeong { border-left-color: var(--who-byeong); }
+.who-claude { border-left-color: var(--who-claude); }
+.who-meta   { border-left-color: var(--who-meta); }
+.note .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--muted); font-size: 12px; }
+.note .meta .who { font-weight: 600; }
+.note .meta .spacer { flex: 1; }
+.who-byeong .who { color: var(--who-byeong); }
+.who-claude .who { color: var(--who-claude); }
+.who-meta   .who { color: var(--who-meta); }
+.tag { padding: 0 6px; border: 1px solid var(--line); border-radius: 10px; }
+.note .body { white-space: pre-wrap; margin-top: 6px; line-height: 1.5; }
+.note.clamp .body { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.note .basis { margin-top: 6px; color: var(--muted); font-size: 13px; white-space: pre-wrap; }
+
+/* 펼친 대화 묶음 */
+.thread { margin: -4px 0 12px 12px; padding: 8px 0 4px 12px; border-left: 2px dashed var(--line); }
+.thread .title { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+.thread .note { cursor: default; }
+.thread .note.current { box-shadow: 0 0 0 2px var(--accent) inset; }
