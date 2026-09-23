@@ -19,9 +19,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta
+from html.parser import HTMLParser
 from typing import Optional
 
 from app.core.db import ROOT_DIR, get_conn
+from app.modules.finance.reports import TAGS as REPORT_TAGS
 
 CONFIG = ROOT_DIR / "config" / "finance.json"
 UA_DEFAULT = "Mozilla/5.0 (orchestra personal research)"
@@ -265,8 +267,7 @@ def fetch_prices_toss(symbol: str, years: float = 15) -> list[tuple[str, float]]
 # ---- Alpha Vantage (무료 키: 하루 25번) ----
 
 def fetch_prices_alphavantage(symbol: str) -> list[tuple[str, float]]:
-    q = {"function": "TIME_SERIES_MONTHLY_ADJUSTED", "symbol": symbol.upper(), "apikey": _env("ALPHAVANTAGE_API_KEY")}
-    d = json.loads(_get(f"{_base('FIN_AV_BASE', 'https://www.alphavantage.co')}/query?{urllib.parse.urlencode(q)}"))
+    d = json.loads(av_get("TIME_SERIES_MONTHLY_ADJUSTED", symbol.upper()))
     ts = d.get("Monthly Adjusted Time Series")
     if not ts:
         msg = d.get("Note") or d.get("Information") or d.get("Error Message") or "알 수 없는 응답"
@@ -320,13 +321,149 @@ def company_facts(cik: str) -> dict:
     return json.loads(_get(url, ua=_sec_ua(), timeout=60))
 
 
+def sec_submissions(cik: str, since: str = "2015-01-01") -> dict:
+    """SEC 제출 목록. 최근 1,000건은 한 번에 오고, 그보다 옛날은 파일을 더 받아야 한다 (since 까지만)."""
+    base = _base("FIN_SEC_BASE", "https://data.sec.gov")
+    sub = json.loads(_get(f"{base}/submissions/CIK{cik}.json", ua=_sec_ua(), timeout=60))
+    chunks = [sub["filings"]["recent"]]
+    oldest = min(chunks[0].get("filingDate") or ["9999"])
+    for f in sub["filings"].get("files") or []:
+        if oldest <= since:
+            break
+        if (f.get("filingTo") or "") < since:
+            continue
+        time.sleep(0.15)  # SEC: 초당 10번 이하
+        c = json.loads(_get(f"{base}/submissions/{f['name']}", ua=_sec_ua(), timeout=60))
+        chunks.append(c)
+        oldest = min(oldest, min(c.get("filingDate") or ["9999"]))
+    return {"fye": sub.get("fiscalYearEnd"), "name": sub.get("name"), "chunks": chunks}
+
+
+# ---- S&P 500 · 나스닥 100 편입 목록 (위키백과 표, 한 달에 한 번) ----
+
+INDEX_PAGES = {"S&P500": "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies",
+               "NDX100": "https://en.wikipedia.org/wiki/Nasdaq-100"}
+
+
+class _Tables(HTMLParser):
+    """위키백과 표(wikitable)들을 줄·칸 글자로 모은다. id="constituents" 표가 있으면 그것을 먼저 쓴다."""
+
+    def __init__(self):
+        super().__init__()
+        self.stack, self.tables = [], []   # stack: 지금 열려 있는 표 번호(안쪽 표 대비)
+        self.row, self.cell, self.in_cell = [], "", False
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "table":
+            ok = a.get("id") == "constituents" or "wikitable" in (a.get("class") or "")
+            self.tables.append({"id": a.get("id"), "rows": []} if ok else None)
+            self.stack.append(len(self.tables) - 1)
+        elif not self.stack or self.tables[self.stack[-1]] is None:
+            return
+        elif tag == "tr":
+            self.row = []
+        elif tag in ("td", "th"):
+            self.in_cell, self.cell = True, ""
+
+    def handle_endtag(self, tag):
+        if tag == "table" and self.stack:
+            self.stack.pop()
+            return
+        if not self.stack or self.tables[self.stack[-1]] is None:
+            return
+        if tag in ("td", "th") and self.in_cell:
+            self.row.append(self.cell.strip())
+            self.in_cell = False
+        elif tag == "tr" and self.row:
+            self.tables[self.stack[-1]]["rows"].append(self.row)
+            self.row = []
+
+    def handle_data(self, data):
+        if self.in_cell:
+            self.cell += data
+
+
+def fetch_index_members() -> dict:
+    out = {"as_of": date.today().isoformat()}
+    ua = _env("SEC_USER_AGENT") or UA_DEFAULT
+    for key, url in INDEX_PAGES.items():
+        p = _Tables()
+        p.feed(_get(url, ua=f"orchestra/1.0 ({ua})", timeout=40).decode("utf-8", errors="replace"))
+        tables = sorted((t for t in p.tables if t and t["rows"]), key=lambda t: t["id"] != "constituents")
+        ticks = []
+        for t in tables:
+            head = [h.lower() for h in t["rows"][0]]
+            col = next((i for i, h in enumerate(head) if h in ("symbol", "ticker")), None)
+            if col is None:
+                continue
+            ticks = sorted({r[col].strip().upper().replace(".", "-") for r in t["rows"][1:]
+                            if len(r) > col and r[col].strip() and len(r[col].strip()) <= 6})
+            if len(ticks) >= (450 if key == "S&P500" else 90):
+                break
+        if len(ticks) < (450 if key == "S&P500" else 90):
+            raise FinanceError(f"{key}: 위키백과에서 편입 종목 표를 못 찾았습니다 ({len(ticks)}개)")
+        out[key] = ticks
+    return out
+
+
+# ---- Alpha Vantage: 실적·컨센서스 (무료 키 하루 25번 → 하루 예산을 세며 쓴다) ----
+
+_av_last = {"t": 0.0}
+
+
+def av_budget() -> dict:
+    """오늘 쓴 Alpha Vantage 호출 수. 한도는 config/finance.json 의 alphavantage_daily (기본 20)."""
+    from app.modules.finance.store import get_setting
+    b = get_setting("av_budget") or {}
+    today = date.today().isoformat()
+    if b.get("date") != today:
+        b = {"date": today, "used": 0, "blocked": False}
+    b["limit"] = int(config().get("alphavantage_daily", 20))
+    b["has_key"] = bool(_env("ALPHAVANTAGE_API_KEY"))
+    return b
+
+
+def av_get(fn: str, symbol: Optional[str] = None, **params) -> str:
+    """Alpha Vantage 한 번 부르기 (본문 문자열). 예산·호출 간격(13초)을 지키고, 한도 문구가 오면 오늘은 멈춘다."""
+    from app.modules.finance.store import set_setting
+    b = av_budget()
+    if not b["has_key"]:
+        raise FinanceError("Alpha Vantage 키가 없습니다 (.env ALPHAVANTAGE_API_KEY).")
+    if b["blocked"] or b["used"] >= b["limit"]:
+        raise FinanceError(f"Alpha Vantage 오늘 예산을 다 썼습니다 ({b['used']}/{b['limit']}) — 내일 이어서 받습니다.")
+    wait = 13 - (time.time() - _av_last["t"])  # 무료 키는 1분에 5번까지
+    if wait > 0:
+        time.sleep(wait)
+    q = {"function": fn, **({"symbol": symbol} if symbol else {}), **params, "apikey": _env("ALPHAVANTAGE_API_KEY")}
+    try:
+        body = _get(f"{_base('FIN_AV_BASE', 'https://www.alphavantage.co')}/query?{urllib.parse.urlencode(q)}",
+                    timeout=60).decode("utf-8", errors="replace")
+    finally:
+        _av_last["t"] = time.time()
+        b["used"] += 1
+        set_setting("av_budget", {k: b[k] for k in ("date", "used", "blocked")})
+    head = body.lstrip()[:400]
+    if head.startswith("{") and ('"Information"' in head or '"Note"' in head or '"Error Message"' in head):
+        try:
+            msg = json.loads(body)
+        except ValueError:
+            msg = {}
+        text = str(msg.get("Information") or msg.get("Note") or msg.get("Error Message") or head)
+        if "rate limit" in text.lower() or "requests per day" in text.lower() or "premium" in text.lower():
+            b["blocked"] = True
+            set_setting("av_budget", {k: b[k] for k in ("date", "used", "blocked")})
+            raise FinanceError(f"Alpha Vantage 호출 한도에 걸렸습니다 — 내일 이어서 받습니다. ({text[:100]})")
+        raise FinanceError(f"Alpha Vantage {fn} {symbol or ''}: {text[:120]}")
+    return body
+
+
 # 우리 이름 → 회사마다 다르게 쓰는 US-GAAP 태그 후보 (앞에 있는 것 우선)
 METRIC_TAGS = {
-    "revenue": ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues",
-                "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet"],
+    "revenue": REPORT_TAGS["revenue"],  # 실적 발표 표(reports.py)와 같은 순서 — 은행 순영업수익 → 총매출 → 계약 매출
     "gross_profit": ["GrossProfit"],
     "op_income": ["OperatingIncomeLoss"],
-    "net_income": ["NetIncomeLoss"],
+    "net_income": REPORT_TAGS["net_income"],
     "rnd": ["ResearchAndDevelopmentExpense", "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost"],
     "capex": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"],
     "ocf": ["NetCashProvidedByUsedInOperatingActivities"],
@@ -457,8 +594,6 @@ def refresh_prices() -> dict:
     years_full = float(cfg.get("price_years", 15))
     for i, (sym, name) in enumerate([(cfg.get("benchmark", "SPY"), "기준(S&P500)"), *cfg.get("sectors", {}).items()]):
         try:
-            if src == "alphavantage" and i:
-                time.sleep(13)  # 무료 키는 1분에 5번까지
             # 이미 오래된 값까지 있으면 최근 1년만 다시 받는다 (토스 호출 수 줄이기)
             years = 1 if _has_history(f"price:{sym}") else years_full
             done[sym] = _save_series(f"price:{sym}", f"{sym} {name}", "price", "달러", PRICE_SOURCE_LABEL[src],
@@ -478,15 +613,24 @@ def refresh_company(ticker: str, cik: Optional[str] = None, name: Optional[str] 
         if not info:
             raise FinanceError(f"{ticker}: SEC 에 등록된 미국 공시 기업이 아닙니다 (외국 기업 20-F 는 분기 숫자가 없음).")
         cik, name = info["cik"], name or info["name"]
-    q = quarters_from_facts(company_facts(cik))
+    from app.modules.finance import reports
+    facts = company_facts(cik)
+    q = quarters_from_facts(facts)
+    since = f"{date.today().year - int(config().get('report_years', 10))}-01-01"
+    time.sleep(0.15)
+    sub = sec_submissions(cik, since)
+    rows = reports.build_reports(reports.filings_from_submissions(sub["chunks"]), facts, since)
     conn = get_conn()
     try:
         with conn:
             conn.execute(
-                "INSERT INTO fin_companies (ticker, cik, name, sector, updated_at) VALUES (?, ?, ?, ?, ?) "
+                "INSERT INTO fin_companies (ticker, cik, name, sector, updated_at, fye, reports_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(ticker) DO UPDATE SET cik = excluded.cik, name = COALESCE(excluded.name, name), "
-                "sector = COALESCE(excluded.sector, sector), updated_at = excluded.updated_at",
-                (ticker, cik, name, sector, _now()))
+                "sector = COALESCE(excluded.sector, sector), updated_at = excluded.updated_at, fye = excluded.fye, "
+                "reports_at = excluded.reports_at",
+                (ticker, cik, name, sector, _now(), sub.get("fye"), _now()))
+            reports.save_sec_rows(conn, ticker, rows)
+            summary = reports.apply_av(conn, ticker)
             for metric, rows in q.items():
                 conn.executemany(
                     "INSERT INTO fin_quarters (ticker, metric, period_end, fy, fp, value, derived) VALUES (?, ?, ?, ?, ?, ?, ?) "
@@ -495,7 +639,7 @@ def refresh_company(ticker: str, cik: Optional[str] = None, name: Optional[str] 
                     [(ticker, metric, r["period_end"], r["fy"], r["fp"], r["value"], r["derived"]) for r in rows])
     finally:
         conn.close()
-    return {"ticker": ticker, "metrics": {k: len(v) for k, v in q.items()}}
+    return {"ticker": ticker, "metrics": {k: len(v) for k, v in q.items()}, "reports": summary}
 
 
 def refresh_companies() -> dict:
@@ -520,16 +664,102 @@ def refresh_companies() -> dict:
     return {"companies": done, "errors": errors}
 
 
+def refresh_index_members(force: bool = False) -> dict:
+    """S&P 500·나스닥 100 편입 목록 (30일에 한 번). 관심 기업에 편입 표시를 붙인다."""
+    from app.modules.finance.store import get_setting, set_setting
+    cur = get_setting("index_members") or {}
+    if not force and cur.get("as_of") and (date.today() - date.fromisoformat(cur["as_of"])).days < 30:
+        return {"as_of": cur["as_of"], "fresh": False}
+    new = fetch_index_members()
+    set_setting("index_members", new)
+    return {"as_of": new["as_of"], "fresh": True, "S&P500": len(new["S&P500"]), "NDX100": len(new["NDX100"])}
+
+
+def refresh_consensus(tickers: Optional[list[str]] = None, max_calls: Optional[int] = None) -> dict:
+    """Alpha Vantage 에서 조정 EPS·컨센서스·대조용 재무제표를 예산 안에서 받는다 (급한 것부터)."""
+    from app.modules.finance import reports
+    from app.modules.finance.store import watch_tickers
+    b = av_budget()
+    if not b["has_key"]:
+        return {"done": [], "errors": ["Alpha Vantage 키가 없어 컨센서스는 건너뜀 (.env ALPHAVANTAGE_API_KEY)"], "left": None}
+    tickers = [t.upper() for t in (tickers or [c["ticker"] for c in watch_tickers()])]
+    conn = get_conn()
+    try:
+        plan = reports.av_plan(conn, tickers)
+    finally:
+        conn.close()
+    done, errors, touched = [], [], set()
+    for n, (_, t, fn) in enumerate(plan):
+        if max_calls is not None and n >= max_calls:
+            break
+        try:
+            if fn == "EARNINGS_CALENDAR":
+                body = av_get(fn, horizon="3month")
+            else:
+                body = av_get(fn, t)
+                json.loads(body)  # JSON 이 아니면 저장하지 않음
+        except FinanceError as e:
+            errors.append(str(e))
+            if "예산" in str(e) or "한도" in str(e) or "키가 없" in str(e):
+                break
+            continue
+        except ValueError:
+            errors.append(f"Alpha Vantage {fn} {t}: JSON 이 아닌 응답")
+            continue
+        conn = get_conn()
+        try:
+            with conn:
+                conn.execute("INSERT INTO fin_av_cache (ticker, fn, fetched_at, body) VALUES (?, ?, ?, ?) "
+                             "ON CONFLICT(ticker, fn) DO UPDATE SET fetched_at = excluded.fetched_at, body = excluded.body",
+                             (t, fn, _now(), body))
+        finally:
+            conn.close()
+        done.append(f"{t} {fn}")
+        touched.update(tickers if t == "*" else [t])
+    conn = get_conn()
+    try:
+        with conn:
+            for t in touched:
+                if conn.execute("SELECT 1 FROM fin_reports WHERE ticker = ? LIMIT 1", (t,)).fetchone():
+                    reports.apply_av(conn, t)
+        left = len(reports.av_plan(conn, tickers))
+    finally:
+        conn.close()
+    return {"done": done, "errors": errors, "left": left, "budget": av_budget()}
+
+
+def verify_company(ticker: str) -> dict:
+    """한 회사를 지금 다시 받아 대조: SEC(발표 수치·발표일) + Alpha Vantage(조정 EPS·컨센서스·재무제표, 예산 안에서 최대 4번)."""
+    from app.modules.finance.store import watch_tickers
+    t = ticker.upper().strip()
+    sector = next((c.get("sector") for c in watch_tickers() if c["ticker"] == t), None)
+    sec = refresh_company(t, sector=sector)
+    av = refresh_consensus([t], max_calls=4)
+    return {"ticker": t, "sec": sec.get("reports"), "alpha_vantage": {k: av[k] for k in ("done", "errors", "left")}}
+
+
 def refresh_all() -> dict:
     """거시·가격·기업 전부. 서버가 하루 한 번 알아서 부른다."""
     out = {"at": _now(), "macro": refresh_macro(), "prices": refresh_prices(), "companies": refresh_companies()}
+    try:
+        out["index"] = refresh_index_members()
+    except FinanceError as e:
+        out["companies"]["errors"].append(f"지수 편입 목록: {e}")
+    except Exception as e:
+        out["companies"]["errors"].append(f"지수 편입 목록: {type(e).__name__} {e}")
+    try:
+        out["consensus"] = refresh_consensus()
+    except Exception as e:
+        out["consensus"] = {"done": [], "errors": [f"컨센서스: {type(e).__name__} {e}"], "left": None}
     conn = get_conn()
     try:
         with conn:
             conn.execute("INSERT INTO fin_settings (key, value) VALUES ('last_refresh', ?) "
                          "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now', 'localtime')",
                          (json.dumps({"at": out["at"], "errors": out["macro"]["errors"] + out["prices"]["errors"]
-                                      + out["companies"]["errors"], "sources": source_status()}, ensure_ascii=False),))
+                                      + out["companies"]["errors"], "sources": source_status(),
+                                      "consensus": {"done": len(out["consensus"]["done"]), "left": out["consensus"]["left"],
+                                                    "notes": out["consensus"]["errors"][:5]}}, ensure_ascii=False),))
     finally:
         conn.close()
     return out

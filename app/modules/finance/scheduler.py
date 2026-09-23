@@ -17,17 +17,20 @@ _stop = threading.Event()
 _thread: Optional[threading.Thread] = None
 
 PARTS = {"all": collect.refresh_all, "macro": collect.refresh_macro,
-         "prices": collect.refresh_prices, "companies": collect.refresh_companies}
+         "prices": collect.refresh_prices, "companies": collect.refresh_companies,
+         "consensus": collect.refresh_consensus}
 
 
 def _summary(part: str, res: dict) -> dict:
     if part == "all":
         errs = res["macro"]["errors"] + res["prices"]["errors"] + res["companies"]["errors"]
         got = {"거시": len(res["macro"]["series"]), "가격": len(res["prices"]["series"]),
-               "기업": len(res["companies"]["companies"])}
+               "기업": len(res["companies"]["companies"]),
+               "컨센서스": f"{len((res.get('consensus') or {}).get('done') or [])}번 받음, "
+                           f"남은 일 {(res.get('consensus') or {}).get('left')}"}
     else:
         errs = res.get("errors", [])
-        got = {part: len(res.get("series") or res.get("companies") or {})}
+        got = {part: len(res.get("series") or res.get("companies") or res.get("done") or {})}
     if part in ("all", "prices"):
         got["가격 출처"] = (res.get("prices") or res).get("source")
     return {"part": part, "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "got": got, "errors": errs}

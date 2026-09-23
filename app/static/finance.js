@@ -150,21 +150,50 @@
     return `${String(Math.floor(t / 12)).padStart(4, "0")}-${String((t % 12 + 12) % 12 + 1).padStart(2, "0")}-01`;
   }
 
+  // 그래프 간격: 2010년 이전은 6개월 평균 한 점, 그 뒤는 달마다 한 점 (최근이 넓게 보이도록). 계산(상관·검정)은 월별 그대로.
+  const HALF_UNTIL = "2010-01-01";
+  function compressOld(points) {
+    const recent = [], acc = new Map();
+    for (const p of points) {
+      if (p.x >= HALF_UNTIL) { recent.push(p); continue; }
+      if (p.y == null) continue;
+      const k = p.x.slice(0, 5) + (+p.x.slice(5, 7) <= 6 ? "01-01" : "07-01");
+      if (!acc.has(k)) acc.set(k, []);
+      acc.get(k).push(p.y);
+    }
+    const old = [...acc].map(([x, ys]) => ({ x, y: +(ys.reduce((a, b) => a + b, 0) / ys.length).toFixed(4), half: true }));
+    return [...old, ...recent].sort((a, b) => (a.x < b.x ? -1 : 1));
+  }
+  const splitLine = {  // 2010년 경계에 점선과 안내 글씨
+    id: "splitLine",
+    afterDraw(c) {
+      const x = c.scales.x, i = x.getLabels().indexOf(HALF_UNTIL);
+      if (i <= 0) return;
+      const px = x.getPixelForValue(i), { top, bottom } = c.chartArea, g = c.ctx;
+      g.save(); g.strokeStyle = css("--muted"); g.setLineDash([3, 3]); g.beginPath(); g.moveTo(px, top); g.lineTo(px, bottom); g.stroke();
+      g.setLineDash([]); g.fillStyle = css("--muted"); g.font = "10px " + (css("--sans") || "sans-serif");
+      g.textAlign = "right"; g.fillText("← 6개월 평균", px - 4, top + 10); g.textAlign = "left"; g.fillText("월별 →", px + 4, top + 10);
+      g.restore();
+    },
+  };
+
   function drawPair() {
     if (!lastPair) return;
     const lag = lastPair.chart.best_lag, align = $("m-align").checked && lag;
     const dual = $("m-axis").value !== "norm", flip = $("m-flip").checked;
-    const A = dual ? lastPair.chart.a_raw : lastPair.chart.a, Bv = dual ? lastPair.chart.b_raw : lastPair.chart.b;
-    // 겹치기: B 를 lag 개월 앞으로 당겨 그리면 A 와 봉우리가 맞는다
-    const bpts = Bv.map(([d, v]) => ({ x: align ? shiftMonth(d, -lag) : d, y: !dual && flip ? +(1 - v).toFixed(4) : v }));
+    const A0 = dual ? lastPair.chart.a_raw : lastPair.chart.a, Bv = dual ? lastPair.chart.b_raw : lastPair.chart.b;
+    // 겹치기: B 를 lag 개월 앞으로 당겨 그리면 A 와 봉우리가 맞는다 (당긴 다음에 6개월로 묶는다)
+    const bpts = compressOld(Bv.map(([d, v]) => ({ x: align ? shiftMonth(d, -lag) : d, y: !dual && flip ? +(1 - v).toFixed(4) : v })));
+    const A = compressOld(A0.map(([d, v]) => ({ x: d, y: v }))).map(p => [p.x, p.y, p.half]);
     const cA = css("--pine"), cB = css("--clay");
     const zeroGrid = { color: (c) => c.tick.value === 0 ? css("--muted") : css("--line") };
     const num = (v) => v == null ? "–" : Math.abs(v) >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 0 }) : (+v.toFixed(2)).toString();
     const unitOf = (ds) => !dual ? "" : ds === 0 ? lastPair.a.axis : lastPair.b.axis;
     chart("pair", "m-chart", {
       type: "line",
+      plugins: [splitLine],
       data: { datasets: [
-        { label: `A ${lastPair.a.name}`, data: A.map(([d, v]) => ({ x: d, y: v })), borderColor: cA, backgroundColor: cA, borderWidth: 1.5, pointRadius: 0, yAxisID: "y" },
+        { label: `A ${lastPair.a.name}`, data: A.map(([d, v, h]) => ({ x: d, y: v, half: h })), borderColor: cA, backgroundColor: cA, borderWidth: 1.5, pointRadius: 0, yAxisID: "y" },
         { label: `B ${lastPair.b.name}${align ? ` (${lag > 0 ? lag + "개월 당김" : -lag + "개월 미룸"})` : ""}${flip ? " (축 뒤집음)" : ""}`,
           data: bpts, borderColor: cB, backgroundColor: cB, borderWidth: 1.5, pointRadius: 0, yAxisID: dual ? "y2" : "y" },
       ] },
@@ -173,7 +202,9 @@
         interaction: { mode: "nearest", axis: "x", intersect: false },
         scales: {
           x: { type: "category", labels: [...new Set([...A.map(r => r[0]), ...bpts.map(p => p.x)])].sort(),
-               ticks: { callback(v) { const l = this.getLabelForValue(v); return l.endsWith("-01-01") ? l.slice(0, 4) : ""; }, autoSkip: false, maxRotation: 0 }, grid: { display: false } },
+               ticks: { callback(v) { const l = this.getLabelForValue(v); if (!l.endsWith("-01-01")) return "";
+                                      const y = +l.slice(0, 4); return l < HALF_UNTIL ? (y % 10 === 0 ? String(y) : "") : String(y); },
+                        autoSkip: false, maxRotation: 0 }, grid: { display: false } },
           y: dual
             ? { position: "left", title: { display: true, text: `A · ${lastPair.a.axis}`, color: cA }, ticks: { color: cA }, grid: zeroGrid }
             : { min: 0, max: 1, title: { display: true, text: "0~1 로 눌러 담은 값" } },
@@ -181,7 +212,8 @@
                              ticks: { color: cB }, grid: { drawOnChartArea: false } } } : {}),
         },
         plugins: { legend: { labels: { boxWidth: 10 } },
-                   tooltip: { callbacks: { title: (it) => it[0]?.raw?.x?.slice(0, 7),
+                   tooltip: { callbacks: { title: (it) => { const r = it[0]?.raw; if (!r) return "";
+                                                              return r.half ? `${r.x.slice(0, 4)}년 ${r.x.slice(5, 7) === "01" ? "상반기" : "하반기"} 평균` : r.x.slice(0, 7); },
                                            label: (c) => `${c.dataset.label}: ${num(c.raw.y)}${dual ? " " + unitOf(c.datasetIndex).split(" (")[0] : ""}` } } },
       },
     });
@@ -292,7 +324,7 @@
   async function initCompany() {
     const list = await api("/companies");
     const cur = $("co-ticker").value;
-    $("co-ticker").innerHTML = list.map(c => `<option value="${esc(c.ticker)}">${esc(c.ticker)} · ${esc(c.name ?? "")}</option>`).join("");
+    $("co-ticker").innerHTML = list.map(c => `<option value="${esc(c.ticker)}">${esc(c.ticker)} · ${esc(c.name ?? "")}${c.to_check ? " (확인 필요 " + c.to_check + ")" : ""}</option>`).join("");
     if (list.some(c => c.ticker === cur)) $("co-ticker").value = cur;
     if (!list.length) { $("co-info").textContent = "아직 받은 기업이 없습니다. [지금 새로 받기] 또는 오른쪽에서 추가."; return; }
     loadCompany();
@@ -308,6 +340,74 @@
   ];
   const BAR_COLOR = ["--pine", "--indigo"];
 
+  // ---- 실적 발표 표 (회계연도·분기 = 회사가 발표한 단위)
+  const usd = (v) => v == null ? "–" : (Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(2) + "B" : (v / 1e6).toFixed(0) + "M");
+  const eps = (v) => v == null ? "–" : (Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(2));
+  const sur = (v) => v == null ? `<td class="num">–</td>` : `<td class="num ${v > 0 ? "up" : v < 0 ? "down" : ""}">${v > 0 ? "+" : ""}${v.toFixed(1)}%</td>`;
+  const VCLS = { "두 출처 일치": "v-일치", "정의 차이": "v-정의", "확인 필요": "v-확인" };
+
+  function verdictCell(r, i) {  // 배지를 누르면 아래 줄에 검증 내용이 펼쳐진다
+    const v = r.verdict ?? "대조 전";
+    return `<td class="grp"><button type="button" class="badge ${VCLS[v] ?? ""}" data-det="${i}" title="검증 내용 보기">${esc(v)} ▾</button></td>`;
+  }
+  function detailRow(r, i) {
+    const items = [...(r.checks ?? []).map(c => `<li class="${c.ok ? "" : "no"}">${c.ok ? "✓" : "✕"} ${esc(c.name)} — ${esc(c.note)}</li>`),
+                   ...(r.notes ?? []).map(n => `<li>· ${esc(n)}</li>`),
+                   r.rev_tag ? `<li>· 매출에 쓴 SEC 태그: ${esc(r.rev_tag)}</li>` : "",
+                   r.accn ? `<li>· 원본 서류: ${esc(r.form)} ${esc(r.accn)} (제출 ${esc(r.filed ?? "")})</li>` : ""].join("");
+    return `<tr class="rpdet" data-row="${i}" hidden><td colspan="12"><ul>${items || "<li>검증 항목 없음 (Alpha Vantage 를 받으면 채워짐)</li>"}</ul></td></tr>`;
+  }
+
+  async function loadReports(t) {
+    let d;
+    try { d = await api(`/companies/${encodeURIComponent(t)}/reports?n=12`); }
+    catch (e) { $("rp-table").innerHTML = ""; $("rp-info").textContent = e.message; return null; }
+    const c = d.company, up = d.upcoming[0];
+    const cons = d.consensus.has_key ? `컨센서스: 오늘 Alpha Vantage ${d.consensus.used_today}/${d.consensus.limit}번 사용`
+                                     : "컨센서스: Alpha Vantage 키 없음 (.env ALPHAVANTAGE_API_KEY)";
+    $("rp-info").innerHTML = [c.fye_label ? `회계연도 끝 ${esc(c.fye_label)}` : "",
+      ...(c.indexes ?? []).map(x => `<span class="badge idx">${x === "S&P500" ? "S&P 500" : "나스닥 100"}</span>`),
+      (c.indexes ?? []).length ? "" : `<span class="badge">지수 밖</span>`,
+      up?.announce_date ? `다음 발표 <b>${esc(up.announce_date)}</b> ${esc(up.announce_time ?? "")}` : "",
+      cons].filter(Boolean).join(" · ");
+    const head = `<thead><tr><th>회계분기 <span class="tiny">(기간)</span></th><th>실적발표일</th>
+      <th class="num grp">매출 발표</th><th class="num">컨센서스</th><th class="num">차이</th>
+      <th class="num grp">조정 EPS 발표</th><th class="num">컨센서스</th><th class="num">차이</th>
+      <th class="num grp">희석 EPS(회계기준)</th><th class="num">영업이익</th><th class="num">순이익</th><th class="grp">검증</th></tr></thead>`;
+    const plan = d.upcoming.map(r => `<tr class="plan"><td><b>${esc(r.label)}</b> <span class="badge">예정</span><div class="tiny">~${esc(r.period_end ?? "")}</div></td>
+      <td>${esc(r.announce_date ?? "미정")} ${esc(r.announce_time ?? "")}</td>
+      <td class="num grp">–</td><td class="num">${usd(r.rev_est)}${r.rev_est_n ? `<div class="tiny">${r.rev_est_n}명</div>` : ""}</td><td class="num">–</td>
+      <td class="num grp">–</td><td class="num">${eps(r.eps_est)}${r.eps_est_n ? `<div class="tiny">${r.eps_est_n}명</div>` : ""}</td><td class="num">–</td>
+      <td class="num grp">–</td><td class="num">–</td><td class="num">–</td><td class="grp tiny">발표 전</td></tr>`).join("");
+    const star = (r, k) => (r.derived ?? []).includes(k) ? "*" : "";
+    const body = d.reports.map((r, i) => `<tr><td><b>${esc(r.label)}</b>${r.form ? "" : ` <span class="badge">10-Q 전</span>`}
+      <div class="tiny">${esc((r.period_start ?? "").slice(2))} ~ ${esc((r.period_end ?? "").slice(2))}</div></td>
+      <td>${esc(r.announce_date ?? "–")} <span class="tiny">${esc(r.announce_time ?? "")}</span></td>
+      <td class="num grp">${r.revenue == null && r.prov?.revenue != null ? `<span class="tiny" title="Alpha Vantage 임시값">${usd(r.prov.revenue)} (AV)</span>` : usd(r.revenue) + star(r, "revenue")}</td><td class="num">${usd(r.rev_est)}</td>${sur(r.rev_surprise ?? (r.prov?.revenue != null && r.rev_est ? (r.prov.revenue / r.rev_est - 1) * 100 : null))}
+      <td class="num grp">${eps(r.eps_adj)}</td><td class="num">${eps(r.eps_est)}</td>${sur(r.eps_surprise)}
+      <td class="num grp">${eps(r.eps_gaap_now)}${star(r, "eps_gaap")}${r.split_factor && r.split_factor !== 1 ? `<div class="tiny">분할 전 ${eps(r.eps_gaap)}</div>` : ""}</td>
+      <td class="num">${r.op_income == null && r.prov?.op_income != null ? `<span class="tiny">${usd(r.prov.op_income)} (AV)</span>` : usd(r.op_income) + star(r, "op_income")}</td>
+      <td class="num">${r.net_income == null && r.prov?.net_income != null ? `<span class="tiny">${usd(r.prov.net_income)} (AV)</span>` : usd(r.net_income) + star(r, "net_income")}</td>
+      ${verdictCell(r, i)}</tr>${detailRow(r, i)}`).join("");
+    $("rp-table").innerHTML = head + "<tbody>" + plan + body + "</tbody>";
+    $("rp-src").innerHTML = `<ul>${Object.entries(d.sources).map(([k, v]) => `<li><b>${esc(k)}</b> — ${esc(v)}</li>`).join("")}
+      <li><b>검증</b> — 두 출처 일치: SEC 숫자와 Alpha Vantage 재무제표가 1% 안에서 같음 · 정의 차이: 다르지만 컨센서스와는 가까움(회사·자료 회사마다 매출 정의가 조금씩 다름) · 확인 필요: 숫자끼리 안 맞음 · 대조 전: 아직 Alpha Vantage 를 못 받음 (무료 키 하루 25번이라 며칠에 나눠 받음)</li>
+      <li><b>조정 EPS vs 희석 EPS</b> — 컨센서스는 보통 회사가 강조하는 '조정(비GAAP)' EPS 기준이라 조정 EPS 와 비교합니다. 희석 EPS 는 회계기준 그대로의 값이고, 주식분할이 있었으면 지금 주식 수 기준으로 나눠 보여 줍니다.</li>
+      <li>* = 10-K 에 1년 값만 있어 '1년 − 9개월'로 만든 4분기 값</li></ul>`;
+    return d;
+  }
+
+  async function verifyNow() {
+    const t = $("co-ticker").value;
+    if (!t) return;
+    $("rp-verify").disabled = true;
+    $("rp-info").textContent = `${t} 다시 받아 대조하는 중… (1분 안팎)`;
+    try { await api(`/companies/${encodeURIComponent(t)}/verify`, { method: "POST" }); }
+    catch (e) { $("co-err").textContent = e.message; }
+    $("rp-verify").disabled = false;
+    loadCompany();
+  }
+
   async function loadCompany() {
     const t = $("co-ticker").value;
     if (!t) return;
@@ -315,6 +415,8 @@
     try { d = await api(`/companies/${encodeURIComponent(t)}/quarters?n=8`); }
     catch (e) { $("co-err").textContent = e.message; return; }
     $("co-err").textContent = "";
+    const rep = await loadReports(t);
+    const estBy = Object.fromEntries((rep?.reports ?? []).filter(r => r.rev_est != null).map(r => [r.period_end, r.rev_est]));
     const Q = d.quarters, co = d.company;
     $("co-info").textContent = `${co.name ?? ""} · 섹터 ${co.sector ?? "?"} · 최근 ${Q.length}분기 · 받은 때 ${co.updated_at ?? ""}`;
     $("co-charts").innerHTML = SMALLS.map(s => `<div class="panel small"><div class="tiny">${esc(s.title)}</div><div class="chartbox mini"><canvas id="cc-${s.key}"></canvas></div></div>`).join("");
@@ -325,6 +427,9 @@
                                          backgroundColor: css(BAR_COLOR[i]), yAxisID: "y" }));
       if (s.line) ds.push({ type: "line", label: names[s.line], data: Q.map(q => q[s.line] ?? null), borderColor: css("--gold"),
                             pointRadius: 2, borderWidth: 1.5, yAxisID: "y2" });
+      if (s.key === "revenue" && Object.keys(estBy).length)  // 매출 컨센서스를 점으로 겹쳐 본다
+        ds.push({ type: "line", label: "컨센서스", data: Q.map(q => estBy[q.period_end] != null ? estBy[q.period_end] / 1e9 : null),
+                  borderColor: css("--gold"), backgroundColor: css("--gold"), showLine: false, pointRadius: 4, pointStyle: "rectRot", yAxisID: "y" });
       chart(`co-${s.key}`, `cc-${s.key}`, {
         data: { labels, datasets: ds },
         options: { responsive: true, maintainAspectRatio: false, animation: false,
@@ -342,7 +447,7 @@
       const star = (q.derived ?? []).includes(k) ? "*" : "";
       return k.endsWith("margin") ? v.toFixed(1) + "%" : B(v) + star;
     };
-    $("co-table").innerHTML = `<thead><tr><th></th>${Q.map(q => `<th class="num">${esc(q.label)}<div class="tiny">${esc(q.period_end)}</div></th>`).join("")}</tr></thead><tbody>`
+    $("co-table").innerHTML = `<thead><tr><th></th>${Q.map(q => `<th class="num">${esc(q.label)}<div class="tiny">${esc(q.period_end)} 끝</div>${q.announce_date ? `<div class="tiny">${esc(q.announce_date)} 발표</div>` : ""}</th>`).join("")}</tr></thead><tbody>`
       + cols.map(([k, l]) => `<tr><td>${l}</td>${Q.map(q => `<td class="num">${cell(q, k)}</td>`).join("")}</tr>`).join("") + "</tbody>";
     drawGuidance(d.guidance);
     loadViews("company", "기업", t);
@@ -532,6 +637,13 @@
     $("s-months").addEventListener("change", loadSector);
     $("s-save").addEventListener("click", saveWeights);
     $("co-ticker").addEventListener("change", loadCompany);
+    $("rp-verify").addEventListener("click", verifyNow);
+    $("rp-table").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-det]");
+      if (!b) return;
+      const tr = $("rp-table").querySelector(`tr.rpdet[data-row="${b.dataset.det}"]`);
+      if (tr) tr.hidden = !tr.hidden;
+    });
     $("co-add").addEventListener("click", addCompany);
     $("co-new").addEventListener("keydown", (e) => { if (e.key === "Enter") addCompany(); });
     $("g-form").addEventListener("submit", addGuidance);

@@ -85,6 +85,7 @@
           <ol>
             <li><b>변환</b> — 물가·생산 같은 지표는 해마다 커지는 추세가 있어서, 원래 값끼리 비교하면 아무 두 지표나 '같이 오른다'고 나옵니다. 그래서 '작년 같은 달보다 몇 % 변했나'로 바꿔 추세를 빼고 비교합니다.
               <b>자동</b>은 지표마다 알맞게 고릅니다: 금리·실업률처럼 이미 % 인 지표는 <b>원래 값</b>, 지수·금액은 <b>전년 대비 %</b>. (금리를 '전년 대비 %'로 바꾸면 0.1% → 0.5% 가 +400% 가 되어 모양이 망가집니다.)</li>
+            <li><b>그래프 간격</b> — 2010년 이전은 6개월 평균 한 점, 2010년부터는 달마다 한 점으로 그려 최근이 넓게 보입니다. 아래 상관·검정 숫자는 모두 월별 값으로 계산합니다.</li>
             <li><b>좌우 두 축</b> — 왼쪽 눈금은 A, 오른쪽 눈금은 B 의 실제 값입니다. 단위가 달라도 모양(오르내림의 때)을 겹쳐 볼 수 있습니다. 상관이 음수(반대 방향)면 <b>B 축 뒤집기</b>로 겹쳐 보세요. 축 범위를 어떻게 잡느냐에 따라 '닮아 보이는 정도'는 얼마든지 달라지므로, 판단은 아래 숫자로 합니다.</li>
             <li><b>단위근 검정(ADF)</b> — 바꾼 값이 오르내리다 평균으로 돌아오는지 확인합니다. t 값이 −2.86 보다 작으면 통과(정상). 통과 못 하면 아래 숫자를 믿기 어렵습니다.</li>
             <li><b>시차별 상관</b> — B 를 몇 달씩 밀어가며 A 와 얼마나 닮았는지(−1~1) 봅니다. <b>+3</b> 에서 가장 크면 'A 가 B 보다 3개월 먼저 움직인다'.</li>
@@ -140,9 +141,16 @@
         </div>
         <div id="co-err" class="error"></div>
       </div>
+      <div class="panel">
+        <div class="row"><b class="ptitle">실적 발표 — 회계연도 기준</b><span class="tiny" id="rp-info"></span>
+          <button type="button" class="mini" id="rp-verify" style="margin-left:auto">지금 다시 대조</button></div>
+        <p class="tiny" style="margin:4px 0 6px">한 줄 = 회사가 한 번 발표한 분기. <b>발표</b>는 회사가 낸 숫자, <b>컨센서스</b>는 발표 전 애널리스트 예상 평균, <b>차이</b>는 발표가 예상보다 몇 % 높았나(+)·낮았나(−).</p>
+        <div class="tscroll"><table class="ftable rtable" id="rp-table"></table></div>
+        <details class="howto"><summary class="tiny">숫자가 어디서 왔고 어떻게 검증했나</summary><div id="rp-src" class="tiny"></div></details>
+      </div>
       <div id="co-charts" class="smalls"></div>
       <div class="panel"><div class="tscroll"><table class="ftable" id="co-table"></table></div>
-        <p class="tiny">* 표시는 회사가 따로 싣지 않아 누적값·연간값에서 빼서 만든 분기 값입니다. 금액 단위: 십억 달러(B).</p></div>
+        <p class="tiny">* 표시는 회사가 따로 싣지 않아 누적값·연간값에서 빼서 만든 분기 값입니다. 분기 이름은 회사의 회계연도 기준. 금액 단위: 십억 달러(B).</p></div>
       <div class="panel">
         <b class="ptitle">가이던스</b>
         <span class="tiny">회사가 다음 분기에 대해 한 말을 붙여 넣으면, 실적이 나온 뒤 '상회 / 범위 안 / 하회'가 붙습니다.</span>

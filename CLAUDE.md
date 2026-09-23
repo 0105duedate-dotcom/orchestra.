@@ -2,7 +2,7 @@
 개인용 로컬 웹사이트. Python 64비트 + FastAPI + SQLite. 5개월간 모듈을 하나씩 추가한다.
 
 ## 모듈
-- finance: 거시 선행·후행 관계, 섹터 상대강도(거시×혁신), 해외상장사 분기 실적 궤적, 기업 관계 그래프 (스키마 v7, v9)
+- finance: 거시 선행·후행 관계, 섹터 상대강도(거시×혁신), 해외상장사 분기 실적 궤적, 기업 관계 그래프 (스키마 v7, v9, v10, v11)
   - 코드: app/modules/finance/ — collect.py(FRED·토스증권·Alpha Vantage·Stooq·SEC 받기), analysis.py(통계, 표준 라이브러리만), store.py(조회·가이던스·가중치·관계·견해), scheduler.py(하루 한 번), router.py
   - 출처(.env, 설정법 config/금융_API_설정방법.txt): FRED_API_KEY 있으면 FRED 공식 API(없으면 키 없는 CSV — 2026-09 막힘 확인).
     가격은 TOSS_CLIENT_ID·TOSS_CLIENT_SECRET(토스증권 Open API 일봉→월말 종가, 처음 15년·이후 1년) → ALPHAVANTAGE_API_KEY → Stooq(막힘) 순
@@ -12,12 +12,29 @@
   - 설정 config/finance.json (거시 지표·섹터 ETF·관심 기업). 미국 10-Q 공시 기업만 (외국 20-F 는 분기 숫자 없음)
   - .env SEC_USER_AGENT=이름 이메일 이 있어야 SEC 가 받아 줌. 자동 받기: 새벽 4시 이후 하루 한 번 (ORCHESTRA_FIN_AUTO=0 이면 끔)
   - 테이블 fin_series·fin_obs(월별) · fin_companies·fin_quarters(분기, derived=누적값에서 빼서 만든 값) · fin_guidance · fin_edges · fin_settings
+  - 실적 발표 표(스키마 v10, reports.py): fin_reports 한 줄 = 회사가 발표한 분기 하나 (회사의 회계연도 fy·fq 기준, 달력 분기 아님)
+    발표 수치 = 그 분기를 처음 보고한 10-Q/10-K 의 값(SEC companyfacts 를 접수번호 accn + 보고 기간 끝으로 골라냄, 나중에 고친 값 아님)
+    4분기 = 1년 − 3분기 보고서의 9개월 누적(derived). 실적발표일 = 분기 끝~10-Q 제출 사이 마지막 8-K 항목 2.02 제출 시각(미국 동부, 장전/장중/장후)
+    주식분할: 발표 당시 희석 주식 수가 2·3·5·10·20배로 뛰면 분할로 보고 split_factor 로 지금 기준 EPS 계산 (주식 수 없으면 순이익÷EPS)
+    매출 태그 순서 RevenuesNetOfInterestExpense(은행) → Revenues → RevenueFromContract… / 순이익 NetIncomeLoss → ProfitLoss(AVGO)
+    매출 태그 후보는 rev_alts(v11)에 모두 남기고, Alpha Vantage 재무제표와 0.5% 안으로 맞는 태그를 회사 전체에 씀(XOM → 판매수입 기준)
+    SEC 원본 숫자가 없을 때만 AV 재무제표 값을 prov(v11)로 임시 표시 '(AV)'. 토스증권 화면과 대조(2026-09-23): 매출·순이익은 15개 중 XOM 외 모두 일치,
+    영업이익은 자료 회사가 매각 이익 등을 달리 넣어 INTC·MRVL·GOOGL·NVDA·MSFT 일부 분기가 다름(SEC 원본이 회사 공시 그대로)
+    10-Q 전 발표(은행)·companyfacts 에 숫자가 아직 없는 서류(2026-08 XOM 2분기)도 줄은 만들고 notes 에 적음
+    Alpha Vantage(무료 키 하루 25번 → config alphavantage_daily 기본 20, fin_settings av_budget 로 셈, 호출 간격 13초):
+    EARNINGS(조정 EPS·EPS 컨센서스·발표일) · EARNINGS_ESTIMATES(매출 컨센서스·다음 분기) · INCOME_STATEMENT(대조) · EARNINGS_CALENDAR(예정일)
+    응답은 fin_av_cache 에 보관, reports.apply_av 가 네트워크 없이 합침. 받을 순서는 reports.av_plan (처음·새 실적 후 우선, 같은 날 두 번 안 받음)
+    EARNINGS_ESTIMATES 의 옛 EPS 는 분할 전 기준이라 과거 분기 EPS 컨센서스는 EARNINGS 의 estimatedEPS 를 쓴다
+    검증(verdict): 두 출처 일치(SEC vs AV 재무제표 1% 안) / 정의 차이 / 확인 필요(EPS×주식≠순이익, 이익>매출, 컨센서스와 25% 넘게 차이) / 대조 전
+    지수 편입: 위키백과 S&P 500·Nasdaq-100 표(30일마다, fin_settings index_members). 토스증권 Open API 에는 실적·컨센서스가 없음(2026-09 확인)
+    API /companies/{t}/reports · POST /companies/{t}/verify, 새로 받기 part=consensus. 화면 ③ 위 '실적 발표 — 회계연도 기준' 표
+  - 거시 그래프: 2010년 이전은 6개월 평균 한 점, 이후 월별 (화면만, 계산은 월별)
   - 6a: 변환(yoy 등) → ADF 단위근(-2.86) → 교차상관 ±12개월 + 본페로니 보정 → 그랜저(참고용). 6c 혁신 강도는 '대리지표일 뿐' 경고 고정
     변환은 A·B 따로(mode, mode_b). auto = 단위가 %·%p 면 원래 값, 아니면 전년 대비 % (analysis.suggest_mode). 차트는 기본 좌우 두 축(실제 값, chart.a_raw/b_raw), 0~1 눌러 담기·B 축 뒤집기 선택
   - 관계(fin_edges)는 항상 '후보'로 생김. 채택·기각은 store.decide_edge() 하나뿐, 화면 버튼에서만, 근거 필수 → byeong 결정 note
     '공시'는 출처 링크 필수. 가장 강한 근거는 10-K 고객 집중도(매출 10% 이상)
   - 혁신 가중치 변경도 화면에서만, 근거 필수 → byeong 결정 note
-  - MCP: finance_status, refresh_finance, list_finance_series, macro_lead_lag(_table), company_quarters, add_finance_company,
+  - MCP: finance_status, refresh_finance, list_finance_series, macro_lead_lag(_table), company_quarters, company_reports, verify_company, add_finance_company,
     add_guidance, sector_strength, add_edge_candidate(항상 후보), list_edges, add_market_view, list_market_views. 결정·가중치 도구는 MCP에 만들지 않는다
 - dashboard: app/modules/dashboard/router.py (/api/dashboard, 읽기만) + static/dashboard.js. 첫 화면
 - reference: 인스타 인기 게시물을 '디자인'과 '내용' 두 겹으로 저장하고, 디자인끼리 모으고, 다른 주제끼리 내용을 이어 새 게시물로 재조립한다

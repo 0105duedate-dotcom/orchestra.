@@ -657,7 +657,7 @@ def finance_status() -> dict:
 
 @mcp.tool()
 def refresh_finance(
-    part: Annotated[Literal["all", "macro", "prices", "companies"], Field(description="all=전부, macro=FRED 거시, prices=섹터 ETF 가격, companies=SEC 분기 실적")] = "all",
+    part: Annotated[Literal["all", "macro", "prices", "companies", "consensus"], Field(description="all=전부, macro=FRED 거시, prices=섹터 ETF 가격, companies=SEC 분기 실적, consensus=Alpha Vantage 조정 EPS·컨센서스(하루 예산 안에서)")] = "all",
 ) -> dict:
     """공개 데이터(FRED·Stooq·SEC)에서 지금 새로 받는다. 서버가 하루 한 번 알아서 받으므로 급할 때만. 1~2분 걸릴 수 있다."""
     return _fin(fin_scheduler.run, part)
@@ -697,6 +697,22 @@ def company_quarters(
 ) -> dict:
     """분기 실적 궤적: 매출·매출총이익·영업이익·순이익·연구개발비·설비투자·재고·영업현금흐름, 이익률, FCF, 가이던스 대비 차이."""
     return _fin(fin.company_quarters, ticker, n)
+
+
+@mcp.tool()
+def company_reports(
+    ticker: Annotated[str, Field(description="미국 공시 기업 티커 (예: NVDA)")],
+    n: Annotated[int, Field(ge=4, le=40, description="최근 몇 번의 발표")] = 8,
+) -> dict:
+    """실적 발표 표 (회계연도·분기 기준): 실적발표일·장전/장후, 발표 수치(SEC 원본: 매출·영업이익·순이익·희석 EPS),
+    조정 EPS, 컨센서스(EPS·매출, 애널리스트 수), 서프라이즈 %, 검증 결과(두 출처 일치/정의 차이/확인 필요/대조 전), 다음 발표 예정."""
+    return _fin(fin.company_reports, ticker, n)
+
+
+@mcp.tool()
+def verify_company(ticker: Annotated[str, Field(description="티커")]) -> dict:
+    """한 회사를 지금 다시 받아 대조한다: SEC(발표 수치·발표일) + Alpha Vantage(예산 안에서 최대 4번). 1분 안팎."""
+    return _fin(fin_collect.verify_company, ticker)
 
 
 @mcp.tool()

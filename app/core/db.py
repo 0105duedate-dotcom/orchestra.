@@ -19,7 +19,7 @@ BACKUP_DIR = DB_PATH.parent / "backups"
 WHO_VALUES = ("byeong", "claude", "meta")
 KIND_VALUES = ("질문", "제안", "결정", "반박", "메모", "결론", "수집")
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 11
 
 # 문제 정의 모듈(5단계)
 PROBLEM_STATUS = ("후보", "보류", "채택", "기각")
@@ -395,8 +395,65 @@ CREATE TABLE IF NOT EXISTS fin_views (
     conn.execute("CREATE INDEX IF NOT EXISTS fin_views_target ON fin_views(scope, target)")
 
 
+def _migrate_to_10(conn: sqlite3.Connection) -> None:
+    """금융: 실적 발표 단위(회계연도·분기) 표 fin_reports + Alpha Vantage 응답 보관 fin_av_cache.
+
+    한 줄 = 회사가 한 번 발표한 분기 실적. 발표 수치(SEC 원본)와 컨센서스(Alpha Vantage)를 따로 둔다.
+    """
+    conn.execute("""
+CREATE TABLE IF NOT EXISTS fin_reports (
+    ticker        TEXT NOT NULL,
+    fy            INTEGER NOT NULL,             -- 회사가 쓰는 회계연도 (NVDA FY2027 = 2026-02 ~ 2027-01)
+    fq            INTEGER NOT NULL CHECK (fq BETWEEN 1 AND 4),
+    status        TEXT NOT NULL DEFAULT '발표' CHECK (status IN ('발표', '예정')),
+    period_start  TEXT,
+    period_end    TEXT,                         -- 분기 마지막 날 (예정 분기는 대략)
+    announce_date TEXT,                         -- 실적발표일 (미국 동부 시각 기준 날짜)
+    announce_time TEXT,                         -- 장전 / 장중 / 장후
+    announce_src  TEXT,                         -- SEC 8-K 2.02 / Alpha Vantage / 10-Q 제출일
+    form          TEXT,                         -- 10-Q / 10-K
+    accn          TEXT,                         -- SEC 접수번호 (원본 서류)
+    filed         TEXT,                         -- 10-Q·10-K 제출일
+    revenue       REAL, gross_profit REAL, op_income REAL, net_income REAL,
+    eps_gaap      REAL,                         -- 희석 주당순이익 (회계기준, 발표 당시 주식 수)
+    diluted_shares REAL,
+    split_factor  REAL NOT NULL DEFAULT 1,      -- 뒤에 있었던 주식분할 배수 (eps_gaap / split_factor = 지금 주식 수 기준)
+    derived       TEXT,                         -- 연간−9개월로 만든 값들 (쉼표)
+    rev_tag       TEXT,                         -- 매출에 쓴 US-GAAP 태그
+    notes         TEXT,                         -- 계산 메모 (회계연도 표기 보정·주식분할·10-Q 대기 등)
+    eps_adj       REAL,                         -- 조정 EPS (회사 발표·컨센서스와 같은 기준, Alpha Vantage)
+    eps_est       REAL, eps_est_n INTEGER,      -- EPS 컨센서스 (평균, 애널리스트 수)
+    rev_est       REAL, rev_est_n INTEGER,      -- 매출 컨센서스
+    checks        TEXT,                         -- 검증 결과 JSON
+    verdict       TEXT,                         -- 두 출처 일치 / 정의 차이 / 확인 필요 / 대조 전
+    updated_at    TEXT,
+    PRIMARY KEY (ticker, fy, fq)
+)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS fin_reports_end ON fin_reports(ticker, period_end)")
+    conn.execute("""
+CREATE TABLE IF NOT EXISTS fin_av_cache (
+    ticker      TEXT NOT NULL,                  -- 달력처럼 여러 회사를 한 번에 받는 것은 '*'
+    fn          TEXT NOT NULL,                  -- EARNINGS / EARNINGS_ESTIMATES / INCOME_STATEMENT / EARNINGS_CALENDAR
+    fetched_at  TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    PRIMARY KEY (ticker, fn)
+)""")
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(fin_companies)")}
+    for col in ("fye", "indexes", "reports_at"):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE fin_companies ADD COLUMN {col} TEXT")
+
+
+def _migrate_to_11(conn: sqlite3.Connection) -> None:
+    """금융 실적 표: 매출 태그 후보들(rev_alts) · SEC 원본이 없을 때 임시로 보여 줄 Alpha Vantage 값(prov)."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(fin_reports)")}
+    for col in ("rev_alts", "prov"):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE fin_reports ADD COLUMN {col} TEXT")
+
+
 MIGRATIONS = {2: _migrate_to_2, 3: _migrate_to_3, 4: _migrate_to_4, 5: _migrate_to_5, 6: _migrate_to_6,
-              7: _migrate_to_7, 8: _migrate_to_8, 9: _migrate_to_9}
+              7: _migrate_to_7, 8: _migrate_to_8, 9: _migrate_to_9, 10: _migrate_to_10, 11: _migrate_to_11}
 
 
 def _backup(db_path: Path, from_version: int) -> Path:

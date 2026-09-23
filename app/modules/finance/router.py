@@ -1,4 +1,5 @@
 """금융 모듈 API (6단계). main.py 에서 include 만 한다."""
+import threading
 from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -34,7 +35,7 @@ def finance_meta():
 
 
 class RefreshIn(BaseModel):
-    part: Literal["all", "macro", "prices", "companies"] = "all"
+    part: Literal["all", "macro", "prices", "companies", "consensus"] = "all"
 
 
 @router.post("/refresh", status_code=202)
@@ -79,13 +80,34 @@ class CompanyIn(BaseModel):
 
 @router.post("/companies", status_code=201)
 def add_company(c: CompanyIn):
-    """관심 기업 추가 — SEC 에서 바로 받아 온다 (몇 초 걸림)."""
-    return _guard(collect.refresh_company, c.ticker, None, None, c.sector or None)
+    """관심 기업 추가 — SEC 에서 바로 받아 오고(몇 초), 컨센서스 대조는 뒤에서 이어서 받는다(약 1분)."""
+    res = _guard(collect.refresh_company, c.ticker, None, None, c.sector or None)
+
+    def go():
+        try:
+            collect.refresh_consensus([res["ticker"]], max_calls=4)
+        except Exception:
+            pass
+    threading.Thread(target=go, name=f"consensus-{res['ticker']}", daemon=True).start()
+    res["indexes"] = store.index_of(res["ticker"])
+    return res
 
 
 @router.get("/companies/{ticker}/quarters")
 def quarters(ticker: str, n: int = Query(8, ge=4, le=20)):
     return _guard(store.company_quarters, ticker, n)
+
+
+@router.get("/companies/{ticker}/reports")
+def reports(ticker: str, n: int = Query(12, ge=4, le=40)):
+    """실적 발표 표: 회계연도·분기별 발표일, 발표 수치, 컨센서스, 차이, 검증."""
+    return _guard(store.company_reports, ticker, n)
+
+
+@router.post("/companies/{ticker}/verify")
+def verify(ticker: str):
+    """지금 다시 받아 대조 (SEC + Alpha Vantage 최대 4번, 1분 안팎)."""
+    return _guard(collect.verify_company, ticker)
 
 
 class GuidanceIn(BaseModel):

@@ -68,10 +68,41 @@ def status() -> dict:
         (SELECT COUNT(*) FROM fin_edges WHERE status = '채택') AS edges_adopted,
         (SELECT COUNT(*) FROM fin_guidance) AS guidance,
         (SELECT COUNT(*) FROM fin_views) AS views,
+        (SELECT COUNT(*) FROM fin_reports WHERE status = '발표') AS reports,
+        (SELECT COUNT(*) FROM fin_reports WHERE status = '발표' AND verdict = '두 출처 일치') AS reports_ok,
+        (SELECT COUNT(*) FROM fin_reports WHERE status = '발표' AND verdict = '확인 필요') AS reports_check,
+        (SELECT COUNT(*) FROM fin_reports WHERE status = '발표' AND eps_est IS NOT NULL) AS reports_consensus,
         (SELECT MAX(date) FROM fin_obs o JOIN fin_series s USING(series_id) WHERE s.kind='macro') AS macro_latest,
         (SELECT MAX(date) FROM fin_obs o JOIN fin_series s USING(series_id) WHERE s.kind='price') AS price_latest
     """)[0]
-    return {"counts": counts, "last_refresh": get_setting("last_refresh"), "sources": source_status()}
+    from app.modules.finance.collect import av_budget
+    try:
+        b = av_budget()
+    except FinanceError:
+        b = {}
+    idx = get_setting("index_members") or {}
+    return {"counts": counts, "last_refresh": get_setting("last_refresh"), "sources": source_status(),
+            "consensus": {"has_key": b.get("has_key"), "used_today": b.get("used"), "limit": b.get("limit"),
+                          "blocked": b.get("blocked")},
+            "index_as_of": idx.get("as_of")}
+
+
+def index_of(ticker: str) -> list[str]:
+    """S&P 500·나스닥 100 편입 여부 (위키백과 목록, 30일마다 갱신)."""
+    idx = get_setting("index_members") or {}
+    t = ticker.upper().replace(".", "-")
+    return [k for k in ("S&P500", "NDX100") if t in (idx.get(k) or [])]
+
+
+FYE_MONTH = {f"{m:02d}": f"{m}월" for m in range(1, 13)}
+
+
+def _fye_label(fye: Optional[str]) -> Optional[str]:
+    """SEC fiscalYearEnd 'MMDD' → '1월 말' (52·53주 회계연도는 그 근처 날짜에 끝남)."""
+    if not fye or len(fye) != 4:
+        return None
+    m, d = fye[:2], int(fye[2:])
+    return f"{FYE_MONTH.get(m, m)} {'말' if d >= 25 else ('초' if d <= 7 else str(d) + '일')}"
 
 
 # ---------------------------------------------------------------- 시계열 (6a)
@@ -153,11 +184,16 @@ def macro_matrix(mode: str = "yoy", since: Optional[str] = None) -> list[dict]:
 
 def list_companies() -> list[dict]:
     rows = _q("""SELECT c.*, (SELECT MAX(period_end) FROM fin_quarters q WHERE q.ticker = c.ticker) AS latest,
-                 (SELECT COUNT(*) FROM fin_guidance g WHERE g.ticker = c.ticker) AS guidance
+                 (SELECT COUNT(*) FROM fin_guidance g WHERE g.ticker = c.ticker) AS guidance,
+                 (SELECT MIN(announce_date) FROM fin_reports r WHERE r.ticker = c.ticker AND r.status = '예정'
+                    AND r.announce_date IS NOT NULL) AS next_announce,
+                 (SELECT COUNT(*) FROM fin_reports r WHERE r.ticker = c.ticker AND r.verdict = '확인 필요') AS to_check
                  FROM fin_companies c ORDER BY c.sector, c.ticker""")
     sectors = config().get("sectors", {})
     for r in rows:
         r["sector_name"] = sectors.get(r["sector"] or "", "")
+        r["indexes"] = index_of(r["ticker"])
+        r["fye_label"] = _fye_label(r.get("fye"))
     return rows
 
 
@@ -178,24 +214,50 @@ def _near(d1: str, d2: str, days: int = 20) -> bool:
     return abs((date.fromisoformat(d1) - date.fromisoformat(d2)).days) <= days
 
 
+def _report_rows(ticker: str) -> list[dict]:
+    return _q("SELECT * FROM fin_reports WHERE ticker = ? AND status = '발표' AND period_end IS NOT NULL "
+              "ORDER BY period_end", (ticker,))
+
+
 def company_quarters(ticker: str, n: int = 8) -> dict:
+    """분기 실적 궤적. 분기 기준은 실적 발표 표(fin_reports: 회사의 회계연도·분기)이고,
+    매출·매출총이익·영업이익·순이익은 발표 당시 값(SEC 원본), 나머지(연구개발비·설비투자 등)는 fin_quarters 에서."""
     ticker = ticker.upper()
     comp = _q("SELECT * FROM fin_companies WHERE ticker = ?", (ticker,))
     if not comp:
         raise FinanceError(f"{ticker}: 아직 받은 적이 없는 회사입니다.")
     rows = _q("SELECT metric, period_end, fy, fp, value, derived FROM fin_quarters WHERE ticker = ? ORDER BY period_end",
               (ticker,))
-    # 기준 분기 = 매출이 있는 분기 (없으면 아무 지표)
-    base = sorted({r["period_end"] for r in rows if r["metric"] == "revenue"}) or sorted({r["period_end"] for r in rows})
-    periods = base[-n:]
-    table = {p: {"period_end": p} for p in periods}
+    reps = [r for r in _report_rows(ticker) if r["accn"]]  # 10-Q 가 나온 분기만 (발표만 되고 서류 전인 분기는 표에서)
+    if reps:
+        periods = [r["period_end"] for r in reps][-n:]
+        table = {p: {"period_end": p} for p in periods}
+        for r in reps:
+            if r["period_end"] in table:
+                t = table[r["period_end"]]
+                t["label"] = f"FY{str(r['fy'])[-2:]} Q{r['fq']}"
+                t["announce_date"] = r["announce_date"]
+                for m in ("revenue", "gross_profit", "op_income", "net_income"):
+                    if r[m] is not None:
+                        t[m] = r[m]
+                        if m in (r["derived"] or "").split(","):
+                            t.setdefault("derived", []).append(m)
+        core = {"revenue", "gross_profit", "op_income", "net_income"}
+    else:
+        # 기준 분기 = 매출이 있는 분기 (없으면 아무 지표)
+        base = sorted({r["period_end"] for r in rows if r["metric"] == "revenue"}) or sorted({r["period_end"] for r in rows})
+        periods = base[-n:]
+        table = {p: {"period_end": p} for p in periods}
+        core = set()
     for r in rows:
+        if r["metric"] in core:
+            continue
         for p in periods:
             if _near(r["period_end"], p, 10):
                 table[p][r["metric"]] = r["value"]
                 if r["derived"]:
                     table[p].setdefault("derived", []).append(r["metric"])
-                if r["metric"] == "revenue":
+                if r["metric"] == "revenue" and "label" not in table[p]:
                     table[p]["label"] = f"FY{str(r['fy'])[-2:]} {r['fp']}" if r["fy"] else p[:7]
     out = []
     for p in periods:
@@ -213,6 +275,59 @@ def company_quarters(ticker: str, n: int = 8) -> dict:
         t.setdefault("label", p[:7])
         out.append(t)
     return {"company": comp[0], "quarters": out, "labels": METRIC_LABEL, "guidance": list_guidance(ticker)}
+
+
+def _pct(a: Optional[float], b: Optional[float]) -> Optional[float]:
+    if a is None or b is None or b == 0:
+        return None
+    return round((a - b) / abs(b) * 100, 2)
+
+
+def company_reports(ticker: str, n: int = 12) -> dict:
+    """실적 발표 표: 회계연도·분기마다 발표일, 발표 수치(SEC 원본), 컨센서스(Alpha Vantage), 차이, 검증."""
+    ticker = ticker.upper()
+    comp = _q("SELECT * FROM fin_companies WHERE ticker = ?", (ticker,))
+    if not comp:
+        raise FinanceError(f"{ticker}: 아직 받은 적이 없는 회사입니다.")
+    c = comp[0]
+    c["indexes"] = index_of(ticker)
+    c["fye_label"] = _fye_label(c.get("fye"))
+    rows = _q("SELECT * FROM fin_reports WHERE ticker = ? ORDER BY fy DESC, fq DESC", (ticker,))
+    out, upcoming = [], []
+    for r in rows:
+        r["label"] = f"FY{r['fy']} Q{r['fq']}"
+        r["derived"] = [x for x in (r["derived"] or "").split(",") if x]
+        r["notes"] = [x for x in (r["notes"] or "").split(" / ") if x]
+        try:
+            r["checks"] = json.loads(r["checks"]) if r["checks"] else []
+        except ValueError:
+            r["checks"] = []
+        try:
+            r["prov"] = json.loads(r["prov"]) if r.get("prov") else None
+        except ValueError:
+            r["prov"] = None
+        r.pop("rev_alts", None)
+        sf = r.get("split_factor") or 1
+        r["eps_gaap_now"] = round(r["eps_gaap"] / sf, 4) if r["eps_gaap"] is not None else None
+        r["rev_surprise"] = _pct(r["revenue"], r["rev_est"])
+        r["eps_surprise"] = _pct(r["eps_adj"], r["eps_est"])
+        rev = r["revenue"]
+        for m, k in (("gross_profit", "gross_margin"), ("op_income", "op_margin"), ("net_income", "net_margin")):
+            r[k] = round(r[m] / rev * 100, 1) if rev and r[m] is not None else None
+        (upcoming if r["status"] == "예정" else out).append(r)
+    from app.modules.finance.collect import av_budget
+    try:
+        b = av_budget()
+    except FinanceError:
+        b = {}
+    cached = {x["fn"]: x["fetched_at"] for x in _q("SELECT fn, fetched_at FROM fin_av_cache WHERE ticker = ?", (ticker,))}
+    return {"company": c, "reports": out[:n], "upcoming": sorted(upcoming, key=lambda r: (r["fy"], r["fq"])),
+            "total": len(out), "av_fetched": cached,
+            "consensus": {"has_key": b.get("has_key"), "used_today": b.get("used"), "limit": b.get("limit")},
+            "sources": {"발표 수치": "SEC 10-Q·10-K 원본 (그 분기를 처음 보고한 서류의 값)",
+                        "실적발표일": "SEC 8-K 항목 2.02 제출 시각 (미국 동부 시각), 장전·장후는 Alpha Vantage 공지 기준",
+                        "조정 EPS·컨센서스·예정일": "Alpha Vantage (EARNINGS, EARNINGS_ESTIMATES, EARNINGS_CALENDAR)",
+                        "대조": "Alpha Vantage 재무제표(INCOME_STATEMENT)"}}
 
 
 # ---------------------------------------------------------------- 가이던스

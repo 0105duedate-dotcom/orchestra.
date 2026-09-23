@@ -22,6 +22,7 @@
       `마지막 받은 때 <b>${esc(lr?.at?.slice(0, 16) ?? "아직 없음")}</b>${f.auto?.running ? " (받는 중…)" : ""}`,
       c.macro_latest ? `거시 최신 ${esc(c.macro_latest.slice(0, 7))}` : "",
       errs ? `<span class="error">받지 못한 것 ${errs}건</span>` : "",
+      c.reports ? `실적 발표 ${c.reports}건 · 두 출처 일치 ${c.reports_ok} · 컨센서스 ${c.reports_consensus}${c.reports_check ? ` · <span class="error">확인 필요 ${c.reports_check}</span>` : ""}` : "",
       `채택된 기업 관계 ${c.edges_adopted}개 · 가이던스 ${c.guidance}건`,
     ], c.edge_candidates ? `결정할 관계 후보 <b>${c.edge_candidates}</b>건` : (!lr ? "처음이면 [지금 새로 받기]" : ""));
   }

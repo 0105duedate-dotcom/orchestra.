@@ -440,3 +440,17 @@ table.ftable td.up { color: var(--pine); } table.ftable td.down { color: var(--c
 .vrow p { margin: 4px 0 0; line-height: 1.6; }
 .vrow a { color: var(--indigo); }
 .badge.mix { color: var(--gold); border-color: var(--gold); }
+
+/* ③ 실적 발표 표 */
+table.rtable td.up { color: var(--pine); font-weight: 600; }
+table.rtable td.down { color: var(--clay); font-weight: 600; }
+table.rtable tr.plan td { color: var(--muted); background: color-mix(in srgb, var(--gold) 6%, transparent); }
+table.rtable td.grp { border-left: 1px solid var(--line); }
+table.rtable button.badge { cursor: pointer; background: none; font-family: inherit; }
+table.rtable tr.rpdet td { border-top: none; white-space: normal; background: color-mix(in srgb, var(--line) 18%, transparent); }
+table.rtable tr.rpdet ul { margin: 2px 0 4px; padding-left: 16px; font-size: 11.5px; color: var(--muted); line-height: 1.6; }
+table.rtable tr.rpdet li.no { color: var(--clay); }
+.badge.v-일치 { color: var(--pine); border-color: var(--pine); }
+.badge.v-정의 { color: var(--gold); border-color: var(--gold); }
+.badge.v-확인 { background: var(--clay); border-color: var(--clay); color: var(--card); }
+.badge.idx { color: var(--indigo); border-color: var(--indigo); }
