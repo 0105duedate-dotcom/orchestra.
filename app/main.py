@@ -15,7 +15,12 @@ from pydantic import BaseModel, Field
 
 from app.core import memory
 from app.core.db import KIND_VALUES, ROOT_DIR, WHO_VALUES, init_db
+from app.modules.dashboard.router import router as dashboard_router
+from app.modules.finance import scheduler as finance_scheduler
+from app.modules.finance.router import router as finance_router
 from app.modules.problem.router import router as problem_router
+from app.modules.reference import watcher as inbox_watcher
+from app.modules.reference.router import router as reference_router
 
 load_dotenv(ROOT_DIR / ".env")
 
@@ -25,12 +30,19 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    inbox_watcher.start()  # inbox 자동 가져오기 (.env ORCHESTRA_AUTO_IMPORT=0 이면 꺼짐)
+    finance_scheduler.start()  # 금융 자료 하루 한 번 (.env ORCHESTRA_FIN_AUTO=0 이면 꺼짐)
     yield
+    finance_scheduler.stop()
+    inbox_watcher.stop()
 
 
 app = FastAPI(title="orchestra", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.include_router(problem_router)  # 5단계 문제 정의
+app.include_router(reference_router)  # 레퍼런스
+app.include_router(finance_router)  # 6단계 금융
+app.include_router(dashboard_router)  # 대시보드
 
 
 @app.middleware("http")

@@ -1,0 +1,98 @@
+"""금융 자료 자동 새로 받기.
+
+서버가 켜져 있으면 30분마다 확인해서, 새벽 4시가 지났는데 오늘 아직 안 받았으면 한 번 받는다
+(노트북이 새벽에 꺼져 있었으면 켜진 뒤 첫 확인 때). 끄기: .env ORCHESTRA_FIN_AUTO=0
+화면의 [새로 받기]도 같은 run() 을 뒤에서 돌린다 (한 번에 하나만).
+"""
+import os
+import threading
+from datetime import datetime
+from typing import Optional
+
+from app.modules.finance import collect, store
+
+state = {"enabled": False, "running": None, "last_result": None, "last_error": None}
+_lock = threading.Lock()
+_stop = threading.Event()
+_thread: Optional[threading.Thread] = None
+
+PARTS = {"all": collect.refresh_all, "macro": collect.refresh_macro,
+         "prices": collect.refresh_prices, "companies": collect.refresh_companies}
+
+
+def _summary(part: str, res: dict) -> dict:
+    if part == "all":
+        errs = res["macro"]["errors"] + res["prices"]["errors"] + res["companies"]["errors"]
+        got = {"거시": len(res["macro"]["series"]), "가격": len(res["prices"]["series"]),
+               "기업": len(res["companies"]["companies"])}
+    else:
+        errs = res.get("errors", [])
+        got = {part: len(res.get("series") or res.get("companies") or {})}
+    return {"part": part, "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "got": got, "errors": errs}
+
+
+def run(part: str = "all") -> dict:
+    """지금 받기 (호출한 스레드에서). 이미 도는 중이면 오류."""
+    if part not in PARTS:
+        raise collect.FinanceError(f"part 는 {list(PARTS)} 중 하나")
+    if not _lock.acquire(blocking=False):
+        raise collect.FinanceError(f"이미 받는 중입니다 ({state['running']}).")
+    try:
+        state["running"] = part
+        res = PARTS[part]()
+        state["last_result"] = _summary(part, res)
+        state["last_error"] = None
+        return state["last_result"]
+    except Exception as e:
+        state["last_error"] = f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        state["running"] = None
+        _lock.release()
+
+
+def run_background(part: str = "all") -> None:
+    if part not in PARTS:
+        raise collect.FinanceError(f"part 는 {list(PARTS)} 중 하나")
+    if state["running"]:
+        raise collect.FinanceError(f"이미 받는 중입니다 ({state['running']}).")
+
+    def go():
+        try:
+            run(part)
+        except Exception:
+            pass  # state 에 남음
+    threading.Thread(target=go, name=f"finance-{part}", daemon=True).start()
+
+
+def _due() -> bool:
+    now = datetime.now()
+    if now.hour < 4:
+        return False
+    last = (store.get_setting("last_refresh") or {}).get("at", "")
+    return last[:10] != now.strftime("%Y-%m-%d")
+
+
+def _loop() -> None:
+    _stop.wait(20)  # 서버가 다 뜬 뒤에
+    while not _stop.is_set():
+        try:
+            if _due() and not state["running"]:
+                run("all")
+        except Exception as e:
+            state["last_error"] = f"{type(e).__name__}: {e}"
+        _stop.wait(30 * 60)
+
+
+def start() -> None:
+    global _thread
+    if os.environ.get("ORCHESTRA_FIN_AUTO", "1").strip() in ("0", "false", "off", "no"):
+        return
+    state["enabled"] = True
+    _stop.clear()
+    _thread = threading.Thread(target=_loop, name="finance-daily", daemon=True)
+    _thread.start()
+
+
+def stop() -> None:
+    _stop.set()

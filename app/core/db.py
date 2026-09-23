@@ -4,6 +4,7 @@
 스키마를 바꿀 때는 SCHEMA_VERSION 을 올리고 MIGRATIONS 에 함수를 추가한다.
 """
 import os
+import re
 import shutil
 import sqlite3
 from datetime import datetime
@@ -18,7 +19,7 @@ BACKUP_DIR = DB_PATH.parent / "backups"
 WHO_VALUES = ("byeong", "claude", "meta")
 KIND_VALUES = ("질문", "제안", "결정", "반박", "메모", "결론", "수집")
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 8
 
 # 문제 정의 모듈(5단계)
 PROBLEM_STATUS = ("후보", "보류", "채택", "기각")
@@ -106,7 +107,274 @@ CREATE TABLE IF NOT EXISTS insurability (
 )""")
 
 
-MIGRATIONS = {2: _migrate_to_2, 3: _migrate_to_3}
+# 레퍼런스 모듈 주제. Meta 엑셀이 이 넷으로 나눠 온다 (다른 값도 저장은 된다).
+REF_TOPICS = ("영화", "철학", "음악", "책")
+
+# 레퍼런스 모듈 기본 분류축: (이름, 적는 법 힌트). 화면에서 바꾸고 더할 수 있다.
+DEFAULT_REF_AXES = (
+    ("여백 비중", "넓음 / 보통 / 좁음 — 화면에서 비어 있는 면적"),
+    ("정보 밀도", "낮음 / 보통 / 높음 — 글자·요소가 얼마나 빽빽한지"),
+    ("서체 성격", "명조 / 고딕 / 손글씨 / 세리프 영문 등, 굵기와 크기 대비"),
+    ("색 대비", "약함 / 보통 / 강함, 주조색과 강조색"),
+    ("색감", "따뜻함·차가움·무채색·필름톤 등"),
+    ("구획 방식", "단 나눔, 격자, 여백으로 나눔, 사진 위 글자 등"),
+    ("위계 처리", "제목·본문·보조 정보를 어떻게 구분하는지"),
+    ("정서", "고요함, 그리움, 따뜻함 등 받는 느낌"),
+)
+
+
+def _migrate_to_4(conn: sqlite3.Connection) -> None:
+    """레퍼런스 모듈: 게시물 이미지(사본) + 설명 + 주제를 한 줄로 묶어 저장. 기존 테이블은 건드리지 않는다."""
+    conn.execute("""
+CREATE TABLE IF NOT EXISTS ref_axes (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    label   TEXT NOT NULL UNIQUE CHECK (length(trim(label)) > 0),
+    hint    TEXT,
+    sort    INTEGER NOT NULL DEFAULT 0,
+    active  INTEGER NOT NULL DEFAULT 1   -- 지운 축은 숨기기만 한다 (예전 값 보존)
+)""")
+    conn.execute(f"""
+CREATE TABLE IF NOT EXISTS refs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    topic           TEXT,                   -- 영화 / 철학 / 음악 / 책 (그 밖의 값도 허용)
+    title           TEXT,                   -- 작품·사상가·곡·책 이름 (있으면)
+    image_file      TEXT,                   -- data/references/ 안의 파일 이름 (이미지가 없으면 NULL)
+    image_sha256    TEXT UNIQUE,            -- 같은 이미지 중복 방지
+    image_mime      TEXT,
+    permalink       TEXT,                   -- 인스타그램 원본 링크
+    author          TEXT,                   -- 게시자 ID
+    caption         TEXT,                   -- 게시물 원문 캡션(선택)
+    note            TEXT,                   -- 병철 메모: 왜 좋았나
+    description     TEXT,                   -- 이미지·게시물 설명(자연어). 검색은 이 글로 한다
+    axes            TEXT NOT NULL DEFAULT '{{}}',  -- {{축 id: 값}} JSON
+    described_by    TEXT CHECK (described_by IN ({_in_list(WHO_VALUES)})),
+    described_at    TEXT,
+    source          TEXT NOT NULL DEFAULT 'upload' CHECK (source IN ('upload', 'excel')),
+    source_file     TEXT,                   -- 엑셀에서 왔으면 파일 이름
+    created_by      TEXT NOT NULL CHECK (created_by IN ({_in_list(WHO_VALUES)})),
+    created_at      TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at      TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS refs_topic ON refs(topic)")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS refs_permalink ON refs(permalink) WHERE permalink IS NOT NULL")
+    if conn.execute("SELECT COUNT(*) FROM ref_axes").fetchone()[0] == 0:
+        conn.executemany(
+            "INSERT INTO ref_axes (label, hint, sort) VALUES (?, ?, ?)",
+            [(label, hint, i) for i, (label, hint) in enumerate(DEFAULT_REF_AXES)],
+        )
+
+
+def _migrate_to_5(conn: sqlite3.Connection) -> None:
+    """레퍼런스 출처(source)에 'json' 추가. CHECK 는 고칠 수 없어 refs 를 다시 만든다(데이터·id 그대로)."""
+    sql = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'refs'").fetchone()[0]
+    old = "CHECK (source IN ('upload', 'excel'))"
+    if old not in sql:
+        return  # 이미 바뀐 모양
+    new_sql = sql.replace(old, "CHECK (source IN ('upload', 'excel', 'json'))")
+    new_sql = re.sub(r"CREATE TABLE (IF NOT EXISTS )?refs", "CREATE TABLE refs_new", new_sql, count=1)
+    cols = ", ".join(r[1] for r in conn.execute("PRAGMA table_info(refs)"))
+    seq = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'refs'").fetchone()
+    conn.execute(new_sql)
+    conn.execute(f"INSERT INTO refs_new ({cols}) SELECT {cols} FROM refs")
+    conn.execute("DROP TABLE refs")
+    conn.execute("ALTER TABLE refs_new RENAME TO refs")
+    if seq is not None:
+        conn.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = 'refs'", (seq[0],))
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS refs_permalink ON refs(permalink) WHERE permalink IS NOT NULL")
+    conn.execute("CREATE INDEX IF NOT EXISTS refs_topic ON refs(topic)")
+
+
+def _migrate_to_6(conn: sqlite3.Connection) -> None:
+    """레퍼런스를 '디자인'과 '내용' 두 겹으로 나눠 저장하고, 게시물끼리의 연결(ref_links)을 둔다.
+
+    기존 열은 그대로 두고 열만 더한다(ALTER TABLE ADD COLUMN — 기존 데이터에 영향 없음).
+    """
+    have = {r[1] for r in conn.execute("PRAGMA table_info(refs)")}
+    for col, ddl in (
+        ("design_desc", "TEXT"),                         # 디자인 설명 (구성·서체·색·여백)
+        ("content_desc", "TEXT"),                        # 내용 설명 (무엇을 말하는 게시물인지)
+        ("keywords", "TEXT NOT NULL DEFAULT '[]'"),      # 내용 키워드 JSON 배열
+        ("rank", "INTEGER"),                             # 가장 최근 묶음에서의 인기 순위 (1이 가장 인기)
+        ("popularity", "TEXT"),                          # 좋아요 수 등 인기 지표 (자유 형식)
+        ("batch", "TEXT"),                               # 처음 들어온 수집 묶음 (예: 2026-09-25)
+        ("last_batch", "TEXT"),                          # 가장 최근에 다시 보인 묶음
+        ("seen_count", "INTEGER NOT NULL DEFAULT 1"),    # 몇 번의 묶음에 인기 게시물로 올라왔나
+    ):
+        if col not in have:
+            conn.execute(f"ALTER TABLE refs ADD COLUMN {col} {ddl}")
+    conn.execute(f"""
+CREATE TABLE IF NOT EXISTS ref_links (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    a           INTEGER NOT NULL REFERENCES refs(id) ON DELETE CASCADE,
+    b           INTEGER NOT NULL REFERENCES refs(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL CHECK (kind IN ('design', 'content', 'insight')),
+    score       REAL NOT NULL DEFAULT 0,     -- 0~1, 클수록 가깝다 (insight 는 사람이 매긴 강도)
+    reason      TEXT,                        -- 왜 연결되는지 (insight 는 필수)
+    created_by  TEXT NOT NULL CHECK (created_by IN ({_in_list(WHO_VALUES)})),
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    CHECK (a < b),
+    UNIQUE (a, b, kind)
+)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS ref_links_b ON ref_links(b, kind)")
+    conn.execute("CREATE INDEX IF NOT EXISTS refs_batch ON refs(batch)")
+
+
+def _migrate_to_7(conn: sqlite3.Connection) -> None:
+    """금융 모듈(6단계): 시계열·분기 실적·가이던스·기업 관계·설정. 기존 테이블은 건드리지 않는다."""
+    # executescript 는 진행 중인 트랜잭션을 먼저 확정해 버리므로, 문장을 하나씩 실행한다.
+    ddl = f"""
+CREATE TABLE IF NOT EXISTS fin_series (
+    series_id   TEXT PRIMARY KEY,           -- FRED 코드(CPIAUCSL) 또는 가격 코드(price:XLK)
+    name        TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('macro', 'price')),
+    unit        TEXT,
+    source      TEXT NOT NULL,              -- FRED / Stooq / 파일
+    updated_at  TEXT
+);
+CREATE TABLE IF NOT EXISTS fin_obs (
+    series_id   TEXT NOT NULL REFERENCES fin_series(series_id) ON DELETE CASCADE,
+    date        TEXT NOT NULL,              -- YYYY-MM-01 (월 단위)
+    value       REAL NOT NULL,
+    PRIMARY KEY (series_id, date)
+);
+CREATE TABLE IF NOT EXISTS fin_companies (
+    ticker      TEXT PRIMARY KEY,
+    cik         TEXT,
+    name        TEXT,
+    sector      TEXT,                       -- 섹터 ETF 코드 (XLK 등)
+    updated_at  TEXT
+);
+CREATE TABLE IF NOT EXISTS fin_quarters (
+    ticker      TEXT NOT NULL REFERENCES fin_companies(ticker) ON DELETE CASCADE,
+    metric      TEXT NOT NULL,              -- revenue / gross_profit / op_income / net_income / capex / ocf / inventory / rnd
+    period_end  TEXT NOT NULL,              -- 분기 마지막 날
+    fy          INTEGER,
+    fp          TEXT,                       -- Q1~Q4
+    value       REAL NOT NULL,
+    derived     INTEGER NOT NULL DEFAULT 0, -- 1 = 누적값·연간값에서 빼서 복원한 분기
+    PRIMARY KEY (ticker, metric, period_end)
+);
+CREATE TABLE IF NOT EXISTS fin_guidance (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticker      TEXT NOT NULL,
+    period_end  TEXT,                       -- 가이던스가 가리키는 분기 마지막 날 (알면)
+    period_label TEXT,                      -- 예: FY26 Q3
+    metric      TEXT,                       -- revenue 등 (숫자로 비교할 때)
+    low         REAL,
+    high        REAL,
+    text        TEXT NOT NULL,              -- 병철이 붙여 넣은 원문
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE TABLE IF NOT EXISTS fin_edges (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    src         TEXT NOT NULL,              -- 출발 티커
+    dst         TEXT NOT NULL,              -- 도착 티커
+    kind        TEXT NOT NULL CHECK (kind IN ('고객', '공급', '경쟁', '파트너', '합작')),
+    source_url  TEXT,
+    section     TEXT,                       -- 공시의 어느 부분인지 (예: 10-K Item 1A, 고객 집중도)
+    confidence  TEXT NOT NULL CHECK (confidence IN ('공시', '추정')),
+    as_of       TEXT,                       -- 기준 시점
+    status      TEXT NOT NULL DEFAULT '후보' CHECK (status IN ('후보', '채택', '기각')),
+    note        TEXT,
+    created_by  TEXT NOT NULL CHECK (created_by IN ({_in_list(WHO_VALUES)})),
+    decision_note_id INTEGER REFERENCES notes(id),
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    CHECK (src != dst)
+);
+CREATE TABLE IF NOT EXISTS fin_settings (
+    key         TEXT PRIMARY KEY,
+    value       TEXT NOT NULL,              -- JSON
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+"""
+    for stmt in ddl.split(";\n"):
+        if stmt.strip():
+            conn.execute(stmt)
+
+
+def _migrate_to_8(conn: sqlite3.Connection) -> None:
+    """레퍼런스에 '글'(웹에서 읽은 인문학·철학 글)과 내용 주제 색인, 저장한 조합을 더한다.
+
+    - refs.medium: 게시물(인스타그램) / 글(웹 글). refs.site: 글이 실린 곳 (예: Aeon)
+    - refs.source 에 'web' 추가 — CHECK 는 고칠 수 없어 refs 를 다시 만든다(데이터·id 그대로)
+    - ref_themes: 내용 주제(색인 항목). parent_id 로 큰 주제 아래 작은 주제를 둘 수 있다
+    - ref_theme_items: 어떤 게시물·글이 어떤 주제에 속하는지 + 이유
+    - ref_combos / ref_combo_items / ref_combo_themes: 저장한 조합(종합 설명 + 구성품마다 맡은 역할)
+    """
+    have = {r[1] for r in conn.execute("PRAGMA table_info(refs)")}
+    if "medium" not in have:
+        conn.execute("ALTER TABLE refs ADD COLUMN medium TEXT NOT NULL DEFAULT '게시물' CHECK (medium IN ('게시물', '글'))")
+    if "site" not in have:
+        conn.execute("ALTER TABLE refs ADD COLUMN site TEXT")
+    sql = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'refs'").fetchone()[0]
+    old = "CHECK (source IN ('upload', 'excel', 'json'))"
+    if old in sql:
+        new_sql = sql.replace(old, "CHECK (source IN ('upload', 'excel', 'json', 'web'))")
+        new_sql = re.sub(r"CREATE TABLE (IF NOT EXISTS )?\"?refs\"?", "CREATE TABLE refs_new", new_sql, count=1)
+        cols = ", ".join(r[1] for r in conn.execute("PRAGMA table_info(refs)"))
+        seq = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'refs'").fetchone()
+        conn.execute(new_sql)
+        conn.execute(f"INSERT INTO refs_new ({cols}) SELECT {cols} FROM refs")
+        conn.execute("DROP TABLE refs")
+        conn.execute("ALTER TABLE refs_new RENAME TO refs")
+        if seq is not None:
+            conn.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = 'refs'", (seq[0],))
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS refs_permalink ON refs(permalink) WHERE permalink IS NOT NULL")
+    conn.execute("CREATE INDEX IF NOT EXISTS refs_topic ON refs(topic)")
+    conn.execute("CREATE INDEX IF NOT EXISTS refs_batch ON refs(batch)")
+    who = _in_list(WHO_VALUES)
+    ddl = f"""
+CREATE TABLE IF NOT EXISTS ref_themes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL UNIQUE CHECK (length(trim(name)) > 0),   -- 예: 기억과 시간, 고독의 쓸모
+    description TEXT,                                                  -- 이 주제가 무엇을 묻는지 한두 문장
+    parent_id   INTEGER REFERENCES ref_themes(id) ON DELETE SET NULL,  -- 큰 주제 (없으면 맨 위)
+    created_by  TEXT NOT NULL CHECK (created_by IN ({who})),
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE TABLE IF NOT EXISTS ref_theme_items (
+    theme_id    INTEGER NOT NULL REFERENCES ref_themes(id) ON DELETE CASCADE,
+    ref_id      INTEGER NOT NULL REFERENCES refs(id) ON DELETE CASCADE,
+    reason      TEXT,                          -- 왜 이 주제에 속하는지
+    weight      REAL NOT NULL DEFAULT 1,       -- 1 = 중심 주제, 0.5 = 곁가지
+    created_by  TEXT NOT NULL CHECK (created_by IN ({who})),
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    PRIMARY KEY (theme_id, ref_id)
+);
+CREATE INDEX IF NOT EXISTS ref_theme_items_ref ON ref_theme_items(ref_id);
+CREATE TABLE IF NOT EXISTS ref_combos (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    title       TEXT NOT NULL CHECK (length(trim(title)) > 0),
+    synthesis   TEXT,                          -- 종합 설명: 이것들을 엮으면 무슨 이야기가 되나
+    angle       TEXT,                          -- 글쓰기 방향 (첫 문장·구성 제안)
+    status      TEXT NOT NULL DEFAULT '후보' CHECK (status IN ('후보', '채택', '보관')),
+    created_by  TEXT NOT NULL CHECK (created_by IN ({who})),
+    decision_note_id INTEGER REFERENCES notes(id),
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE TABLE IF NOT EXISTS ref_combo_items (
+    combo_id    INTEGER NOT NULL REFERENCES ref_combos(id) ON DELETE CASCADE,
+    ref_id      INTEGER NOT NULL REFERENCES refs(id) ON DELETE CASCADE,
+    role        TEXT,                          -- 구성품 설명: 이 조합에서 이것이 맡는 역할
+    sort        INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (combo_id, ref_id)
+);
+CREATE TABLE IF NOT EXISTS ref_combo_themes (
+    combo_id    INTEGER NOT NULL REFERENCES ref_combos(id) ON DELETE CASCADE,
+    theme_id    INTEGER NOT NULL REFERENCES ref_themes(id) ON DELETE CASCADE,
+    PRIMARY KEY (combo_id, theme_id)
+);
+"""
+    for stmt in ddl.split(";\n"):
+        if stmt.strip():
+            conn.execute(stmt)
+
+
+MIGRATIONS = {2: _migrate_to_2, 3: _migrate_to_3, 4: _migrate_to_4, 5: _migrate_to_5, 6: _migrate_to_6,
+              7: _migrate_to_7, 8: _migrate_to_8}
 
 
 def _backup(db_path: Path, from_version: int) -> Path:

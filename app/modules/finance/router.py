@@ -1,0 +1,161 @@
+"""금융 모듈 API (6단계). main.py 에서 include 만 한다."""
+from typing import Literal, Optional
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.core import memory
+from app.modules.finance import analysis, collect, scheduler, store
+
+router = APIRouter(prefix="/api/finance", tags=["금융"])
+
+
+def _guard(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except (collect.FinanceError, memory.NoteRuleError) as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/status")
+def finance_status():
+    s = store.status()
+    s["auto"] = scheduler.state
+    return s
+
+
+@router.get("/meta")
+def finance_meta():
+    cfg = collect.config()
+    return {"modes": analysis.MODES, "metrics": store.METRIC_LABEL, "edge_kinds": list(store.EDGE_KINDS),
+            "edge_decisions": list(store.EDGE_DECISIONS), "sectors": cfg.get("sectors", {}),
+            "benchmark": cfg.get("benchmark", "SPY")}
+
+
+class RefreshIn(BaseModel):
+    part: Literal["all", "macro", "prices", "companies"] = "all"
+
+
+@router.post("/refresh", status_code=202)
+def refresh(r: RefreshIn):
+    """뒤에서 받기 시작. 진행 상황은 /status 의 auto.running."""
+    _guard(scheduler.run_background, r.part)
+    return {"started": r.part}
+
+
+# ---- 6a 거시
+
+@router.get("/series")
+def series(kind: Optional[Literal["macro", "price"]] = None):
+    return store.list_series(kind)
+
+
+@router.get("/macro/pair")
+def macro_pair(a: str, b: str, mode: str = "yoy", max_lag: int = Query(12, ge=1, le=24), since: Optional[str] = None):
+    return _guard(store.macro_pair, a, b, mode, max_lag, since or None)
+
+
+@router.get("/macro/matrix")
+def macro_matrix(mode: str = "yoy", since: Optional[str] = None):
+    if mode not in analysis.MODES:
+        raise HTTPException(400, f"mode 는 {list(analysis.MODES)} 중 하나")
+    return store.macro_matrix(mode, since or None)
+
+
+# ---- 6b 분기 궤적
+
+@router.get("/companies")
+def companies():
+    return _guard(store.list_companies)
+
+
+class CompanyIn(BaseModel):
+    ticker: str = Field(min_length=1, max_length=10)
+    sector: Optional[str] = None
+
+
+@router.post("/companies", status_code=201)
+def add_company(c: CompanyIn):
+    """관심 기업 추가 — SEC 에서 바로 받아 온다 (몇 초 걸림)."""
+    return _guard(collect.refresh_company, c.ticker, None, None, c.sector or None)
+
+
+@router.get("/companies/{ticker}/quarters")
+def quarters(ticker: str, n: int = Query(8, ge=4, le=20)):
+    return _guard(store.company_quarters, ticker, n)
+
+
+class GuidanceIn(BaseModel):
+    text: str = Field(min_length=1)
+    period_label: Optional[str] = None
+    period_end: Optional[str] = None
+    metric: Optional[str] = None
+    low: Optional[float] = None
+    high: Optional[float] = None
+
+
+@router.post("/companies/{ticker}/guidance", status_code=201)
+def add_guidance(ticker: str, g: GuidanceIn):
+    return _guard(store.add_guidance, ticker, **g.model_dump())
+
+
+@router.delete("/guidance/{gid}", status_code=204)
+def delete_guidance(gid: int):
+    store.delete_guidance(gid)
+
+
+# ---- 6c 섹터
+
+@router.get("/sectors")
+def sectors(months: int = Query(6, ge=1, le=24)):
+    return _guard(store.sector_strength, months)
+
+
+class WeightsIn(BaseModel):
+    weights: dict[str, float]
+    basis: str = Field(min_length=1, description="바꾸는 근거 (필수, 병철의 결정 note 로 남음)")
+
+
+@router.put("/weights")
+def set_weights(w: WeightsIn):
+    return _guard(store.set_weights, w.weights, w.basis)
+
+
+# ---- 6d 관계 그래프
+
+class EdgeIn(BaseModel):
+    src: str
+    dst: str
+    kind: Literal["고객", "공급", "경쟁", "파트너", "합작"]
+    confidence: Literal["공시", "추정"] = "추정"
+    source_url: Optional[str] = None
+    section: Optional[str] = None
+    as_of: Optional[str] = None
+    note: Optional[str] = None
+
+
+@router.get("/edges")
+def edges(status: Optional[str] = None, ticker: Optional[str] = None):
+    return store.list_edges(status or None, ticker or None)
+
+
+@router.post("/edges", status_code=201)
+def add_edge(e: EdgeIn):
+    """병철이 화면에서 올리는 관계도 '후보'로 시작한다."""
+    return _guard(store.add_edge_candidate, created_by="byeong", **e.model_dump())
+
+
+class EdgeDecisionIn(BaseModel):
+    decision: Literal["채택", "기각"]
+    basis: str = Field(min_length=1)
+
+
+@router.post("/edges/{eid}/decision")
+def decide_edge(eid: int, d: EdgeDecisionIn):
+    return _guard(store.decide_edge, eid, d.decision, d.basis)
+
+
+@router.get("/graph")
+def graph(center: Optional[str] = None, hops: int = Query(1, ge=1, le=3), kinds: Optional[str] = None,
+          candidates: bool = True):
+    return store.graph(center or None, hops, [k for k in (kinds or "").split(",") if k], candidates)

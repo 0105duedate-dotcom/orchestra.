@@ -1,0 +1,476 @@
+"""레퍼런스 모듈 API. main.py 에서 include 만 한다."""
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel, Field
+
+import base64
+import binascii
+
+from app.core.db import REF_TOPICS
+from app.modules.reference import collect, instagram, links, reading, store, themes, watcher
+
+router = APIRouter(prefix="/api/references", tags=["레퍼런스"])
+
+
+class RefIn(BaseModel):
+    image: str = Field(min_length=1, description="이미지 (data URL 또는 base64)")
+    topic: Optional[str] = None
+    title: Optional[str] = None
+    permalink: Optional[str] = None
+    author: Optional[str] = None
+    caption: Optional[str] = None
+    note: Optional[str] = None
+
+
+class RefPatch(BaseModel):
+    design_desc: Optional[str] = None
+    content_desc: Optional[str] = None
+    keywords: Optional[list[str]] = None
+    popularity: Optional[str] = None
+    topic: Optional[str] = None
+    title: Optional[str] = None
+    permalink: Optional[str] = None
+    author: Optional[str] = None
+    caption: Optional[str] = None
+    note: Optional[str] = None
+    description: Optional[str] = None
+    axes: Optional[dict[str, str]] = None
+
+
+class ImportIn(BaseModel):
+    file: str = Field(min_length=1, description="JSON 또는 엑셀 파일 (data URL 또는 base64)")
+    name: str = "meta.json"
+    images: dict[str, str] = Field(default_factory=dict, description="JSON 과 함께 고른 이미지 {파일 이름: data URL}")
+    download_images: bool = True
+    batch: Optional[str] = Field(None, description="수집 묶음 이름 (비우면 JSON 안의 수집일 또는 파일 이름)")
+    topic: Optional[str] = Field(None, description="항목에 주제가 없을 때 쓸 주제")
+
+
+class FetchIn(BaseModel):
+    urls: list[str] = Field(min_length=1, description="Meta AI가 준 다운로드 링크들")
+    batch: Optional[str] = Field(None, description="묶음 이름 (비우면 오늘 날짜)")
+    import_now: bool = True
+
+
+class LinkIn(BaseModel):
+    a: int
+    b: int
+    reason: str = Field(min_length=1, description="왜 같이 보면 좋은지")
+    score: float = Field(1.0, ge=0, le=1)
+
+
+class AxisIn(BaseModel):
+    id: Optional[int] = None
+    label: str
+    hint: Optional[str] = None
+
+
+def _guard(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except store.DuplicateReference as e:
+        raise HTTPException(409, {"message": str(e), "existing_id": e.existing_id})
+    except store.ReferenceRuleError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/axes")
+def get_axes():
+    return store.list_axes()
+
+
+@router.put("/axes")
+def put_axes(axes: list[AxisIn]):
+    return _guard(store.save_axes, [a.model_dump() for a in axes])
+
+
+@router.get("/topics")
+def get_topics():
+    """주제별 개수. 기본 주제: 영화·철학·음악·책."""
+    return {"defaults": list(REF_TOPICS), "counts": store.topic_counts()}
+
+
+@router.get("/batches")
+def get_batches():
+    """Meta 수집 묶음(3일마다) 목록."""
+    return store.list_batches()
+
+
+@router.get("/design-groups")
+def get_design_groups(threshold: float = Query(0.3, ge=0.05, le=1), min_size: int = Query(2, ge=2)):
+    """디자인이 닮은 것끼리 묶은 '디자인 모음'. threshold 가 높을수록 더 엄격하게 묶는다."""
+    return links.design_groups(threshold=threshold, min_size=min_size)
+
+
+@router.get("/links")
+def get_links(kind: Optional[str] = None, batch: Optional[str] = None,
+              min_score: float = Query(0.0, ge=0, le=2), limit: int = Query(50, ge=1, le=500)):
+    """서로 다른 주제끼리의 내용 연결(자동 content + 사람·Claude가 단 insight)."""
+    if kind and kind not in ("content", "insight", "design"):
+        raise HTTPException(400, "kind 는 content / insight / design 중 하나입니다.")
+    return links.list_links(kind=kind, batch=batch or None, min_score=min_score, limit=limit)
+
+
+@router.post("/links", status_code=201)
+def post_link(l: LinkIn):
+    """병철이 직접 다는 insight 연결."""
+    return _guard(links.add_insight, l.a, l.b, l.reason, who="byeong", score=l.score)
+
+
+@router.delete("/links/{link_id}", status_code=204)
+def del_link(link_id: int):
+    _guard(links.delete_link, link_id)
+    return Response(status_code=204)
+
+
+@router.post("/links/rebuild")
+def rebuild_links():
+    """자동 연결(디자인·내용)을 전부 다시 계산한다. insight 연결은 그대로 둔다."""
+    return links.update_links(None)
+
+
+@router.get("/combos")
+def get_combos(
+    n: int = Query(5, ge=1, le=30),
+    min_topics: int = Query(3, ge=1),
+    max_topics: Optional[int] = Query(None, ge=1),
+    min_per: int = Query(1, ge=1),
+    max_per: int = Query(2, ge=1),
+    topics: Optional[str] = Query(None, description="쉼표로 구분 (예: 영화,음악,책)"),
+    q: Optional[str] = None,
+    seed: Optional[int] = None,
+    only_described: bool = False,
+    mode: str = Query("random", description="random: 무작위 / linked: 내용 연결을 따라"),
+    start_id: Optional[int] = None,
+):
+    """서로 다른 주제 min_topics 개 이상 × 주제당 min_per~max_per 개 조합."""
+    tlist = [t.strip() for t in topics.split(",") if t.strip()] if topics else None
+    if mode == "linked":
+        out = []
+        for i in range(n):
+            try:
+                out.append(links.linked_combination(min_topics=min_topics, min_per=min_per, max_per=max_per,
+                                                    seed=None if seed is None else seed + i,
+                                                    start_id=start_id, topics=tlist))
+            except store.ReferenceRuleError as e:
+                if not out:
+                    raise HTTPException(400, str(e))
+        return {"mode": "linked", "combinations": out}
+    return _guard(store.make_combinations, n=n, min_topics=min_topics, max_topics=max_topics,
+                  min_per=min_per, max_per=max_per,
+                  topics=[t.strip() for t in topics.split(",") if t.strip()] if topics else None,
+                  query=q, seed=seed, only_described=only_described)
+
+
+def _b64(s: str) -> bytes:
+    try:
+        return base64.b64decode(s.split(",", 1)[-1] if s.startswith("data:") else s)
+    except (binascii.Error, ValueError):
+        raise HTTPException(400, "파일을 읽을 수 없습니다.")
+
+
+@router.post("/import")
+def import_file(x: ImportIn):
+    """Meta가 만든 JSON(+이미지) 또는 엑셀을 가져온다. 결과 요약을 돌려준다."""
+    data = _b64(x.file)
+    if x.name.lower().endswith(".json"):
+        images = {name: _b64(v) for name, v in x.images.items()}
+        return _guard(collect.import_json, data, x.name, images=images, download_images=x.download_images,
+                      batch=x.batch or None, topic_hint=x.topic or None)
+    return _guard(collect.import_excel, data, x.name, download_images=x.download_images)
+
+
+@router.post("/fetch")
+def fetch(f: FetchIn):
+    """Meta 링크들을 inbox\\<묶음>\\ 에 받고(import_now 면) 바로 가져온다."""
+    got = _guard(collect.fetch_to_inbox, f.urls, f.batch)
+    if f.import_now and got["saved"]:
+        got["import"] = _guard(collect.import_inbox, got["batch"])
+    return got
+
+
+@router.get("/instagram")
+def instagram_status():
+    """인스타그램 공식 API 자동 수집 설정·마지막 결과."""
+    st = instagram.load_state()
+    try:
+        tags = instagram.load_hashtags()
+    except store.ReferenceRuleError as e:
+        tags = {"오류": [str(e)]}
+    return {"configured": instagram.configured(), "last_run": st.get("last_run"), "last_batch": st.get("last_batch"),
+            "last_report": st.get("last_report"), "hashtags": tags}
+
+
+@router.post("/instagram/check")
+def instagram_check():
+    """설정 확인: 계정 번호·토큰으로 내 계정 이름을 읽어 본다."""
+    return _guard(instagram.check)
+
+
+@router.post("/instagram/collect")
+def instagram_collect():
+    """지금 바로 주제별 인기 게시물을 모아 가져온다."""
+    return _guard(instagram.collect_now)
+
+
+@router.get("/watcher")
+def watcher_state():
+    """inbox 자동 가져오기 상태."""
+    return watcher.state
+
+
+@router.post("/watcher/scan")
+def watcher_scan():
+    """지금 바로 inbox 를 한 번 훑어 준비된 묶음을 가져온다 (복사 후 1분이 지난 것만)."""
+    return {"imported": watcher.scan_once()}
+
+
+@router.get("/inbox")
+def get_inbox():
+    """C:\\orchestra\\inbox 에 놓인 가져올 거리."""
+    return {"path": str(collect.INBOX), "items": collect.list_inbox()}
+
+
+@router.post("/inbox/{name}")
+def import_inbox(name: str, download_images: bool = True):
+    """inbox 의 묶음 폴더 / .json / .xlsx 하나를 가져오고 inbox\\_가져옴 으로 옮긴다."""
+    return _guard(collect.import_inbox, name, download_images=download_images)
+
+
+# ---------------------------------------------------------------- 내용 주제 색인 · 저장한 조합 · 주제 지도 · 읽기
+# ('/{ref_id}' 보다 앞에 둬야 한다)
+
+class ThemeIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    description: Optional[str] = None
+    parent: Optional[str] = None
+
+
+class ThemePatch(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    parent: Optional[str] = None
+    clear_parent: bool = False
+
+
+class MergeIn(BaseModel):
+    into: int
+
+
+class ThemeItem(BaseModel):
+    name: str = Field(min_length=1)
+    reason: Optional[str] = None
+    weight: float = 1
+
+
+class AssignIn(BaseModel):
+    items: list[ThemeItem] = Field(min_length=1)
+
+
+class ComboItem(BaseModel):
+    ref_id: int
+    role: Optional[str] = None
+
+
+class ComboIn(BaseModel):
+    title: str = Field(min_length=1)
+    items: list[ComboItem] = Field(min_length=2)
+    synthesis: Optional[str] = None
+    angle: Optional[str] = None
+    themes: list[str] = Field(default_factory=list)
+
+
+class ComboPatch(BaseModel):
+    title: Optional[str] = None
+    synthesis: Optional[str] = None
+    angle: Optional[str] = None
+    roles: Optional[dict[int, str]] = None
+    themes: Optional[list[str]] = None
+
+
+class ComboStatusIn(BaseModel):
+    status: str
+    basis: Optional[str] = None
+
+
+class QueueIn(BaseModel):
+    url: str = Field(min_length=8)
+    note: Optional[str] = None
+
+
+@router.get("/themes")
+def get_themes():
+    """내용 주제 색인 전체 (몇 개가 속했는지, 종류별 수, 큰 주제·작은 주제)."""
+    return themes.list_themes()
+
+
+@router.post("/themes", status_code=201)
+def post_theme(t: ThemeIn):
+    return _guard(themes.ensure_theme, t.name, "byeong", t.description, t.parent)
+
+
+@router.get("/themes/{theme_id}")
+def get_theme(theme_id: int):
+    return _guard(themes.get_theme, theme_id)
+
+
+@router.put("/themes/{theme_id}")
+def put_theme(theme_id: int, t: ThemePatch):
+    return _guard(themes.update_theme, theme_id, t.name, t.description, t.parent, t.clear_parent)
+
+
+@router.post("/themes/{theme_id}/merge")
+def merge_theme(theme_id: int, m: MergeIn):
+    """이 주제를 다른 주제(into)에 합친다."""
+    return _guard(themes.merge_themes, theme_id, m.into)
+
+
+@router.delete("/themes/{theme_id}", status_code=204)
+def delete_theme(theme_id: int):
+    themes.delete_theme(theme_id)
+    return Response(status_code=204)
+
+
+@router.get("/unindexed")
+def get_unindexed(limit: int = Query(30, ge=1, le=200), medium: Optional[str] = None):
+    """내용 설명은 있는데 주제가 아직 안 붙은 것."""
+    return themes.unindexed(limit, medium or None)
+
+
+@router.get("/saved-combos")
+def get_saved_combos(status: Optional[str] = None):
+    return themes.list_combos(status or None)
+
+
+@router.post("/saved-combos", status_code=201)
+def post_saved_combo(c: ComboIn):
+    """화면에서 만든 조합을 저장 (종합 설명은 비워 두면 Claude 가 나중에 채운다)."""
+    return _guard(themes.save_combo, c.title, [i.model_dump() for i in c.items], "byeong",
+                  c.synthesis, c.angle, c.themes)
+
+
+@router.get("/saved-combos/{combo_id}")
+def get_saved_combo(combo_id: int):
+    return _guard(themes.get_combo, combo_id)
+
+
+@router.put("/saved-combos/{combo_id}")
+def put_saved_combo(combo_id: int, c: ComboPatch):
+    return _guard(themes.update_combo, combo_id, c.title, c.synthesis, c.angle, c.roles, c.themes, None, "byeong")
+
+
+@router.post("/saved-combos/{combo_id}/status")
+def post_combo_status(combo_id: int, s: ComboStatusIn):
+    """채택 / 보관 / 후보 — 병철만, 화면 버튼으로."""
+    return _guard(themes.set_combo_status, combo_id, s.status, s.basis)
+
+
+@router.delete("/saved-combos/{combo_id}", status_code=204)
+def delete_saved_combo(combo_id: int):
+    themes.delete_combo(combo_id)
+    return Response(status_code=204)
+
+
+@router.get("/map")
+def get_map(center: Optional[str] = None, hops: int = Query(2, ge=1, le=4),
+            show: str = Query("themes,refs,combos,insight", description="themes,refs,combos,insight,content")):
+    """주제 지도: 주제(t:id) · 게시물/글(r:id) · 조합(c:id) 과 그 사이의 선."""
+    return themes.graph(center or None, hops, {x.strip() for x in show.split(",") if x.strip()})
+
+
+@router.get("/reading")
+def get_reading():
+    """읽을 곳(사이트 목록)과 병철이 넣어 둔 '읽어 줘' 대기열."""
+    return {"sources": _guard(reading.sources), "queue": reading.queue_list()}
+
+
+@router.post("/reading/queue", status_code=201)
+def post_reading_queue(q: QueueIn):
+    return _guard(reading.queue_add, q.url, q.note, "byeong")
+
+
+@router.delete("/reading/queue", status_code=200)
+def delete_reading_queue(url: str):
+    return reading.queue_remove(url)
+
+
+@router.get("/{ref_id}/themes")
+def get_ref_themes(ref_id: int):
+    return themes.ref_themes(ref_id)
+
+
+@router.post("/{ref_id}/themes")
+def post_ref_themes(ref_id: int, a: AssignIn):
+    """병철이 화면에서 주제를 붙일 때."""
+    return _guard(themes.assign, ref_id, [i.model_dump() for i in a.items], "byeong")
+
+
+@router.delete("/{ref_id}/themes/{theme_id}", status_code=204)
+def delete_ref_theme(ref_id: int, theme_id: int):
+    themes.unassign(ref_id, theme_id)
+    return Response(status_code=204)
+
+
+@router.get("")
+def list_refs(
+    q: Optional[str] = Query(None, description="원하는 느낌을 문장으로. 주면 가까운 순"),
+    status: Optional[str] = None,
+    topic: Optional[str] = None,
+    batch: Optional[str] = None,
+    medium: Optional[str] = Query(None, description="게시물 / 글"),
+    theme: Optional[int] = Query(None, description="이 내용 주제에 속한 것만"),
+):
+    if theme:
+        ids = {m["id"] for m in _guard(themes.get_theme, theme)["members"]}
+    if q and q.strip():
+        pool = store.list_references(batch=batch or None, medium=medium or None) if (batch or medium) else None
+        out = _guard(store.search, q, topic=topic or None, pool=pool)
+    else:
+        out = _guard(store.list_references, status=status or None, topic=topic or None, batch=batch or None,
+                     medium=medium or None)
+    return [r for r in out if r["id"] in ids] if theme else out
+
+
+@router.post("", status_code=201)
+def add_ref(r: RefIn):
+    """병철이 화면에서 올릴 때. 설명은 비어 있는 '설명 대기'로 시작한다."""
+    return _guard(store.add_reference, r.image, created_by="byeong", permalink=r.permalink,
+                  author=r.author, caption=r.caption, note=r.note, topic=r.topic, title=r.title)
+
+
+@router.get("/{ref_id}")
+def get_ref(ref_id: int):
+    ref = store.get_reference(ref_id)
+    if ref is None:
+        raise HTTPException(404, f"id={ref_id} 인 레퍼런스가 없습니다.")
+    return ref
+
+
+@router.get("/{ref_id}/related")
+def get_related(ref_id: int, limit: int = Query(8, ge=1, le=50)):
+    """디자인이 닮은 것 / 내용이 이어지는 것(다른 주제) / insight 연결."""
+    return _guard(links.related, ref_id, limit=limit)
+
+
+@router.get("/{ref_id}/image", include_in_schema=False)
+def get_image(ref_id: int):
+    ref = store.get_reference(ref_id)
+    if ref is None or store.image_path(ref) is None or not store.image_path(ref).exists():
+        raise HTTPException(404, "이미지가 없습니다.")
+    # 이미지는 바뀌지 않으므로(내용 지문이 파일 이름) 오래 캐시해도 된다.
+    return FileResponse(store.image_path(ref), media_type=ref["image_mime"],
+                        headers={"Cache-Control": "max-age=31536000, immutable"})
+
+
+@router.patch("/{ref_id}")
+def patch_ref(ref_id: int, p: RefPatch):
+    """화면에서 병철이 고칠 때. 보낸 칸만 바뀐다."""
+    return _guard(store.update_reference, ref_id, "byeong", **p.model_dump(exclude_unset=True))
+
+
+@router.delete("/{ref_id}", status_code=204)
+def delete_ref(ref_id: int):
+    _guard(store.delete_reference, ref_id)
+    return Response(status_code=204)

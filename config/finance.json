@@ -1,0 +1,25 @@
+{
+  "_설명": "금융 모듈 설정. 해외 상장 기업만. 바꾼 뒤 화면의 [새로 받기]를 누르면 반영된다.",
+  "macro": [
+    {"id": "PPIACO",    "name": "생산자물가지수",          "unit": "지수"},
+    {"id": "CPIAUCSL",  "name": "소비자물가지수",          "unit": "지수"},
+    {"id": "NEWORDER",  "name": "제조업 신규주문(비국방 자본재, 항공기 제외)", "unit": "백만 달러"},
+    {"id": "INDPRO",    "name": "산업생산지수",            "unit": "지수"},
+    {"id": "T10Y2Y",    "name": "장단기 금리차(10년-2년)", "unit": "%p"},
+    {"id": "UNRATE",    "name": "실업률",                  "unit": "%"},
+    {"id": "FEDFUNDS",  "name": "연방기금금리",            "unit": "%"},
+    {"id": "USEPUINDXM","name": "경제정책 불확실성 지수",  "unit": "지수"}
+  ],
+  "benchmark": "SPY",
+  "sectors": {
+    "XLK": "기술", "XLC": "통신서비스", "XLY": "경기소비재", "XLP": "필수소비재", "XLE": "에너지",
+    "XLF": "금융", "XLV": "헬스케어", "XLI": "산업재", "XLB": "소재", "XLU": "유틸리티", "XLRE": "부동산"
+  },
+  "companies": [
+    {"ticker": "NVDA", "sector": "XLK"}, {"ticker": "AMD", "sector": "XLK"}, {"ticker": "MRVL", "sector": "XLK"},
+    {"ticker": "AVGO", "sector": "XLK"}, {"ticker": "MU", "sector": "XLK"}, {"ticker": "INTC", "sector": "XLK"}, {"ticker": "MSFT", "sector": "XLK"}, {"ticker": "GOOGL", "sector": "XLC"},
+    {"ticker": "META", "sector": "XLC"}, {"ticker": "AMZN", "sector": "XLY"}, {"ticker": "TSLA", "sector": "XLY"},
+    {"ticker": "LLY", "sector": "XLV"}, {"ticker": "JPM", "sector": "XLF"}, {"ticker": "XOM", "sector": "XLE"},
+    {"ticker": "CAT", "sector": "XLI"}
+  ]
+}

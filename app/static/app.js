@@ -1,7 +1,6 @@
 // 공통: 상단 메뉴 탭 이동, 명암 전환, 헤더의 저장소 건수.
 (() => {
-  // 대시보드(9단계)가 생기기 전까지는 기억 저장소를 첫 화면으로 쓴다.
-  const DEFAULT_TAB = "memory";
+  const DEFAULT_TAB = "dashboard";
   const THEME_KEY = "orchestra-theme";
 
   function show() {

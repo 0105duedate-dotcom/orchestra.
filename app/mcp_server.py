@@ -6,6 +6,7 @@ stdout은 MCP 통신 전용이므로 print를 쓰면 안 된다.
 직접 확인하려면 (C:\\orchestra 에서):
     .venv\\Scripts\\python app\\mcp_server.py
 """
+import json
 import sys
 from pathlib import Path
 from typing import Annotated, Literal, Optional
@@ -13,13 +14,23 @@ from typing import Annotated, Literal, Optional
 # 데스크톱 앱은 작업 폴더를 정해 주지 않으므로 프로젝트 루트를 직접 경로에 넣는다.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from dotenv import load_dotenv  # noqa: E402
 from mcp.server.mcpserver import MCPServer  # noqa: E402
 from mcp.server.mcpserver.exceptions import ToolError  # noqa: E402
-from pydantic import Field  # noqa: E402
+from pydantic import BaseModel, Field  # noqa: E402
 
 from app.core import memory  # noqa: E402
 from app.core.db import init_db  # noqa: E402
+from app.modules.finance import collect as fin_collect  # noqa: E402
+from app.modules.finance import scheduler as fin_scheduler  # noqa: E402
+from app.modules.finance import store as fin  # noqa: E402
 from app.modules.problem import store as problems  # noqa: E402
+from app.modules.reference import collect as ref_collect  # noqa: E402
+from app.modules.reference import instagram as ref_instagram  # noqa: E402
+from app.modules.reference import links as ref_links  # noqa: E402
+from app.modules.reference import reading as ref_reading  # noqa: E402
+from app.modules.reference import themes as ref_themes  # noqa: E402
+from app.modules.reference import store as refs  # noqa: E402
 
 Who = Literal["byeong", "claude", "meta"]
 Kind = Literal["질문", "제안", "결정", "반박", "메모", "결론", "수집"]
@@ -33,7 +44,12 @@ mcp = MCPServer(
         "who: byeong=사용자, claude=Claude, meta=수집 전용(판단하지 않음). "
         "kind=결정은 사용자만 내린다. "
         "문제 정의 모듈: add_problem_candidate 로 후보를 올리고 set_insurability 로 보험가능성을 1차 판정한다. "
-        "채택·보류·기각은 사용자가 화면 버튼으로만 한다(Claude용 도구 없음)."
+        "채택·보류·기각은 사용자가 화면 버튼으로만 한다(Claude용 도구 없음). "
+        "레퍼런스 모듈(주제: 영화·철학·음악·책): Meta가 만든 JSON 묶음 폴더(또는 엑셀)는 C:\\orchestra\\inbox 에 두면 "
+        "list_reference_inbox 로 확인하고 import_reference_inbox 로 가져온다. 설명이 없는 이미지는 view_reference 로 직접 보고 describe_reference 로 붙인다. "
+        "게시물은 디자인 겹(design_desc)과 내용 겹(content_desc·keywords)으로 나뉜다. 자동 연결은 글자 겹침 기반이므로, "
+        "묶음이 들어오면 list_batch_references 로 읽고 뜻이 통하는 다른 주제 쌍에 add_insight_link 로 이유를 단다. "
+        "combine_references(mode='linked')는 연결을 따라 서로 다른 주제 3개 이상 × 주제당 1~2개를 모은다."
     ),
 )
 
@@ -173,6 +189,568 @@ def list_problems(
     return _prob(problems.list_problems, status=status, keyword=keyword)
 
 
+# ---------------------------------------------------------------- 레퍼런스
+
+def _ref(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except refs.ReferenceRuleError as e:
+        raise ToolError(str(e)) from None
+
+
+def _ref_summary(r: dict) -> dict:
+    keys = ("id", "topic", "medium", "site", "title", "status", "source", "batch", "rank", "seen_count", "design_desc", "content_desc",
+            "keywords", "permalink", "author", "note", "caption", "description", "axes_labeled",
+            "described_by", "created_at", "score")
+    return {k: r[k] for k in keys if k in r}
+
+
+@mcp.tool()
+def list_reference_axes() -> list[dict]:
+    """레퍼런스 분류축 목록(이름과 적는 법 힌트). describe_reference 의 axes 키로 이 이름을 쓴다."""
+    return [{"label": a["label"], "hint": a["hint"]} for a in refs.list_axes()]
+
+
+@mcp.tool()
+def list_references(
+    status: Annotated[Optional[Literal["설명 대기", "완료"]], Field(description="'설명 대기'면 아직 설명이 없는 것만")] = None,
+    topic: Annotated[Optional[str], Field(description="영화 / 철학 / 음악 / 책")] = None,
+    limit: Annotated[int, Field(ge=1, le=200)] = 30,
+) -> list[dict]:
+    """저장된 레퍼런스(인스타 게시물 이미지 + 설명 + 주제) 목록, 최신순. 이미지는 view_reference 로 본다."""
+    return [_ref_summary(r) for r in _ref(refs.list_references, status=status, topic=topic, limit=limit)]
+
+
+@mcp.tool()
+def view_reference(reference_id: Annotated[int, Field(description="레퍼런스 id")]) -> list:
+    """레퍼런스 이미지를 직접 본다. 병철의 메모·캡션·지금 설명도 함께 온다.
+
+    설명을 쓰기 전에 반드시 이 도구로 이미지를 먼저 본다.
+    """
+    from mcp.server.mcpserver import Image  # 도구를 쓸 때만 필요
+
+    r = refs.get_reference(reference_id)
+    if r is None:
+        raise ToolError(f"id={reference_id} 인 레퍼런스가 없습니다.")
+    path = refs.image_path(r)
+    if path is None or not path.exists():
+        return [json.dumps(_ref_summary(r), ensure_ascii=False), "(이 레퍼런스에는 이미지 사본이 없습니다)"]
+    return [json.dumps(_ref_summary(r), ensure_ascii=False), _image_for_claude(path, Image)]
+
+
+def _image_for_claude(path: Path, Image):
+    """큰 이미지는 Claude가 받을 수 있는 크기로 줄여서 보낸다(원본 파일은 그대로). Pillow가 없으면 원본."""
+    if path.stat().st_size <= 3_500_000:
+        return Image(path=path)
+    try:
+        import io
+
+        from PIL import Image as PILImage
+    except ImportError:
+        return Image(path=path)
+    with PILImage.open(path) as im:
+        im = im.convert("RGB")
+        im.thumbnail((1600, 1600))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=85)
+    return Image(data=buf.getvalue(), format="jpeg")
+
+
+@mcp.tool()
+def describe_reference(
+    reference_id: Annotated[int, Field(description="레퍼런스 id")],
+    design: Annotated[Optional[str], Field(description=(
+        "디자인 설명: 이미지를 본 그대로 구성·서체·색·여백·분위기를 구체적인 말로 3~5문장. "
+        "나중에 '여백 많은 명조 타이포' 같은 문장으로 찾을 수 있게"))] = None,
+    content: Annotated[Optional[str], Field(description="내용 설명: 이 게시물이 무엇을 말하는지(메시지·소재·관점) 2~4문장")] = None,
+    keywords: Annotated[Optional[list[str]], Field(description="내용 키워드 3~8개. 다른 주제와 이어질 만한 개념어(예: 그리움, 반복, 시간)")] = None,
+    axes: Annotated[Optional[dict[str, str]], Field(description=(
+        "분류축 값 {축 이름: 값}. 축 이름은 list_reference_axes 의 label 그대로. 모르면 비워 둔다"))] = None,
+    description: Annotated[Optional[str], Field(description="(예전 방식) 전체 설명 한 덩어리. design/content 를 쓰면 비워 둔다")] = None,
+) -> dict:
+    """레퍼런스에 디자인 설명·내용 설명·키워드·분류축을 붙인다(작성자 claude). 준 칸만 덮어쓰고, 연결을 다시 계산한다."""
+    if not any([design, content, keywords, axes, description]):
+        raise ToolError("design / content / keywords / axes / description 중 하나는 있어야 합니다.")
+    fields = {}
+    if design is not None:
+        fields["design_desc"] = design
+    if content is not None:
+        fields["content_desc"] = content
+    if keywords is not None:
+        fields["keywords"] = keywords
+    if description is not None:
+        fields["description"] = description
+    if axes:
+        fields["axes"] = _ref(refs.axes_from_labels, axes)
+    r = _ref(refs.update_reference, reference_id, "claude", **fields)
+    ref_links.update_links([reference_id])
+    return _ref_summary(r)
+
+
+@mcp.tool()
+def search_references(
+    query: Annotated[str, Field(min_length=1, description="원하는 느낌을 문장으로. 예: '여백 많은 명조 타이포'")],
+    limit: Annotated[int, Field(ge=1, le=50)] = 10,
+) -> list[dict]:
+    """설명이 문장과 가까운 레퍼런스를 순서대로. 디자인을 만들 때 참고 이미지를 고르는 데 쓴다."""
+    return [_ref_summary(r) for r in refs.search(query, limit=limit)]
+
+
+@mcp.tool()
+def list_reference_inbox() -> list[dict]:
+    """C:\\orchestra\\inbox 에 놓인 가져올 거리 목록.
+
+    묶음 폴더(안에 .json 1개 + 이미지 파일들), .json 파일, .xlsx 파일을 보여 준다. '_' 로 시작하는 것은 무시.
+    """
+    return ref_collect.list_inbox()
+
+
+@mcp.tool()
+def import_reference_inbox(
+    name: Annotated[str, Field(description="inbox 안의 묶음 폴더 이름 또는 파일 이름 (예: 0922, meta.json)")],
+    download_images: Annotated[bool, Field(description="이미지가 주소(https://…)로 적혀 있으면 내려받아 사본 저장")] = True,
+) -> dict:
+    """Meta가 만든 JSON(+이미지 폴더) 또는 엑셀을 레퍼런스로 저장하고, 기억 저장소에 Meta의 수집 기록을 남긴다.
+
+    같은 게시물·같은 이미지는 건너뛴다. 오류 없이 끝나면 inbox\\_가져옴\\ 으로 옮긴다.
+    """
+    return _ref(ref_collect.import_inbox, name, download_images=download_images)
+
+
+@mcp.tool()
+def combine_references(
+    n: Annotated[int, Field(ge=1, le=30, description="만들 조합 개수")] = 5,
+    min_topics: Annotated[int, Field(ge=1, description="최소 주제 수 (서로 다른 주제)")] = 3,
+    max_per: Annotated[int, Field(ge=1, description="주제당 최대 개수")] = 2,
+    topics: Annotated[Optional[list[str]], Field(description="쓸 주제만 (비우면 전체)")] = None,
+    query: Annotated[Optional[str], Field(description="원하는 느낌 문장. 주면 가까운 것이 더 잘 뽑힌다 (random 모드)")] = None,
+    seed: Annotated[Optional[int], Field(description="같은 값이면 같은 결과")] = None,
+    mode: Annotated[Literal["linked", "random"], Field(description=(
+        "linked: 내용 연결(자동+insight)을 따라 이어진 것끼리 모음 — 새 게시물 재조립용 / random: 무작위"))] = "linked",
+    start_id: Annotated[Optional[int], Field(description="linked 모드에서 출발할 게시물 id")] = None,
+) -> dict:
+    """서로 다른 주제 min_topics 개 이상, 주제당 1~max_per 개로 레퍼런스를 묶은 조합을 만든다.
+
+    linked 모드는 조합마다 why(묶인 이유 목록)와 design_reference(출발 게시물과 디자인이 닮은 것)를 함께 준다.
+    이것을 뼈대로 새 게시물의 내용과 디자인을 구상한다.
+    """
+    if mode == "linked":
+        out = []
+        for i in range(n):
+            try:
+                out.append(ref_links.linked_combination(min_topics=min_topics, max_per=max_per, topics=topics,
+                                                        seed=None if seed is None else seed + i, start_id=start_id))
+            except refs.ReferenceRuleError as e:
+                if not out:
+                    raise ToolError(str(e)) from None
+        return {"mode": "linked", "combinations": out}
+    res = _ref(refs.make_combinations, n=n, min_topics=min_topics, max_per=max_per, topics=topics,
+               query=query, seed=seed)
+    for c in res["combinations"]:
+        for g in c["groups"]:
+            g["items"] = [_ref_summary(i) for i in g["items"]]
+    return res
+
+
+@mcp.tool()
+def related_references(
+    reference_id: Annotated[int, Field(description="레퍼런스 id")],
+    limit: Annotated[int, Field(ge=1, le=30)] = 8,
+) -> dict:
+    """이 게시물과 디자인이 닮은 것(design) / 내용이 이어지는 다른 주제 게시물(content) / insight 연결."""
+    return _ref(ref_links.related, reference_id, limit=limit)
+
+
+@mcp.tool()
+def list_reference_batches() -> list[dict]:
+    """Meta 수집 묶음(3일마다) 목록: 새로 들어온 수, 이전에도 있던 인기 게시물 수."""
+    return refs.list_batches()
+
+
+@mcp.tool()
+def list_batch_references(
+    batch: Annotated[str, Field(description="묶음 이름 (list_reference_batches 의 batch)")],
+    topic: Annotated[Optional[str], Field(description="영화 / 철학 / 음악 / 책")] = None,
+) -> list[dict]:
+    """한 묶음의 게시물들(주제·순위·디자인·내용·키워드). insight 연결을 찾을 때 이것부터 읽는다."""
+    rows = _ref(refs.list_references, batch=batch, topic=topic)
+    rows.sort(key=lambda r: (r["topic"] or "", r["rank"] or 999))
+    return [_ref_summary(r) for r in rows]
+
+
+@mcp.tool()
+def list_content_links(
+    batch: Annotated[Optional[str], Field(description="이 묶음 게시물이 낀 연결만")] = None,
+    kind: Annotated[Optional[Literal["content", "insight"]], Field(description="비우면 둘 다")] = None,
+    limit: Annotated[int, Field(ge=1, le=200)] = 40,
+) -> list[dict]:
+    """서로 다른 주제끼리의 내용 연결 목록 (insight 먼저, 그다음 점수 순)."""
+    return ref_links.list_links(kind=kind, batch=batch, limit=limit)
+
+
+@mcp.tool()
+def add_insight_link(
+    a: Annotated[int, Field(description="게시물 id")],
+    b: Annotated[int, Field(description="다른 주제의 게시물 id")],
+    reason: Annotated[str, Field(min_length=1, description=(
+        "같이 보면 어떤 인사이트가 생기는지 2~3문장. 글자가 겹치지 않아도 뜻이 통하는 연결이 핵심 "
+        "(예: 영화의 '반복되는 복도 장면' ↔ 키에르케고르의 '반복' 개념)"))],
+    strength: Annotated[float, Field(ge=0, le=1, description="연결의 강도 0~1")] = 0.8,
+) -> dict:
+    """두 게시물 사이에 Claude가 판단한 insight 연결을 단다. 조합(linked)에서 자동 연결보다 무겁게 쓰인다."""
+    return _ref(ref_links.add_insight, a, b, reason, who="claude", score=strength)
+
+
+@mcp.tool()
+def reference_design_groups(
+    threshold: Annotated[float, Field(ge=0.05, le=1, description="높을수록 엄격하게 묶음")] = 0.3,
+) -> list[dict]:
+    """디자인이 닮은 게시물끼리 묶은 '디자인 모음' 목록."""
+    return ref_links.design_groups(threshold=threshold)
+
+
+@mcp.tool()
+def fetch_meta_links(
+    urls: Annotated[list[str], Field(min_length=1, description="Meta AI가 준 JSON 다운로드 링크들 (보통 주제별 4개)")],
+    batch: Annotated[Optional[str], Field(description="묶음 이름. 비우면 오늘 날짜 (예: 2026-09-25)")] = None,
+    import_now: Annotated[bool, Field(description="받은 뒤 바로 orchestra 에 가져오기")] = True,
+) -> dict:
+    """병철이 채팅에 붙여 준 Meta 다운로드 링크를 노트북의 inbox\\<묶음>\\ 에 받고 바로 가져온다.
+
+    링크가 JSON 대신 웹페이지(로그인 화면 등)를 돌려주면 저장하지 않고 failed 에 이유를 담는다.
+    """
+    got = _ref(ref_collect.fetch_to_inbox, urls, batch)
+    if import_now and got["saved"]:
+        got["import"] = _ref(ref_collect.import_inbox, got["batch"])
+    return got
+
+
+@mcp.tool()
+def import_reference_json(
+    content: Annotated[Optional[str], Field(description="JSON 파일 내용(글) 그대로")] = None,
+    content_base64: Annotated[Optional[str], Field(description=(
+        "JSON 파일 내용을 base64 로 — Google Drive 커넥터 download_file_content 가 돌려준 content 값을 그대로 넣는다"))] = None,
+    file_name: Annotated[str, Field(description="원래 파일 이름 (예: philosophy_top10.json). 항목에 주제가 없으면 이 이름으로 주제를 짐작")] = "meta.json",
+    batch: Annotated[Optional[str], Field(description="수집 묶음 이름 (예: 2026-09-25). 비우면 JSON 안의 수집일, 그것도 없으면 파일 이름")] = None,
+    topic: Annotated[Optional[str], Field(description="항목에 주제가 없을 때 쓸 주제 (영화·철학·음악·책)")] = None,
+    image_urls: Annotated[bool, Field(description="항목의 이미지가 https:// 주소면 내려받아 사본 저장")] = True,
+) -> dict:
+    """JSON 을 orchestra 레퍼런스로 바로 저장한다 (파일을 inbox 에 둘 필요 없음).
+
+    Google Drive 커넥터로 읽었을 때: download_file_content 의 content(base64)를 content_base64 에 그대로 넘긴다.
+    (base64 를 직접 풀어 옮겨 적지 말 것 — 긴 파일에서 글자가 틀어진다.)
+    같은 게시물은 새로 만들지 않고 순위·재등장만 갱신하고, 디자인·내용 연결을 계산하고, 기억 저장소에 Meta 수집 기록을 남긴다.
+    이미지 파일 이름만 적힌 항목은 이미지 없이 저장된다.
+    """
+    if content_base64:
+        import base64
+        import binascii
+
+        try:
+            data = base64.b64decode(content_base64.split(",", 1)[-1] if content_base64.startswith("data:") else content_base64)
+        except (binascii.Error, ValueError):
+            raise ToolError("content_base64 를 풀 수 없습니다.") from None
+    elif content:
+        data = content.encode("utf-8")
+    else:
+        raise ToolError("content 또는 content_base64 중 하나가 필요합니다.")
+    return _ref(ref_collect.import_json, data, file_name, download_images=image_urls, batch=batch, topic_hint=topic)
+
+@mcp.tool()
+def instagram_collect_now() -> dict:
+    """인스타그램 공식 API(해시태그 인기 게시물)로 영화·철학·음악·책 주제별 10개를 지금 모아 orchestra 에 저장한다.
+
+    설정(.env IG_USER_ID, IG_ACCESS_TOKEN)이 없으면 오류. 평소에는 서버가 3일마다 알아서 모은다.
+    모은 게시물은 디자인·내용 설명이 비어 있으니 view_reference 로 보고 describe_reference 로 채운다.
+    """
+    return _ref(ref_instagram.collect_now)
+
+
+# ---------------------------------------------------------------- 레퍼런스: 읽기 · 내용 주제 색인 · 저장한 조합
+# 흐름: reading_plan → (브라우저로 읽기 또는 fetch_web_text) → save_reading → index_reference(게시물 색인)
+#       → save_combination(구성품 역할 + 종합 설명). 조합 채택·보관은 병철이 화면에서 한다.
+
+class ThemeTag(BaseModel):
+    name: str = Field(description="내용 주제 이름 2~12자. 매체가 아니라 '무엇을 말하나' (예: 기억과 시간, 고독의 쓸모, 몸의 기억). "
+                                  "이미 있는 주제(list_themes)와 뜻이 같으면 그 이름을 그대로 쓴다")
+    reason: Optional[str] = Field(None, description="왜 이 주제에 속하는지 한 문장")
+    weight: float = Field(1.0, description="1 = 중심 주제, 0.5 = 곁가지")
+    description: Optional[str] = Field(None, description="새 주제일 때만: 이 주제가 무엇을 묻는지 한두 문장")
+
+
+class ComboPart(BaseModel):
+    ref_id: int = Field(description="게시물·글 id")
+    role: str = Field(description="구성품 설명: 이 조합 안에서 맡는 역할 1~2문장 (예: '질문을 던지는 장면', '개념의 뼈대를 주는 글')")
+
+
+def _theme_dicts(items: Optional[list[ThemeTag]]) -> list[dict]:
+    return [t.model_dump() for t in (items or [])]
+
+
+@mcp.tool()
+def reading_plan() -> dict:
+    """읽기 작업을 시작할 때 먼저 부른다: 읽을 사이트 목록·규칙, 병철이 '읽어 줘' 하고 넣은 주소, 지금 있는 내용 주제,
+    주제가 아직 안 붙은 게시물 수, 최근 저장한 글."""
+    th = ref_themes.list_themes()
+    return {
+        "sources": _ref(ref_reading.sources),
+        "queue": ref_reading.queue_list(),
+        "themes": [{"name": t["name"], "count": t["count"], "topics": t["topics"]} for t in th],
+        "unindexed": len(ref_themes.unindexed(500)),
+        "recent_readings": [{"id": r["id"], "title": r["title"], "site": r.get("site"), "topic": r["topic"]}
+                            for r in refs.list_references(medium="글", limit=15)],
+    }
+
+
+@mcp.tool()
+def fetch_web_text(
+    url: Annotated[str, Field(description="글 주소")],
+    max_chars: Annotated[int, Field(ge=1000, le=60000, description="본문 최대 글자 수")] = 20000,
+) -> dict:
+    """노트북에서 글 주소를 열어 제목·글쓴이·사이트·본문을 뽑아 준다(브라우저 없이). 본문이 비었거나
+    자바스크립트로만 보이는 사이트면 데스크톱 앱 브라우저로 읽는다. 읽은 뒤 save_reading 으로 저장."""
+    return _ref(ref_reading.fetch_web_text, url, max_chars)
+
+
+@mcp.tool()
+def save_reading(
+    url: Annotated[str, Field(description="글 주소")],
+    title: Annotated[str, Field(description="글 제목 (원어 그대로, 필요하면 '원제 — 한국어 뜻')")],
+    topic: Annotated[Literal["영화", "철학", "음악", "책"], Field(description="종류: 이 글이 가장 가까운 매체·분야")],
+    summary: Annotated[str, Field(description="요약 3~6문장, Claude 의 말로 (원문 문장을 옮기지 않는다). "
+                                              "무엇을 주장하고, 어떤 예를 들고, 어떤 질문을 남기는지")],
+    themes: Annotated[list[ThemeTag], Field(description="내용 주제 1~4개")],
+    keywords: Annotated[Optional[list[str]], Field(description="개념 키워드 3~8개")] = None,
+    excerpt: Annotated[Optional[str], Field(description="가장 중요한 한 대목 인용 300자 이하 (원문 그대로)")] = None,
+    author: Annotated[Optional[str], Field(description="글쓴이")] = None,
+    site: Annotated[Optional[str], Field(description="실린 곳 (예: Aeon)")] = None,
+) -> dict:
+    """읽은 웹 글을 '글'로 저장하고 내용 주제를 단다. 같은 주소면 새로 고친다. 원문 전체는 저장하지 않는다."""
+    r = _ref(ref_reading.save_reading, url, title, topic, summary, "claude", author, site, excerpt, keywords,
+             _theme_dicts(themes))
+    return {"action": r["action"], "reference": _ref_summary(r["reference"]),
+            "themes": [t["name"] for t in r["themes"]], "links": r["links"]}
+
+
+@mcp.tool()
+def list_themes() -> list[dict]:
+    """내용 주제 색인 전체: 이름, 설명, 속한 수, 종류별 수(kinds 가 3 이상이면 서로 다른 종류가 모인 좋은 글감), 큰 주제."""
+    return [{k: t[k] for k in ("id", "name", "description", "count", "topics", "media", "kinds", "parent", "children",
+                                "combos")} for t in ref_themes.list_themes()]
+
+
+@mcp.tool()
+def view_theme(theme: Annotated[str, Field(description="주제 이름 또는 id")]) -> dict:
+    """주제 하나: 속한 게시물·글(이유 포함), 같이 자주 붙는 주제, 이 주제로 만든 조합."""
+    t = _ref(ref_themes.get_theme, theme)
+    t["members"] = [{k: m.get(k) for k in ("id", "topic", "medium", "title", "content_desc", "site", "reason", "weight")}
+                    for m in t["members"]]
+    return t
+
+
+@mcp.tool()
+def set_theme(
+    name: Annotated[str, Field(description="주제 이름 (없으면 새로 만든다)")],
+    description: Annotated[Optional[str], Field(description="이 주제가 무엇을 묻는지 한두 문장")] = None,
+    parent: Annotated[Optional[str], Field(description="큰 주제 이름 (예: '시간' 아래 '기억과 시간')")] = None,
+    new_name: Annotated[Optional[str], Field(description="이름을 바꿀 때")] = None,
+) -> dict:
+    """주제를 만들거나 설명·큰 주제·이름을 고친다."""
+    t = _ref(ref_themes.ensure_theme, name, "claude", description, parent)
+    if new_name or description or parent:
+        t = _ref(ref_themes.update_theme, t["id"], new_name, description, parent)
+    return {k: t.get(k) for k in ("id", "name", "description", "parent_id")}
+
+
+@mcp.tool()
+def merge_themes(
+    source: Annotated[str, Field(description="없앨 주제 이름 또는 id")],
+    into: Annotated[str, Field(description="남길 주제 이름 또는 id")],
+) -> dict:
+    """뜻이 같은 두 주제를 하나로 합친다 (source 의 게시물·글·조합이 into 로 옮겨감)."""
+    s = _ref(ref_themes.get_theme, source)
+    d = _ref(ref_themes.get_theme, into)
+    t = _ref(ref_themes.merge_themes, s["id"], d["id"])
+    return {"into": t["name"], "count": len(t["members"])}
+
+
+@mcp.tool()
+def index_reference(
+    reference_id: Annotated[int, Field(description="게시물·글 id")],
+    themes: Annotated[list[ThemeTag], Field(description="내용 주제 1~4개")],
+    replace: Annotated[bool, Field(description="True 면 기존 주제를 지우고 이것으로 바꿈")] = False,
+) -> dict:
+    """게시물(또는 글)의 내용을 읽고 내용 주제를 단다. 먼저 list_themes 로 있는 주제를 확인하고 뜻이 같으면 재사용."""
+    got = _ref(ref_themes.assign, reference_id, _theme_dicts(themes), "claude", replace)
+    return {"reference_id": reference_id, "themes": [{"name": t["name"], "reason": t["reason"]} for t in got]}
+
+
+@mcp.tool()
+def list_unindexed_references(
+    limit: Annotated[int, Field(ge=1, le=100)] = 30,
+    medium: Annotated[Optional[Literal["게시물", "글"]], Field(description="게시물 또는 글만")] = None,
+) -> list[dict]:
+    """내용 설명은 있는데 주제가 아직 안 붙은 게시물·글 (index_reference 할 차례)."""
+    return [{k: r.get(k) for k in ("id", "topic", "medium", "title", "content_desc", "description", "keywords", "caption")}
+            for r in ref_themes.unindexed(limit, medium)]
+
+
+@mcp.tool()
+def save_combination(
+    title: Annotated[str, Field(description="조합 제목 = 이 글감의 가제 (예: '반복은 지루함인가 구원인가')")],
+    parts: Annotated[list[ComboPart], Field(description="구성품 2~8개와 각자의 역할. 서로 다른 종류(영화·철학·음악·책)와 글·게시물을 섞을수록 좋다")],
+    synthesis: Annotated[str, Field(description="종합 설명 4~8문장: 이것들을 엮으면 어떤 이야기·질문이 되는지, 구성품들이 어떻게 서로를 비추는지")],
+    themes: Annotated[list[str], Field(description="이 조합이 다루는 내용 주제 이름 1~3개")],
+    angle: Annotated[Optional[str], Field(description="글쓰기 방향: 첫 문장 제안과 3~4단 구성")] = None,
+) -> dict:
+    """주제를 중심으로 게시물·글을 묶어 글감(조합)으로 저장한다. 상태는 '후보'. 채택은 병철이 화면에서."""
+    c = _ref(ref_themes.save_combo, title, [p.model_dump() for p in parts], "claude", synthesis, angle, themes)
+    return {"combo_id": c["id"], "title": c["title"], "topics": c["topics"], "themes": [t["name"] for t in c["themes"]]}
+
+
+@mcp.tool()
+def describe_combination(
+    combo_id: Annotated[int, Field(description="조합 id")],
+    synthesis: Annotated[Optional[str], Field(description="종합 설명 4~8문장")] = None,
+    roles: Annotated[Optional[dict[str, str]], Field(description="{게시물·글 id: 역할 설명}")] = None,
+    angle: Annotated[Optional[str], Field(description="글쓰기 방향")] = None,
+    title: Annotated[Optional[str], Field(description="제목을 바꿀 때")] = None,
+    themes: Annotated[Optional[list[str]], Field(description="내용 주제 이름 (주면 바꿈)")] = None,
+) -> dict:
+    """저장된 조합(병철이 화면에서 저장한 것 포함)에 종합 설명·구성품 역할·글쓰기 방향을 채운다."""
+    c = _ref(ref_themes.update_combo, combo_id, title, synthesis, angle,
+             {int(k): v for k, v in (roles or {}).items()}, themes, None, "claude")
+    return {"combo_id": c["id"], "missing": c["missing"]}
+
+
+@mcp.tool()
+def list_saved_combinations(
+    status: Annotated[Optional[Literal["후보", "채택", "보관"]], Field(description="상태로 거르기")] = None,
+) -> list[dict]:
+    """저장된 조합: 제목, 종합 설명, 구성품(역할), 주제, 비어 있는 칸(missing)."""
+    out = []
+    for c in ref_themes.list_combos(status):
+        out.append({"id": c["id"], "title": c["title"], "status": c["status"], "synthesis": c["synthesis"],
+                    "angle": c["angle"], "themes": [t["name"] for t in c["themes"]], "missing": c["missing"],
+                    "parts": [{"id": i["id"], "topic": i["topic"], "medium": i["medium"], "title": i["title"],
+                               "role": i["role"]} for i in c["items"]]})
+    return out
+
+
+# ---------------------------------------------------------------- 금융 (6단계)
+# 관계 채택·기각과 혁신 가중치 변경은 병철만 화면에서 한다. 여기에는 만들지 않는다.
+
+def _fin(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except (fin_collect.FinanceError, memory.NoteRuleError) as e:
+        raise ToolError(str(e)) from None
+
+
+@mcp.tool()
+def finance_status() -> dict:
+    """금융 자료가 언제 마지막으로 받아졌는지, 지표·기업·분기·관계 후보가 몇 개인지."""
+    return fin.status()
+
+
+@mcp.tool()
+def refresh_finance(
+    part: Annotated[Literal["all", "macro", "prices", "companies"], Field(description="all=전부, macro=FRED 거시, prices=섹터 ETF 가격, companies=SEC 분기 실적")] = "all",
+) -> dict:
+    """공개 데이터(FRED·Stooq·SEC)에서 지금 새로 받는다. 서버가 하루 한 번 알아서 받으므로 급할 때만. 1~2분 걸릴 수 있다."""
+    return _fin(fin_scheduler.run, part)
+
+
+@mcp.tool()
+def list_finance_series(kind: Annotated[Optional[Literal["macro", "price"]], Field(description="macro=거시, price=섹터 ETF")] = None) -> list[dict]:
+    """받아 둔 시계열 목록 (id, 이름, 기간)."""
+    return fin.list_series(kind)
+
+
+@mcp.tool()
+def macro_lead_lag(
+    a: Annotated[str, Field(description="지표 A id (예: PPIACO)")],
+    b: Annotated[str, Field(description="지표 B id (예: CPIAUCSL)")],
+    mode: Annotated[Literal["yoy", "diff", "mom", "level"], Field(description="변환. 기본 yoy(전년 같은 달 대비 %)")] = "yoy",
+    since: Annotated[Optional[str], Field(description="이 날짜 이후만 (YYYY-MM-01)")] = None,
+) -> dict:
+    """두 거시 지표의 선행·후행: 단위근 검정, 교차상관(±12개월, 본페로니 보정), 그랜저 검정(참고). 차트용 값은 빼고 돌려준다."""
+    rep = _fin(fin.macro_pair, a, b, mode, 12, since)
+    rep.pop("chart", None)
+    rep["xcorr"]["lags"] = [x for x in rep["xcorr"]["lags"] if x["significant"]]  # 기준을 넘은 시차만
+    return rep
+
+
+@mcp.tool()
+def macro_lead_lag_table(mode: Annotated[Literal["yoy", "diff", "mom", "level"], Field(description="변환")] = "yoy") -> list[dict]:
+    """모든 거시 지표 쌍에서 '누가 몇 개월 먼저 움직이나' 표. 보정 기준을 넘은 것부터."""
+    return _fin(fin.macro_matrix, mode)
+
+
+@mcp.tool()
+def company_quarters(
+    ticker: Annotated[str, Field(description="미국 공시 기업 티커 (예: NVDA)")],
+    n: Annotated[int, Field(ge=4, le=20, description="최근 몇 분기")] = 8,
+) -> dict:
+    """분기 실적 궤적: 매출·매출총이익·영업이익·순이익·연구개발비·설비투자·재고·영업현금흐름, 이익률, FCF, 가이던스 대비 차이."""
+    return _fin(fin.company_quarters, ticker, n)
+
+
+@mcp.tool()
+def add_finance_company(
+    ticker: Annotated[str, Field(description="미국 공시 기업 티커")],
+    sector: Annotated[Optional[str], Field(description="섹터 ETF 코드 (XLK 등)")] = None,
+) -> dict:
+    """관심 기업을 추가하고 SEC 에서 분기 실적을 바로 받는다 (외국 20-F 기업은 안 됨)."""
+    return _fin(fin_collect.refresh_company, ticker, None, None, sector)
+
+
+@mcp.tool()
+def add_guidance(
+    ticker: Annotated[str, Field(description="티커")],
+    text: Annotated[str, Field(description="회사가 한 말 원문 (실적 발표문·콜에서)")],
+    period_label: Annotated[Optional[str], Field(description="예: FY26 Q3")] = None,
+    period_end: Annotated[Optional[str], Field(description="가이던스가 가리키는 분기 마지막 날 YYYY-MM-DD")] = None,
+    metric: Annotated[Optional[Literal["revenue", "gross_profit", "op_income", "net_income", "capex", "rnd", "ocf", "inventory"]], Field(description="숫자로 비교할 지표")] = None,
+    low: Annotated[Optional[float], Field(description="범위 아래 (달러, 원 단위 그대로: 65억 달러 = 6500000000)")] = None,
+    high: Annotated[Optional[float], Field(description="범위 위")] = None,
+) -> dict:
+    """회사 가이던스를 저장한다. 실적이 나오면 화면에 '상회/범위 안/하회'가 붙는다. 출처는 text 에 함께 적는다."""
+    return _fin(fin.add_guidance, ticker, text, period_label, period_end, metric, low, high)
+
+
+@mcp.tool()
+def sector_strength(months: Annotated[int, Field(ge=1, le=24, description="몇 개월 수익률로 비교")] = 6) -> dict:
+    """섹터 ETF 의 SPY 대비 초과수익(%p) × 혁신 강도(관심 기업 연구개발비·설비투자 대리지표)."""
+    return _fin(fin.sector_strength, months)
+
+
+@mcp.tool()
+def add_edge_candidate(
+    src: Annotated[str, Field(description="출발 회사 티커")],
+    dst: Annotated[str, Field(description="도착 회사 티커")],
+    kind: Annotated[Literal["고객", "공급", "경쟁", "파트너", "합작"], Field(description="src 에게 dst 가 무엇인가. 예: NVDA→TSM 공급 = TSM 이 NVDA 에 공급")],
+    confidence: Annotated[Literal["공시", "추정"], Field(description="공시=공시 문서에 적혀 있음(링크 필수), 추정=기사·정황")],
+    source_url: Annotated[Optional[str], Field(description="근거 문서 주소")] = None,
+    section: Annotated[Optional[str], Field(description="공시의 어느 부분 (예: 10-K Item 1 고객 집중도 10% 이상)")] = None,
+    as_of: Annotated[Optional[str], Field(description="기준 시점 (예: FY2025 10-K)")] = None,
+    note: Annotated[Optional[str], Field(description="한두 줄 설명")] = None,
+) -> dict:
+    """기업 관계를 '후보'로 올린다. 채택·기각은 병철이 화면에서 근거와 함께 한다.
+    가장 강한 근거는 10-K 의 고객 집중도(매출 10% 이상 고객) 문단이다."""
+    return _fin(fin.add_edge_candidate, src, dst, kind, confidence, "claude", source_url, section, as_of, note)
+
+
+@mcp.tool()
+def list_edges(
+    status: Annotated[Optional[Literal["후보", "채택", "기각"]], Field(description="상태로 거르기")] = None,
+    ticker: Annotated[Optional[str], Field(description="이 회사가 낀 관계만")] = None,
+) -> list[dict]:
+    """기업 관계 목록."""
+    return fin.list_edges(status, ticker)
+
+
 if __name__ == "__main__":
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")  # 인스타그램 API 설정 등
     init_db()
     mcp.run("stdio")
