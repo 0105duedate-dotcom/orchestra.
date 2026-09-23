@@ -2,8 +2,8 @@
 개인용 로컬 웹사이트. Python 64비트 + FastAPI + SQLite. 5개월간 모듈을 하나씩 추가한다.
 
 ## 모듈
-- finance: 거시 선행·후행 관계, 섹터 상대강도(거시×혁신), 해외상장사 분기 실적 궤적, 기업 관계 그래프 (스키마 v7, v9, v10, v11)
-  - 코드: app/modules/finance/ — collect.py(FRED·토스증권·Alpha Vantage·Stooq·SEC 받기), analysis.py(통계, 표준 라이브러리만), store.py(조회·가이던스·가중치·관계·견해), scheduler.py(하루 한 번), router.py
+- finance: 거시 선행·후행 관계, 섹터 상대강도(거시×혁신), 해외상장사 분기 실적 궤적, 기업 관계 그래프, 미국 주요 지수 (스키마 v7, v9, v10, v11, v12, v13, v14)
+  - 코드: app/modules/finance/ — collect.py(FRED·토스증권·Alpha Vantage·Stooq·SEC 받기), analysis.py(통계, 표준 라이브러리만), store.py(조회·가이던스·가중치·관계·견해), scheduler.py(하루 한 번 + 지수 3시간마다), router.py
   - 출처(.env, 설정법 config/금융_API_설정방법.txt): FRED_API_KEY 있으면 FRED 공식 API(없으면 키 없는 CSV — 2026-09 막힘 확인).
     가격은 TOSS_CLIENT_ID·TOSS_CLIENT_SECRET(토스증권 Open API 일봉→월말 종가, 처음 15년·이후 1년) → ALPHAVANTAGE_API_KEY → Stooq(막힘) 순
     collect.source_status() 가 쓰는 출처를 알려 줌(키 값은 절대 내보내지 않음). 네트워크 오류는 모두 FinanceError 로
@@ -11,7 +11,7 @@
     Claude 가 커넥터(Bigdata.com·Pinegap·FactSet 등)나 웹 검색으로 읽고 MCP add_market_view 로 넣음(원문 복사 금지, 요약). 화면 각 칸 아래 표시
   - 설정 config/finance.json (거시 지표·섹터 ETF·관심 기업). 미국 10-Q 공시 기업만 (외국 20-F 는 분기 숫자 없음)
   - .env SEC_USER_AGENT=이름 이메일 이 있어야 SEC 가 받아 줌. 자동 받기: 새벽 4시 이후 하루 한 번 (ORCHESTRA_FIN_AUTO=0 이면 끔)
-  - 테이블 fin_series·fin_obs(월별) · fin_companies·fin_quarters(분기, derived=누적값에서 빼서 만든 값) · fin_guidance · fin_edges · fin_settings
+  - 테이블 fin_series·fin_obs(월별) · fin_companies·fin_quarters(분기, derived=누적값에서 빼서 만든 값) · fin_guidance · fin_edges·fin_pairs·fin_names · fin_daily(지수 일별) · fin_settings
   - 실적 발표 표(스키마 v10, reports.py): fin_reports 한 줄 = 회사가 발표한 분기 하나 (회사의 회계연도 fy·fq 기준, 달력 분기 아님)
     발표 수치 = 그 분기를 처음 보고한 10-Q/10-K 의 값(SEC companyfacts 를 접수번호 accn + 보고 기간 끝으로 골라냄, 나중에 고친 값 아님)
     4분기 = 1년 − 3분기 보고서의 9개월 누적(derived). 실적발표일 = 분기 끝~10-Q 제출 사이 마지막 8-K 항목 2.02 제출 시각(미국 동부, 장전/장중/장후)
@@ -21,21 +21,55 @@
     SEC 원본 숫자가 없을 때만 AV 재무제표 값을 prov(v11)로 임시 표시 '(AV)'. 토스증권 화면과 대조(2026-09-23): 매출·순이익은 15개 중 XOM 외 모두 일치,
     영업이익은 자료 회사가 매각 이익 등을 달리 넣어 INTC·MRVL·GOOGL·NVDA·MSFT 일부 분기가 다름(SEC 원본이 회사 공시 그대로)
     10-Q 전 발표(은행)·companyfacts 에 숫자가 아직 없는 서류(2026-08 XOM 2분기)도 줄은 만들고 notes 에 적음
-    Alpha Vantage(무료 키 하루 25번 → config alphavantage_daily 기본 20, fin_settings av_budget 로 셈, 호출 간격 13초):
-    EARNINGS(조정 EPS·EPS 컨센서스·발표일) · EARNINGS_ESTIMATES(매출 컨센서스·다음 분기) · INCOME_STATEMENT(대조) · EARNINGS_CALENDAR(예정일)
+    Alpha Vantage(무료 키 하루 25번 → config alphavantage_daily 기본 20, fin_settings av_budget 로 셈, 호출 간격 13초, 'premium' 문구는 그 호출만 실패):
+    EARNINGS_ESTIMATES(앞으로의 추정치) · INCOME_STATEMENT(대조) · EARNINGS_CALENDAR(예정일). EARNINGS 는 부르지 않음
     응답은 fin_av_cache 에 보관, reports.apply_av 가 네트워크 없이 합침. 받을 순서는 reports.av_plan (처음·새 실적 후 우선, 같은 날 두 번 안 받음)
-    EARNINGS_ESTIMATES 의 옛 EPS 는 분할 전 기준이라 과거 분기 EPS 컨센서스는 EARNINGS 의 estimatedEPS 를 쓴다
-    검증(verdict): 두 출처 일치(SEC vs AV 재무제표 1% 안) / 정의 차이 / 확인 필요(EPS×주식≠순이익, 이익>매출, 컨센서스와 25% 넘게 차이) / 대조 전
-    지수 편입: 위키백과 S&P 500·Nasdaq-100 표(30일마다, fin_settings index_members). 토스증권 Open API 에는 실적·컨센서스가 없음(2026-09 확인)
-    API /companies/{t}/reports · POST /companies/{t}/verify, 새로 받기 part=consensus. 화면 ③ 위 '실적 발표 — 회계연도 기준' 표
+    컨센서스(v12, fin_estimates): 지난 분기 컨센서스는 두지 않는다(병철 요청 2026-09). 아직 발표 안 된 기간만 —
+    다음 분기·그다음 분기(발표 예정일 포함) · 이번 회계연도(진행 중) · 다음 회계연도. 평균·최고~최저·애널리스트 수·30/90일 전 평균·30일 올림/내림 수
+    fin_reports 의 eps_adj·eps_est·rev_est 열은 v12 부터 비워 둠(옛 열, 쓰지 않음). 화면 ③ '앞으로의 컨센서스 — 추정치' 표(다음 회계연도 줄 강조)
+    검증(verdict): 두 출처 일치(SEC vs AV 재무제표 1% 안) / 정의 차이 / 확인 필요(EPS×주식≠순이익 15% 넘게, 이익>매출) / 대조 전
+    지수 편입: 위키백과 S&P 500 표(30일마다, fin_settings index_members). Nasdaq-100 위키 표는 2026-09 사라짐 → QQQ 보유 종목(AV ETF_PROFILE 한 번)
+    토스증권 Open API 에는 실적·컨센서스가 없음(2026-09 확인)
+    법인 바뀐 회사: collect.PRIOR_CIKS(XOM 2026 새 CIK 0002115436 ← 옛 0000034088). 옛 CIK 의 분기(새 CIK 첫 분기 이전)를 합쳐 notes '옛 법인' 표시
+    API /companies/{t}/reports(reports·estimates·next_announce) · POST /companies/{t}/verify, 새로 받기 part=consensus
   - 거시 그래프: 2010년 이전은 6개월 평균 한 점, 이후 월별 (화면만, 계산은 월별)
-  - 6a: 변환(yoy 등) → ADF 단위근(-2.86) → 교차상관 ±12개월 + 본페로니 보정 → 그랜저(참고용). 6c 혁신 강도는 '대리지표일 뿐' 경고 고정
+  - 미국 주요 지수(v14, fin_daily 일별 종가): 나스닥 종합 NASDAQCOM·S&P 500 SP500·다우 DJIA = FRED 일별(키 있으면 API, 없으면 CSV),
+    러셀 2000 = IWM ETF 종가로 대신(FRED 2019년에 러셀 뺌, 토스 Open API 는 코스피·코스닥만, AV INDEX_DATA 는 유료) — 화면·MCP 에 '대신' 표시 필수.
+    collect.refresh_indices: 최근 약 14개월 일별 → fin_daily, 하루 한 번 월별 계열(fin_series kind=macro, '(월평균)'/'(IWM 월말)')도 만들어 거시 선행·후행에 들어감.
+    미국 동부 16:15 전이면 오늘 줄은 버림(장중 값 방지). 서버가 3시간마다(scheduler INDEX_EVERY_HOURS) 확인, fin_settings indices_at.
+    store.index_quotes: 종가·전일 대비·1개월(21거래일 전)·올해(지난해 마지막 종가 대비)·60거래일 선. 화면 금융 탭 맨 위 네 칸(한국식: 오름 빨강·내림 파랑), 누르면 거시 A 로.
+    config finance.json "indices" 로 목록 바꿀 수 있음. API GET /indices, 새로 받기 part=indices
+  - 6a: 변환(yoy 등) → ADF 단위근(-2.86) → 교차상관 ±12개월 → 네 관문 판정 → 그랜저(참고용). 6c 혁신 강도는 '대리지표일 뿐' 경고 고정
+    네 관문(2026-09 병철 요청으로 보수적으로): ① 자기상관 보정 — 유효 표본 수(Pyper·Peterman 1998) + t 분포 + 본페로니(25개 시차)
+    ② 사전 백색화 — A 에 AR(1~4, AIC) 맞춰 A·B 둘 다 걸러낸 뒤 같은 방향·기준 넘음(시차 ±1 허용) ③ 앞·뒤 절반 같은 방향·절반 이상 크기 ④ |r|≥0.3
+    판정 verdict: 넷 다 = 뚜렷함(significant), 2~3개 + ①·② 중 하나 = 약함, 나머지 = 우연일 수 있음. 가짜 자료 시험: 서로 무관한 AR(0.98) 60쌍 → 뚜렷함 0, 약함 1
+    그랜저는 두 지표가 ADF 통과했을 때만, p<0.01 (analysis.GRANGER_ALPHA). t 임계값은 lru_cache
     변환은 A·B 따로(mode, mode_b). auto = 단위가 %·%p 면 원래 값, 아니면 전년 대비 % (analysis.suggest_mode). 차트는 기본 좌우 두 축(실제 값, chart.a_raw/b_raw), 0~1 눌러 담기·B 축 뒤집기 선택
-  - 관계(fin_edges)는 항상 '후보'로 생김. 채택·기각은 store.decide_edge() 하나뿐, 화면 버튼에서만, 근거 필수 → byeong 결정 note
-    '공시'는 출처 링크 필수. 가장 강한 근거는 10-K 고객 집중도(매출 10% 이상)
+  - 관계(fin_edges, v13 에서 다시 만듦): 종류 공급·경쟁·파트너·합작·투자 + item(무엇을, 필수).
+    화살표 = 물건·돈이 흐르는 쪽: 공급 = src 가 dst 에 item 을 판다 (MU→NVDA 'HBM 메모리'), 투자 = src 가 dst 주식을 산다(워런트 포함).
+    경쟁·파트너·합작은 방향 없음(중복 검사도 양방향). 옛 규칙('src 에게 dst 가 무엇인가')의 '공급'은 v13 이관 때 두 끝을 바꿨고 '고객'은 '공급'이 됨
+    같은 두 회사가 여러 줄 가능(엔비디아→메타 GPU 공급 + 메타 자체 칩 MTIA 와 경쟁). store.company_relations(t) = 상대마다 역할(고객·공급사·경쟁사·제휴·투자)
+    회사 한국어 이름: fin_names(v13) → store.KNOWN_NAMES → fin_companies.name → 티커. 문장: store.edge_sentence ('마이크론 → 엔비디아 · 공급 : HBM')
+    관계는 항상 '후보'로 생김. 채택·기각은 store.decide_edge() 하나뿐, 화면 버튼에서만, 근거 필수 → byeong 결정 note.
+    Claude 는 후보의 설명(item·why·note·출처·위치·시점·신뢰도)만 update_edge_candidate 로 고칠 수 있음(두 회사·종류·상태는 못 바꿈).
+    이미 채택·기각된 관계는 비어 있는 item·why 만 채울 수 있음(결정·병철이 본 내용은 그대로). 화면 PATCH(by=byeong)는 상태와 상관없이 설명 수정
+    why(v14): 왜 이 관계인가 — 쉬운 말 한두 문장(공급: 왜 이 회사에서 사나, 경쟁: 어디서 왜 부딪히나, 제휴·투자: 왜 손잡나). MCP 에선 필수(10자 이상).
+    fin_pairs(v14, a<b): 두 회사 사이 관계 전체를 한두 문장으로(예: 메타 ↔ 엔비디아 '지금은 고객, 일부는 대체자'). set_pair_summary, 없으면 why 를 이어 붙인 자동 요약.
+    store.relation_pairs: 두 회사 선을 하나로 묶음(kinds, flow ab/ba/both, mixed=종류 둘 이상). relation_explanations(center, only_mixed) → 화면 맨 아래 '관계 설명'
+    '공시'는 출처 링크 필수. 가장 강한 근거는 10-K 고객 집중도(매출 10% 이상)·공급사·경쟁 문단
+    관계 탐구(v12, fin_edge_research): Claude 정기 작업(수·토 아침)이 edge_research_plan 순서(관심 기업 중 안 본 곳 → 관계에 나온 곳 → 오래전에 본 곳)로
+    10-K 고객·공급·경쟁 문단, Bigdata.com, 웹 검색을 보고 add_edge_candidate(why 포함) → set_pair_summary(여러 겹이면) → log_edge_research.
+    edge_research_plan 의 missing_item·missing_why 도 채움. 규칙은 store.EDGE_RULES
+    그래프: 두 회사 = 선 하나(여러 겹은 굵은 검은 선 '공급+경쟁', 양쪽 흐름이면 양쪽 화살표, 투자는 마름모, 추정은 점선). 선을 누르면 작은 카드(요약·관계마다 왜),
+    좁은 화면은 그래프 아래에 펼침. 카드의 링크 → 맨 아래 '관계 설명'(data-fold edge-explain, 여러 겹 먼저, 모두 펼치기·접기, 8쌍 넘으면 fold.js 로 접힘)
+    중심을 고르고 1단계면 중심과 직접 이어진 선만 그림(별 모양), 2단계부터 이웃끼리도
   - 혁신 가중치 변경도 화면에서만, 근거 필수 → byeong 결정 note
   - MCP: finance_status, refresh_finance, list_finance_series, macro_lead_lag(_table), company_quarters, company_reports, verify_company, add_finance_company,
-    add_guidance, sector_strength, add_edge_candidate(항상 후보), list_edges, add_market_view, list_market_views. 결정·가중치 도구는 MCP에 만들지 않는다
+    add_guidance, sector_strength, add_edge_candidate(항상 후보, why 필수), update_edge_candidate, set_pair_summary, company_relations, list_edges,
+    edge_research_plan, log_edge_research, add_market_view, list_market_views, us_index_quotes.
+    결정·가중치 도구는 MCP에 만들지 않는다
+- 접기(static/fold.js, 모든 탭): data-fold="이름" 패널은 머리줄 [접기]로 숨김(브라우저 localStorage 'fold:이름'에 기억).
+  줄이 8개 넘는 표·목록(.views, #notes 등 fold.js LISTS)은 7줄만 보이고 [나머지 N줄 보기]. 표에 data-nofold 면 제외. MutationObserver 로 알아서 붙음
 - dashboard: app/modules/dashboard/router.py (/api/dashboard, 읽기만) + static/dashboard.js. 첫 화면
 - reference: 인스타 인기 게시물을 '디자인'과 '내용' 두 겹으로 저장하고, 디자인끼리 모으고, 다른 주제끼리 내용을 이어 새 게시물로 재조립한다
   - 주제: 영화 · 철학 · 음악 · 책 (db.REF_TOPICS). Meta가 3일마다 주제별 인기순 10개(총 40개)를 JSON 으로 준다
@@ -61,7 +95,10 @@
   - 글(스키마 v8): refs.medium = 게시물 | 글. 글 = Claude 가 읽은 웹 인문학·철학 글 (source='web', site=실린 곳).
     원문 전체는 저장하지 않는다: 링크 + Claude 가 쓴 요약(content_desc) + 300자 이하 인용(caption) + 키워드
     reading.py: fetch_web_text(노트북에서 본문 뽑기, 표준 라이브러리) / save_reading / 읽어 줘 대기열(data/reading_queue.json)
-    읽을 곳 config/reading_sources.json. 브라우저: 크롬 확장은 미연결, 데스크톱 앱 브라우저 창으로 읽을 수 있음(사이트마다 허용)
+    읽을 곳 config/reading_sources.json (20곳, 2026-09 영화·음악·책 사이트 추가). 브라우저: 크롬 확장은 미연결, 데스크톱 앱 브라우저 창으로 읽을 수 있음(사이트마다 허용)
+    정기 작업: 'orchestra 인문학 글 읽기 (매일)' 하루 12편 이하 + 대기열 전부 / 'orchestra 레퍼런스 정리 (3일마다)' 는 가져오기·설명·색인·조합만(읽기 없음)
+    정기 작업은 노트북 도구(orchestra-memory)를 쓰므로 반드시 '이 컴퓨터 필요'(requires_local_device)로 만든다 — 클라우드 전용이면 도구가 없음
+    reading_plan: recent_readings 80개(주소 포함, 다시 읽지 않게) · readings_by_topic
   - 내용 주제 색인(themes.py): ref_themes(이름·설명·큰 주제) · ref_theme_items(게시물/글 ↔ 주제, 이유, 비중 1/0.5)
     종류(영화·철학·음악·책)=매체, 주제=무엇을 말하나. 서로 다른 종류가 3개 이상 모인 주제 = '글감'
   - 저장한 조합: ref_combos(제목·종합 설명 synthesis·글쓰기 방향 angle·상태 후보/채택/보관) · ref_combo_items(구성품 + 역할 role) · ref_combo_themes

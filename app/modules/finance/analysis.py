@@ -7,8 +7,18 @@
 3. 교차상관: A 를 k 개월 밀어서 B 와 겹쳐 본다. k 가 +3 에서 가장 크면 'A 가 B 보다 3개월 먼저 움직인다'.
 4. 여러 번 비교 보정(본페로니): 시차 25개를 다 시험하면 우연히 하나쯤 높게 나온다. 그래서 기준선을 더 높게 잡는다.
 5. 그랜저 검정(참고용): 'A 의 과거 값이 B 의 과거 값만으로 하는 예측을 더 낫게 만드는가'. 인과가 아니라 '예측에 도움' 여부다.
+
+보수적으로 판정하는 네 관문 (2026-09 병철 요청 — 상관을 더 엄격하게)
+ ① 자기상관 보정: 거시 지표는 이번 달 값이 지난달 값과 거의 같다(기억이 길다). 그러면 360개월이 있어도 서로 다른 정보는
+    수십 개뿐이다. 두 지표의 자기상관으로 '유효 표본 수'(Pyper·Peterman 1998)를 줄여 잡고, t 분포 + 본페로니로 기준선을 다시 긋는다.
+ ② 사전 백색화(버릇 걷어내기): A 를 자기 과거로 설명하는 AR 모형을 맞추고, 같은 걸러내기를 A·B 둘 다에 적용한 뒤 다시 교차상관.
+    둘이 '각자 천천히 움직이는 버릇' 때문에 닮아 보인 것이면 여기서 사라진다 (Box·Jenkins 의 선후 관계 확인 방법).
+ ③ 기간 안정성: 겹치는 기간을 앞·뒤 절반으로 나눠 두 기간 모두 같은 방향, 전체의 절반 이상 크기여야 한다.
+ ④ 크기: |r| ≥ 0.3 (통계적으로만 의미 있고 실제로는 약한 관계를 걸러냄).
+ 네 관문을 모두 넘어야 '뚜렷함', 둘~셋이면서 ①·② 중 하나는 넘었으면 '약함(참고만)', 나머지는 '우연일 수 있음'.
 """
 import math
+from functools import lru_cache
 from typing import Optional
 
 Series = list[tuple[str, float]]  # [(YYYY-MM-01, 값)] 날짜순
@@ -155,26 +165,170 @@ def _norm_ppf(p: float) -> float:
            (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1)
 
 
+def _acf(x: list[float], max_lag: int) -> list[float]:
+    """자기상관 ρ(0..max_lag)."""
+    n = len(x)
+    if n < 3:
+        return [1.0]
+    m = sum(x) / n
+    v = sum((xi - m) ** 2 for xi in x)
+    if v <= 0:
+        return [1.0]
+    out = [1.0]
+    for k in range(1, min(max_lag, n - 2) + 1):
+        out.append(sum((x[i] - m) * (x[i + k] - m) for i in range(n - k)) / v)
+    return out
+
+
+def effective_n(n: int, acf_a: list[float], acf_b: list[float]) -> float:
+    """유효 표본 수 N* (Pyper & Peterman 1998): 1/N* = 1/N + (2/N)·Σ_{j=1..N/5} ((N−j)/N)·ρa(j)·ρb(j).
+    두 지표가 모두 '기억이 길면'(자기상관이 크면) N* 가 N 보다 훨씬 작아진다."""
+    if n < 4:
+        return float(n)
+    J = min(len(acf_a), len(acf_b)) - 1
+    J = min(J, max(1, n // 5))
+    s = sum(((n - j) / n) * acf_a[j] * acf_b[j] for j in range(1, J + 1))
+    inv = 1 / n + 2 / n * s
+    ne = 1 / inv if inv > 0 else float(n)
+    return max(3.0, min(float(n), ne))
+
+
+@lru_cache(maxsize=4096)
+def _t_crit(alpha_two_sided: float, df: float) -> float:
+    lo, hi = 0.0, 1e3
+    for _ in range(50):
+        mid = (lo + hi) / 2
+        p = _betai(df / 2, 0.5, df / (df + mid * mid))
+        if p > alpha_two_sided:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def t_crit(alpha_two_sided: float, df: float) -> float:
+    """t 분포 양쪽 꼬리 확률이 alpha 가 되는 t (이분법, 자유도는 0.1 단위로 반올림해 기억)."""
+    return _t_crit(round(alpha_two_sided, 8), round(max(df, 1.0), 1))
+
+
+def r_threshold(n_eff: float, alpha: float, tests: int) -> float:
+    """유효 표본 수 n_eff 에서, 시험 tests 번을 본페로니로 보정했을 때 우연을 넘는 |r| 기준."""
+    df = max(n_eff - 2, 1.0)
+    t = t_crit(alpha / tests, df)
+    return t / math.sqrt(t * t + df)
+
+
+def _ar_fit(x: list[float], max_p: int = 4) -> list[float]:
+    """AR(p) 계수 φ (p 는 AIC 로 1~max_p 중 고름). 평균을 뺀 값에 상수항 없이 맞춘다."""
+    n = len(x)
+    if n < 30:
+        return []
+    m = sum(x) / n
+    z = [v - m for v in x]
+    best, best_aic = [], None
+    for p in range(1, max_p + 1):
+        X = [[z[t - i] for i in range(1, p + 1)] for t in range(max_p, n)]
+        y = z[max_p:]
+        r = ols(X, y)
+        if not r or r["rss"] <= 0:
+            continue
+        aic = len(y) * math.log(r["rss"] / len(y)) + 2 * p
+        if best_aic is None or aic < best_aic:
+            best, best_aic = r["b"], aic
+    return best
+
+
+def prewhiten(a: Series, b: Series) -> tuple[Series, Series, int]:
+    """A 에 맞춘 AR 걸러내기를 A·B 둘 다에 적용 (연속된 달만). 돌려주는 값: (A 잔차, B 걸러낸 값, AR 차수)."""
+    phi = _ar_fit([v for _, v in a])
+    if not phi:
+        return [], [], 0
+    p = len(phi)
+    am, bm = dict(a), dict(b)
+    mean_a = sum(am.values()) / len(am)
+    mean_b = sum(bm.values()) / len(bm) if bm else 0.0
+
+    def filt(mp: dict, mean: float) -> Series:
+        out = []
+        for d, v in sorted(mp.items()):
+            past = [mp.get(_shift_month(d, -i)) for i in range(1, p + 1)]
+            if None in past:
+                continue
+            out.append((d, (v - mean) - sum(phi[i] * (past[i] - mean) for i in range(p))))
+        return out
+    return filt(am, mean_a), filt(bm, mean_b), p
+
+
+def _pairs(a: Series, bmap: dict, k: int) -> tuple[list[str], list[float], list[float]]:
+    ds, pa, pb = [], [], []
+    for d, v in a:
+        w = bmap.get(_shift_month(d, k))
+        if w is not None:
+            ds.append(d)
+            pa.append(v)
+            pb.append(w)
+    return ds, pa, pb
+
+
+MIN_R = 0.3   # 관문 ④
+
+
 def cross_corr(a: Series, b: Series, max_lag: int = 12, alpha: float = 0.05) -> dict:
-    """lag=k 는 'A 의 t 월 값 ↔ B 의 t+k 월 값'. k>0 에서 가장 크면 A 가 k 개월 먼저 움직인다."""
+    """lag=k 는 'A 의 t 월 값 ↔ B 의 t+k 월 값'. k>0 에서 가장 크면 A 가 k 개월 먼저 움직인다.
+    시차마다 r(그대로), n, n_eff(유효 표본 수), threshold(보정 기준), r_pw(버릇 걷어낸 뒤 r).
+    best 에는 네 관문(gates)과 판정(verdict: 뚜렷함/약함/우연일 수 있음)이 붙는다. significant = 뚜렷함."""
     bmap = dict(b)
     tests = 2 * max_lag + 1
-    z = _norm_ppf(1 - alpha / tests / 2)  # 본페로니: 기준을 시험 횟수만큼 엄하게
+    J = 60
+    acf_a, acf_b = _acf([v for _, v in a], J), _acf([v for _, v in b], J)
+    wa, wb, ar_p = prewhiten(a, b)
+    wbmap = dict(wb)
+    acf_wa, acf_wb = _acf([v for _, v in wa], J), _acf([v for _, v in wb], J)
     rows = []
     for k in range(-max_lag, max_lag + 1):
-        pa, pb = [], []
-        for d, v in a:
-            w = bmap.get(_shift_month(d, k))
-            if w is not None:
-                pa.append(v)
-                pb.append(w)
+        ds, pa, pb = _pairs(a, bmap, k)
         r = _corr(pa, pb)
         if r is None:
             continue
-        thr = z / math.sqrt(len(pa))
-        rows.append({"lag": k, "r": round(r, 3), "n": len(pa), "threshold": round(thr, 3), "significant": abs(r) > thr})
-    best = max(rows, key=lambda x: abs(x["r"])) if rows else None
-    return {"lags": rows, "best": best, "z": round(z, 2), "tests": tests}
+        ne = effective_n(len(pa), acf_a, acf_b)
+        thr = r_threshold(ne, alpha, tests)
+        _, qa, qb = _pairs(wa, wbmap, k)
+        rpw = _corr(qa, qb) if len(qa) >= 24 else None
+        thr_pw = r_threshold(effective_n(len(qa), acf_wa, acf_wb), alpha, tests) if rpw is not None else None
+        rows.append({"lag": k, "r": round(r, 3), "n": len(pa), "n_eff": round(ne, 1), "threshold": round(thr, 3),
+                     "significant": abs(r) > thr,           # 관문 ① (그 시차에서)
+                     "r_pw": round(rpw, 3) if rpw is not None else None,
+                     "threshold_pw": round(thr_pw, 3) if thr_pw is not None else None})
+    if not rows:
+        return {"lags": [], "best": None, "tests": tests, "ar_p": ar_p}
+    best = dict(max(rows, key=lambda x: abs(x["r"])))
+    k, r = best["lag"], best["r"]
+    # ② 버릇 걷어낸 뒤에도 같은 방향으로 기준을 넘나 (시차 ±1개월까지 봐 줌)
+    near = [x for x in rows if abs(x["lag"] - k) <= 1 and x["r_pw"] is not None]
+    pw_ok = [x for x in near if x["r_pw"] * r > 0 and abs(x["r_pw"]) > x["threshold_pw"]]
+    pw_best = max(near, key=lambda x: abs(x["r_pw"])) if near else None
+    # ③ 앞·뒤 절반
+    ds, pa, pb = _pairs(a, bmap, k)
+    h = len(pa) // 2
+    r1, r2 = (_corr(pa[:h], pb[:h]), _corr(pa[h:], pb[h:])) if h >= 12 else (None, None)
+    stable = (r1 is not None and r2 is not None and r1 * r > 0 and r2 * r > 0
+              and min(abs(r1), abs(r2)) >= 0.5 * abs(r))
+    gates = [
+        {"key": "autocorr", "name": "자기상관 보정", "ok": best["significant"],
+         "detail": f"|r|={abs(r):.2f} vs 기준 {best['threshold']:.2f} (유효 표본 {best['n_eff']:.0f}개 / 실제 {best['n']}개월)"},
+        {"key": "prewhiten", "name": "버릇 걷어낸 뒤", "ok": bool(pw_ok),
+         "detail": (f"AR({ar_p}) 걸러낸 뒤 r={pw_best['r_pw']:+.2f} (시차 {pw_best['lag']:+d}) vs 기준 {pw_best['threshold_pw']:.2f}"
+                    if pw_best else "자료가 짧아 계산 못 함")},
+        {"key": "stable", "name": "앞·뒤 기간", "ok": stable,
+         "detail": (f"앞 절반 r={r1:+.2f} ({ds[0][:7]}~) · 뒤 절반 r={r2:+.2f} ({ds[h][:7]}~)" if r1 is not None else "기간이 짧아 나눠 보지 못함")},
+        {"key": "size", "name": "크기", "ok": abs(r) >= MIN_R, "detail": f"|r|={abs(r):.2f} (기준 {MIN_R})"},
+    ]
+    passed = sum(g["ok"] for g in gates)
+    evidence = gates[0]["ok"] or gates[1]["ok"]   # 통계적 근거(① 또는 ②)가 하나도 없으면 크기·안정성만으론 '약함'도 아님
+    verdict = "뚜렷함" if passed == 4 else "약함" if (passed >= 2 and evidence) else "우연일 수 있음"
+    best.update(gates=gates, passed=passed, verdict=verdict, significant=verdict == "뚜렷함",
+                r_first=round(r1, 3) if r1 is not None else None, r_second=round(r2, 3) if r2 is not None else None)
+    return {"lags": rows, "best": best, "tests": tests, "ar_p": ar_p, "min_r": MIN_R}
 
 
 # ---------------------------------------------------------------- 5. 그랜저 검정 (참고용)
@@ -222,8 +376,12 @@ def f_pvalue(f: float, d1: int, d2: int) -> float:
     return _betai(d2 / 2, d1 / 2, d2 / (d2 + d1 * f))
 
 
+GRANGER_ALPHA = 0.01   # 보수적으로: 0.05 가 아니라 0.01
+
+
 def granger(x: Series, y: Series, p: int = 3) -> Optional[dict]:
-    """'x 의 과거 p 개월 값이 y 예측을 더 낫게 하나?' p 값이 0.05 보다 작으면 '도움이 된다'(참고만)."""
+    """'x 의 과거 p 개월 값이 y 예측을 더 낫게 하나?' p 값이 0.01 보다 작으면 '도움이 된다'(참고만).
+    두 지표가 정상(단위근 검정 통과)이 아니면 pair_report 가 판단을 보류한다."""
     xm, ym = dict(x), dict(y)
     dates = sorted(set(xm) & set(ym))
     rows_r, rows_u, target = [], [], []
@@ -244,7 +402,7 @@ def granger(x: Series, y: Series, p: int = 3) -> Optional[dict]:
     d2 = n - (2 * p + 1)
     f = ((r["rss"] - u["rss"]) / p) / (u["rss"] / d2)
     pv = f_pvalue(f, p, d2)
-    return {"f": round(f, 2), "p": round(pv, 4), "lags": p, "n": n, "helps": pv < 0.05}
+    return {"f": round(f, 2), "p": round(pv, 4), "lags": p, "n": n, "helps": pv < GRANGER_ALPHA, "alpha": GRANGER_ALPHA}
 
 
 # ---------------------------------------------------------------- 묶어서
@@ -272,20 +430,32 @@ def pair_report(a: Series, b: Series, mode: str = "yoy", max_lag: int = 12, sinc
     lag = best["lag"] if best else 0
     if not best:
         reading = "겹치는 기간이 너무 짧아 계산하지 못했습니다."
-    elif not best["significant"]:
-        reading = f"가장 강한 시차는 {lag:+d}개월(r={best['r']})이지만 보정한 기준선({best['threshold']})을 넘지 못해 우연일 수 있습니다."
-    elif lag > 0:
-        reading = f"A 가 B 보다 약 {lag}개월 먼저 움직입니다 (r={best['r']}, {'같은' if best['r'] > 0 else '반대'} 방향)."
-    elif lag < 0:
-        reading = f"B 가 A 보다 약 {-lag}개월 먼저 움직입니다 (r={best['r']}, {'같은' if best['r'] > 0 else '반대'} 방향)."
     else:
-        reading = f"두 지표가 같은 달에 함께 움직입니다 (r={best['r']})."
+        who = (f"A 가 B 보다 약 {lag}개월 먼저" if lag > 0 else f"B 가 A 보다 약 {-lag}개월 먼저" if lag < 0 else "같은 달에 함께")
+        dirw = "같은" if best["r"] > 0 else "반대"
+        failed = [g["name"] for g in best["gates"] if not g["ok"]]
+        if best["verdict"] == "뚜렷함":
+            reading = f"{who} 움직입니다 (r={best['r']}, {dirw} 방향). 네 관문(자기상관 보정·버릇 걷어내기·앞뒤 기간·크기)을 모두 넘었습니다."
+        elif best["verdict"] == "약함":
+            reading = (f"가장 강한 시차는 {lag:+d}개월(r={best['r']}, {dirw} 방향)이지만 네 관문 중 {best['passed']}개만 넘었습니다 "
+                       f"(못 넘은 것: {', '.join(failed)}). 참고만 하세요.")
+        else:
+            reading = (f"가장 강한 시차는 {lag:+d}개월(r={best['r']})이지만 관문을 거의 넘지 못해 우연일 수 있습니다 "
+                       f"(못 넘은 것: {', '.join(failed)}).")
+    adf_a, adf_b = adf([v for _, v in ta]), adf([v for _, v in tb])
+    both_stationary = bool(adf_a and adf_b and adf_a["stationary"] and adf_b["stationary"])
+    gr = {"a_to_b": granger(ta, tb), "b_to_a": granger(tb, ta), "held": not both_stationary,
+          "held_reason": None if both_stationary else "두 지표 중 하나 이상이 단위근 검정을 통과하지 못해(정상 아님) 그랜저 결과는 판단 보류"}
+    if gr["held"]:
+        for k2 in ("a_to_b", "b_to_a"):
+            if gr[k2]:
+                gr[k2]["helps"] = False
     return {
         "mode": mode, "mode_b": mode_b,
         "mode_label": MODES[mode] if mode == mode_b else f"A {MODES[mode]} · B {MODES[mode_b]}",
-        "adf": {"a": adf([v for _, v in ta]), "b": adf([v for _, v in tb])},
+        "adf": {"a": adf_a, "b": adf_b},
         "xcorr": xc,
-        "granger": {"a_to_b": granger(ta, tb), "b_to_a": granger(tb, ta)},
+        "granger": gr,
         "reading": reading,
         "chart": {"a": normalize(ta), "b": normalize(tb), "best_lag": lag,
                   # 좌우 두 축으로 그릴 때 쓰는 실제 값 (변환 후)

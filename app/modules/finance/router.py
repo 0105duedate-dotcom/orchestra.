@@ -35,7 +35,7 @@ def finance_meta():
 
 
 class RefreshIn(BaseModel):
-    part: Literal["all", "macro", "prices", "companies", "consensus"] = "all"
+    part: Literal["all", "macro", "prices", "companies", "consensus", "indices"] = "all"
 
 
 @router.post("/refresh", status_code=202)
@@ -43,6 +43,12 @@ def refresh(r: RefreshIn):
     """뒤에서 받기 시작. 진행 상황은 /status 의 auto.running."""
     _guard(scheduler.run_background, r.part)
     return {"started": r.part}
+
+
+@router.get("/indices")
+def indices():
+    """미국 주요 지수 최근 종가·전일 대비·연초 대비 (금융 탭 맨 위 띠)."""
+    return store.index_quotes()
 
 
 # ---- 6a 거시
@@ -85,7 +91,7 @@ def add_company(c: CompanyIn):
 
     def go():
         try:
-            collect.refresh_consensus([res["ticker"]], max_calls=4)
+            collect.refresh_consensus([res["ticker"]], max_calls=3)
         except Exception:
             pass
     threading.Thread(target=go, name=f"consensus-{res['ticker']}", daemon=True).start()
@@ -152,12 +158,25 @@ def set_weights(w: WeightsIn):
 class EdgeIn(BaseModel):
     src: str
     dst: str
-    kind: Literal["고객", "공급", "경쟁", "파트너", "합작"]
+    kind: Literal["공급", "경쟁", "파트너", "합작", "투자"]
+    item: str = Field(min_length=1)   # 무엇을 (공급 제품·경쟁 분야·제휴 내용·투자 규모)
+    why: Optional[str] = None         # 왜 이 관계인가
     confidence: Literal["공시", "추정"] = "추정"
     source_url: Optional[str] = None
     section: Optional[str] = None
     as_of: Optional[str] = None
     note: Optional[str] = None
+    src_name: Optional[str] = None
+    dst_name: Optional[str] = None
+
+
+class EdgePatchIn(BaseModel):
+    item: Optional[str] = None
+    why: Optional[str] = None
+    note: Optional[str] = None
+    source_url: Optional[str] = None
+    section: Optional[str] = None
+    as_of: Optional[str] = None
 
 
 @router.get("/edges")
@@ -169,6 +188,24 @@ def edges(status: Optional[str] = None, ticker: Optional[str] = None):
 def add_edge(e: EdgeIn):
     """병철이 화면에서 올리는 관계도 '후보'로 시작한다."""
     return _guard(store.add_edge_candidate, created_by="byeong", **e.model_dump())
+
+
+@router.patch("/edges/{eid}")
+def patch_edge(eid: int, p: EdgePatchIn):
+    """관계의 설명(무엇을·왜·메모·출처)을 고친다 — 화면(병철)은 채택된 관계도 고칠 수 있다. 결정은 그대로."""
+    return _guard(store.update_edge_candidate, eid, by="byeong", **p.model_dump())
+
+
+@router.get("/relations-explain")
+def relations_explain(center: Optional[str] = None, only_mixed: bool = False):
+    """맨 아래 '관계 설명': 두 회사씩 묶어 왜 공급·경쟁·제휴하는지."""
+    return store.relation_explanations(center or None, only_mixed)
+
+
+@router.get("/relations/{ticker}")
+def relations(ticker: str):
+    """한 회사에서 본 관계 한눈에 (상대 회사마다 고객·공급사·경쟁사 등)."""
+    return _guard(store.company_relations, ticker)
 
 
 class EdgeDecisionIn(BaseModel):
@@ -185,6 +222,12 @@ def decide_edge(eid: int, d: EdgeDecisionIn):
 def graph(center: Optional[str] = None, hops: int = Query(1, ge=1, le=3), kinds: Optional[str] = None,
           candidates: bool = True):
     return store.graph(center or None, hops, [k for k in (kinds or "").split(",") if k], candidates)
+
+
+@router.get("/edge-research")
+def edge_research(limit: int = Query(30, ge=1, le=200)):
+    """관계 탐구 기록 (Claude 가 정기적으로 조사한 것) + 다음에 볼 회사."""
+    return {"log": store.list_edge_research(limit), "plan": store.edge_research_plan(5)}
 
 
 # ---- 애널리스트·기관 견해

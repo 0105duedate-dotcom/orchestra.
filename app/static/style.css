@@ -333,7 +333,7 @@ table.ftable td.up { color: var(--pine); } table.ftable td.down { color: var(--c
 .graphbox .panel.empty { border: none; background: none; }
 .ecand { border-top: 1px solid var(--line); padding: 10px 0; display: grid; gap: 5px; font-size: 12.5px; }
 .ecand .decide { margin-top: 4px; }
-.badge.k-고객 { color: var(--pine); border-color: var(--pine); } .badge.k-공급 { color: var(--indigo); border-color: var(--indigo); }
+.badge.k-투자 { color: var(--pine); border-color: var(--pine); } .badge.k-공급 { color: var(--indigo); border-color: var(--indigo); }
 .badge.k-경쟁 { color: var(--clay); border-color: var(--clay); } .badge.k-파트너 { color: var(--gold); border-color: var(--gold); }
 #s-wpanel summary, #e-add summary { cursor: pointer; }
 #s-wpanel textarea { width: 100%; min-height: 52px; margin: 8px 0; }
@@ -454,3 +454,77 @@ table.rtable tr.rpdet li.no { color: var(--clay); }
 .badge.v-정의 { color: var(--gold); border-color: var(--gold); }
 .badge.v-확인 { background: var(--clay); border-color: var(--clay); color: var(--card); }
 .badge.idx { color: var(--indigo); border-color: var(--indigo); }
+
+/* 접기 (fold.js) */
+.fold-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fold-head .foldbtn { margin-left: auto; }
+.panel.folded > :not(.fold-head) { display: none !important; }
+.panel.folded { padding-bottom: 10px; }
+.rowfold { display: none !important; }
+.mini.foldmore { display: block; margin: 8px auto 2px; }
+/* 앞으로의 컨센서스 */
+table.rtable tr.hl td { background: color-mix(in srgb, var(--pine) 7%, transparent); }
+table.rtable td .up { color: var(--pine); font-weight: 600; } table.rtable td .down { color: var(--clay); font-weight: 600; }
+.fold-head > [style*="margin-left:auto"] ~ .foldbtn { margin-left: 6px; }
+
+/* 관계 한눈에 */
+.relg { border-top: 1px solid var(--line); padding: 8px 0 6px; }
+.relg:first-child { border-top: none; }
+.relg.mixed { border-left: 3px solid var(--gold); padding-left: 8px; }
+.relg ul { margin: 4px 0 0; padding-left: 18px; }
+.relg li { margin: 3px 0; line-height: 1.45; }
+.relg .click { cursor: pointer; text-decoration: underline dotted; }
+.badge.r-cust { border-color: var(--pine); color: var(--pine); }
+.badge.r-supp { border-color: var(--indigo); color: var(--indigo); }
+.badge.r-comp { border-color: var(--clay); color: var(--clay); }
+.badge.r-part { border-color: var(--gold); color: var(--gold); }
+.badge.r-inv { border-color: var(--muted); color: var(--muted); }
+.legend .k-공급 { color: var(--indigo); font-weight: 600; } .legend .k-경쟁 { color: var(--clay); font-weight: 600; }
+.legend .k-파트너 { color: var(--gold); font-weight: 600; } .legend .k-투자 { color: var(--pine); font-weight: 600; }
+.ecand .eedit { margin: 4px 0; }
+.gates ol { margin: 4px 0 6px; padding-left: 20px; } .gates li { margin: 2px 0; }
+
+/* 금융 탭 맨 위: 미국 주요 지수 (한국식: 오르면 빨강, 내리면 파랑) */
+.ixbar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 6px 0 10px; }
+.ix { text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; font: inherit; color: var(--ink); cursor: pointer; }
+.ix:hover { border-color: var(--muted); }
+.ix.empty { cursor: default; }
+.ixn { font-size: 12px; color: var(--muted); }
+.ixv { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.ixc { font-size: 13px; font-variant-numeric: tabular-nums; }
+.ixup { color: #c0392b; } .ixdown { color: #2d5da1; }
+.ix .spark { width: 100%; height: 28px; display: block; margin: 4px 0 2px; }
+.ix .spark polyline { fill: none; stroke-width: 1.4; }
+.ix .spark polyline.ixup { stroke: #c0392b; } .ix .spark polyline.ixdown { stroke: #2d5da1; }
+@media (max-width: 720px) { .ixbar { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ixv { font-size: 17px; } }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme=light]) .ixup { color: #ff7a6b; } :root:not([data-theme=light]) .ixdown { color: #7fb0ff; }
+  :root:not([data-theme=light]) .ix .spark polyline.ixup { stroke: #ff7a6b; } :root:not([data-theme=light]) .ix .spark polyline.ixdown { stroke: #7fb0ff; }
+}
+:root[data-theme=dark] .ixup { color: #ff7a6b; } :root[data-theme=dark] .ixdown { color: #7fb0ff; }
+:root[data-theme=dark] .ix .spark polyline.ixup { stroke: #ff7a6b; } :root[data-theme=dark] .ix .spark polyline.ixdown { stroke: #7fb0ff; }
+
+/* 관계: 선 누르면 뜨는 카드 + 맨 아래 관계 설명 */
+.graphwrap { position: relative; }
+.epop { position: absolute; z-index: 5; background: var(--card); border: 1px solid var(--muted); border-radius: 4px; padding: 10px 12px;
+        box-shadow: 0 6px 18px rgba(0,0,0,.18); max-height: 360px; overflow: auto; font-size: 13px; }
+.epop.below { position: static; width: auto; max-height: none; box-shadow: none; margin: 0 0 8px; }
+.epop ul, .relx ul { margin: 6px 0; padding-left: 18px; }
+.epop li, .relx li { margin: 5px 0; line-height: 1.45; }
+.why { margin: 2px 0 0; color: var(--ink); } .why.none { color: var(--muted); font-size: 12px; }
+.relx-sum { margin: 4px 0 6px; line-height: 1.55; }
+.relx { border-top: 1px solid var(--line); padding: 6px 0; }
+.relx:first-child { border-top: none; }
+.relx > summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.relx > summary::-webkit-details-marker { display: none; }
+.relx > summary::before { content: "▸"; color: var(--muted); width: 1em; }
+.relx[open] > summary::before { content: "▾"; }
+.relx-t { font-weight: 700; }
+.relx-s { flex-basis: 100%; padding-left: 1em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.relx[open] .relx-s { display: none; }
+.relx.mixed { border-left: 3px solid var(--gold); padding-left: 8px; }
+.relx .mixtag { color: var(--gold); font-weight: 600; }
+.relx-b { padding: 2px 0 6px 1em; }
+.relx.hl { background: color-mix(in srgb, var(--gold) 14%, transparent); }
+.xtools { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.legend .k-mixed { font-weight: 700; }

@@ -1,7 +1,8 @@
 """금융 자료 자동 새로 받기.
 
 서버가 켜져 있으면 30분마다 확인해서, 새벽 4시가 지났는데 오늘 아직 안 받았으면 한 번 받는다
-(노트북이 새벽에 꺼져 있었으면 켜진 뒤 첫 확인 때). 끄기: .env ORCHESTRA_FIN_AUTO=0
+(노트북이 새벽에 꺼져 있었으면 켜진 뒤 첫 확인 때). 미국 주요 지수 종가는 3시간마다 따로 확인한다
+(미국 장이 끝나고 FRED·토스에 종가가 올라오는 시각이 날마다 조금씩 달라서). 끄기: .env ORCHESTRA_FIN_AUTO=0
 화면의 [새로 받기]도 같은 run() 을 뒤에서 돌린다 (한 번에 하나만).
 """
 import os
@@ -18,7 +19,8 @@ _thread: Optional[threading.Thread] = None
 
 PARTS = {"all": collect.refresh_all, "macro": collect.refresh_macro,
          "prices": collect.refresh_prices, "companies": collect.refresh_companies,
-         "consensus": collect.refresh_consensus}
+         "consensus": collect.refresh_consensus, "indices": collect.refresh_indices}
+INDEX_EVERY_HOURS = 3
 
 
 def _summary(part: str, res: dict) -> dict:
@@ -78,12 +80,24 @@ def _due() -> bool:
     return last[:10] != now.strftime("%Y-%m-%d")
 
 
+def _indices_due() -> bool:
+    last = (store.get_setting("indices_at") or {}).get("at")
+    if not last:
+        return True
+    try:
+        return (datetime.now() - datetime.strptime(last, "%Y-%m-%d %H:%M:%S")).total_seconds() > INDEX_EVERY_HOURS * 3600
+    except ValueError:
+        return True
+
+
 def _loop() -> None:
     _stop.wait(20)  # 서버가 다 뜬 뒤에
     while not _stop.is_set():
         try:
             if _due() and not state["running"]:
                 run("all")
+            elif _indices_due() and not state["running"]:
+                run("indices")
         except Exception as e:
             state["last_error"] = f"{type(e).__name__}: {e}"
         _stop.wait(30 * 60)

@@ -343,6 +343,7 @@ def sec_submissions(cik: str, since: str = "2015-01-01") -> dict:
 
 INDEX_PAGES = {"S&P500": "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies",
                "NDX100": "https://en.wikipedia.org/wiki/Nasdaq-100"}
+INDEX_ETF = {"NDX100": "QQQ"}  # 2026-09 위키백과 Nasdaq-100 문서에 구성 종목 표가 없어짐 → QQQ 보유 종목으로
 
 
 class _Tables(HTMLParser):
@@ -385,26 +386,48 @@ class _Tables(HTMLParser):
 
 
 def fetch_index_members() -> dict:
-    out = {"as_of": date.today().isoformat()}
-    ua = _env("SEC_USER_AGENT") or UA_DEFAULT
-    for key, url in INDEX_PAGES.items():
-        p = _Tables()
-        p.feed(_get(url, ua=f"orchestra/1.0 ({ua})", timeout=40).decode("utf-8", errors="replace"))
-        tables = sorted((t for t in p.tables if t and t["rows"]), key=lambda t: t["id"] != "constituents")
-        ticks = []
-        for t in tables:
-            head = [h.lower() for h in t["rows"][0]]
-            col = next((i for i, h in enumerate(head) if h in ("symbol", "ticker")), None)
-            if col is None:
-                continue
-            ticks = sorted({r[col].strip().upper().replace(".", "-") for r in t["rows"][1:]
-                            if len(r) > col and r[col].strip() and len(r[col].strip()) <= 6})
-            if len(ticks) >= (450 if key == "S&P500" else 90):
-                break
-        if len(ticks) < (450 if key == "S&P500" else 90):
-            raise FinanceError(f"{key}: 위키백과에서 편입 종목 표를 못 찾았습니다 ({len(ticks)}개)")
-        out[key] = ticks
+    """지수별로 따로 받는다 — 하나가 실패해도 다른 하나는 남긴다 (실패는 errors 에)."""
+    out = {"as_of": date.today().isoformat(), "errors": []}
+    for key in INDEX_PAGES:
+        try:
+            out[key] = _fetch_index(key)
+        except FinanceError as e:
+            etf = INDEX_ETF.get(key)
+            try:  # 위키백과 표가 없으면 그 지수를 그대로 따라가는 ETF 의 보유 종목(Alpha Vantage ETF_PROFILE, 한 번)
+                if not etf:
+                    raise
+                hold = json.loads(av_get("ETF_PROFILE", etf)).get("holdings") or []
+                ticks = sorted({h["symbol"].upper().replace(".", "-") for h in hold
+                                if h.get("symbol") and h["symbol"] != "n/a"})
+                if len(ticks) < 90:
+                    raise FinanceError(f"{key}: {etf} 보유 종목이 {len(ticks)}개뿐")
+                out[key] = ticks
+            except (FinanceError, ValueError) as e2:
+                out["errors"].append(f"{e} / {e2}" if e2 is not e else str(e))
+    if not any(k in out for k in INDEX_PAGES):
+        raise FinanceError(" / ".join(out["errors"]))
     return out
+
+
+def _fetch_index(key: str) -> list[str]:
+    ua = _env("SEC_USER_AGENT") or UA_DEFAULT
+    p = _Tables()
+    p.feed(_get(INDEX_PAGES[key], ua=f"orchestra/1.0 ({ua})", timeout=40).decode("utf-8", errors="replace"))
+    tables = sorted((t for t in p.tables if t and t["rows"]), key=lambda t: t["id"] != "constituents")
+    need = 450 if key == "S&P500" else 90
+    ticks: list[str] = []
+    for t in tables:
+        head = [h.split("[")[0].strip().lower() for h in t["rows"][0]]  # 'Ticker[13]' 처럼 각주가 붙기도 함
+        col = next((i for i, h in enumerate(head) if h in ("symbol", "ticker", "ticker symbol")), None)
+        if col is None:
+            continue
+        ticks = sorted({r[col].strip().upper().replace(".", "-") for r in t["rows"][1:]
+                        if len(r) > col and r[col].strip() and len(r[col].strip()) <= 6})
+        if len(ticks) >= need:
+            break
+    if len(ticks) < need:
+        raise FinanceError(f"{key}: 위키백과에서 편입 종목 표를 못 찾았습니다 ({len(ticks)}개)")
+    return ticks
 
 
 # ---- Alpha Vantage: 실적·컨센서스 (무료 키 하루 25번 → 하루 예산을 세며 쓴다) ----
@@ -430,32 +453,42 @@ def av_get(fn: str, symbol: Optional[str] = None, **params) -> str:
     b = av_budget()
     if not b["has_key"]:
         raise FinanceError("Alpha Vantage 키가 없습니다 (.env ALPHAVANTAGE_API_KEY).")
-    if b["blocked"] or b["used"] >= b["limit"]:
+    if b["blocked"]:
+        raise FinanceError(f"Alpha Vantage 가 오늘 호출 한도를 알려 와 멈춰 있습니다 ({b['used']}번 씀) — 내일 이어서 받습니다.")
+    if b["used"] >= b["limit"]:
         raise FinanceError(f"Alpha Vantage 오늘 예산을 다 썼습니다 ({b['used']}/{b['limit']}) — 내일 이어서 받습니다.")
-    wait = 13 - (time.time() - _av_last["t"])  # 무료 키는 1분에 5번까지
-    if wait > 0:
-        time.sleep(wait)
     q = {"function": fn, **({"symbol": symbol} if symbol else {}), **params, "apikey": _env("ALPHAVANTAGE_API_KEY")}
-    try:
-        body = _get(f"{_base('FIN_AV_BASE', 'https://www.alphavantage.co')}/query?{urllib.parse.urlencode(q)}",
-                    timeout=60).decode("utf-8", errors="replace")
-    finally:
-        _av_last["t"] = time.time()
-        b["used"] += 1
-        set_setting("av_budget", {k: b[k] for k in ("date", "used", "blocked")})
-    head = body.lstrip()[:400]
-    if head.startswith("{") and ('"Information"' in head or '"Note"' in head or '"Error Message"' in head):
+    for attempt in (1, 2):
+        wait = (13 if attempt == 1 else 65) - (time.time() - _av_last["t"])  # 무료 키는 1분에 5번까지
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            body = _get(f"{_base('FIN_AV_BASE', 'https://www.alphavantage.co')}/query?{urllib.parse.urlencode(q)}",
+                        timeout=60).decode("utf-8", errors="replace")
+        finally:
+            _av_last["t"] = time.time()
+            b["used"] += 1
+            set_setting("av_budget", {k: b[k] for k in ("date", "used", "blocked")})
+        head = body.lstrip()[:400]
+        if not (head.startswith("{") and ('"Information"' in head or '"Note"' in head or '"Error Message"' in head)):
+            return body
         try:
             msg = json.loads(body)
         except ValueError:
             msg = {}
         text = str(msg.get("Information") or msg.get("Note") or msg.get("Error Message") or head)
-        if "rate limit" in text.lower() or "requests per day" in text.lower() or "premium" in text.lower():
+        low = text.lower()
+        if "per second" in low or ("spreading out" in low and "per day" not in low):
+            if attempt == 1:
+                continue  # 짧은 시간에 몰린 것 — 1분 쉬고 한 번 더
+        if "premium" in low and "per day" not in low:  # 유료 전용 기능 — 이 호출만 실패, 오늘 예산은 그대로
+            raise FinanceError(f"Alpha Vantage {fn}: 유료 키 전용 기능입니다.")
+        if any(w in low for w in ("rate limit", "per day", "spreading out", "frequency")):
             b["blocked"] = True
             set_setting("av_budget", {k: b[k] for k in ("date", "used", "blocked")})
             raise FinanceError(f"Alpha Vantage 호출 한도에 걸렸습니다 — 내일 이어서 받습니다. ({text[:100]})")
         raise FinanceError(f"Alpha Vantage {fn} {symbol or ''}: {text[:120]}")
-    return body
+    raise FinanceError(f"Alpha Vantage {fn} {symbol or ''}: 응답이 없습니다")
 
 
 # 우리 이름 → 회사마다 다르게 쓰는 US-GAAP 태그 후보 (앞에 있는 것 우선)
@@ -605,6 +638,179 @@ def refresh_prices() -> dict:
     return {"series": done, "errors": errors, "source": PRICE_SOURCE_LABEL[src]}
 
 
+# ---------------------------------------------------------------- 미국 주요 지수 (일별 종가 + 월별 거시 계열)
+# 나스닥 종합·S&P 500·다우는 FRED 일별 종가(S&P·다우는 라이선스 때문에 최근 10년만).
+# 러셀 2000 은 FRED 가 2019년에 뺐고 토스증권 Open API 는 미국 지수를 주지 않아서, 러셀 2000 을 그대로 따라가는
+# ETF(IWM) 종가로 대신한다 — 화면에 '(IWM 으로 대신)'을 꼭 붙인다.
+
+INDEX_DEFAULT = [
+    {"id": "NASDAQCOM", "name": "나스닥 종합", "source": "fred"},
+    {"id": "SP500", "name": "S&P 500", "source": "fred"},
+    {"id": "DJIA", "name": "다우 존스 산업평균", "source": "fred"},
+    {"id": "RUSSELL2000", "name": "러셀 2000", "source": "etf", "symbol": "IWM",
+     "proxy": "IWM ETF 종가로 대신 (FRED 가 2019년에 러셀 지수를 뺐고, 토스증권 Open API 는 미국 지수를 주지 않음)"},
+]
+
+
+def index_list() -> list[dict]:
+    return config().get("indices") or INDEX_DEFAULT
+
+
+def fetch_fred_daily(series_id: str, start: str) -> list[tuple[str, float]]:
+    """FRED 일별 값 [(YYYY-MM-DD, 값)] (start 이후). 공휴일의 '.' 은 건너뜀."""
+    key = _env("FRED_API_KEY")
+    out = []
+    if key:
+        base = _base("FIN_FRED_API", "https://api.stlouisfed.org")
+        q = {"series_id": series_id, "api_key": key, "file_type": "json", "observation_start": start}
+        for o in json.loads(_get(f"{base}/fred/series/observations?{urllib.parse.urlencode(q)}", timeout=40)).get("observations", []):
+            v = o.get("value")
+            if v not in (None, "", "."):
+                try:
+                    out.append((o["date"], float(v)))
+                except (KeyError, ValueError):
+                    pass
+    else:
+        url = f"{_base('FIN_FRED_BASE', 'https://fred.stlouisfed.org')}/graph/fredgraph.csv?id={series_id}&cosd={start}"
+        for r in list(csv.reader(io.StringIO(_get(url, timeout=60).decode("utf-8-sig", errors="replace"))))[1:]:
+            if len(r) >= 2 and r[1] not in ("", "."):
+                try:
+                    out.append((r[0], float(r[1])))
+                except ValueError:
+                    pass
+    if not out:
+        raise FinanceError(f"FRED {series_id}: 일별 값이 없습니다")
+    return sorted(out)
+
+
+def _us_eastern_now() -> datetime:
+    """미국 동부 시각 (서머타임: 3월 둘째 일요일 ~ 11월 첫째 일요일)."""
+    from datetime import timezone
+    utc = datetime.now(timezone.utc).replace(tzinfo=None)
+    y = utc.year
+    mar = datetime(y, 3, 8 + (6 - datetime(y, 3, 8).weekday()) % 7, 7)    # 둘째 일요일 02:00 EST = 07:00 UTC
+    nov = datetime(y, 11, 1 + (6 - datetime(y, 11, 1).weekday()) % 7, 6)  # 첫째 일요일 02:00 EDT = 06:00 UTC
+    return utc - timedelta(hours=4 if mar <= utc < nov else 5)
+
+
+def fetch_daily_closes(symbol: str, start: str) -> list[tuple[str, float]]:
+    """미국 ETF 일별 종가 [(YYYY-MM-DD, 종가)]. 아직 장이 끝나지 않은 오늘 봉은 뺀다 (종가 기준)."""
+    src = price_source()
+    rows: dict[str, float] = {}
+    if src == "toss":
+        before = None
+        for _ in range(8):
+            params = {"symbol": symbol.upper(), "interval": "1d", "count": 200, "adjusted": "false"}
+            if before:
+                params["before"] = before
+            res = (_toss_get("/api/v1/candles", params).get("result") or {})
+            candles = res.get("candles") or []
+            for c in candles:
+                try:
+                    rows[str(c.get("timestamp", ""))[:10]] = float(c["closePrice"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+            before = res.get("nextBefore")
+            if not candles or not before or min(str(c.get("timestamp", ""))[:10] for c in candles) < start:
+                break
+            time.sleep(0.2)
+    elif src == "alphavantage":
+        d = json.loads(av_get("TIME_SERIES_DAILY", symbol.upper(), outputsize="compact"))
+        for day, row in (d.get("Time Series (Daily)") or {}).items():
+            try:
+                rows[day] = float(row["4. close"])
+            except (KeyError, ValueError):
+                continue
+    else:
+        url = f"{_base('FIN_STOOQ_BASE', 'https://stooq.com')}/q/d/l/?s={symbol.lower()}.us&i=d"
+        for r in csv.DictReader(io.StringIO(_get(url).decode("utf-8-sig", errors="replace"))):
+            try:
+                rows[r["Date"]] = float(r["Close"])
+            except (KeyError, TypeError, ValueError):
+                continue
+    et = _us_eastern_now()
+    today = et.strftime("%Y-%m-%d")
+    if today in rows and (et.hour, et.minute) < (16, 15):   # 장중이면 오늘 값은 종가가 아님
+        rows.pop(today)
+    out = sorted((d, v) for d, v in rows.items() if d >= start)
+    if not out:
+        raise FinanceError(f"{symbol}: 일별 종가가 없습니다")
+    return out
+
+
+def _save_daily(series_id: str, rows: list[tuple[str, float]]) -> int:
+    conn = get_conn()
+    try:
+        with conn:
+            conn.executemany("INSERT INTO fin_daily (series_id, date, value) VALUES (?, ?, ?) "
+                             "ON CONFLICT(series_id, date) DO UPDATE SET value = excluded.value",
+                             [(series_id, d, v) for d, v in rows])
+    finally:
+        conn.close()
+    return len(rows)
+
+
+def refresh_indices(monthly: Optional[bool] = None) -> dict:
+    """미국 주요 지수: 일별 종가(최근 약 14개월, 연초 대비 계산용)와, 하루 한 번 월별 계열(거시 선행·후행 분석용).
+    서버가 3시간마다 부른다 — 미국 장이 끝난 뒤 FRED·토스에 종가가 올라오면 바로 반영된다."""
+    from app.modules.finance.store import get_setting, set_setting
+    start = (date.today() - timedelta(days=430)).isoformat()
+    last_monthly = (get_setting("indices_monthly_at") or {}).get("at", "")
+    if monthly is None:
+        monthly = last_monthly[:10] != date.today().isoformat()
+    done, errors = {}, []
+    for ix in index_list():
+        sid = ix["id"]
+        try:
+            if ix.get("source") == "fred":
+                daily = fetch_fred_daily(sid, start)
+            else:
+                daily = fetch_daily_closes(ix.get("symbol") or sid, start)
+            done[sid] = _save_daily(sid, daily)
+            if monthly:
+                if ix.get("source") == "fred":
+                    _save_series(sid, f"{ix['name']} (월평균)", "macro", "지수", "FRED", fetch_fred(sid))
+                else:
+                    sym = ix.get("symbol") or sid
+                    years = 1 if _has_history(sid) else float(config().get("price_years", 15))
+                    _save_series(sid, f"{ix['name']} ({sym} 월말)", "macro", "달러(ETF)", PRICE_SOURCE_LABEL[price_source()],
+                                 fetch_prices(sym, years))
+        except FinanceError as e:
+            errors.append(f"지수 {ix['name']}: {e}")
+        except Exception as e:
+            errors.append(f"지수 {ix['name']}: {type(e).__name__} {e}")
+    set_setting("indices_at", {"at": _now(), "errors": errors[:6], "done": done})
+    if monthly and len(done) == len(index_list()):
+        set_setting("indices_monthly_at", {"at": _now()})
+    return {"series": done, "errors": errors, "monthly": monthly}
+
+
+# 법인이 바뀌어 SEC 등록번호(CIK)가 새로 생긴 회사의 옛 번호 — 옛 번호의 공시 이력을 이어 붙인다.
+# (2026 XOM 은 지주회사 ExxonMobil Holdings Corp 로 바뀌어 2분기부터 새 CIK 로 공시)
+PRIOR_CIKS = {"XOM": ["0000034088"]}
+
+
+def _prior_ciks(ticker: str, cik: str) -> list[str]:
+    from app.modules.finance.store import get_setting
+    saved = (get_setting("prior_ciks") or {}).get(ticker, [])
+    cfg = (config().get("prior_ciks") or {}).get(ticker, [])
+    return [c for c in dict.fromkeys([*PRIOR_CIKS.get(ticker, []), *cfg, *saved]) if c and c != cik]
+
+
+def _remember_prior_cik(ticker: str, new_cik: str) -> None:
+    """저장된 CIK 가 바뀌었으면 옛 번호를 기억해 둔다 (다음부터 이력 잇기)."""
+    from app.modules.finance.store import get_setting, set_setting
+    conn = get_conn()
+    try:
+        r = conn.execute("SELECT cik FROM fin_companies WHERE ticker = ?", (ticker,)).fetchone()
+    finally:
+        conn.close()
+    if r and r[0] and r[0] != new_cik:
+        cur = get_setting("prior_ciks") or {}
+        cur[ticker] = list(dict.fromkeys([*(cur.get(ticker) or []), r[0]]))
+        set_setting("prior_ciks", cur)
+
+
 def refresh_company(ticker: str, cik: Optional[str] = None, name: Optional[str] = None,
                     sector: Optional[str] = None) -> dict:
     ticker = ticker.upper().strip()
@@ -614,12 +820,32 @@ def refresh_company(ticker: str, cik: Optional[str] = None, name: Optional[str] 
             raise FinanceError(f"{ticker}: SEC 에 등록된 미국 공시 기업이 아닙니다 (외국 기업 20-F 는 분기 숫자가 없음).")
         cik, name = info["cik"], name or info["name"]
     from app.modules.finance import reports
+    _remember_prior_cik(ticker, cik)
     facts = company_facts(cik)
     q = quarters_from_facts(facts)
     since = f"{date.today().year - int(config().get('report_years', 10))}-01-01"
     time.sleep(0.15)
     sub = sec_submissions(cik, since)
     rows = reports.build_reports(reports.filings_from_submissions(sub["chunks"]), facts, since)
+    for old in _prior_ciks(ticker, cik):  # 옛 법인의 공시를 앞에 이어 붙인다
+        try:
+            time.sleep(0.15)
+            f_old = company_facts(old)
+            time.sleep(0.15)
+            s_old = sec_submissions(old, since)
+        except FinanceError:
+            continue
+        first = min((r["period_end"] for r in rows), default="9999-12-31")
+        olds = [r for r in reports.build_reports(reports.filings_from_submissions(s_old["chunks"]), f_old, since)
+                if r["accn"] and r["period_end"] < first]
+        for r in olds:
+            r["notes"].append(f"옛 법인(CIK {old}) 공시")
+        rows = olds + rows
+        reports.relabel_splits(rows)
+        q_old = quarters_from_facts(f_old)
+        for m, lst in q_old.items():
+            firsts = min((r["period_end"] for r in q.get(m, [])), default="9999-12-31")
+            q[m] = [r for r in lst if r["period_end"] < firsts] + q.get(m, [])
     conn = get_conn()
     try:
         with conn:
@@ -668,11 +894,15 @@ def refresh_index_members(force: bool = False) -> dict:
     """S&P 500·나스닥 100 편입 목록 (30일에 한 번). 관심 기업에 편입 표시를 붙인다."""
     from app.modules.finance.store import get_setting, set_setting
     cur = get_setting("index_members") or {}
-    if not force and cur.get("as_of") and (date.today() - date.fromisoformat(cur["as_of"])).days < 30:
-        return {"as_of": cur["as_of"], "fresh": False}
+    if not force and cur.get("as_of") and all(cur.get(k) for k in INDEX_PAGES) \
+            and (date.today() - date.fromisoformat(cur["as_of"])).days < 30:
+        return {"as_of": cur["as_of"], "fresh": False}  # 빠진 지수가 있으면 30일 안 됐어도 다시
     new = fetch_index_members()
-    set_setting("index_members", new)
-    return {"as_of": new["as_of"], "fresh": True, "S&P500": len(new["S&P500"]), "NDX100": len(new["NDX100"])}
+    merged = {**{k: v for k, v in cur.items() if k in INDEX_PAGES}, **new}  # 실패한 지수는 예전 목록을 둔다
+    set_setting("index_members", merged)
+    if new["errors"]:
+        raise FinanceError(" / ".join(new["errors"]))
+    return {"as_of": new["as_of"], "fresh": True, **{k: len(merged.get(k) or []) for k in INDEX_PAGES}}
 
 
 def refresh_consensus(tickers: Optional[list[str]] = None, max_calls: Optional[int] = None) -> dict:
@@ -734,13 +964,19 @@ def verify_company(ticker: str) -> dict:
     t = ticker.upper().strip()
     sector = next((c.get("sector") for c in watch_tickers() if c["ticker"] == t), None)
     sec = refresh_company(t, sector=sector)
-    av = refresh_consensus([t], max_calls=4)
+    av = refresh_consensus([t], max_calls=3)
     return {"ticker": t, "sec": sec.get("reports"), "alpha_vantage": {k: av[k] for k in ("done", "errors", "left")}}
 
 
 def refresh_all() -> dict:
     """거시·가격·기업 전부. 서버가 하루 한 번 알아서 부른다."""
     out = {"at": _now(), "macro": refresh_macro(), "prices": refresh_prices(), "companies": refresh_companies()}
+    try:
+        ix = refresh_indices(monthly=True)
+        out["macro"]["errors"] += ix["errors"]
+        out["indices"] = ix
+    except Exception as e:
+        out["macro"]["errors"].append(f"주요 지수: {type(e).__name__} {e}")
     try:
         out["index"] = refresh_index_members()
     except FinanceError as e:

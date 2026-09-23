@@ -19,7 +19,7 @@ BACKUP_DIR = DB_PATH.parent / "backups"
 WHO_VALUES = ("byeong", "claude", "meta")
 KIND_VALUES = ("질문", "제안", "결정", "반박", "메모", "결론", "수집")
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 14
 
 # 문제 정의 모듈(5단계)
 PROBLEM_STATUS = ("후보", "보류", "채택", "기각")
@@ -452,8 +452,117 @@ def _migrate_to_11(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE fin_reports ADD COLUMN {col} TEXT")
 
 
+def _migrate_to_12(conn: sqlite3.Connection) -> None:
+    """금융: 앞으로의 컨센서스(fin_estimates — 지난 분기 컨센서스는 두지 않는다) · 기업 관계 탐구 기록(fin_edge_research)."""
+    conn.execute("""
+CREATE TABLE IF NOT EXISTS fin_estimates (
+    ticker      TEXT NOT NULL,
+    horizon     TEXT NOT NULL CHECK (horizon IN ('분기', '연간')),
+    period_end  TEXT NOT NULL,                  -- 추정 대상 기간의 끝 (Alpha Vantage 기준, 월말로 맞춘 날짜)
+    fy          INTEGER,                        -- 회사 회계연도
+    fq          INTEGER,                        -- 분기 추정이면 1~4
+    stage       TEXT,                           -- 다음 분기 / 이번 회계연도(진행 중) / 다음 회계연도
+    eps_avg REAL, eps_high REAL, eps_low REAL, eps_n INTEGER,
+    eps_avg_30d REAL, eps_avg_90d REAL,         -- 30일·90일 전 평균 (추정이 올라가는지 내려가는지)
+    eps_up_30d INTEGER, eps_down_30d INTEGER,   -- 최근 30일 올린·내린 애널리스트 수
+    rev_avg REAL, rev_high REAL, rev_low REAL, rev_n INTEGER,
+    announce_date TEXT, announce_time TEXT,     -- 분기 추정이면 발표 예정일
+    as_of       TEXT NOT NULL,                  -- 받은 때
+    PRIMARY KEY (ticker, horizon, period_end)
+)""")
+    conn.execute(f"""
+CREATE TABLE IF NOT EXISTS fin_edge_research (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticker      TEXT NOT NULL,                  -- 조사한 회사
+    found       INTEGER NOT NULL DEFAULT 0,     -- 새로 올린 관계 후보 수
+    summary     TEXT NOT NULL,                  -- 무엇을 찾아봤고 무엇이 나왔나
+    sources     TEXT,                           -- 본 곳 (커넥터·검색어·문서)
+    created_by  TEXT NOT NULL CHECK (created_by IN ({_in_list(WHO_VALUES)})),
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS fin_edge_research_t ON fin_edge_research(ticker, created_at)")
+    conn.execute("DELETE FROM fin_reports WHERE status = '예정'")  # 앞으로의 추정은 fin_estimates 로 옮김
+    conn.execute("UPDATE fin_reports SET eps_adj = NULL, eps_est = NULL, eps_est_n = NULL, rev_est = NULL, rev_est_n = NULL")
+
+
+EDGE_KINDS_V13 = ("공급", "경쟁", "파트너", "합작", "투자")
+
+
+def _migrate_to_13(conn: sqlite3.Connection) -> None:
+    """기업 관계를 선명하게: 화살표 = 물건·돈이 흐르는 쪽, '무엇을'(item) 칸, 회사 이름 표(fin_names).
+
+    옛 규칙은 'src 에게 dst 가 무엇인가'였다 (NVDA→MU 공급 = MU 가 NVDA 에 공급, NVDA→MSFT 고객 = MSFT 가 NVDA 의 고객).
+    새 규칙: 공급 = src 가 dst 에 item 을 판다 (MU→NVDA 공급, item='HBM 메모리'). 옛 '고객'은 방향 그대로 '공급'이 되고,
+    옛 '공급'은 두 끝을 바꾼다. 경쟁·파트너·합작은 방향이 없는 관계, 투자 = src 가 dst 의 주식을 산다(워런트 포함).
+    """
+    conn.execute(f"""
+CREATE TABLE fin_edges_v13 (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    src         TEXT NOT NULL,              -- 공급·투자: 파는 쪽·돈 내는 쪽 / 경쟁·파트너·합작: 방향 없음
+    dst         TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ({_in_list(EDGE_KINDS_V13)})),
+    item        TEXT,                       -- 무엇을: 공급 제품·서비스 / 경쟁 분야 / 제휴 내용 / 투자 규모
+    source_url  TEXT,
+    section     TEXT,                       -- 공시의 어느 부분인지 (예: 10-K Item 1, 고객 집중도)
+    confidence  TEXT NOT NULL CHECK (confidence IN ('공시', '추정')),
+    as_of       TEXT,                       -- 기준 시점
+    status      TEXT NOT NULL DEFAULT '후보' CHECK (status IN ('후보', '채택', '기각')),
+    note        TEXT,
+    created_by  TEXT NOT NULL CHECK (created_by IN ({_in_list(WHO_VALUES)})),
+    decision_note_id INTEGER REFERENCES notes(id),
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    CHECK (src != dst)
+)""")
+    conn.execute("""
+INSERT INTO fin_edges_v13 (id, src, dst, kind, item, source_url, section, confidence, as_of, status, note,
+                           created_by, decision_note_id, created_at, updated_at)
+SELECT id,
+       CASE kind WHEN '공급' THEN dst ELSE src END,
+       CASE kind WHEN '공급' THEN src ELSE dst END,
+       CASE kind WHEN '고객' THEN '공급' ELSE kind END,
+       NULL, source_url, section, confidence, as_of, status, note, created_by, decision_note_id, created_at, updated_at
+FROM fin_edges""")
+    seq = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'fin_edges'").fetchone()
+    conn.execute("DROP TABLE fin_edges")
+    conn.execute("ALTER TABLE fin_edges_v13 RENAME TO fin_edges")
+    if seq is not None:  # 지운 관계의 id 가 다시 쓰이지 않게
+        conn.execute("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'fin_edges'", (seq[0],))
+    conn.execute("""
+CREATE TABLE IF NOT EXISTS fin_names (
+    ticker      TEXT PRIMARY KEY,           -- 관계에 나오는 회사 (관심 기업 밖 포함, 예: TSM, 005930.KS)
+    name        TEXT NOT NULL,              -- 화면에 쓰는 한국어 이름
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+)""")
+
+
+def _migrate_to_14(conn: sqlite3.Connection) -> None:
+    """관계를 입체적으로: 관계마다 '왜'(why), 두 회사 관계 요약(fin_pairs). 미국 주요 지수 일별 종가(fin_daily)."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(fin_edges)")}
+    if "why" not in cols:
+        conn.execute("ALTER TABLE fin_edges ADD COLUMN why TEXT")   # 왜 이 관계인가 — 쉬운 말 한두 문장
+    conn.execute(f"""
+CREATE TABLE IF NOT EXISTS fin_pairs (
+    a           TEXT NOT NULL,              -- 두 회사 (티커, a < b 로 정렬해서 한 줄)
+    b           TEXT NOT NULL,
+    summary     TEXT NOT NULL,              -- 두 회사가 어떻게 얽혀 있나 (예: 고객이면서 자체 칩으로 경쟁)
+    created_by  TEXT NOT NULL CHECK (created_by IN ({_in_list(WHO_VALUES)})),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    PRIMARY KEY (a, b),
+    CHECK (a < b)
+)""")
+    conn.execute("""
+CREATE TABLE IF NOT EXISTS fin_daily (
+    series_id   TEXT NOT NULL,              -- NASDAQCOM, SP500, DJIA, RUSSELL2000(IWM)
+    date        TEXT NOT NULL,              -- 거래일 YYYY-MM-DD (미국 날짜)
+    value       REAL NOT NULL,              -- 종가
+    PRIMARY KEY (series_id, date)
+)""")
+
+
 MIGRATIONS = {2: _migrate_to_2, 3: _migrate_to_3, 4: _migrate_to_4, 5: _migrate_to_5, 6: _migrate_to_6,
-              7: _migrate_to_7, 8: _migrate_to_8, 9: _migrate_to_9, 10: _migrate_to_10, 11: _migrate_to_11}
+              7: _migrate_to_7, 8: _migrate_to_8, 9: _migrate_to_9, 10: _migrate_to_10, 11: _migrate_to_11,
+              12: _migrate_to_12, 13: _migrate_to_13, 14: _migrate_to_14}
 
 
 def _backup(db_path: Path, from_version: int) -> Path:

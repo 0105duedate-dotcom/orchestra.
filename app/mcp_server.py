@@ -497,8 +497,11 @@ def reading_plan() -> dict:
         "queue": ref_reading.queue_list(),
         "themes": [{"name": t["name"], "count": t["count"], "topics": t["topics"]} for t in th],
         "unindexed": len(ref_themes.unindexed(500)),
-        "recent_readings": [{"id": r["id"], "title": r["title"], "site": r.get("site"), "topic": r["topic"]}
-                            for r in refs.list_references(medium="글", limit=15)],
+        # 최근 저장한 글 (다시 읽지 않도록 주소까지) — 매일 12편씩 읽으므로 넉넉히
+        "recent_readings": [{"id": r["id"], "title": r["title"], "site": r.get("site"), "topic": r["topic"],
+                             "url": r.get("permalink"), "saved": (r.get("created_at") or "")[:10]}
+                            for r in refs.list_references(medium="글", limit=80)],
+        "readings_by_topic": {t: len(refs.list_references(medium="글", topic=t)) for t in ("영화", "철학", "음악", "책")},
     }
 
 
@@ -657,10 +660,19 @@ def finance_status() -> dict:
 
 @mcp.tool()
 def refresh_finance(
-    part: Annotated[Literal["all", "macro", "prices", "companies", "consensus"], Field(description="all=전부, macro=FRED 거시, prices=섹터 ETF 가격, companies=SEC 분기 실적, consensus=Alpha Vantage 조정 EPS·컨센서스(하루 예산 안에서)")] = "all",
+    part: Annotated[Literal["all", "macro", "prices", "companies", "consensus", "indices"], Field(description="all=전부, macro=FRED 거시, prices=섹터 ETF 가격, companies=SEC 분기 실적, consensus=Alpha Vantage 앞으로의 추정치(하루 예산 안에서), indices=미국 주요 지수 종가")] = "all",
 ) -> dict:
     """공개 데이터(FRED·Stooq·SEC)에서 지금 새로 받는다. 서버가 하루 한 번 알아서 받으므로 급할 때만. 1~2분 걸릴 수 있다."""
     return _fin(fin_scheduler.run, part)
+
+
+@mcp.tool()
+def us_index_quotes() -> dict:
+    """미국 주요 지수(나스닥 종합·S&P 500·다우·러셀 2000[IWM 으로 대신])의 최근 종가, 전일 대비 %, 1개월 대비 %, 연초 대비 %."""
+    r = fin.index_quotes()
+    for i in r["indices"]:
+        i.pop("spark", None)
+    return r
 
 
 @mcp.tool()
@@ -677,16 +689,18 @@ def macro_lead_lag(
     since: Annotated[Optional[str], Field(description="이 날짜 이후만 (YYYY-MM-01)")] = None,
     mode_b: Annotated[Optional[Literal["auto", "yoy", "diff", "mom", "level"]], Field(description="B 의 변환 (없으면 mode 와 같게)")] = None,
 ) -> dict:
-    """두 거시 지표의 선행·후행: 단위근 검정, 교차상관(±12개월, 본페로니 보정), 그랜저 검정(참고). 차트용 값은 빼고 돌려준다."""
+    """두 거시 지표의 선행·후행 (보수적): 단위근 검정, 교차상관 ±12개월을 네 관문으로 판정 —
+    ① 자기상관 보정(유효 표본 수 + 본페로니) ② 버릇 걷어낸 뒤(사전 백색화) ③ 앞·뒤 기간 안정성 ④ |r|≥0.3.
+    xcorr.best.verdict = 뚜렷함(모두 통과) / 약함(참고만) / 우연일 수 있음. 그랜저는 두 지표가 정상일 때만, p<0.01. 차트용 값은 뺀다."""
     rep = _fin(fin.macro_pair, a, b, mode, 12, since, mode_b)
     rep.pop("chart", None)
-    rep["xcorr"]["lags"] = [x for x in rep["xcorr"]["lags"] if x["significant"]]  # 기준을 넘은 시차만
+    rep["xcorr"]["lags"] = [x for x in rep["xcorr"]["lags"] if x["significant"]]  # 관문 ①을 넘은 시차만
     return rep
 
 
 @mcp.tool()
 def macro_lead_lag_table(mode: Annotated[Literal["auto", "yoy", "diff", "mom", "level"], Field(description="변환 (auto=지표마다 알맞게)")] = "yoy") -> list[dict]:
-    """모든 거시 지표 쌍에서 '누가 몇 개월 먼저 움직이나' 표. 보정 기준을 넘은 것부터."""
+    """모든 거시 지표 쌍에서 '누가 몇 개월 먼저 움직이나' 표. 판정(뚜렷함 → 약함 → 우연일 수 있음) 순."""
     return _fin(fin.macro_matrix, mode)
 
 
@@ -705,13 +719,14 @@ def company_reports(
     n: Annotated[int, Field(ge=4, le=40, description="최근 몇 번의 발표")] = 8,
 ) -> dict:
     """실적 발표 표 (회계연도·분기 기준): 실적발표일·장전/장후, 발표 수치(SEC 원본: 매출·영업이익·순이익·희석 EPS),
-    조정 EPS, 컨센서스(EPS·매출, 애널리스트 수), 서프라이즈 %, 검증 결과(두 출처 일치/정의 차이/확인 필요/대조 전), 다음 발표 예정."""
+    검증 결과(두 출처 일치/정의 차이/확인 필요/대조 전) + 앞으로의 컨센서스(다음 분기·이번/다음 회계연도 EPS·매출 추정,
+    범위·애널리스트 수·30일 변화)와 다음 발표 예정일. 지난 분기 컨센서스·서프라이즈는 두지 않는다."""
     return _fin(fin.company_reports, ticker, n)
 
 
 @mcp.tool()
 def verify_company(ticker: Annotated[str, Field(description="티커")]) -> dict:
-    """한 회사를 지금 다시 받아 대조한다: SEC(발표 수치·발표일) + Alpha Vantage(예산 안에서 최대 4번). 1분 안팎."""
+    """한 회사를 지금 다시 받아 대조한다: SEC(발표 수치·발표일) + Alpha Vantage(추정치·대조용 재무제표, 예산 안에서 최대 3번). 1분 안팎."""
     return _fin(fin_collect.verify_company, ticker)
 
 
@@ -746,18 +761,69 @@ def sector_strength(months: Annotated[int, Field(ge=1, le=24, description="몇 �
 
 @mcp.tool()
 def add_edge_candidate(
-    src: Annotated[str, Field(description="출발 회사 티커")],
-    dst: Annotated[str, Field(description="도착 회사 티커")],
-    kind: Annotated[Literal["고객", "공급", "경쟁", "파트너", "합작"], Field(description="src 에게 dst 가 무엇인가. 예: NVDA→TSM 공급 = TSM 이 NVDA 에 공급")],
-    confidence: Annotated[Literal["공시", "추정"], Field(description="공시=공시 문서에 적혀 있음(링크 필수), 추정=기사·정황")],
+    src: Annotated[str, Field(description="공급·투자면 파는 쪽·돈 내는 쪽 티커 (예: MU). 경쟁·파트너·합작이면 아무 쪽이나")],
+    dst: Annotated[str, Field(description="공급·투자면 사는 쪽·받는 쪽 티커 (예: NVDA)")],
+    kind: Annotated[Literal["공급", "경쟁", "파트너", "합작", "투자"], Field(
+        description="공급 = src 가 dst 에 item 을 판다 (MU→NVDA 'HBM 메모리', NVDA→META 'GPU'). 투자 = src 가 dst 주식을 산다. "
+                    "경쟁·파트너·합작은 방향 없음. 같은 두 회사가 공급이면서 경쟁일 수 있다 — 각각 올린다")],
+    item: Annotated[str, Field(description="무엇을: 공급 제품·서비스 / 경쟁 분야 / 제휴 내용 / 투자 규모. 예: 'HBM4 메모리 (Vera Rubin용)', "
+                                           "'AI 가속기 — 메타 자체 칩 MTIA', '인텔 보통주 50억 달러'")],
+    why: Annotated[str, Field(min_length=10, description="왜 이 관계인가 — 쉬운 말 한두 문장. 경쟁이면 무엇을 두고 어떻게 부딪히는지, "
+                                                          "제휴면 서로 무엇을 얻는지, 공급이면 왜 그 회사에서 사는지(대체가 쉬운지)")],
+    confidence: Annotated[Literal["공시", "추정"], Field(description="공시=공시 문서에 적혀 있음(링크 필수), 추정=기사·통화·정황")],
     source_url: Annotated[Optional[str], Field(description="근거 문서 주소")] = None,
-    section: Annotated[Optional[str], Field(description="공시의 어느 부분 (예: 10-K Item 1 고객 집중도 10% 이상)")] = None,
-    as_of: Annotated[Optional[str], Field(description="기준 시점 (예: FY2025 10-K)")] = None,
-    note: Annotated[Optional[str], Field(description="한두 줄 설명")] = None,
+    section: Annotated[Optional[str], Field(description="어느 부분 (예: 10-K Item 1 경쟁, 2026-02 실적 발표 통화)")] = None,
+    as_of: Annotated[Optional[str], Field(description="기준 시점 (예: FY2025 10-K, 2026-02)")] = None,
+    note: Annotated[Optional[str], Field(description="한두 줄: 문서에 무엇이 적혀 있었나 (보도면 '보도'라고)")] = None,
+    src_name: Annotated[Optional[str], Field(description="src 의 한국어 이름 (처음 나오는 회사일 때, 예: 'SK하이닉스')")] = None,
+    dst_name: Annotated[Optional[str], Field(description="dst 의 한국어 이름")] = None,
 ) -> dict:
     """기업 관계를 '후보'로 올린다. 채택·기각은 병철이 화면에서 근거와 함께 한다.
-    가장 강한 근거는 10-K 의 고객 집중도(매출 10% 이상 고객) 문단이다."""
-    return _fin(fin.add_edge_candidate, src, dst, kind, confidence, "claude", source_url, section, as_of, note)
+    가장 강한 근거는 10-K 의 고객 집중도(매출 10% 이상 고객)·공급사·경쟁 문단이다. 같은 관계가 있으면 update_edge_candidate 로 보탠다."""
+    e = _fin(fin.add_edge_candidate, src, dst, kind, confidence, "claude", source_url, section, as_of, note, item,
+             src_name, dst_name, why)
+    return {"id": e["id"], "sentence": e["sentence"], "confidence": e["confidence"], "status": e["status"]}
+
+
+@mcp.tool()
+def update_edge_candidate(
+    edge_id: Annotated[int, Field(description="관계 id")],
+    item: Annotated[Optional[str], Field(description="무엇을 (더 구체적으로)")] = None,
+    why: Annotated[Optional[str], Field(description="왜 이 관계인가 (쉬운 말 한두 문장)")] = None,
+    note: Annotated[Optional[str], Field(description="메모: 근거 문서에 무엇이 적혀 있었나 (통째로 바뀜)")] = None,
+    source_url: Annotated[Optional[str], Field(description="근거 문서 주소")] = None,
+    section: Annotated[Optional[str], Field(description="어느 부분")] = None,
+    as_of: Annotated[Optional[str], Field(description="기준 시점")] = None,
+    confidence: Annotated[Optional[Literal["공시", "추정"]], Field(description="신뢰도 (공시면 링크 필수)")] = None,
+) -> dict:
+    """관계의 설명만 고친다. '후보'는 모든 설명을, 이미 채택·기각된 관계는 비어 있는 item·why 만 채울 수 있다.
+    두 회사·종류·상태(채택/기각)는 못 바꾼다 — 틀렸으면 새 후보를 올리고 note 에 적는다."""
+    e = _fin(fin.update_edge_candidate, edge_id, "claude", item=item, why=why, note=note, source_url=source_url,
+             section=section, as_of=as_of, confidence=confidence)
+    return {"id": e["id"], "sentence": e["sentence"], "confidence": e["confidence"], "why": e.get("why"), "note": e["note"]}
+
+
+@mcp.tool()
+def set_pair_summary(
+    a: Annotated[str, Field(description="회사 A 티커")],
+    b: Annotated[str, Field(description="회사 B 티커")],
+    summary: Annotated[str, Field(min_length=20, description="두 회사가 어떻게 얽혀 있는지 2~4문장, 쉬운 말. 예: '메타는 엔비디아 GPU 를 "
+                                                             "가장 많이 사는 회사 가운데 하나지만, 브로드컴과 만든 자체 칩 MTIA 로 추천·광고 계산을 "
+                                                             "옮기며 의존을 줄이고 있다. 그래서 지금은 고객, 길게 보면 경쟁자다.'")],
+) -> dict:
+    """두 회사 관계 전체 그림(공급·경쟁·제휴가 겹치는 모습)을 한 문단으로 저장한다. 화면의 관계 선을 누르면 맨 위에 나온다."""
+    return _fin(fin.set_pair_summary, a, b, summary, "claude")
+
+
+@mcp.tool()
+def company_relations(ticker: Annotated[str, Field(description="티커 (예: NVDA)")]) -> dict:
+    """한 회사에서 본 관계 한눈에: 상대 회사마다 역할(고객·공급사·경쟁사·제휴·투자)과 관계 문장.
+    예: 엔비디아에서 본 메타 = 고객이면서 경쟁사."""
+    r = _fin(fin.company_relations, ticker)
+    for g in r["counterparts"]:
+        g["edges"] = [{"id": e["id"], "sentence": e["sentence"], "why": e.get("why"), "role": e["role"],
+                       "confidence": e["confidence"], "status": e["status"], "as_of": e["as_of"]} for e in g["edges"]]
+    return r
 
 
 @mcp.tool()
@@ -791,11 +857,31 @@ def list_market_views(
 
 
 @mcp.tool()
+def edge_research_plan(limit: Annotated[int, Field(ge=1, le=20, description="몇 곳")] = 5) -> dict:
+    """기업 관계를 이어서 탐구할 차례: 아직 안 본 관심 기업 → 관계로 새로 이어진 회사 → 오래전에 본 순.
+    회사마다 이미 아는 관계, 지난 조사 요약, 검색어 제안, 지켜야 할 규칙(rules)을 준다.
+    조사는 Bigdata.com 같은 커넥터(공시·기사), 웹 검색, SEC 공시로 하고 찾은 것은 add_edge_candidate(있으면 update_edge_candidate),
+    끝나면 log_edge_research. missing_item = '무엇을'이 빈 관계 (채워야 할 것)."""
+    return _fin(fin.edge_research_plan, limit)
+
+
+@mcp.tool()
+def log_edge_research(
+    ticker: Annotated[str, Field(description="조사한 회사 티커")],
+    summary: Annotated[str, Field(description="무엇을 찾아봤고 무엇이 나왔나 (못 찾은 것도), 2~4문장")],
+    found: Annotated[int, Field(ge=0, description="이번에 새로 올린 관계 후보 수")] = 0,
+    sources: Annotated[Optional[str], Field(description="본 곳 (커넥터 이름·검색어·문서)")] = None,
+) -> dict:
+    """관계 탐구 기록을 남긴다 (다음 차례를 정하는 데 쓰임)."""
+    return _fin(fin.log_edge_research, ticker, summary, found, sources, "claude")
+
+
+@mcp.tool()
 def list_edges(
     status: Annotated[Optional[Literal["후보", "채택", "기각"]], Field(description="상태로 거르기")] = None,
     ticker: Annotated[Optional[str], Field(description="이 회사가 낀 관계만")] = None,
 ) -> list[dict]:
-    """기업 관계 목록."""
+    """기업 관계 목록. sentence = 사람이 읽는 한 줄 (예: '마이크론 → 엔비디아 : HBM 메모리 공급')."""
     return fin.list_edges(status, ticker)
 
 

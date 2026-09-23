@@ -8,8 +8,8 @@
 출처와 역할
   SEC 제출 목록(submissions) : 10-Q·10-K 가 어느 기간을 보고하는지(보고 기간 끝 날짜), 8-K 항목 2.02(실적 발표) 제출 시각
   SEC XBRL(companyfacts)     : 그 서류가 '이번 분기'로 처음 보고한 숫자 = 발표 수치 (나중에 고친 값이 아님)
-  Alpha Vantage              : 조정 EPS(회사가 강조하는 기준 — 컨센서스와 같은 기준) · EPS/매출 컨센서스 · 다음 발표 예정일
-                               · 대조용 재무제표(INCOME_STATEMENT)
+  Alpha Vantage              : 앞으로의 컨센서스(다음 분기·이번/다음 회계연도 EPS·매출 추정, EARNINGS_ESTIMATES) · 다음 발표 예정일
+                               · 대조용 재무제표(INCOME_STATEMENT). 지난 분기 컨센서스·서프라이즈는 두지 않는다
 
 위쪽 절반은 순수 함수(네트워크·DB 없음, 시험하기 쉬움), 아래쪽이 저장과 Alpha Vantage 받기 순서.
 """
@@ -388,32 +388,40 @@ def _split_factors(rows: list[dict]) -> None:
             if j > i:
                 f *= k
         r["split_factor"] = f
+        r["notes"] = [n for n in r["notes"] if not n.startswith(SPLIT_NOTE)]
         if f != 1:
-            r["notes"].append(f"뒤에 주식분할 {f:g}배 → EPS 를 지금 주식 수 기준으로 나눠 봄")
+            r["notes"].append(f"{SPLIT_NOTE} {f:g}배 → EPS 를 지금 주식 수 기준으로 나눠 봄")
+
+
+SPLIT_NOTE = "뒤에 주식분할"
+
+
+def relabel_splits(rows: list[dict]) -> None:
+    """옛 법인 이력을 이어 붙인 뒤 분할 배수를 다시 계산."""
+    _split_factors(rows)
 
 
 # ---------------------------------------------------------------- Alpha Vantage 응답 읽기
 
-def av_earnings(js: Optional[dict]) -> list[dict]:
-    out = []
-    for q in (js or {}).get("quarterlyEarnings") or []:
-        if not q.get("fiscalDateEnding"):
-            continue
-        out.append({"fde": q["fiscalDateEnding"], "reported_date": q.get("reportedDate") or None,
-                    "eps_adj": _f(q.get("reportedEPS")), "eps_est": _f(q.get("estimatedEPS")),
-                    "time": {"pre-market": "장전", "post-market": "장후"}.get(q.get("reportTime") or "")})
-    return out
-
-
 def av_estimates(js: Optional[dict]) -> list[dict]:
+    """EARNINGS_ESTIMATES → 분기·연간 추정 (평균·최고·최저·애널리스트 수·30/90일 전 평균·30일 상향/하향 수)."""
     out = []
     for e in (js or {}).get("estimates") or []:
-        if e.get("horizon") != "fiscal quarter" or not e.get("date"):
+        h = {"fiscal quarter": "분기", "fiscal year": "연간"}.get(e.get("horizon") or "")
+        if not h or not e.get("date"):
             continue
         en, rn = _i(e.get("eps_estimate_analyst_count")), _i(e.get("revenue_estimate_analyst_count"))
-        out.append({"date": e["date"],
+        out.append({"date": e["date"], "horizon": h,
                     "eps_est": _f(e.get("eps_estimate_average")) if en else None, "eps_n": en or None,
-                    "rev_est": _f(e.get("revenue_estimate_average")) if rn else None, "rev_n": rn or None})
+                    "eps_high": _f(e.get("eps_estimate_high")) if en else None,
+                    "eps_low": _f(e.get("eps_estimate_low")) if en else None,
+                    "eps_30d": _f(e.get("eps_estimate_average_30_days_ago")),
+                    "eps_90d": _f(e.get("eps_estimate_average_90_days_ago")),
+                    "up_30d": _i(e.get("eps_estimate_revision_up_trailing_30_days")),
+                    "down_30d": _i(e.get("eps_estimate_revision_down_trailing_30_days")),
+                    "rev_est": _f(e.get("revenue_estimate_average")) if rn else None, "rev_n": rn or None,
+                    "rev_high": _f(e.get("revenue_estimate_high")) if rn else None,
+                    "rev_low": _f(e.get("revenue_estimate_low")) if rn else None})
     return out
 
 
@@ -451,59 +459,73 @@ def _nearest(items: list[dict], key: str, end: str, tol: int = 20) -> Optional[d
 
 # ---------------------------------------------------------------- 합치기 + 검증
 
-def merge(rows: list[dict], earnings: list[dict], estimates: list[dict], income: list[dict],
-          calendar: list[dict], symbol: str, upcoming_n: int = 2) -> tuple[list[dict], list[dict]]:
-    """SEC 줄(발표)에 Alpha Vantage 의 조정 EPS·컨센서스·대조 값을 붙이고, 다음 분기(예정) 줄을 만든다."""
+def merge(rows: list[dict], estimates: list[dict], income: list[dict], calendar: list[dict],
+          symbol: str, today: Optional[str] = None) -> tuple[list[dict], list[dict]]:
+    """SEC 줄(발표)에 대조 값(Alpha Vantage 재무제표)을 붙이고, 앞으로의 컨센서스(추정치)를 따로 만든다.
+
+    지난 분기의 컨센서스·서프라이즈는 두지 않는다 — 앞으로 나올 분기와 이번·다음 회계연도 추정만.
+    """
     _prefer_revenue_tag(rows, income)
     for r in rows:
-        e = _nearest(earnings, "fde", r["period_end"])
-        est = _nearest(estimates, "date", r["period_end"])
         inc = _nearest(income, "fde", r["period_end"])
-        r["eps_adj"] = e["eps_adj"] if e else None
-        r["eps_est"] = e["eps_est"] if e else None
-        if r["eps_est"] is None and est and r.get("split_factor", 1) == 1:
-            r["eps_est"] = est["eps_est"]  # 추정치 표의 옛 EPS 는 분할 전 기준일 수 있어 분할이 없을 때만
-        r["eps_est_n"] = est["eps_n"] if est else None
-        r["rev_est"] = est["rev_est"] if est else None
-        r["rev_est_n"] = est["rev_n"] if est else None
-        r["av_date"] = e["reported_date"] if e else None
-        if e and e["time"]:
-            r["announce_time"] = e["time"]  # 회사 공지 기준 장전·장후 (8-K 제출 시각은 조금 늦을 수 있음)
+        for k in ("eps_adj", "eps_est", "eps_est_n", "rev_est", "rev_est_n"):
+            r[k] = None
         if not r.get("announce_date"):
-            if e and e["reported_date"]:
-                r.update(announce_date=e["reported_date"], announce_src="Alpha Vantage")
-            else:
-                r.update(announce_date=None, announce_src=None)
+            r.update(announce_date=None, announce_src=None)
         r["prov"] = None
         if r.get("revenue") is None and inc and inc.get("revenue"):  # SEC 원본이 아직 없으면 AV 값을 임시로 (따로 표시)
             r["prov"] = {k: inc.get(k) for k in ("revenue", "op_income", "net_income")}
-            r.setdefault("notes", []).append("매출·영업이익·순이익은 Alpha Vantage 재무제표 임시값 (SEC 원본이 들어오면 바뀜)")
+            r.setdefault("notes", []).append(PROV_NOTE)
         r["checks"], r["verdict"] = _checks(r, inc)
-    upcoming = []
-    if rows:
-        last = rows[-1]
-        fy, fq = last["fy"], last["fq"]
-        future = sorted((x for x in estimates if _days(last["period_end"], x["date"]) > 45), key=lambda x: x["date"])
-        # 달력에서 이미 발표 줄이 있는 분기(분기 끝이 가까운 것)는 뺀다
-        cal = [c for c in calendar if c["symbol"] == symbol.upper() and c.get("fde")
-               and _days(last["period_end"], c["fde"]) > 45]
-        for x in future[:upcoming_n]:
+    return rows, forward_estimates(rows, estimates, calendar, symbol, today)
+
+
+PROV_NOTE = "매출·영업이익·순이익은 Alpha Vantage 재무제표 임시값 (SEC 원본이 들어오면 바뀜)"
+TAG_NOTE = "매출은 "  # _prefer_revenue_tag 가 붙이는 메모의 앞머리
+
+
+def forward_estimates(rows: list[dict], estimates: list[dict], calendar: list[dict], symbol: str,
+                      today: Optional[str] = None) -> list[dict]:
+    """앞으로의 추정: 다음 분기(최대 2개) + 이번 회계연도(진행 중) + 다음 회계연도."""
+    today = today or date.today().isoformat()
+    last = rows[-1] if rows else None
+    base = last["period_end"] if last else today
+    cal = [c for c in calendar if c["symbol"] == symbol.upper() and c.get("fde") and _days(base, c["fde"]) > 45]
+    out = []
+    quarters = sorted((e for e in estimates if e["horizon"] == "분기" and _days(base, e["date"]) > 45),
+                      key=lambda e: e["date"])[:2]
+    fy, fq = (last["fy"], last["fq"]) if last else (None, None)
+    for i, e in enumerate(quarters):
+        if fy is not None:
             fy, fq = next_fq(fy, fq)
-            c = _nearest(cal, "fde", x["date"], tol=25)
-            upcoming.append({"fy": fy, "fq": fq, "status": "예정", "period_end": x["date"], "period_start": None,
-                             "announce_date": c["report_date"] if c else None,
-                             "announce_time": c["time"] if c else None,
-                             "announce_src": "Alpha Vantage 예정" if c else None,
-                             "eps_est": x["eps_est"], "eps_est_n": x["eps_n"],
-                             "rev_est": x["rev_est"], "rev_est_n": x["rev_n"]})
-        if not future and cal:  # 추정치 표가 아직 없으면 달력만으로 한 줄
-            c = min(cal, key=lambda c: c["report_date"])
-            fy, fq = next_fq(fy, fq)
-            upcoming.append({"fy": fy, "fq": fq, "status": "예정", "period_end": c["fde"], "period_start": None,
-                             "announce_date": c["report_date"], "announce_time": c["time"],
-                             "announce_src": "Alpha Vantage 예정", "eps_est": c["eps_est"], "eps_est_n": None,
-                             "rev_est": None, "rev_est_n": None})
-    return rows, upcoming
+        c = _nearest(cal, "fde", e["date"], tol=25)
+        out.append({"horizon": "분기", "period_end": e["date"], "fy": fy, "fq": fq,
+                    "stage": "다음 분기" if i == 0 else "그다음 분기",
+                    "announce_date": c["report_date"] if c else None, "announce_time": c["time"] if c else None,
+                    **{k: e[k] for k in ("eps_est", "eps_high", "eps_low", "eps_n", "eps_30d", "eps_90d", "up_30d",
+                                         "down_30d", "rev_est", "rev_high", "rev_low", "rev_n")}})
+    if not quarters and cal:  # 추정치를 아직 못 받았으면 달력의 다음 발표일만
+        c = min(cal, key=lambda c: c["report_date"])
+        nfy, nfq = next_fq(last["fy"], last["fq"]) if last else (None, None)
+        out.append({"horizon": "분기", "period_end": c["fde"], "fy": nfy, "fq": nfq, "stage": "다음 분기",
+                    "announce_date": c["report_date"], "announce_time": c["time"], "eps_est": c["eps_est"]})
+    years = sorted((e for e in estimates if e["horizon"] == "연간" and _days(base, e["date"]) > 0),
+                   key=lambda e: e["date"])[:2]
+    if years:
+        cur = (last["fy"] if last["fq"] < 4 else last["fy"] + 1) if last else None
+        first = years[0]["date"]
+        for e in years:
+            yfy = cur + round(_days(first, e["date"]) / 365) if cur is not None else None
+            if last and last["fq"] < 4 and yfy == last["fy"]:
+                stage = "이번 회계연도 (진행 중)"
+            elif cur is not None and yfy == cur:
+                stage = "이번 회계연도"
+            else:
+                stage = "다음 회계연도"
+            out.append({"horizon": "연간", "period_end": e["date"], "fy": yfy, "fq": None, "stage": stage,
+                        **{k: e[k] for k in ("eps_est", "eps_high", "eps_low", "eps_n", "eps_30d", "eps_90d",
+                                             "up_30d", "down_30d", "rev_est", "rev_high", "rev_low", "rev_n")}})
+    return out
 
 
 def _prefer_revenue_tag(rows: list[dict], income: list[dict]) -> None:
@@ -531,45 +553,37 @@ def _checks(r: dict, inc: Optional[dict]) -> tuple[list[dict], str]:
     """한 줄의 검증. hard = 틀렸을 가능성이 큰 것(숫자끼리 안 맞음)."""
     out = []
 
-    def add(name, ok, note, hard=False):
-        out.append({"name": name, "ok": bool(ok), "note": note, "hard": hard})
+    def add(name, ok, note, hard=False, gap=None):
+        out.append({"name": name, "ok": bool(ok), "note": note, "hard": hard, "gap": gap})
 
     rev, ni = r.get("revenue"), r.get("net_income")
     # ① 다른 출처(Alpha Vantage 재무제표)와 같은가
-    av_ok = []
     if inc:
         for m in ("revenue", "net_income"):
             ours, theirs = r.get(m), inc.get(m)
             if ours is not None and theirs:
                 gap = ours / theirs - 1
-                ok = abs(gap) <= 0.01
-                av_ok.append(ok)
-                add(f"{LABEL[m]} · Alpha Vantage 재무제표", ok, f"SEC {money(ours)} / AV {money(theirs)} ({gap:+.1%})")
-    # ② 컨센서스와 너무 멀지 않은가 (태그를 잘못 골랐을 때 잡힘)
-    if rev and r.get("rev_est"):
-        gap = rev / r["rev_est"] - 1
-        add("매출 · 컨센서스와의 거리", abs(gap) <= 0.15, f"컨센서스 대비 {gap:+.1%}", hard=abs(gap) > 0.25)
-    # ③ EPS × 주식 수 ≈ 순이익 (회사 안에서 숫자끼리 맞는가)
+                add(f"{LABEL[m]} · Alpha Vantage 재무제표", abs(gap) <= 0.01,
+                    f"SEC {money(ours)} / AV {money(theirs)} ({gap:+.1%})", gap=gap)
+    # ② EPS × 주식 수 ≈ 순이익 (회사 안에서 숫자끼리 맞는가)
     eps, sh = r.get("eps_gaap"), r.get("diluted_shares")
     if eps is not None and sh and ni and "eps_gaap" not in r.get("derived", []) and abs(ni) > 1e6:
         gap = eps * sh / ni - 1
         add("EPS × 주식 수 = 순이익", abs(gap) <= 0.05, f"{gap:+.1%} (우선주 배당·소수주주 몫만큼은 차이 날 수 있음)",
             hard=abs(gap) > 0.15)
-    # ④ 이익이 매출보다 클 수 없다
+    # ③ 이익이 매출보다 클 수 없다
     for m in ("gross_profit", "op_income"):
         if r.get(m) is not None and rev:
             add(f"{LABEL[m]} ≤ 매출", r[m] <= rev * 1.001, f"{money(r[m])} / {money(rev)}", hard=r[m] > rev * 1.001)
-    # ⑤ 발표일 두 출처
-    if r.get("announce_src") == "SEC 8-K 2.02" and r.get("av_date"):
-        d = abs(_days(r["announce_date"], r["av_date"]))
-        add("실적발표일 · SEC 와 Alpha Vantage", d <= 1, f"SEC {r['announce_date']} / AV {r['av_date']}")
+    av = {c["name"].split(" ·")[0]: c for c in out if "Alpha Vantage" in c["name"]}
     if any(c["hard"] and not c["ok"] for c in out):
         verdict = "확인 필요"
-    elif av_ok and all(av_ok):
+    elif av and all(c["ok"] for c in av.values()):
         verdict = "두 출처 일치"
-    elif av_ok:
-        near = next((c for c in out if c["name"].startswith("매출 · 컨센서스")), None)
-        verdict = "정의 차이" if (near is None or near["ok"]) else "확인 필요"
+    elif av:
+        rv, nv = av.get("매출"), av.get("순이익")
+        # 순이익은 같은데 매출만 조금 다르면 자료 회사의 매출 정의 차이 (예: 기타수익 포함 여부)
+        verdict = "정의 차이" if (nv is None or nv["ok"]) and rv and abs(rv["gap"]) <= 0.05 else "확인 필요"
     else:
         verdict = "대조 전"
     return out, verdict
@@ -621,7 +635,8 @@ def load_sec_rows(conn, ticker: str) -> list[dict]:
     for t in cur.fetchall():
         r = dict(zip(names, t))
         r["derived"] = (r["derived"] or "").split(",") if r["derived"] else []
-        r["notes"] = r["notes"].split(" / ") if r.get("notes") else []
+        r["notes"] = [n for n in (r["notes"].split(" / ") if r.get("notes") else [])
+                      if n != PROV_NOTE and not n.startswith(TAG_NOTE)]  # 합칠 때 붙인 메모는 다시 계산
         try:
             r["rev_alts"] = json.loads(r["rev_alts"]) if r.get("rev_alts") else {}
         except ValueError:
@@ -633,51 +648,54 @@ def load_sec_rows(conn, ticker: str) -> list[dict]:
 
 
 def apply_av(conn, ticker: str) -> dict:
-    """저장된 SEC 줄 + 보관해 둔 Alpha Vantage 응답 → 합친 결과를 fin_reports 에 다시 쓴다 (네트워크 안 씀)."""
+    """저장된 SEC 줄 + 보관해 둔 Alpha Vantage 응답 → 대조 결과와 앞으로의 추정치를 쓴다 (네트워크 안 씀)."""
     ticker = ticker.upper()
     rows = load_sec_rows(conn, ticker)
     parsed = {}
-    for fn in ("EARNINGS", "EARNINGS_ESTIMATES", "INCOME_STATEMENT"):
+    for fn in ("EARNINGS_ESTIMATES", "INCOME_STATEMENT"):
         body, _ = _cache(conn, ticker, fn)
         try:
             parsed[fn] = json.loads(body) if body else None
         except ValueError:
             parsed[fn] = None
+    _, est_at = _cache(conn, ticker, "EARNINGS_ESTIMATES")
     cal_body, _ = _cache(conn, "*", "EARNINGS_CALENDAR")
-    rows, upcoming = merge(rows, av_earnings(parsed["EARNINGS"]), av_estimates(parsed["EARNINGS_ESTIMATES"]),
-                           av_income(parsed["INCOME_STATEMENT"]), av_calendar(cal_body), ticker)
+    rows, forward = merge(rows, av_estimates(parsed["EARNINGS_ESTIMATES"]), av_income(parsed["INCOME_STATEMENT"]),
+                          av_calendar(cal_body), ticker)
     for r in rows:
-        conn.execute("UPDATE fin_reports SET announce_date = ?, announce_time = ?, announce_src = ?, eps_adj = ?, "
-                     "eps_est = ?, eps_est_n = ?, rev_est = ?, rev_est_n = ?, checks = ?, verdict = ?, revenue = ?, "
-                     "rev_tag = ?, derived = ?, notes = ?, prov = ?, updated_at = ? WHERE ticker = ? AND fy = ? AND fq = ?",
-                     (r.get("announce_date"), r.get("announce_time"), r.get("announce_src"), r.get("eps_adj"),
-                      r.get("eps_est"), r.get("eps_est_n"), r.get("rev_est"), r.get("rev_est_n"),
+        conn.execute("UPDATE fin_reports SET announce_date = ?, announce_time = ?, announce_src = ?, eps_adj = NULL, "
+                     "eps_est = NULL, eps_est_n = NULL, rev_est = NULL, rev_est_n = NULL, checks = ?, verdict = ?, "
+                     "revenue = ?, rev_tag = ?, derived = ?, notes = ?, prov = ?, updated_at = ? "
+                     "WHERE ticker = ? AND fy = ? AND fq = ?",
+                     (r.get("announce_date"), r.get("announce_time"), r.get("announce_src"),
                       json.dumps(r.get("checks") or [], ensure_ascii=False), r.get("verdict"), r.get("revenue"),
                       r.get("rev_tag"), ",".join(r.get("derived") or []) or None,
                       " / ".join(dict.fromkeys(r.get("notes") or [])) or None,
                       json.dumps(r["prov"]) if r.get("prov") else None, _now(), ticker, r["fy"], r["fq"]))
     conn.execute("DELETE FROM fin_reports WHERE ticker = ? AND status = '예정'", (ticker,))
-    for u in upcoming:
-        conn.execute("INSERT OR IGNORE INTO fin_reports (ticker, fy, fq, status, period_end, announce_date, announce_time, "
-                     "announce_src, eps_est, eps_est_n, rev_est, rev_est_n, verdict, updated_at) "
-                     "VALUES (?, ?, ?, '예정', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
-                     (ticker, u["fy"], u["fq"], u["period_end"], u["announce_date"], u["announce_time"],
-                      u["announce_src"], u["eps_est"], u["eps_est_n"], u["rev_est"], u["rev_est_n"], _now()))
-    return {"rows": len(rows), "upcoming": len(upcoming),
+    conn.execute("DELETE FROM fin_estimates WHERE ticker = ?", (ticker,))
+    for e in forward:
+        conn.execute("INSERT OR REPLACE INTO fin_estimates (ticker, horizon, period_end, fy, fq, stage, eps_avg, eps_high, "
+                     "eps_low, eps_n, eps_avg_30d, eps_avg_90d, eps_up_30d, eps_down_30d, rev_avg, rev_high, rev_low, "
+                     "rev_n, announce_date, announce_time, as_of) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     (ticker, e["horizon"], e["period_end"], e.get("fy"), e.get("fq"), e["stage"], e.get("eps_est"),
+                      e.get("eps_high"), e.get("eps_low"), e.get("eps_n"), e.get("eps_30d"), e.get("eps_90d"),
+                      e.get("up_30d"), e.get("down_30d"), e.get("rev_est"), e.get("rev_high"), e.get("rev_low"),
+                      e.get("rev_n"), e.get("announce_date"), e.get("announce_time"), est_at or _now()))
+    return {"rows": len(rows), "estimates": len(forward),
             "verdicts": {v: sum(1 for r in rows if r.get("verdict") == v) for v in {r.get("verdict") for r in rows}}}
 
 
 # ---------------------------------------------------------------- Alpha Vantage 받을 순서 (무료 키 하루 25번)
 
-AV_FNS = ("EARNINGS", "EARNINGS_ESTIMATES", "INCOME_STATEMENT")
+AV_FNS = ("EARNINGS_ESTIMATES", "INCOME_STATEMENT")  # 지난 분기 컨센서스(EARNINGS)는 받지 않는다
 
 
 def av_plan(conn, tickers: list[str], today: Optional[str] = None) -> list[tuple[int, str, str]]:
     """(우선순위, 티커, 함수) 목록. 숫자가 작을수록 먼저.
 
-    0 오늘 달력 · 1 처음 받는 회사의 EARNINGS · 2 새 실적이 나온 뒤 EARNINGS · 3 처음 EARNINGS_ESTIMATES
-    · 4 새 실적 뒤 대조용 재무제표 · 5 처음 대조용 재무제표 · 6 7일 지난 컨센서스
-    같은 날 이미 받은 것은 다시 받지 않는다.
+    0 오늘 달력 · 1 처음 받는 회사의 추정치 · 2 새 실적 뒤 대조용 재무제표 · 3 새 실적 뒤·7일 지난 추정치
+    · 4 처음 대조용 재무제표. 같은 날 이미 받은 것은 다시 받지 않는다.
     """
     today = today or date.today().isoformat()
     tasks = []
@@ -691,26 +709,24 @@ def av_plan(conn, tickers: list[str], today: Optional[str] = None) -> list[tuple
         last_ann, last_end = (last or (None, None))
         at = {fn: (_cache(conn, t, fn)[1] or "") for fn in AV_FNS}
 
-        def has_period(fn):
-            body, _ = _cache(conn, t, fn)
+        def has_period():
+            body, _ = _cache(conn, t, "INCOME_STATEMENT")
             if not body or not last_end:
                 return False
             try:
-                js = json.loads(body)
+                return _nearest(av_income(json.loads(body)), "fde", last_end) is not None
             except ValueError:
                 return False
-            items = av_earnings(js) if fn == "EARNINGS" else av_income(js)
-            return _nearest(items, "fde", last_end) is not None
 
-        for fn, first, after_new in (("EARNINGS", 1, 2), ("EARNINGS_ESTIMATES", 3, 6), ("INCOME_STATEMENT", 5, 4)):
+        for fn, first, after_new in (("EARNINGS_ESTIMATES", 1, 3), ("INCOME_STATEMENT", 4, 2)):
             got = at[fn]
             if got[:10] == today:
                 continue
             if not got:
                 tasks.append((first, t, fn))
-            elif fn != "EARNINGS_ESTIMATES" and last_ann and got[:10] <= last_ann:
+            elif fn == "INCOME_STATEMENT" and last_ann and got[:10] <= last_ann:
                 tasks.append((after_new, t, fn))
-            elif fn != "EARNINGS_ESTIMATES" and last_end and not has_period(fn) and _days(last_end, today) <= 60:
+            elif fn == "INCOME_STATEMENT" and last_end and not has_period() and _days(last_end, today) <= 60:
                 tasks.append((after_new, t, fn))  # AV 에 아직 새 분기가 안 들어왔으면 하루 한 번 다시
             elif fn == "EARNINGS_ESTIMATES" and (_days(got[:10], today) >= 7 or (last_ann and got[:10] <= last_ann)):
                 tasks.append((after_new, t, fn))

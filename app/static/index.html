@@ -34,7 +34,7 @@
     <h2>오늘의 상태<small id="d-when"></small></h2>
     <p class="sub">모듈마다 지금 무엇이 쌓였고 무엇을 결정해야 하는지. 카드를 누르면 그 메뉴로 갑니다.</p>
     <div id="d-cards" class="dcards"></div>
-    <div class="panel">
+    <div class="panel" data-fold="dash-notes">
       <div class="row"><b class="ptitle">최근 기억 저장소</b><a href="#memory" class="tiny">전체 보기 →</a></div>
       <div id="d-notes"></div>
     </div>
@@ -42,6 +42,9 @@
   <section class="tab" id="tab-finance" hidden>
     <h2>01 · 금융 분석<small>거시 → 산업 → 기업</small></h2>
     <p class="sub">거시 선행·후행 → 섹터 상대강도 → 분기 실적 궤적 → 기업 관계 그래프 순서로 좁혀 내려갑니다. 미국 공시 기업 한정 (FRED · Stooq · SEC 공개 자료).</p>
+
+    <div class="ixbar" id="f-indices" aria-label="미국 주요 지수 종가"></div>
+    <p class="tiny" id="f-indices-info" style="margin:-4px 0 12px"></p>
 
     <div class="panel">
       <div class="row">
@@ -77,7 +80,7 @@
         <p id="m-reading" class="reading"></p>
         <div class="chartbox"><canvas id="m-chart"></canvas></div>
         <div class="grid2 mstats">
-          <div><div class="tiny">시차별 상관 (막대가 점선 밖이면 우연이 아닐 가능성이 큼)</div><div class="chartbox short"><canvas id="m-xcorr"></canvas></div></div>
+          <div><div class="tiny">시차별 상관 — 막대 = 그대로, ◆ = 버릇 걷어낸 뒤, 점선 = 자기상관까지 감안한 기준선</div><div class="chartbox short"><canvas id="m-xcorr"></canvas></div></div>
           <div id="m-tests" class="tests"></div>
         </div>
         <details class="howto">
@@ -89,16 +92,17 @@
             <li><b>좌우 두 축</b> — 왼쪽 눈금은 A, 오른쪽 눈금은 B 의 실제 값입니다. 단위가 달라도 모양(오르내림의 때)을 겹쳐 볼 수 있습니다. 상관이 음수(반대 방향)면 <b>B 축 뒤집기</b>로 겹쳐 보세요. 축 범위를 어떻게 잡느냐에 따라 '닮아 보이는 정도'는 얼마든지 달라지므로, 판단은 아래 숫자로 합니다.</li>
             <li><b>단위근 검정(ADF)</b> — 바꾼 값이 오르내리다 평균으로 돌아오는지 확인합니다. t 값이 −2.86 보다 작으면 통과(정상). 통과 못 하면 아래 숫자를 믿기 어렵습니다.</li>
             <li><b>시차별 상관</b> — B 를 몇 달씩 밀어가며 A 와 얼마나 닮았는지(−1~1) 봅니다. <b>+3</b> 에서 가장 크면 'A 가 B 보다 3개월 먼저 움직인다'.</li>
-            <li><b>보정 기준선</b> — 시차 25개를 다 시험하면 우연히 하나쯤 크게 나옵니다. 그래서 기준선을 그만큼 높였습니다(본페로니 보정).</li>
-            <li><b>그랜저 검정</b> — 'A 의 과거 값을 알면 B 를 더 잘 맞히나'. p 가 0.05 보다 작으면 '도움이 됨'. 원인이라는 뜻은 아니라서 참고만 합니다.</li>
+            <li><b>보정 기준선</b> — 시차 25개를 다 시험하면 우연히 하나쯤 크게 나옵니다(본페로니 보정). 게다가 거시 지표는 이번 달이 지난달과 거의 같아서 실제로 서로 다른 정보는 개월 수보다 훨씬 적습니다 — 그 '유효 표본 수'로 기준선을 다시 그었습니다. 그래서 예전보다 점선이 바깥에 있습니다.</li>
+            <li><b>네 관문 판정</b> — ① 자기상관 보정 ② 버릇 걷어낸 뒤(사전 백색화) ③ 앞·뒤 기간 모두 같은 방향 ④ |r| ≥ 0.3. 모두 넘어야 <b>뚜렷함</b>, 일부만 넘으면 <b>약함</b>(참고만), 통계 근거가 없으면 <b>우연일 수 있음</b>.</li>
+            <li><b>그랜저 검정</b> — 'A 의 과거 값을 알면 B 를 더 잘 맞히나'. 두 지표가 단위근 검정을 모두 통과했을 때만 보고, p 가 0.01 보다 작아야 '도움이 됨'. 원인이라는 뜻은 아니라서 참고만 합니다.</li>
           </ol>
         </details>
       </div>
-      <div class="panel">
+      <div class="panel" data-fold="macro-matrix">
         <div class="row"><b class="ptitle">누가 먼저 움직이나 — 모든 쌍</b><label class="field">변환 <select id="m-mx-mode"></select></label><span class="tiny" id="m-mx-info"></span></div>
         <div class="tscroll"><table class="ftable" id="m-matrix"></table></div>
       </div>
-      <div class="panel">
+      <div class="panel" data-fold="views-macro">
         <div class="row"><b class="ptitle">애널리스트·기관 견해 — 거시</b><span class="tiny" id="vw-macro-info"></span></div>
         <p class="tiny" style="margin:4px 0 0">이코노미스트·중앙은행·국제기구의 전망을 Claude가 읽고 요약해 둔 것입니다. 숫자(위 분석)와 사람의 해석을 나란히 봅니다.</p>
         <div id="vw-macro" class="views"></div>
@@ -106,8 +110,9 @@
     </div>
 
     <div id="fv-sector" class="fview" hidden>
-      <div class="panel">
+      <div class="panel" data-fold="sector-main">
         <div class="row">
+          <b class="ptitle">섹터 상대강도</b>
           <label class="field">수익률 기간 <select id="s-months"><option>3</option><option selected>6</option><option>12</option></select>개월</label>
           <span class="tiny" id="s-info"></span>
         </div>
@@ -115,7 +120,7 @@
         <div class="chartbox tall"><canvas id="s-chart"></canvas></div>
         <div class="tscroll"><table class="ftable" id="s-table"></table></div>
       </div>
-      <div class="panel">
+      <div class="panel" data-fold="views-sector">
         <div class="row"><b class="ptitle">애널리스트 견해 — 산업군</b><span class="tiny" id="vw-sector-info"></span></div>
         <p class="tiny" style="margin:4px 0 0">섹터(산업군) 담당 애널리스트의 전망 요약. 위 점그림에서 오른쪽 위에 있는 섹터와 견해가 같은 방향인지 비교해 보세요.</p>
         <div id="vw-sector" class="views"></div>
@@ -141,19 +146,29 @@
         </div>
         <div id="co-err" class="error"></div>
       </div>
-      <div class="panel">
+      <div class="panel" data-fold="co-estimates">
+        <div class="row"><b class="ptitle">앞으로의 컨센서스 — 추정치</b><span class="tiny" id="es-info"></span></div>
+        <p class="tiny" style="margin:4px 0 6px">애널리스트들이 <b>아직 발표되지 않은</b> 기간을 얼마로 예상하는지(평균, 괄호는 가장 낮은~높은 예상). <b>30일 변화</b>는 한 달 전 평균보다 예상이 올라갔나(+)·내려갔나(−) — 올린·내린 사람 수와 함께.</p>
+        <div class="tscroll"><table class="ftable rtable" id="es-table" data-nofold></table></div>
+      </div>
+      <div class="panel" data-fold="co-reports">
         <div class="row"><b class="ptitle">실적 발표 — 회계연도 기준</b><span class="tiny" id="rp-info"></span>
           <button type="button" class="mini" id="rp-verify" style="margin-left:auto">지금 다시 대조</button></div>
-        <p class="tiny" style="margin:4px 0 6px">한 줄 = 회사가 한 번 발표한 분기. <b>발표</b>는 회사가 낸 숫자, <b>컨센서스</b>는 발표 전 애널리스트 예상 평균, <b>차이</b>는 발표가 예상보다 몇 % 높았나(+)·낮았나(−).</p>
+        <p class="tiny" style="margin:4px 0 6px">한 줄 = 회사가 한 번 발표한 분기. 숫자는 회사가 공시한 그대로(발표 당시 값). 검증 배지를 누르면 무엇과 맞춰 봤는지 펼쳐집니다.</p>
         <div class="tscroll"><table class="ftable rtable" id="rp-table"></table></div>
         <details class="howto"><summary class="tiny">숫자가 어디서 왔고 어떻게 검증했나</summary><div id="rp-src" class="tiny"></div></details>
       </div>
-      <div id="co-charts" class="smalls"></div>
-      <div class="panel"><div class="tscroll"><table class="ftable" id="co-table"></table></div>
+      <div class="panel" data-fold="co-charts">
+        <div class="row"><b class="ptitle">분기 실적 그래프</b><span class="tiny">최근 8분기 · 회계연도 기준</span></div>
+        <div id="co-charts" class="smalls"></div>
+      </div>
+      <div class="panel" data-fold="co-table">
+        <div class="row"><b class="ptitle">재무제표 — 분기</b><span class="tiny">매출·이익·연구개발비·설비투자·현금흐름·재고</span></div>
+        <div class="tscroll"><table class="ftable" id="co-table"></table></div>
         <p class="tiny">* 표시는 회사가 따로 싣지 않아 누적값·연간값에서 빼서 만든 분기 값입니다. 분기 이름은 회사의 회계연도 기준. 금액 단위: 십억 달러(B).</p></div>
-      <div class="panel">
-        <b class="ptitle">가이던스</b>
-        <span class="tiny">회사가 다음 분기에 대해 한 말을 붙여 넣으면, 실적이 나온 뒤 '상회 / 범위 안 / 하회'가 붙습니다.</span>
+      <div class="panel" data-fold="co-guidance">
+        <div class="row"><b class="ptitle">가이던스</b>
+        <span class="tiny">회사가 다음 분기에 대해 한 말을 붙여 넣으면, 실적이 나온 뒤 '상회 / 범위 안 / 하회'가 붙습니다.</span></div>
         <form id="g-form">
           <textarea id="g-text" placeholder="원문 (예: Revenue is expected to be $65.0 billion, plus or minus 2%)" required></textarea>
           <div class="row">
@@ -167,7 +182,7 @@
         </form>
         <div id="g-list"></div>
       </div>
-      <div class="panel">
+      <div class="panel" data-fold="views-company">
         <div class="row"><b class="ptitle">애널리스트 견해 — 이 기업</b><span class="tiny" id="vw-company-info"></span></div>
         <p class="tiny" style="margin:4px 0 0">고른 기업에 대한 목표가·등급·논리 요약.</p>
         <div id="vw-company" class="views"></div>
@@ -182,19 +197,31 @@
           <span id="e-kinds" class="filters"></span>
           <label class="field"><input type="checkbox" id="e-cand" checked> 후보도 보기</label>
         </div>
-        <div id="e-graph" class="graphbox"></div>
-        <p class="tiny legend">실선 = 공시 문서에 적힌 관계 · 점선 = 추정 · 흐린 선 = 아직 후보(병철이 채택 전) · 화살표 A → B 의 이름은 'A 에게 B 가 무엇인가' (예: NVDA → TSM 공급 = TSM 이 NVDA 에 공급)</p>
+        <div class="graphwrap"><div id="e-graph" class="graphbox"></div><div id="e-pop" class="epop" hidden></div></div>
+        <p class="tiny" id="e-edgeinfo" style="min-height:1.2em"></p>
+        <p class="tiny legend">두 회사 사이 선은 하나 — 공급·경쟁·제휴가 겹치면 <b>굵은 검은 선</b>(예: 엔비디아–메타 '공급+경쟁'). <b>선을 누르면 왜 그런 관계인지</b> 카드로 나옵니다 ·
+          화살표는 물건이 흐르는 쪽(마이크론 → 엔비디아 = HBM 을 공급) · ◆ = 지분 투자 · 화살표 없는 선 = 경쟁·제휴 ·
+          색: <span class="k-공급">공급</span> <span class="k-경쟁">경쟁</span> <span class="k-파트너">제휴</span> <span class="k-투자">투자</span> ·
+          실선 = 공시 문서 · 점선 = 추정(기사·통화) · 흐린 선 = 아직 후보</p>
       </div>
-      <div class="panel">
+      <div class="panel" data-fold="edge-cands">
         <div class="row"><b class="ptitle">결정할 관계 후보</b><span class="tiny" id="e-count"></span></div>
         <div id="e-cands"></div>
       </div>
+      <div class="panel" data-fold="edge-research">
+        <div class="row"><b class="ptitle">관계 탐구 기록</b><span class="tiny" id="e-research-info"></span></div>
+        <p class="tiny" style="margin:4px 0 6px">Claude 가 정기적으로 공시(10-K 고객·공급·경쟁 문단)·Bigdata.com 기사·웹 검색으로 회사마다 관계를 찾아 후보로 올립니다. 아래는 무엇을 조사했는지와, 다음에 볼 차례.</p>
+        <div id="e-next" class="tiny"></div>
+        <div id="e-research"></div>
+      </div>
       <details class="panel" id="e-add">
-        <summary class="tiny">관계 직접 올리기 (후보로 시작)</summary>
+        <summary class="tiny">관계 직접 올리기 (후보로 시작) — 공급은 A 가 B 에 판다, 경쟁·제휴는 방향 없음</summary>
         <form id="e-form" class="row">
-          <input type="text" id="ef-src" placeholder="A 티커" required style="width:90px">
+          <input type="text" id="ef-src" placeholder="A 티커 (파는 쪽)" required style="width:120px">
           <select id="ef-kind"></select>
-          <input type="text" id="ef-dst" placeholder="B 티커" required style="width:90px">
+          <input type="text" id="ef-dst" placeholder="B 티커 (사는 쪽)" required style="width:120px">
+          <input type="text" id="ef-item" placeholder="무엇을 (예: HBM 메모리 / AI 가속기)" required style="flex:1;min-width:180px">
+          <input type="text" id="ef-why" placeholder="왜? (예: 자체 칩으로 GPU 구매를 줄이는 중)" style="flex:1;min-width:200px">
           <select id="ef-conf"><option>추정</option><option>공시</option></select>
           <input type="url" id="ef-url" placeholder="근거 링크 (공시면 필수)" style="flex:1;min-width:180px">
           <input type="text" id="ef-section" placeholder="공시 위치 (10-K Item 1)" style="width:170px">
@@ -202,6 +229,13 @@
           <button type="submit" class="send">후보로 올리기</button><span id="ef-err" class="error"></span>
         </form>
       </details>
+      <div class="panel" data-fold="edge-explain">
+        <div class="row"><b class="ptitle" id="e-x-title">관계 설명 — 왜 공급하고, 왜 경쟁하나</b><span class="tiny" id="e-x-info"></span>
+          <span style="margin-left:auto" class="xtools"><label class="field"><input type="checkbox" id="e-x-mixed"> 여러 겹인 관계만</label>
+            <button type="button" class="mini" id="e-x-open">모두 펼치기</button><button type="button" class="mini" id="e-x-close">모두 접기</button></span></div>
+        <p class="tiny" style="margin:4px 0 6px">두 회사씩 한 줄로 묶었습니다. 줄을 누르면 펼쳐져 관계마다 <b>왜</b>와 근거가 나옵니다. 같은 두 회사가 <b>고객이면서 경쟁사</b>인 경우가 많아서, 여러 겹인 관계를 맨 위에 둡니다. 위에서 중심 회사를 고르면 그 회사와 얽힌 곳만 보입니다.</p>
+        <div id="e-x" class="foldlist"></div>
+      </div>
     </div>
   </section>
   <section class="tab" id="tab-reference" hidden>
@@ -413,11 +447,15 @@
       </div>
     </div>
 
-    <div class="panel" id="notes"></div>
+    <div class="panel" data-fold="memory-notes">
+      <div class="row"><b class="ptitle">기록</b><span class="tiny">최근 것부터 · 8건이 넘으면 7건만 보이고 나머지는 펼쳐 봄</span></div>
+      <div id="notes"></div>
+    </div>
   </section>
 </main>
 
 <script src="/static/app.js"></script>
+<script src="/static/fold.js"></script>
 <script src="/static/memory.js"></script>
 <script src="/static/problem.js"></script>
 <script src="/static/reference.js"></script>
