@@ -64,9 +64,14 @@
         <div class="row">
           <label class="field">A <select id="m-a"></select></label>
           <label class="field">B <select id="m-b"></select></label>
-          <label class="field">변환 <select id="m-mode"></select></label>
-          <label class="field">기간 <select id="m-since"><option value="">전체</option><option value="2010-01-01">2010년부터</option><option value="2015-01-01">2015년부터</option><option value="2020-01-01">2020년부터</option></select></label>
+          <label class="field">A 변환 <select id="m-mode"></select></label>
+          <label class="field">B 변환 <select id="m-mode-b"></select></label>
           <button type="button" class="send" id="m-go">비교</button>
+        </div>
+        <div class="row">
+          <label class="field">기간 <select id="m-since"><option value="">전체</option><option value="2010-01-01">2010년부터</option><option value="2015-01-01">2015년부터</option><option value="2020-01-01">2020년부터</option></select></label>
+          <label class="field">축 <select id="m-axis"><option value="dual">좌우 따로 (실제 값)</option><option value="norm">하나로 (0~1 로 눌러 담기)</option></select></label>
+          <label class="field"><input type="checkbox" id="m-flip"> B 축 뒤집기</label>
           <label class="field"><input type="checkbox" id="m-align"> 시차 맞춰 겹치기</label>
         </div>
         <p id="m-reading" class="reading"></p>
@@ -78,7 +83,9 @@
         <details class="howto">
           <summary class="tiny">이 숫자들 읽는 법</summary>
           <ol>
-            <li><b>변환</b> — 물가·생산 같은 지표는 해마다 커지는 추세가 있어서, 원래 값끼리 비교하면 아무 두 지표나 '같이 오른다'고 나옵니다. 그래서 '작년 같은 달보다 몇 % 변했나'로 바꿔 추세를 빼고 비교합니다.</li>
+            <li><b>변환</b> — 물가·생산 같은 지표는 해마다 커지는 추세가 있어서, 원래 값끼리 비교하면 아무 두 지표나 '같이 오른다'고 나옵니다. 그래서 '작년 같은 달보다 몇 % 변했나'로 바꿔 추세를 빼고 비교합니다.
+              <b>자동</b>은 지표마다 알맞게 고릅니다: 금리·실업률처럼 이미 % 인 지표는 <b>원래 값</b>, 지수·금액은 <b>전년 대비 %</b>. (금리를 '전년 대비 %'로 바꾸면 0.1% → 0.5% 가 +400% 가 되어 모양이 망가집니다.)</li>
+            <li><b>좌우 두 축</b> — 왼쪽 눈금은 A, 오른쪽 눈금은 B 의 실제 값입니다. 단위가 달라도 모양(오르내림의 때)을 겹쳐 볼 수 있습니다. 상관이 음수(반대 방향)면 <b>B 축 뒤집기</b>로 겹쳐 보세요. 축 범위를 어떻게 잡느냐에 따라 '닮아 보이는 정도'는 얼마든지 달라지므로, 판단은 아래 숫자로 합니다.</li>
             <li><b>단위근 검정(ADF)</b> — 바꾼 값이 오르내리다 평균으로 돌아오는지 확인합니다. t 값이 −2.86 보다 작으면 통과(정상). 통과 못 하면 아래 숫자를 믿기 어렵습니다.</li>
             <li><b>시차별 상관</b> — B 를 몇 달씩 밀어가며 A 와 얼마나 닮았는지(−1~1) 봅니다. <b>+3</b> 에서 가장 크면 'A 가 B 보다 3개월 먼저 움직인다'.</li>
             <li><b>보정 기준선</b> — 시차 25개를 다 시험하면 우연히 하나쯤 크게 나옵니다. 그래서 기준선을 그만큼 높였습니다(본페로니 보정).</li>
@@ -87,7 +94,7 @@
         </details>
       </div>
       <div class="panel">
-        <div class="row"><b class="ptitle">누가 먼저 움직이나 — 모든 쌍</b><span class="tiny" id="m-mx-info"></span></div>
+        <div class="row"><b class="ptitle">누가 먼저 움직이나 — 모든 쌍</b><label class="field">변환 <select id="m-mx-mode"></select></label><span class="tiny" id="m-mx-info"></span></div>
         <div class="tscroll"><table class="ftable" id="m-matrix"></table></div>
       </div>
       <div class="panel">

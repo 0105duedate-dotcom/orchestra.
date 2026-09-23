@@ -83,7 +83,10 @@ def list_series(kind: Optional[str] = None) -> list[dict]:
     if kind:
         sql += " WHERE s.kind = ?"
         params.append(kind)
-    return _q(sql + " GROUP BY s.series_id ORDER BY s.kind, s.series_id", params)
+    rows = _q(sql + " GROUP BY s.series_id ORDER BY s.kind, s.series_id", params)
+    for r in rows:
+        r["auto_mode"] = analysis.suggest_mode(r.get("unit"))
+    return rows
 
 
 def series_values(series_id: str) -> list[tuple[str, float]]:
@@ -98,20 +101,37 @@ def _series_name(series_id: str) -> str:
     return r[0]["name"]
 
 
-def macro_pair(a: str, b: str, mode: str = "yoy", max_lag: int = 12, since: Optional[str] = None) -> dict:
+def _series_unit(series_id: str) -> Optional[str]:
+    rows = _q("SELECT unit FROM fin_series WHERE series_id = ?", (series_id,))
+    return rows[0]["unit"] if rows else None
+
+
+def resolve_mode(series_id: str, mode: str) -> str:
+    """mode='auto' 면 지표 단위에 맞는 변환 (analysis.suggest_mode)."""
+    if mode == "auto":
+        return analysis.suggest_mode(_series_unit(series_id))
+    if mode not in analysis.MODES:
+        raise FinanceError(f"변환은 auto 또는 {list(analysis.MODES)} 중 하나")
+    return mode
+
+
+def macro_pair(a: str, b: str, mode: str = "yoy", max_lag: int = 12, since: Optional[str] = None,
+               mode_b: Optional[str] = None) -> dict:
+    """mode 는 A 의 변환, mode_b 는 B 의 변환(없으면 mode 와 같게). 'auto' = 지표에 맞게."""
     if a == b:
         raise FinanceError("서로 다른 두 지표를 골라 주세요.")
-    if mode not in analysis.MODES:
-        raise FinanceError(f"변환은 {list(analysis.MODES)} 중 하나")
-    rep = analysis.pair_report(series_values(a), series_values(b), mode, max(1, min(max_lag, 24)), since)
-    rep.update(a={"id": a, "name": _series_name(a)}, b={"id": b, "name": _series_name(b)})
+    ma, mb = resolve_mode(a, mode), resolve_mode(b, mode_b or mode)
+    rep = analysis.pair_report(series_values(a), series_values(b), ma, max(1, min(max_lag, 24)), since, mb)
+    ua, ub = _series_unit(a), _series_unit(b)
+    rep.update(a={"id": a, "name": _series_name(a), "unit": ua, "mode": ma, "axis": analysis.axis_label(ma, ua)},
+               b={"id": b, "name": _series_name(b), "unit": ub, "mode": mb, "axis": analysis.axis_label(mb, ub)})
     return rep
 
 
 def macro_matrix(mode: str = "yoy", since: Optional[str] = None) -> list[dict]:
-    """모든 거시 지표 쌍의 '가장 강한 시차'. 앞서는 쪽을 A 로 맞춰서 돌려준다."""
+    """모든 거시 지표 쌍의 '가장 강한 시차'. 앞서는 쪽을 A 로 맞춰서 돌려준다. mode='auto' 면 지표마다 알맞게."""
     ids = [s["series_id"] for s in list_series("macro")]
-    data = {i: analysis.transform(series_values(i), mode) for i in ids}
+    data = {i: analysis.transform(series_values(i), resolve_mode(i, mode)) for i in ids}
     if since:
         data = {i: [r for r in v if r[0] >= since] for i, v in data.items()}
     names = {s["series_id"]: s["name"] for s in list_series("macro")}

@@ -14,6 +14,23 @@ from typing import Optional
 Series = list[tuple[str, float]]  # [(YYYY-MM-01, 값)] 날짜순
 
 MODES = {"level": "원래 값", "diff": "전달 대비 차이", "yoy": "전년 같은 달 대비 %", "mom": "전달 대비 %"}
+RATE_UNITS = ("%", "%p")  # 금리·실업률·금리차처럼 이미 % 인 지표
+
+
+def suggest_mode(unit: Optional[str]) -> str:
+    """'자동' 변환: 이미 % 인 지표(금리 등)는 원래 값, 지수·금액은 전년 같은 달 대비 %.
+    금리의 '전년 대비 %'는 0 근처에서 수천 % 로 튀어 모양이 망가지기 때문."""
+    return "level" if (unit or "").strip() in RATE_UNITS else "yoy"
+
+
+def axis_label(mode: str, unit: Optional[str]) -> str:
+    """차트 축 이름: 변환한 값의 단위."""
+    u = (unit or "").strip()
+    if mode == "level":
+        return u or "원래 값"
+    if mode == "diff":
+        return f"{'%p' if u in RATE_UNITS else u or '값'} (전달 대비 차이)"
+    return "% (전년 같은 달 대비)" if mode == "yoy" else "% (전달 대비)"
 
 
 # ---------------------------------------------------------------- 1. 변환
@@ -242,8 +259,11 @@ def normalize(series: Series) -> Series:
     return [(d, round((v - lo) / span, 4)) for d, v in series]
 
 
-def pair_report(a: Series, b: Series, mode: str = "yoy", max_lag: int = 12, since: Optional[str] = None) -> dict:
-    ta, tb = transform(a, mode), transform(b, mode)
+def pair_report(a: Series, b: Series, mode: str = "yoy", max_lag: int = 12, since: Optional[str] = None,
+                mode_b: Optional[str] = None) -> dict:
+    """mode_b 를 주면 B 는 다른 방식으로 바꾼다 (예: 금리는 원래 값, 물가는 전년 대비 %)."""
+    mode_b = mode_b or mode
+    ta, tb = transform(a, mode), transform(b, mode_b)
     if since:
         ta = [r for r in ta if r[0] >= since]
         tb = [r for r in tb if r[0] >= since]
@@ -261,10 +281,13 @@ def pair_report(a: Series, b: Series, mode: str = "yoy", max_lag: int = 12, sinc
     else:
         reading = f"두 지표가 같은 달에 함께 움직입니다 (r={best['r']})."
     return {
-        "mode": mode, "mode_label": MODES[mode],
+        "mode": mode, "mode_b": mode_b,
+        "mode_label": MODES[mode] if mode == mode_b else f"A {MODES[mode]} · B {MODES[mode_b]}",
         "adf": {"a": adf([v for _, v in ta]), "b": adf([v for _, v in tb])},
         "xcorr": xc,
         "granger": {"a_to_b": granger(ta, tb), "b_to_a": granger(tb, ta)},
         "reading": reading,
-        "chart": {"a": normalize(ta), "b": normalize(tb), "best_lag": lag},
+        "chart": {"a": normalize(ta), "b": normalize(tb), "best_lag": lag,
+                  # 좌우 두 축으로 그릴 때 쓰는 실제 값 (변환 후)
+                  "a_raw": [(d, round(v, 4)) for d, v in ta], "b_raw": [(d, round(v, 4)) for d, v in tb]},
     }

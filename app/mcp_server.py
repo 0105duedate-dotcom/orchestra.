@@ -673,18 +673,19 @@ def list_finance_series(kind: Annotated[Optional[Literal["macro", "price"]], Fie
 def macro_lead_lag(
     a: Annotated[str, Field(description="지표 A id (예: PPIACO)")],
     b: Annotated[str, Field(description="지표 B id (예: CPIAUCSL)")],
-    mode: Annotated[Literal["yoy", "diff", "mom", "level"], Field(description="변환. 기본 yoy(전년 같은 달 대비 %)")] = "yoy",
+    mode: Annotated[Literal["auto", "yoy", "diff", "mom", "level"], Field(description="A 의 변환. yoy(전년 같은 달 대비 %) 기본, auto=지표에 맞게(금리 등 % 지표는 원래 값)")] = "yoy",
     since: Annotated[Optional[str], Field(description="이 날짜 이후만 (YYYY-MM-01)")] = None,
+    mode_b: Annotated[Optional[Literal["auto", "yoy", "diff", "mom", "level"]], Field(description="B 의 변환 (없으면 mode 와 같게)")] = None,
 ) -> dict:
     """두 거시 지표의 선행·후행: 단위근 검정, 교차상관(±12개월, 본페로니 보정), 그랜저 검정(참고). 차트용 값은 빼고 돌려준다."""
-    rep = _fin(fin.macro_pair, a, b, mode, 12, since)
+    rep = _fin(fin.macro_pair, a, b, mode, 12, since, mode_b)
     rep.pop("chart", None)
     rep["xcorr"]["lags"] = [x for x in rep["xcorr"]["lags"] if x["significant"]]  # 기준을 넘은 시차만
     return rep
 
 
 @mcp.tool()
-def macro_lead_lag_table(mode: Annotated[Literal["yoy", "diff", "mom", "level"], Field(description="변환")] = "yoy") -> list[dict]:
+def macro_lead_lag_table(mode: Annotated[Literal["auto", "yoy", "diff", "mom", "level"], Field(description="변환 (auto=지표마다 알맞게)")] = "yoy") -> list[dict]:
     """모든 거시 지표 쌍에서 '누가 몇 개월 먼저 움직이나' 표. 보정 기준을 넘은 것부터."""
     return _fin(fin.macro_matrix, mode)
 

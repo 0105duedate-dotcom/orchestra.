@@ -131,11 +131,14 @@
     const a = $("m-a").value, b = $("m-b").value;
     if (!a || !b) return;
     if (a === b) { $("m-reading").textContent = "서로 다른 두 지표를 골라 주세요."; return; }
-    const q = new URLSearchParams({ a, b, mode: $("m-mode").value });
+    const q = new URLSearchParams({ a, b, mode: $("m-mode").value, mode_b: $("m-mode-b").value });
     if ($("m-since").value) q.set("since", $("m-since").value);
     try { lastPair = await api(`/macro/pair?${q}`); }
     catch (e) { $("m-reading").textContent = e.message; return; }
-    $("m-reading").innerHTML = `<b>A</b> ${esc(lastPair.a.name)} · <b>B</b> ${esc(lastPair.b.name)} (${esc(lastPair.mode_label)})<br>${esc(lastPair.reading)}`;
+    const best = lastPair.xcorr.best;
+    const flipHint = best && best.significant && best.r < 0 && !$("m-flip").checked
+      ? `<br><span class="tiny fliphint">반대 방향으로 움직이는 쌍입니다 — <b>B 축 뒤집기</b>를 켜면 모양을 겹쳐 볼 수 있습니다.</span>` : "";
+    $("m-reading").innerHTML = `<b>A</b> ${esc(lastPair.a.name)} · <b>B</b> ${esc(lastPair.b.name)} (${esc(lastPair.mode_label)})<br>${esc(lastPair.reading)}${flipHint}`;
     drawPair();
     drawXcorr();
     drawTests();
@@ -150,21 +153,36 @@
   function drawPair() {
     if (!lastPair) return;
     const lag = lastPair.chart.best_lag, align = $("m-align").checked && lag;
+    const dual = $("m-axis").value !== "norm", flip = $("m-flip").checked;
+    const A = dual ? lastPair.chart.a_raw : lastPair.chart.a, Bv = dual ? lastPair.chart.b_raw : lastPair.chart.b;
     // 겹치기: B 를 lag 개월 앞으로 당겨 그리면 A 와 봉우리가 맞는다
-    const bpts = lastPair.chart.b.map(([d, v]) => ({ x: align ? shiftMonth(d, -lag) : d, y: v }));
+    const bpts = Bv.map(([d, v]) => ({ x: align ? shiftMonth(d, -lag) : d, y: !dual && flip ? +(1 - v).toFixed(4) : v }));
+    const cA = css("--pine"), cB = css("--clay");
+    const zeroGrid = { color: (c) => c.tick.value === 0 ? css("--muted") : css("--line") };
+    const num = (v) => v == null ? "–" : Math.abs(v) >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 0 }) : (+v.toFixed(2)).toString();
+    const unitOf = (ds) => !dual ? "" : ds === 0 ? lastPair.a.axis : lastPair.b.axis;
     chart("pair", "m-chart", {
       type: "line",
       data: { datasets: [
-        { label: `A ${lastPair.a.name}`, data: lastPair.chart.a.map(([d, v]) => ({ x: d, y: v })), borderColor: css("--pine"), borderWidth: 1.5, pointRadius: 0 },
-        { label: `B ${lastPair.b.name}${align ? ` (${lag > 0 ? lag + "개월 당김" : -lag + "개월 미룸"})` : ""}`, data: bpts, borderColor: css("--clay"), borderWidth: 1.5, pointRadius: 0 },
+        { label: `A ${lastPair.a.name}`, data: A.map(([d, v]) => ({ x: d, y: v })), borderColor: cA, backgroundColor: cA, borderWidth: 1.5, pointRadius: 0, yAxisID: "y" },
+        { label: `B ${lastPair.b.name}${align ? ` (${lag > 0 ? lag + "개월 당김" : -lag + "개월 미룸"})` : ""}${flip ? " (축 뒤집음)" : ""}`,
+          data: bpts, borderColor: cB, backgroundColor: cB, borderWidth: 1.5, pointRadius: 0, yAxisID: dual ? "y2" : "y" },
       ] },
       options: {
         responsive: true, maintainAspectRatio: false, animation: false, parsing: true,
         interaction: { mode: "nearest", axis: "x", intersect: false },
-        scales: { x: { type: "category", labels: [...new Set([...lastPair.chart.a.map(r => r[0]), ...bpts.map(p => p.x)])].sort(),
-                       ticks: { callback(v) { const l = this.getLabelForValue(v); return l.endsWith("-01-01") ? l.slice(0, 4) : ""; }, autoSkip: false, maxRotation: 0 }, grid: { display: false } },
-                  y: { min: 0, max: 1, title: { display: true, text: "0~1 로 눌러 담은 값" } } },
-        plugins: { legend: { labels: { boxWidth: 10 } }, tooltip: { callbacks: { title: (it) => it[0]?.raw?.x?.slice(0, 7) } } },
+        scales: {
+          x: { type: "category", labels: [...new Set([...A.map(r => r[0]), ...bpts.map(p => p.x)])].sort(),
+               ticks: { callback(v) { const l = this.getLabelForValue(v); return l.endsWith("-01-01") ? l.slice(0, 4) : ""; }, autoSkip: false, maxRotation: 0 }, grid: { display: false } },
+          y: dual
+            ? { position: "left", title: { display: true, text: `A · ${lastPair.a.axis}`, color: cA }, ticks: { color: cA }, grid: zeroGrid }
+            : { min: 0, max: 1, title: { display: true, text: "0~1 로 눌러 담은 값" } },
+          ...(dual ? { y2: { position: "right", reverse: flip, title: { display: true, text: `B · ${lastPair.b.axis}${flip ? " (뒤집음)" : ""}`, color: cB },
+                             ticks: { color: cB }, grid: { drawOnChartArea: false } } } : {}),
+        },
+        plugins: { legend: { labels: { boxWidth: 10 } },
+                   tooltip: { callbacks: { title: (it) => it[0]?.raw?.x?.slice(0, 7),
+                                           label: (c) => `${c.dataset.label}: ${num(c.raw.y)}${dual ? " " + unitOf(c.datasetIndex).split(" (")[0] : ""}` } } },
       },
     });
   }
@@ -203,7 +221,7 @@
   }
 
   async function loadMatrix() {
-    const q = new URLSearchParams({ mode: $("m-mode").value });
+    const q = new URLSearchParams({ mode: $("m-mx-mode").value });
     if ($("m-since").value) q.set("since", $("m-since").value);
     let rows;
     try { rows = await api(`/macro/matrix?${q}`); } catch (e) { $("m-mx-info").textContent = e.message; return; }
@@ -487,8 +505,9 @@
   async function start() {
     started = true;
     meta = await api("/meta");
-    $("m-mode").innerHTML = Object.entries(meta.modes).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
-    $("m-mode").value = "yoy";
+    const modeOpts = `<option value="auto">자동 (지표에 맞게)</option>`
+      + Object.entries(meta.modes).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
+    for (const id of ["m-mode", "m-mode-b", "m-mx-mode"]) { $(id).innerHTML = modeOpts; $(id).value = "auto"; }
     $("g-metric").innerHTML += Object.entries(meta.metrics).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
     $("co-new-sector").innerHTML += Object.entries(meta.sectors).map(([k, v]) => `<option value="${k}">${esc(v)} ${k}</option>`).join("");
     $("ef-kind").innerHTML = meta.edge_kinds.map(k => `<option>${esc(k)}</option>`).join("");
@@ -498,8 +517,11 @@
     $("f-views").addEventListener("click", (e) => { const b = e.target.closest("button[data-view]"); if (b) setView(b.dataset.view); });
     $("m-go").addEventListener("click", () => { loadPair(); loadMatrix(); });
     for (const id of ["m-a", "m-b"]) $(id).addEventListener("change", loadPair);
-    for (const id of ["m-mode", "m-since"]) $(id).addEventListener("change", () => { loadPair(); loadMatrix(); });
-    $("m-align").addEventListener("change", drawPair);
+    for (const id of ["m-mode", "m-mode-b"]) $(id).addEventListener("change", loadPair);
+    $("m-mx-mode").addEventListener("change", loadMatrix);
+    $("m-since").addEventListener("change", () => { loadPair(); loadMatrix(); });
+    for (const id of ["m-align", "m-axis"]) $(id).addEventListener("change", drawPair);
+    $("m-flip").addEventListener("change", () => { drawPair(); $("m-reading").querySelector(".fliphint")?.remove(); });
     $("m-matrix").addEventListener("click", (e) => {
       const tr = e.target.closest("tr[data-a]");
       if (!tr) return;

@@ -52,14 +52,16 @@ def series(kind: Optional[Literal["macro", "price"]] = None):
 
 
 @router.get("/macro/pair")
-def macro_pair(a: str, b: str, mode: str = "yoy", max_lag: int = Query(12, ge=1, le=24), since: Optional[str] = None):
-    return _guard(store.macro_pair, a, b, mode, max_lag, since or None)
+def macro_pair(a: str, b: str, mode: str = "yoy", max_lag: int = Query(12, ge=1, le=24), since: Optional[str] = None,
+               mode_b: Optional[str] = None):
+    """mode = A 의 변환, mode_b = B 의 변환(없으면 같게). auto = 지표에 맞게(금리는 원래 값, 지수는 전년 대비 %)."""
+    return _guard(store.macro_pair, a, b, mode, max_lag, since or None, mode_b or None)
 
 
 @router.get("/macro/matrix")
 def macro_matrix(mode: str = "yoy", since: Optional[str] = None):
-    if mode not in analysis.MODES:
-        raise HTTPException(400, f"mode 는 {list(analysis.MODES)} 중 하나")
+    if mode != "auto" and mode not in analysis.MODES:
+        raise HTTPException(400, f"mode 는 auto 또는 {list(analysis.MODES)} 중 하나")
     return store.macro_matrix(mode, since or None)
 
 
