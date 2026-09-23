@@ -28,6 +28,8 @@ def _summary(part: str, res: dict) -> dict:
     else:
         errs = res.get("errors", [])
         got = {part: len(res.get("series") or res.get("companies") or {})}
+    if part in ("all", "prices"):
+        got["가격 출처"] = (res.get("prices") or res).get("source")
     return {"part": part, "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "got": got, "errors": errs}
 
 

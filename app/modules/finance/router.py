@@ -2,6 +2,7 @@
 from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.core import memory
@@ -102,6 +103,7 @@ def add_guidance(ticker: str, g: GuidanceIn):
 @router.delete("/guidance/{gid}", status_code=204)
 def delete_guidance(gid: int):
     store.delete_guidance(gid)
+    return Response(status_code=204)
 
 
 # ---- 6c 섹터
@@ -159,3 +161,16 @@ def decide_edge(eid: int, d: EdgeDecisionIn):
 def graph(center: Optional[str] = None, hops: int = Query(1, ge=1, le=3), kinds: Optional[str] = None,
           candidates: bool = True):
     return store.graph(center or None, hops, [k for k in (kinds or "").split(",") if k], candidates)
+
+
+# ---- 애널리스트·기관 견해
+
+@router.get("/views")
+def views(scope: Optional[str] = None, target: Optional[str] = None, limit: int = Query(30, ge=1, le=200)):
+    return store.list_views(scope or None, target or None, limit)
+
+
+@router.delete("/views/{vid}", status_code=204)
+def delete_view(vid: int):
+    store.delete_view(vid)
+    return Response(status_code=204)

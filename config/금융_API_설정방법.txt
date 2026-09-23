@@ -1,0 +1,38 @@
+금융 탭 자료 받기 설정 (C:\orchestra\.env 에 한 줄씩 적습니다 — 메모장으로 열고, 저장 후 stop.bat → start.bat, 데스크톱 앱도 다시 켜기)
+.env 는 git 에 올라가지 않습니다. 키를 화면·코드·채팅에 붙여 넣지 마세요.
+
+[1] 거시 지표 — FRED 공식 API 키 (무료, 5분)
+  1. https://fredaccount.stlouisfed.org 에서 무료 계정 만들기 (이메일 인증)
+  2. 로그인 → 오른쪽 위 My Account → API Keys → Request API Key
+     (쓰는 목적 칸: "personal research dashboard" 정도로)
+  3. 나온 32자리 키를 .env 에 적기
+       FRED_API_KEY=여기에키
+  키가 없으면 예전 주소(키 없는 CSV)를 쓰는데, 2026-09 노트북에서 시간 초과로 막히는 것을 확인했습니다.
+
+[2] 섹터 ETF 가격 — 토스증권 Open API (토스증권 계좌 필요)
+  1. PC 로 토스증권 웹(WTS)에 로그인 → 설정 → Open API 메뉴
+     (사전 신청 뒤 순서대로 열어 준다는 안내가 있으면 신청하고 기다립니다)
+  2. 발급된 client_id 와 client_secret 을 .env 에 적기
+       TOSS_CLIENT_ID=여기에client_id
+       TOSS_CLIENT_SECRET=여기에client_secret
+  3. orchestra 는 시세 조회(일봉 /api/v1/candles)만 씁니다. 주문·계좌 기능은 쓰지 않습니다.
+     처음 한 번은 종목마다 15년치를 200일씩 넘겨 받아서 1~3분 걸리고, 그다음부터는 최근 1년만 다시 받습니다.
+  문서: https://developers.tossinvest.com/docs (규격 https://openapi.tossinvest.com/openapi-docs/latest/openapi.json)
+  주의: client_secret 은 비밀번호와 같습니다. 새어 나갔다고 생각되면 WTS 에서 바로 다시 발급(재발급)하세요.
+
+[3] (토스 승인을 기다리는 동안) 가격 임시 출처 — Alpha Vantage 무료 키 (하루 25번)
+  https://www.alphavantage.co/support/#api-key 에서 이메일만 넣고 발급 →  ALPHAVANTAGE_API_KEY=여기에키
+  토스 키가 있으면 토스를 먼저 씁니다.
+
+[4] 기업 분기 실적 — SEC (이미 설정됨)
+  SEC_USER_AGENT=이름 이메일   (키가 아니라 연락처. 없으면 SEC 가 막음)
+
+확인: 금융 탭 맨 위 '자료' 칸 둘째 줄에 '출처 — 거시: FRED 공식 API · 가격: 토스증권 Open API · 기업: SEC (연락처 있음)' 이 보이면 됩니다.
+받지 못한 것이 있으면 같은 칸의 '받지 못한 것 n건' 을 눌러 이유를 봅니다.
+
+[5] 애널리스트·기관 견해 (Claude 쪽 커넥터 — .env 가 아니라 Claude 설정에서 연결)
+  숫자(위 1~4)는 orchestra 가 직접 받고, 사람의 해석(이코노미스트·산업 애널리스트 견해)은 Claude 가 커넥터나 웹 검색으로 읽고
+  요약해서 금융 탭 '애널리스트 견해' 칸에 넣습니다(MCP add_market_view).
+  Claude 설정 → 커넥터에서 연결할 수 있는 금융 커넥터 예: Bigdata.com(실적 콜·SEC 공시·뉴스·심리), Pinegap(실적 미리보기·요약·경쟁 구도),
+  FactSet(컨센서스 추정치·펀더멘털, 기관용), Alpha Vantage(시세·뉴스·경제 지표), MT Newswires(금융 뉴스).
+  대부분 각 회사의 계정이나 유료 구독이 필요할 수 있습니다. 연결하지 않아도 웹 검색으로 공개된 전망(연준·IMF·언론 보도 등)은 모읍니다.

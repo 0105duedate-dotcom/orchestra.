@@ -14,7 +14,7 @@ from typing import Optional
 from app.core import memory
 from app.core.db import get_conn
 from app.modules.finance import analysis
-from app.modules.finance.collect import FinanceError, config
+from app.modules.finance.collect import FinanceError, config, source_status
 
 STAGE = "금융"
 EDGE_KINDS = ("고객", "공급", "경쟁", "파트너", "합작")
@@ -67,10 +67,11 @@ def status() -> dict:
         (SELECT COUNT(*) FROM fin_edges WHERE status = '후보') AS edge_candidates,
         (SELECT COUNT(*) FROM fin_edges WHERE status = '채택') AS edges_adopted,
         (SELECT COUNT(*) FROM fin_guidance) AS guidance,
+        (SELECT COUNT(*) FROM fin_views) AS views,
         (SELECT MAX(date) FROM fin_obs o JOIN fin_series s USING(series_id) WHERE s.kind='macro') AS macro_latest,
         (SELECT MAX(date) FROM fin_obs o JOIN fin_series s USING(series_id) WHERE s.kind='price') AS price_latest
     """)[0]
-    return {"counts": counts, "last_refresh": get_setting("last_refresh")}
+    return {"counts": counts, "last_refresh": get_setting("last_refresh"), "sources": source_status()}
 
 
 # ---------------------------------------------------------------- 시계열 (6a)
@@ -424,3 +425,75 @@ def graph(center: Optional[str] = None, hops: int = 1, kinds: Optional[list[str]
                    "center": t == center} for t in nodes],
         "edges": edges,
     }
+
+
+# ---------------------------------------------------------------- 애널리스트·기관 견해
+
+VIEW_SCOPES = ("거시", "섹터", "기업")
+STANCES = ("긍정", "중립", "부정", "혼합")
+
+
+def add_view(scope: str, target: str, summary: str, created_by: str, house: Optional[str] = None,
+             analyst: Optional[str] = None, stance: Optional[str] = None, horizon: Optional[str] = None,
+             key_numbers: Optional[str] = None, source: Optional[str] = None, url: Optional[str] = None,
+             as_of: Optional[str] = None) -> dict:
+    """견해 하나를 저장한다. 원문을 옮기지 않고 Claude 의 요약으로. 같은 주소의 같은 대상은 새로 만들지 않는다."""
+    if scope not in VIEW_SCOPES:
+        raise FinanceError(f"scope 는 {VIEW_SCOPES} 중 하나")
+    target, summary = _clean(target), _clean(summary)
+    if not target or not summary:
+        raise FinanceError("대상(target)과 요약(summary)이 필요합니다.")
+    if scope != "거시":
+        target = target.upper()
+    if stance and stance not in STANCES:
+        raise FinanceError(f"관점은 {STANCES} 중 하나")
+    url = _clean(url)
+    if url and not url.startswith(("http://", "https://")):
+        raise FinanceError("url 은 http(s):// 로 시작해야 합니다.")
+    if as_of:
+        try:
+            date.fromisoformat(as_of[:10])
+        except ValueError:
+            raise FinanceError("as_of 는 YYYY-MM-DD") from None
+    if url:
+        dup = _q("SELECT id FROM fin_views WHERE url = ? AND scope = ? AND target = ?", (url, scope, target))
+        if dup:
+            return {**get_view(dup[0]["id"]), "duplicate": True}
+    conn = get_conn()
+    try:
+        with conn:
+            cur = conn.execute(
+                "INSERT INTO fin_views (scope, target, house, analyst, stance, horizon, summary, key_numbers, source, url, "
+                "as_of, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (scope, target, _clean(house), _clean(analyst), stance or None, _clean(horizon), summary,
+                 _clean(key_numbers), _clean(source), url, (as_of or "")[:10] or None, created_by))
+    finally:
+        conn.close()
+    return get_view(cur.lastrowid)
+
+
+def get_view(vid: int) -> Optional[dict]:
+    r = _q("SELECT * FROM fin_views WHERE id = ?", (vid,))
+    return r[0] if r else None
+
+
+def list_views(scope: Optional[str] = None, target: Optional[str] = None, limit: int = 30) -> list[dict]:
+    where, params = [], []
+    if scope:
+        where.append("scope = ?")
+        params.append(scope)
+    if target:
+        where.append("target = ?")
+        params.append(target if scope == "거시" else target.upper())
+    sql = ("SELECT * FROM fin_views" + (" WHERE " + " AND ".join(where) if where else "")
+           + " ORDER BY COALESCE(as_of, substr(created_at, 1, 10)) DESC, id DESC LIMIT ?")
+    return _q(sql, (*params, limit))
+
+
+def delete_view(vid: int) -> None:
+    conn = get_conn()
+    try:
+        with conn:
+            conn.execute("DELETE FROM fin_views WHERE id = ?", (vid,))
+    finally:
+        conn.close()

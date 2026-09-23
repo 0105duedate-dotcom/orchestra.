@@ -19,7 +19,7 @@ BACKUP_DIR = DB_PATH.parent / "backups"
 WHO_VALUES = ("byeong", "claude", "meta")
 KIND_VALUES = ("질문", "제안", "결정", "반박", "메모", "결론", "수집")
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 # 문제 정의 모듈(5단계)
 PROBLEM_STATUS = ("후보", "보류", "채택", "기각")
@@ -373,8 +373,30 @@ CREATE TABLE IF NOT EXISTS ref_combo_themes (
             conn.execute(stmt)
 
 
+def _migrate_to_9(conn: sqlite3.Connection) -> None:
+    """금융: 애널리스트·기관 견해(fin_views). Claude 가 커넥터·웹 검색으로 읽고 요약해 넣는다."""
+    conn.execute(f"""
+CREATE TABLE IF NOT EXISTS fin_views (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope       TEXT NOT NULL CHECK (scope IN ('거시', '섹터', '기업')),
+    target      TEXT NOT NULL,              -- 거시: 주제(물가·금리·미국 경기 등) / 섹터: XLK / 기업: NVDA
+    house       TEXT,                       -- 기관 (예: IMF, 연준, Goldman Sachs, 삼성증권)
+    analyst     TEXT,                       -- 사람 이름 (있으면)
+    stance      TEXT CHECK (stance IN ('긍정', '중립', '부정', '혼합')),
+    horizon     TEXT,                       -- 기간 (예: 12개월, 2027년)
+    summary     TEXT NOT NULL CHECK (length(trim(summary)) > 0),  -- Claude 가 쓴 요약
+    key_numbers TEXT,                       -- 목표가·전망치 등 숫자 한 줄
+    source      TEXT,                       -- 어디서 봤나 (Bigdata.com, Pinegap, 웹 검색 등)
+    url         TEXT,
+    as_of       TEXT,                       -- 견해가 나온 날 YYYY-MM-DD
+    created_by  TEXT NOT NULL CHECK (created_by IN ({_in_list(WHO_VALUES)})),
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS fin_views_target ON fin_views(scope, target)")
+
+
 MIGRATIONS = {2: _migrate_to_2, 3: _migrate_to_3, 4: _migrate_to_4, 5: _migrate_to_5, 6: _migrate_to_6,
-              7: _migrate_to_7, 8: _migrate_to_8}
+              7: _migrate_to_7, 8: _migrate_to_8, 9: _migrate_to_9}
 
 
 def _backup(db_path: Path, from_version: int) -> Path:

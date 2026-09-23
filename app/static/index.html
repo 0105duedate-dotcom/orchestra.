@@ -90,6 +90,11 @@
         <div class="row"><b class="ptitle">누가 먼저 움직이나 — 모든 쌍</b><span class="tiny" id="m-mx-info"></span></div>
         <div class="tscroll"><table class="ftable" id="m-matrix"></table></div>
       </div>
+      <div class="panel">
+        <div class="row"><b class="ptitle">애널리스트·기관 견해 — 거시</b><span class="tiny" id="vw-macro-info"></span></div>
+        <p class="tiny" style="margin:4px 0 0">이코노미스트·중앙은행·국제기구의 전망을 Claude가 읽고 요약해 둔 것입니다. 숫자(위 분석)와 사람의 해석을 나란히 봅니다.</p>
+        <div id="vw-macro" class="views"></div>
+      </div>
     </div>
 
     <div id="fv-sector" class="fview" hidden>
@@ -101,6 +106,11 @@
         <p class="warn" id="s-warn"></p>
         <div class="chartbox tall"><canvas id="s-chart"></canvas></div>
         <div class="tscroll"><table class="ftable" id="s-table"></table></div>
+      </div>
+      <div class="panel">
+        <div class="row"><b class="ptitle">애널리스트 견해 — 산업군</b><span class="tiny" id="vw-sector-info"></span></div>
+        <p class="tiny" style="margin:4px 0 0">섹터(산업군) 담당 애널리스트의 전망 요약. 위 점그림에서 오른쪽 위에 있는 섹터와 견해가 같은 방향인지 비교해 보세요.</p>
+        <div id="vw-sector" class="views"></div>
       </div>
       <details class="panel" id="s-wpanel">
         <summary class="tiny">혁신 강도 가중치 바꾸기 (근거와 함께 기억 저장소에 남음)</summary>
@@ -141,6 +151,11 @@
           </div>
         </form>
         <div id="g-list"></div>
+      </div>
+      <div class="panel">
+        <div class="row"><b class="ptitle">애널리스트 견해 — 이 기업</b><span class="tiny" id="vw-company-info"></span></div>
+        <p class="tiny" style="margin:4px 0 0">고른 기업에 대한 목표가·등급·논리 요약.</p>
+        <div id="vw-company" class="views"></div>
       </div>
     </div>
 

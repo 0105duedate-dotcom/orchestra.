@@ -58,6 +58,30 @@
     return charts[key];
   }
 
+  // ---------------------------------------------------------------- 애널리스트·기관 견해
+  const STANCE_CLASS = { "긍정": "ok", "부정": "bad", "중립": "", "혼합": "mix" };
+
+  async function loadViews(key, scope, target) {
+    const q = new URLSearchParams({ scope, limit: 20 });
+    if (target) q.set("target", target);
+    let list;
+    try { list = await api(`/views?${q}`); } catch (e) { $(`vw-${key}`).innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    $(`vw-${key}-info`).textContent = list.length ? `${list.length}건 (최근 것부터)` : "";
+    $(`vw-${key}`).innerHTML = list.length ? list.map(v => `
+      <div class="vrow">
+        <div class="row">
+          ${v.stance ? `<span class="badge ${STANCE_CLASS[v.stance] ?? ""}">${esc(v.stance)}</span>` : ""}
+          <b>${esc(v.target)}</b>
+          <span class="tiny">${esc([v.house, v.analyst].filter(Boolean).join(" · "))}${v.horizon ? ` · ${esc(v.horizon)}` : ""}${v.as_of ? ` · ${esc(v.as_of)}` : ""}</span>
+          <button type="button" class="mini" data-vdel="${v.id}" style="margin-left:auto" title="이 견해 지우기">×</button>
+        </div>
+        <p>${esc(v.summary)}</p>
+        ${v.key_numbers ? `<p class="tiny"><b>숫자</b> ${esc(v.key_numbers)}</p>` : ""}
+        <p class="tiny">${esc(v.source ?? "")}${v.url ? ` · <a href="${esc(v.url)}" target="_blank" rel="noopener">원문 ↗</a>` : ""}</p>
+      </div>`).join("")
+      : `<p class="tiny">아직 없습니다. Claude에게 "${scope === "거시" ? "거시 전망" : scope === "섹터" ? "섹터 애널리스트 견해" : (target ?? "이 기업") + " 애널리스트 견해"} 모아줘"라고 하면 연결된 커넥터나 웹 검색으로 찾아 요약해 넣습니다.</p>`;
+  }
+
   // ---------------------------------------------------------------- 상태·새로 받기
   async function loadStatus() {
     let s;
@@ -68,7 +92,8 @@
       : `거시 ${c.macro}개 · 섹터 ${c.prices}개 · 기업 ${c.companies}곳 (${c.quarters.toLocaleString()}개 분기 값)`
         + ` · 마지막 받은 때 ${esc(lr?.at ?? "아직 없음")}`
         + (c.macro_latest ? ` · 거시 최신 ${esc(c.macro_latest.slice(0, 7))}` : "")
-        + (s.auto?.enabled ? " · 매일 새벽 4시 이후 자동" : "");
+        + (s.auto?.enabled ? " · 매일 새벽 4시 이후 자동" : "")
+        + (s.sources ? `<br>출처 — 거시: ${esc(s.sources["거시"])} · 가격: ${esc(s.sources["가격"])} · 기업: ${esc(s.sources["기업"])}` : "");
     $("f-refresh").disabled = !!run;
     const errs = [...(lr?.errors ?? []), ...(s.auto?.last_error ? [s.auto.last_error] : [])];
     $("f-errors").innerHTML = errs.length
@@ -96,9 +121,10 @@
     $("m-b").value = b || (macroSeries.find(s => s.series_id === "CPIAUCSL") ?? macroSeries[1])?.series_id || "";
     if (!macroSeries.length) {
       $("m-reading").innerHTML = "아직 받은 거시 지표가 없습니다. 위의 <b>지금 새로 받기</b>를 눌러 주세요.";
+      loadViews("macro", "거시");
       return;
     }
-    await Promise.all([loadPair(), loadMatrix()]);
+    await Promise.all([loadPair(), loadMatrix(), loadViews("macro", "거시")]);
   }
 
   async function loadPair() {
@@ -192,6 +218,7 @@
 
   // ---------------------------------------------------------------- ② 섹터
   async function loadSector() {
+    loadViews("sector", "섹터");
     let s;
     try { s = await api(`/sectors?months=${$("s-months").value}`); }
     catch (e) { $("s-info").textContent = e.message; return; }
@@ -300,6 +327,7 @@
     $("co-table").innerHTML = `<thead><tr><th></th>${Q.map(q => `<th class="num">${esc(q.label)}<div class="tiny">${esc(q.period_end)}</div></th>`).join("")}</tr></thead><tbody>`
       + cols.map(([k, l]) => `<tr><td>${l}</td>${Q.map(q => `<td class="num">${cell(q, k)}</td>`).join("")}</tr>`).join("") + "</tbody>";
     drawGuidance(d.guidance);
+    loadViews("company", "기업", t);
   }
 
   function drawGuidance(list) {
@@ -500,6 +528,14 @@
     });
     $("e-cands").addEventListener("click", (e) => { const b = e.target.closest("button[data-d]"); if (b && !b.disabled) decideEdge(b); });
     $("e-form").addEventListener("submit", addEdge);
+    for (const key of ["macro", "sector", "company"]) {
+      $(`vw-${key}`).addEventListener("click", async (e) => {
+        const b = e.target.closest("[data-vdel]");
+        if (!b) return;
+        await api(`/views/${b.dataset.vdel}`, { method: "DELETE" });
+        refreshView();
+      });
+    }
 
     try { await loadScript("Chart"); }
     catch (e) { $("f-errors").innerHTML = `<span class="error">${esc(e.message)} — 표와 숫자는 그대로 보입니다.</span>`; }

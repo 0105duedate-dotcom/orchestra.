@@ -645,6 +645,8 @@ def _fin(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except (fin_collect.FinanceError, memory.NoteRuleError) as e:
         raise ToolError(str(e)) from None
+    except Exception as e:  # 예상 못 한 오류도 무엇인지 보이게
+        raise ToolError(f"{type(e).__name__}: {e}") from None
 
 
 @mcp.tool()
@@ -739,6 +741,36 @@ def add_edge_candidate(
     """기업 관계를 '후보'로 올린다. 채택·기각은 병철이 화면에서 근거와 함께 한다.
     가장 강한 근거는 10-K 의 고객 집중도(매출 10% 이상 고객) 문단이다."""
     return _fin(fin.add_edge_candidate, src, dst, kind, confidence, "claude", source_url, section, as_of, note)
+
+
+@mcp.tool()
+def add_market_view(
+    scope: Annotated[Literal["거시", "섹터", "기업"], Field(description="거시 = 경제 전체, 섹터 = 산업군(ETF 코드), 기업 = 티커")],
+    target: Annotated[str, Field(description="거시: 주제(물가·금리·고용·미국 경기·중국·환율 등) / 섹터: XLK 같은 섹터 ETF 코드 / 기업: NVDA 같은 티커")],
+    summary: Annotated[str, Field(description="견해 요약 2~5문장, Claude 의 말로 (원문을 옮기지 않는다): 무엇을 전망하고 근거는 무엇인지")],
+    house: Annotated[Optional[str], Field(description="기관 (예: IMF, 연준, Goldman Sachs, Morgan Stanley, 삼성증권)")] = None,
+    analyst: Annotated[Optional[str], Field(description="애널리스트·이코노미스트 이름")] = None,
+    stance: Annotated[Optional[Literal["긍정", "중립", "부정", "혼합"]], Field(description="관점")] = None,
+    horizon: Annotated[Optional[str], Field(description="기간 (예: 12개월, 2027년)")] = None,
+    key_numbers: Annotated[Optional[str], Field(description="숫자 한 줄 (예: 목표가 $210, 2027 성장률 2.1%)")] = None,
+    source: Annotated[Optional[str], Field(description="어디서 봤나 (Bigdata.com, Pinegap, FactSet, 웹 검색, 기사 이름)")] = None,
+    url: Annotated[Optional[str], Field(description="근거 주소")] = None,
+    as_of: Annotated[Optional[str], Field(description="견해가 나온 날 YYYY-MM-DD")] = None,
+) -> dict:
+    """거시 이코노미스트·산업 애널리스트·기관의 견해를 요약해 금융 탭에 저장한다 (같은 주소·같은 대상은 한 번만).
+    커넥터(Bigdata.com·Pinegap·FactSet·Alpha Vantage 뉴스 등)나 웹 검색으로 읽은 것을 넣는다. 추측으로 만들지 않는다."""
+    v = _fin(fin.add_view, scope, target, summary, "claude", house, analyst, stance, horizon, key_numbers, source, url, as_of)
+    return {"id": v["id"], "duplicate": v.get("duplicate", False)}
+
+
+@mcp.tool()
+def list_market_views(
+    scope: Annotated[Optional[Literal["거시", "섹터", "기업"]], Field(description="범위")] = None,
+    target: Annotated[Optional[str], Field(description="대상 (거시 주제·섹터 코드·티커)")] = None,
+    limit: Annotated[int, Field(ge=1, le=100)] = 30,
+) -> list[dict]:
+    """저장된 견해 목록 (최근 것부터). 새로 모으기 전에 이미 있는 것을 확인할 때."""
+    return fin.list_views(scope, target, limit)
 
 
 @mcp.tool()

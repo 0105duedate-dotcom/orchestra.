@@ -1,19 +1,24 @@
 """금융 모듈 수집: 공개 데이터 세 곳에서 받아 저장한다 (모두 무료, 표준 라이브러리만 사용).
 
-- FRED(미국 세인트루이스 연준): 거시 지표 월별 값. 키 없이 받는 CSV 주소를 쓴다.
-- Stooq: 섹터 ETF·SPY 월말 가격 (섹터 상대강도용). 키 필요 없음.
+- FRED(미국 세인트루이스 연준): 거시 지표 월별 값. .env FRED_API_KEY(무료)가 있으면 공식 API, 없으면 키 없는 CSV 주소
+  (키 없는 주소는 자주 막힌다 — 2026-09 노트북에서 시간 초과 확인).
+- 섹터 ETF·SPY 월말 가격: 토스증권 Open API(.env TOSS_CLIENT_ID·TOSS_CLIENT_SECRET) → Alpha Vantage(ALPHAVANTAGE_API_KEY)
+  → Stooq(키 없음, 2026-09 부터 웹 페이지만 돌려줘 사실상 막힘) 순서로 있는 것을 쓴다.
 - SEC EDGAR companyfacts: 미국 상장사가 공시한 재무 숫자 전부. .env 의 SEC_USER_AGENT(이름과 연락처 이메일)가 필요하다
   — SEC 규칙상 누가 받는지 밝혀야 하고, 없으면 차단된다.
 
-토스증권 오픈API는 규격을 받으면 가격 출처로 바꿔 끼울 수 있게 price 받는 곳을 한 함수(fetch_prices)로 모아 두었다.
+비밀값(키)은 .env 에만 두고, 오류 문구에는 주소의 ? 뒤(키가 들어가는 곳)를 절대 넣지 않는다.
 """
 import csv
+import http.client
 import io
 import json
 import os
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from app.core.db import ROOT_DIR, get_conn
@@ -24,6 +29,11 @@ UA_DEFAULT = "Mozilla/5.0 (orchestra personal research)"
 
 class FinanceError(ValueError):
     """금융 모듈 오류. API는 400, MCP는 도구 오류로 돌려준다."""
+
+    def __init__(self, msg: str, status: Optional[int] = None, retry_after: Optional[str] = None):
+        super().__init__(msg)
+        self.status = status
+        self.retry_after = retry_after
 
 
 def config() -> dict:
@@ -37,15 +47,35 @@ def _base(env: str, default: str) -> str:
     return (os.environ.get(env) or default).rstrip("/")
 
 
-def _get(url: str, ua: Optional[str] = None, timeout: int = 40) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": ua or UA_DEFAULT, "Accept-Encoding": "identity"})
+def _env(name: str) -> str:
+    return (os.environ.get(name) or "").strip()
+
+
+def _get(url: str, ua: Optional[str] = None, timeout: int = 40, data: Optional[bytes] = None,
+         headers: Optional[dict] = None) -> bytes:
+    """주소를 받아 온다. 네트워크 문제는 모두 FinanceError 로 바꾼다 (시간 초과·연결 끊김 포함)."""
+    short = url.split("?")[0]  # 키가 들어 있는 ? 뒤는 오류 문구에 넣지 않는다
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": ua or UA_DEFAULT, "Accept-Encoding": "identity",
+                                                          **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as res:
             return res.read()
     except urllib.error.HTTPError as e:
-        raise FinanceError(f"{url.split('?')[0]} 응답 {e.code}") from None
+        raise FinanceError(f"{short} 응답 {e.code}", e.code, e.headers.get("Retry-After")) from None
     except urllib.error.URLError as e:
-        raise FinanceError(f"{url.split('?')[0]} 에 연결하지 못함: {e.reason}") from None
+        raise FinanceError(f"{short} 에 연결하지 못함: {e.reason}") from None
+    except (TimeoutError, OSError, http.client.HTTPException) as e:  # 읽는 도중 시간 초과·끊김
+        raise FinanceError(f"{short} 에서 받는 중 끊김: {type(e).__name__} {e}".strip()) from None
+
+
+def source_status() -> dict:
+    """어떤 출처를 쓰는지 (키 값은 절대 돌려주지 않는다)."""
+    return {
+        "거시": "FRED 공식 API" if _env("FRED_API_KEY") else "FRED 키 없는 주소 (자주 막힘 — .env FRED_API_KEY 권장)",
+        "가격": {"toss": "토스증권 Open API", "alphavantage": "Alpha Vantage",
+                 "stooq": "Stooq (막혀 있음 — 토스증권 키 권장)"}[price_source()],
+        "기업": "SEC (연락처 있음)" if "@" in _env("SEC_USER_AGENT") else "SEC 연락처 없음 — .env SEC_USER_AGENT 필요",
+    }
 
 
 def _month(d: str) -> str:
@@ -79,8 +109,41 @@ def _save_series(series_id: str, name: str, kind: str, unit: Optional[str], sour
 
 def fetch_fred(series_id: str) -> list[tuple[str, float]]:
     """FRED 월별 값. 일별 계열(T10Y2Y 등)은 달마다 평균을 낸다."""
+    key = _env("FRED_API_KEY")
+    if key:
+        base = _base("FIN_FRED_API", "https://api.stlouisfed.org")
+        q = {"series_id": series_id, "api_key": key, "file_type": "json", "frequency": "m", "aggregation_method": "avg"}
+        try:
+            raw = _get(f"{base}/fred/series/observations?{urllib.parse.urlencode(q)}", timeout=40)
+        except FinanceError as e:
+            if e.status != 400:
+                raise
+            q.pop("frequency")
+            q.pop("aggregation_method")  # 분기 계열처럼 월로 바꿀 수 없는 것은 원래 주기로
+            try:
+                raw = _get(f"{base}/fred/series/observations?{urllib.parse.urlencode(q)}", timeout=40)
+            except FinanceError as e2:
+                if e2.status == 400:
+                    raise FinanceError(f"FRED {series_id}: 요청 거절(400) — .env 의 FRED_API_KEY 가 맞는지, "
+                                       "지표 코드가 맞는지 확인해 주세요.", 400) from None
+                raise
+        by_month: dict[str, list[float]] = {}
+        for o in json.loads(raw).get("observations", []):
+            v = o.get("value")
+            if v in (None, "", "."):
+                continue
+            try:
+                by_month.setdefault(_month(o["date"]), []).append(float(v))
+            except (KeyError, ValueError):
+                continue
+        if not by_month:
+            raise FinanceError(f"FRED {series_id}: 값이 없습니다")
+        return sorted((m, sum(v) / len(v)) for m, v in by_month.items())
     url = f"{_base('FIN_FRED_BASE', 'https://fred.stlouisfed.org')}/graph/fredgraph.csv?id={series_id}"
-    text = _get(url).decode("utf-8-sig", errors="replace")
+    try:
+        text = _get(url, timeout=60).decode("utf-8-sig", errors="replace")
+    except FinanceError as e:
+        raise FinanceError(f"{e} — .env 에 FRED_API_KEY(무료)를 넣으면 공식 API 로 받습니다") from None
     rows = list(csv.reader(io.StringIO(text)))
     if len(rows) < 2 or len(rows[0]) < 2:
         raise FinanceError(f"FRED {series_id}: 읽을 수 없는 응답")
@@ -97,8 +160,129 @@ def fetch_fred(series_id: str) -> list[tuple[str, float]]:
 
 # ---------------------------------------------------------------- 가격 (Stooq)
 
-def fetch_prices(symbol: str) -> list[tuple[str, float]]:
-    """월말 종가. 기호는 미국 ETF 이름(XLK, SPY). 출처를 바꾸려면 이 함수만 고치면 된다."""
+def price_source() -> str:
+    if _env("TOSS_CLIENT_ID") and _env("TOSS_CLIENT_SECRET"):
+        return "toss"
+    if _env("ALPHAVANTAGE_API_KEY"):
+        return "alphavantage"
+    return "stooq"
+
+
+PRICE_SOURCE_LABEL = {"toss": "토스증권", "alphavantage": "Alpha Vantage", "stooq": "Stooq"}
+
+
+def fetch_prices(symbol: str, years: float = 15) -> list[tuple[str, float]]:
+    """월말 종가 [(YYYY-MM-01, 종가)]. 기호는 미국 ETF 이름(XLK, SPY). years 는 토스에서 얼마나 거슬러 받을지."""
+    src = price_source()
+    if src == "toss":
+        return fetch_prices_toss(symbol, years)
+    if src == "alphavantage":
+        return fetch_prices_alphavantage(symbol)
+    return fetch_prices_stooq(symbol)
+
+
+# ---- 토스증권 Open API (https://developers.tossinvest.com) ----
+# 인증: OAuth2 client credentials → access_token(24시간). 일봉 /api/v1/candles (한 번에 200개, before 로 과거로 넘김)
+
+_toss = {"token": None, "exp": 0.0}
+
+
+def _toss_base() -> str:
+    return _base("FIN_TOSS_BASE", "https://openapi.tossinvest.com")
+
+
+def _toss_token(force: bool = False) -> str:
+    if not force and _toss["token"] and time.time() < _toss["exp"] - 300:
+        return _toss["token"]
+    body = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": _env("TOSS_CLIENT_ID"),
+                                   "client_secret": _env("TOSS_CLIENT_SECRET")}).encode()
+    try:
+        d = json.loads(_get(f"{_toss_base()}/oauth2/token", data=body,
+                            headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"}))
+    except FinanceError as e:
+        if e.status in (400, 401, 403):
+            raise FinanceError(f"토스증권 인증 실패({e.status}) — .env 의 TOSS_CLIENT_ID·TOSS_CLIENT_SECRET 을 확인해 주세요 "
+                               "(WTS 설정 > Open API 에서 발급).", e.status) from None
+        raise
+    _toss.update(token=d["access_token"], exp=time.time() + int(d.get("expires_in") or 3600))
+    return _toss["token"]
+
+
+def _toss_get(path: str, params: dict) -> dict:
+    url = f"{_toss_base()}{path}?{urllib.parse.urlencode(params)}"
+    force = False
+    for attempt in range(5):
+        try:
+            return json.loads(_get(url, headers={"Authorization": f"Bearer {_toss_token(force)}",
+                                                  "Accept": "application/json"}))
+        except FinanceError as e:
+            force = False
+            if e.status == 429:  # 너무 자주 부름 — 알려 준 만큼 기다렸다가 다시
+                try:
+                    wait = float(e.retry_after or 2)
+                except ValueError:
+                    wait = 2
+                time.sleep(min(max(wait, 1), 30))
+                continue
+            if e.status == 401 and attempt == 0:  # 토큰 만료 → 새로 받아 한 번 더
+                force = True
+                continue
+            raise
+    raise FinanceError(f"토스증권 {path}: 호출 한도에 계속 걸립니다. 잠시 뒤 다시 받아 주세요.")
+
+
+def fetch_prices_toss(symbol: str, years: float = 15) -> list[tuple[str, float]]:
+    """일봉을 과거로 넘겨 가며 받아 달마다 마지막 거래일 종가를 고른다(수정주가)."""
+    oldest = (date.today() - timedelta(days=int(years * 366))).isoformat()
+    closes: dict[str, tuple[str, float]] = {}
+    before = None
+    for _ in range(int(years * 1.4) + 2):  # 200거래일 ≈ 9.5개월
+        params = {"symbol": symbol.upper(), "interval": "1d", "count": 200, "adjusted": "true"}
+        if before:
+            params["before"] = before
+        res = (_toss_get("/api/v1/candles", params).get("result") or {})
+        candles = res.get("candles") or []
+        if not candles:
+            break
+        for c in candles:
+            day = str(c.get("timestamp", ""))[:10]
+            try:
+                v = float(c["closePrice"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            m = _month(day)
+            if m not in closes or day > closes[m][0]:
+                closes[m] = (day, v)
+        before = res.get("nextBefore")
+        if not before or min(str(c.get("timestamp", ""))[:10] for c in candles) < oldest:
+            break
+        time.sleep(0.2)  # 서버를 너무 빨리 두드리지 않게
+    if not closes:
+        raise FinanceError(f"토스증권 {symbol}: 일봉이 없습니다 (종목 코드 확인)")
+    return sorted((m, v) for m, (_, v) in closes.items())
+
+
+# ---- Alpha Vantage (무료 키: 하루 25번) ----
+
+def fetch_prices_alphavantage(symbol: str) -> list[tuple[str, float]]:
+    q = {"function": "TIME_SERIES_MONTHLY_ADJUSTED", "symbol": symbol.upper(), "apikey": _env("ALPHAVANTAGE_API_KEY")}
+    d = json.loads(_get(f"{_base('FIN_AV_BASE', 'https://www.alphavantage.co')}/query?{urllib.parse.urlencode(q)}"))
+    ts = d.get("Monthly Adjusted Time Series")
+    if not ts:
+        msg = d.get("Note") or d.get("Information") or d.get("Error Message") or "알 수 없는 응답"
+        raise FinanceError(f"Alpha Vantage {symbol}: {str(msg)[:120]}")
+    out = []
+    for day, row in ts.items():
+        try:
+            out.append((_month(day), float(row["5. adjusted close"])))
+        except (KeyError, ValueError):
+            continue
+    return sorted(out)
+
+
+# ---- Stooq (키 없음, 막힐 수 있음) ----
+
+def fetch_prices_stooq(symbol: str) -> list[tuple[str, float]]:
     url = f"{_base('FIN_STOOQ_BASE', 'https://stooq.com')}/q/d/l/?s={symbol.lower()}.us&i=m"
     text = _get(url).decode("utf-8-sig", errors="replace")
     rows = list(csv.DictReader(io.StringIO(text)))
@@ -110,7 +294,8 @@ def fetch_prices(symbol: str) -> list[tuple[str, float]]:
         except (TypeError, ValueError):
             continue
     if not out:
-        raise FinanceError(f"가격 {symbol}: 데이터가 없습니다 (응답: {text[:60]!r})")
+        hint = " — Stooq 가 웹 페이지만 돌려줍니다. .env 에 토스증권 키를 넣어 주세요" if "<html" in text[:200].lower() else ""
+        raise FinanceError(f"가격 {symbol}: 데이터가 없습니다{hint}")
     return out
 
 
@@ -250,18 +435,39 @@ def refresh_macro() -> dict:
             done[s["id"]] = _save_series(s["id"], s["name"], "macro", s.get("unit"), "FRED", fetch_fred(s["id"]))
         except FinanceError as e:
             errors.append(str(e))
+        except Exception as e:  # 예상 못 한 오류도 한 지표만 건너뛰고 기록
+            errors.append(f"FRED {s['id']}: {type(e).__name__} {e}")
     return {"series": done, "errors": errors}
+
+
+def _has_history(series_id: str, years: int = 3) -> bool:
+    conn = get_conn()
+    try:
+        r = conn.execute("SELECT MIN(date) FROM fin_obs WHERE series_id = ?", (series_id,)).fetchone()
+    finally:
+        conn.close()
+    cut = (date.today() - timedelta(days=365 * years)).isoformat()
+    return bool(r and r[0] and r[0] < cut)
 
 
 def refresh_prices() -> dict:
     cfg = config()
     done, errors = {}, []
-    for sym, name in [(cfg.get("benchmark", "SPY"), "기준(S&P500)"), *cfg.get("sectors", {}).items()]:
+    src = price_source()
+    years_full = float(cfg.get("price_years", 15))
+    for i, (sym, name) in enumerate([(cfg.get("benchmark", "SPY"), "기준(S&P500)"), *cfg.get("sectors", {}).items()]):
         try:
-            done[sym] = _save_series(f"price:{sym}", f"{sym} {name}", "price", "달러", "Stooq", fetch_prices(sym))
+            if src == "alphavantage" and i:
+                time.sleep(13)  # 무료 키는 1분에 5번까지
+            # 이미 오래된 값까지 있으면 최근 1년만 다시 받는다 (토스 호출 수 줄이기)
+            years = 1 if _has_history(f"price:{sym}") else years_full
+            done[sym] = _save_series(f"price:{sym}", f"{sym} {name}", "price", "달러", PRICE_SOURCE_LABEL[src],
+                                     fetch_prices(sym, years))
         except FinanceError as e:
             errors.append(str(e))
-    return {"series": done, "errors": errors}
+        except Exception as e:
+            errors.append(f"가격 {sym}: {type(e).__name__} {e}")
+    return {"series": done, "errors": errors, "source": PRICE_SOURCE_LABEL[src]}
 
 
 def refresh_company(ticker: str, cik: Optional[str] = None, name: Optional[str] = None,
@@ -309,6 +515,8 @@ def refresh_companies() -> dict:
             done[t] = refresh_company(t, info["cik"], info["name"], c.get("sector"))["metrics"]
         except FinanceError as e:
             errors.append(f"{t}: {e}")
+        except Exception as e:
+            errors.append(f"{t}: {type(e).__name__} {e}")
     return {"companies": done, "errors": errors}
 
 
@@ -321,7 +529,7 @@ def refresh_all() -> dict:
             conn.execute("INSERT INTO fin_settings (key, value) VALUES ('last_refresh', ?) "
                          "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now', 'localtime')",
                          (json.dumps({"at": out["at"], "errors": out["macro"]["errors"] + out["prices"]["errors"]
-                                      + out["companies"]["errors"]}, ensure_ascii=False),))
+                                      + out["companies"]["errors"], "sources": source_status()}, ensure_ascii=False),))
     finally:
         conn.close()
     return out

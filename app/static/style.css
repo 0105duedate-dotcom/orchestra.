@@ -433,3 +433,10 @@ table.ftable td.up { color: var(--pine); } table.ftable td.down { color: var(--c
 .scard .decide .btns button[data-act=채택]:not(:disabled) { border-color: var(--pine); color: var(--pine); }
 .scard .decide .btns .danger { border-color: var(--clay); color: var(--clay); }
 .scard .decide textarea { min-height: 40px; }
+
+/* ── 금융: 애널리스트 견해 ── */
+.views { display: grid; margin-top: 6px; }
+.vrow { border-top: 1px solid var(--line); padding: 8px 0; font-size: 12.5px; }
+.vrow p { margin: 4px 0 0; line-height: 1.6; }
+.vrow a { color: var(--indigo); }
+.badge.mix { color: var(--gold); border-color: var(--gold); }
