@@ -19,7 +19,7 @@ BACKUP_DIR = DB_PATH.parent / "backups"
 WHO_VALUES = ("byeong", "claude", "meta")
 KIND_VALUES = ("질문", "제안", "결정", "반박", "메모", "결론", "수집")
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 # 문제 정의 모듈(5단계)
 PROBLEM_STATUS = ("후보", "보류", "채택", "기각")
@@ -640,10 +640,63 @@ CREATE TABLE IF NOT EXISTS ref_style_rules (
             conn.execute(stmt)
 
 
+DOSSIER_TRIGGERS = ("요청", "실적", "다시")
+
+
+def _migrate_to_16(conn: sqlite3.Connection) -> None:
+    """기업 심층 분석(병철 요청 2026-09): 병철이 채팅에서 요청한 회사를 Claude 가 철저히 분석한 보고서.
+
+    - fin_dossiers: 분석 중인 회사 (멈춤이면 실적 뒤 자동 갱신 안 함), 비교할 동종 회사
+    - fin_dossier_versions: 판 — 요청/실적/다시. 작성 중 → 완성. 기준 분기, 한눈에 요약, 지난 판과 달라진 것, 숫자 스냅숏(facts JSON)
+    - fin_dossier_sections: 판마다 10개 칸(사업 구조·재무 흐름·업종·해자·관계·경영진·애널리스트·리스크·밸류에이션 등)
+    """
+    who = _in_list(WHO_VALUES)
+    ddl = f"""
+CREATE TABLE IF NOT EXISTS fin_dossiers (
+    ticker      TEXT PRIMARY KEY,
+    status      TEXT NOT NULL DEFAULT '분석 중' CHECK (status IN ('분석 중', '멈춤')),
+    note        TEXT,                        -- 병철이 요청할 때 한 말 (궁금한 점)
+    peers       TEXT NOT NULL DEFAULT '[]',  -- 밸류에이션·경쟁 비교에 쓸 동종 회사 티커 JSON
+    created_by  TEXT NOT NULL CHECK (created_by IN ({who})),
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE TABLE IF NOT EXISTS fin_dossier_versions (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticker        TEXT NOT NULL REFERENCES fin_dossiers(ticker) ON DELETE CASCADE,
+    n             INTEGER NOT NULL,
+    trigger       TEXT NOT NULL CHECK (trigger IN ({_in_list(DOSSIER_TRIGGERS)})),
+    state         TEXT NOT NULL DEFAULT '작성 중' CHECK (state IN ('작성 중', '완성')),
+    as_of_period  TEXT,                      -- 기준 분기 (예: FY2027 Q2)
+    as_of_end     TEXT,                      -- 기준 분기 마지막 날
+    summary       TEXT,                      -- 한눈에 (5~8문장)
+    changes       TEXT,                      -- 지난 판과 달라진 것
+    facts         TEXT,                      -- 이 판을 쓸 때의 숫자 (재무 흐름·밸류에이션) JSON
+    created_by    TEXT NOT NULL CHECK (created_by IN ({who})),
+    created_at    TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    finished_at   TEXT,
+    UNIQUE (ticker, n)
+);
+CREATE TABLE IF NOT EXISTS fin_dossier_sections (
+    version_id  INTEGER NOT NULL REFERENCES fin_dossier_versions(id) ON DELETE CASCADE,
+    key         TEXT NOT NULL,               -- business / financials / industry / moat / relations / management / analysts / risks / valuation
+    body        TEXT NOT NULL,
+    delta       TEXT,                        -- 지난 판과 달라진 점
+    sources     TEXT NOT NULL DEFAULT '[]',  -- [{{"title", "url", "date"}}]
+    carried     INTEGER NOT NULL DEFAULT 0,  -- 1 = 지난 판에서 그대로 가져옴 (이번에 다시 쓰지 않음)
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    PRIMARY KEY (version_id, key)
+);
+"""
+    for stmt in ddl.split(";\n"):
+        if stmt.strip():
+            conn.execute(stmt)
+
+
 MIGRATIONS = {2: _migrate_to_2, 3: _migrate_to_3, 4: _migrate_to_4, 5: _migrate_to_5, 6: _migrate_to_6,
               7: _migrate_to_7, 8: _migrate_to_8, 9: _migrate_to_9, 10: _migrate_to_10, 11: _migrate_to_11,
               12: _migrate_to_12, 13: _migrate_to_13, 14: _migrate_to_14,
-              15: _migrate_to_15}
+              15: _migrate_to_15, 16: _migrate_to_16}
 
 
 def _backup(db_path: Path, from_version: int) -> Path:

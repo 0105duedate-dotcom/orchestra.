@@ -60,6 +60,7 @@
       <button type="button" data-view="sector" aria-selected="false">② 섹터 상대강도</button>
       <button type="button" data-view="company" aria-selected="false">③ 분기 실적 궤적</button>
       <button type="button" data-view="graph" aria-selected="false">④ 기업 관계</button>
+      <button type="button" data-view="dossier" aria-selected="false">⑤ 기업 심층 분석</button>
     </nav>
 
     <div id="fv-macro" class="fview">
@@ -239,6 +240,70 @@
             <button type="button" class="mini" id="e-x-open">모두 펼치기</button><button type="button" class="mini" id="e-x-close">모두 접기</button></span></div>
         <p class="tiny" style="margin:4px 0 6px">두 회사씩 한 줄로 묶었습니다. 줄을 누르면 펼쳐져 관계마다 <b>왜</b>와 근거가 나옵니다. 같은 두 회사가 <b>고객이면서 경쟁사</b>인 경우가 많아서, 여러 겹인 관계를 맨 위에 둡니다. 위에서 중심 회사를 고르면 그 회사와 얽힌 곳만 보입니다.</p>
         <div id="e-x" class="foldlist"></div>
+      </div>
+    </div>
+
+    <div id="fv-dossier" class="fview" hidden>
+      <div class="panel" id="dz-listpanel">
+        <div class="row"><b class="ptitle">심층 분석한 회사</b><span class="tiny" id="dz-info"></span></div>
+        <p class="tiny" style="margin:4px 0 8px">채팅에서 <b>“NVDA 심층 분석해줘”</b>처럼 요청하면 Claude 가 공시(10-K·10-Q)·실적 발표 통화·애널리스트 보고서·기사를 읽고
+          9개 칸(사업 구조 · 재무제표 흐름 · 업종 특성 · 기술적 해자 · 다른 기업과의 관계 · 경영진·자본 배분 · 애널리스트 보고서 · 리스크와 반대 논리 · 밸류에이션)으로 정리해 여기에 둡니다.
+          미국 공시 기업만. 새 분기 실적이 나오면 자동으로 <b>새 판</b>을 쓰고, 지난 판과 무엇이 달라졌는지 남깁니다. 사라·팔라 같은 판단은 쓰지 않습니다.</p>
+        <div id="dz-list" class="dzlist"></div>
+      </div>
+
+      <div id="dz-detail" hidden>
+        <div class="panel">
+          <div class="row">
+            <button type="button" class="mini" id="dz-back">← 목록</button>
+            <b class="ptitle" id="dz-title"></b><span class="tiny" id="dz-sub"></span>
+            <span style="margin-left:auto" class="row">
+              <label class="field">판 <select id="dz-ver"></select></label>
+              <button type="button" class="mini" id="dz-pause"></button>
+              <button type="button" class="mini danger" id="dz-del">목록에서 지우기</button>
+            </span>
+          </div>
+          <p class="tiny" id="dz-meta" style="margin:6px 0 0"></p>
+          <p class="tiny" id="dz-note" style="margin:4px 0 0"></p>
+          <div id="dz-err" class="error"></div>
+        </div>
+        <div class="panel dzsum" id="dz-sumpanel">
+          <div class="row"><b class="ptitle">한눈에 요약</b><span class="tiny" id="dz-sumwhen"></span></div>
+          <div id="dz-summary" class="md"></div>
+          <div id="dz-changes" class="dzchanges" hidden></div>
+        </div>
+        <nav class="dztoc" id="dz-toc" aria-label="칸 바로 가기"></nav>
+
+        <div class="panel" data-fold="dz-numbers">
+          <div class="row"><b class="ptitle">숫자 한눈에 — 재무 흐름</b><span class="tiny" id="dz-numinfo"></span></div>
+          <div id="dz-signals" class="dzsig"></div>
+          <div id="dz-charts" class="smalls"></div>
+          <div class="tscroll"><table class="ftable" id="dz-ttm" data-nofold></table></div>
+          <div class="tscroll"><table class="ftable" id="dz-annual" data-nofold></table></div>
+          <p class="tiny">숫자는 이 판을 쓸 때 저장한 것(SEC 원본 공시 · 토스증권 종가 · Alpha Vantage 컨센서스). TTM = 최근 4분기 합. 금액 단위: 십억 달러(B).</p>
+        </div>
+        <div class="panel" data-fold="dz-valuation">
+          <div class="row"><b class="ptitle">밸류에이션 — 과거와 동종 회사</b><span class="tiny" id="dz-valinfo"></span></div>
+          <div class="tscroll"><table class="ftable" id="dz-val" data-nofold></table></div>
+          <div class="chartbox short"><canvas id="dz-pechart"></canvas></div>
+          <p class="tiny" id="dz-valnote"></p>
+          <form class="row" id="dz-peerform">
+            <label class="field">동종 회사 <input type="text" id="dz-peers" placeholder="AMD, AVGO, INTC" style="width:220px"></label>
+            <button type="submit" class="mini">바꾸기</button><span class="tiny">다음 판부터 이 회사들과 견줍니다 (최대 6곳, 미국 공시 기업).</span>
+          </form>
+        </div>
+        <div class="panel" data-fold="dz-relations">
+          <div class="row"><b class="ptitle">관계 — 이 회사를 중심으로</b><span class="tiny" id="dz-relinfo"></span>
+            <button type="button" class="mini" id="dz-tograph" style="margin-left:auto">④ 관계 그래프에서 보기</button></div>
+          <p class="tiny" style="margin:4px 0 0">심층 분석 중인 회사는 <b>범위 밖 회사</b>(TSMC·삼성전자·SK하이닉스 등)와의 관계도 올립니다. 이 관계는 여기와 ④에서 ‘범위 밖 회사도’를 골랐을 때만 보이고, 전체 관계도는 그대로입니다.</p>
+          <div id="dz-graph" class="graphbox dzgraph"></div>
+          <p class="tiny dzlegend"><span class="lg" style="--c:var(--pine)"></span>고객 <span class="lg" style="--c:var(--indigo)"></span>공급사
+            <span class="lg" style="--c:var(--clay)"></span>경쟁사 <span class="lg" style="--c:var(--gold)"></span>제휴·합작
+            <span class="lg" style="--c:var(--ink)"></span>여러 겹(굵은 선) · 점선 = 추정 · 흐린 점선 원 = 범위 밖 회사 · 원을 누르면 아래 설명이 펼쳐집니다</p>
+          <div id="dz-rel" class="foldlist"></div>
+        </div>
+        <div class="row dztools"><button type="button" class="mini" id="dz-open">칸 모두 펼치기</button><button type="button" class="mini" id="dz-close">모두 접기</button></div>
+        <div id="dz-sections"></div>
       </div>
     </div>
   </section>
@@ -505,6 +570,7 @@
 <script src="/static/ref_index.js"></script>
 <script src="/static/ref_drafts.js"></script>
 <script src="/static/finance.js"></script>
+<script src="/static/fin_dossier.js"></script>
 <script src="/static/dashboard.js"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@
 개인용 로컬 웹사이트. Python 64비트 + FastAPI + SQLite. 5개월간 모듈을 하나씩 추가한다.
 
 ## 모듈
-- finance: 거시 선행·후행 관계, 섹터 상대강도(거시×혁신), 해외상장사 분기 실적 궤적, 기업 관계 그래프, 미국 주요 지수 (스키마 v7, v9~v15)
+- finance: 거시 선행·후행 관계, 섹터 상대강도(거시×혁신), 해외상장사 분기 실적 궤적, 기업 관계 그래프, 미국 주요 지수, 기업 심층 분석 (스키마 v7, v9~v16)
   - 코드: app/modules/finance/ — collect.py(FRED·토스증권·Alpha Vantage·Stooq·SEC 받기), analysis.py(통계, 표준 라이브러리만), store.py(조회·가이던스·가중치·관계·견해), scheduler.py(하루 한 번 + 지수 3시간마다), router.py
   - 출처(.env, 설정법 config/금융_API_설정방법.txt): FRED_API_KEY 있으면 FRED 공식 API(없으면 키 없는 CSV — 2026-09 막힘 확인).
     가격은 TOSS_CLIENT_ID·TOSS_CLIENT_SECRET(토스증권 Open API 일봉→월말 종가, 처음 15년·이후 1년) → ALPHAVANTAGE_API_KEY → Stooq(막힘) 순
@@ -69,11 +69,35 @@
     그래프: 두 회사 = 선 하나(여러 겹은 굵은 검은 선 '공급+경쟁', 양쪽 흐름이면 양쪽 화살표, 투자는 마름모, 추정은 점선). 선을 누르면 작은 카드(요약·관계마다 왜),
     좁은 화면은 그래프 아래에 펼침. 카드의 링크 → 맨 아래 '관계 설명'(data-fold edge-explain, 여러 겹 먼저, 모두 펼치기·접기, 8쌍 넘으면 fold.js 로 접힘)
     중심을 고르고 1단계면 중심과 직접 이어진 선만 그림(별 모양), 2단계부터 이웃끼리도
+  - 기업 심층 분석(v16, dossier.py, 화면 static/fin_dossier.js '⑤ 기업 심층 분석'): 병철 요청 2026-09. 병철이 채팅에서 '○○ 심층 분석해줘'라고 할 때만
+    (Claude 가 스스로 고르지 않음), 미국 공시 기업만(10-Q 분기 숫자 없으면 거절). 시간이 걸려도 철저히.
+    fin_dossiers(ticker, status 분석 중/멈춤, note=요청 때 관심사, peers=동종 회사 JSON) · fin_dossier_versions(판: n, trigger 요청/실적/다시,
+    state 작성 중/완성, as_of_period·as_of_end=기준 분기, summary=한눈에 요약, changes=지난 판과 달라진 것, facts=그때 숫자 스냅숏 JSON) ·
+    fin_dossier_sections(판마다 9칸: business 사업 구조·매출 구성 / financials 재무제표 흐름 / industry 업종 특성 / moat 기술적 해자 /
+    relations 다른 기업과의 관계 / management 경영진·자본 배분 / analysts 애널리스트 보고서 / risks 리스크와 반대 논리 / valuation 밸류에이션·체크포인트,
+    body 마크다운, delta, sources JSON, carried=지난 판에서 그대로 가져옴)
+    흐름: add_dossier → dossier_facts(숫자·컨센서스·관계·견해·지난 판·칸 안내·규칙) → start_dossier_version → save_dossier_section ×9(150자 이상)
+    → finish_dossier_version(요약, 2판부터 changes 필수). 요청·다시 판은 9칸 모두 새로, 실적 판은 dossier.MUST_ON_REPORT(재무·애널리스트·리스크·밸류에이션) 새로.
+    숫자는 dossier.py 가 계산: financials(분기 흐름·YoY·마진·비용 비율·현금 전환·재고일수·매출채권 회수일수·순현금, TTM, 회계연도, signals=설명이 필요한 변화),
+    valuation(시가총액=최근 종가×표지 발행 주식 수(없으면 희석 주식 수), PER·선행 PER(다음 FY EPS 컨센서스)·PSR·EV/EBITDA·FCF 수익률,
+    과거 분기 말 PER·PSR — 그때 주가 × 그때 주식 수(분할 전 주가와 짝), 동종 회사 최대 6곳). 주가 = fin_daily 'PX:티커'(토스 일봉 3년, 4일 넘으면 새로)
+    SEC 새 지표(v16 collect.METRIC_TAGS): sga·sbc·da·buyback·dividends(흐름), cash·st_invest·debt·equity·receivables(잔액, INSTANT),
+    shares_out(dei EntityCommonStockSharesOutstanding, 표지 날짜 기준, 여러 종류 주식은 합산). 없으면 dossier.ensure_company 가 바로 받음
+    관계 예외: 한쪽이 심층 분석 회사면 Claude 도 범위 밖 회사(TSMC 등)와의 관계를 올릴 수 있음(store.dossier_tickers). 전체 관계도(scope=in)는 그대로,
+    ⑤ 화면의 관계 칸은 그 회사 중심 scope=all(작은 별 그래프 + 설명 목록), [④ 관계 그래프에서 보기] = window.finUI.showGraph
+    실적 뒤 자동 갱신: 심층 분석 회사는 fin_companies 에 들어가 매일 SEC 로 새로 받음 → dossier_plan 의 due(새 분기 숫자가 지난 판 기준 분기보다 뒤,
+    작성 중인 판, 완성 판 없음, 120일 넘음) → Claude 정기 작업 'orchestra 심층 분석 갱신 (실적 뒤)'. 화면에서 멈춤이면 건너뜀
+    화면: 목록 카드 → 판 고르기 · 한눈에 요약 · 달라진 것 · 칸 바로 가기 · 숫자(그래프 4개·TTM 표·회계연도 표) · 밸류에이션 표·PER 추이 ·
+    동종 회사 바꾸기 · 관계 · 9칸(접기). 등록·글쓰기는 채팅(MCP)으로만, 화면은 멈춤·동종 회사·지우기(두 번 누름)
+    API GET /dossiers, GET/PATCH/DELETE /dossiers/{t}. MCP add_dossier, set_dossier, list_dossiers, dossier_plan, dossier_facts,
+    start_dossier_version, save_dossier_section, finish_dossier_version, get_dossier. 사라·팔라 판단은 쓰지 않음(dossier.RULES)
   - 혁신 가중치 변경도 화면에서만, 근거 필수 → byeong 결정 note
   - MCP: finance_status, refresh_finance, list_finance_series, macro_lead_lag(_table), company_quarters, company_reports, verify_company, add_finance_company,
     add_guidance, sector_strength, add_edge_candidate(항상 후보, why 필수), update_edge_candidate, set_pair_summary, company_relations, list_edges,
-    edge_research_plan, log_edge_research, add_market_view, list_market_views, us_index_quotes.
+    edge_research_plan, log_edge_research, add_market_view, list_market_views, us_index_quotes, 심층 분석 9개(위).
     결정·가중치 도구는 MCP에 만들지 않는다
+- 명암: app.js 가 <html data-theme="dark|light"> 를 쓴다. 다른 요소에 data-theme 속성을 쓰지 말 것 — closest("[data-theme]") 가 <html> 까지 잡음
+  (2026-09-26 '저장한 조합' 채택 이유 칸을 누르면 주제 색인으로 넘어가던 버그. 주제 칩은 data-theme-id)
 - 접기(static/fold.js, 모든 탭): data-fold="이름" 패널은 머리줄 [접기]로 숨김(브라우저 localStorage 'fold:이름'에 기억).
   줄이 8개 넘는 표·목록(.views, #notes 등 fold.js LISTS)은 7줄만 보이고 [나머지 N줄 보기]. 표에 data-nofold 면 제외. MutationObserver 로 알아서 붙음
 - dashboard: app/modules/dashboard/router.py (/api/dashboard, 읽기만) + static/dashboard.js. 첫 화면

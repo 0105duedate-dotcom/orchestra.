@@ -644,9 +644,10 @@ def add_edge_candidate(src: str, dst: str, kind: str, confidence: str, created_b
     if created_by == "claude":   # 병철 요청(2026-09): 관계도는 S&P 500·나스닥 100 회사끼리만
         uni = universe()
         out = [t for t in (src, dst) if uni and t not in uni]
-        if out:
+        focus = dossier_tickers() & {src, dst}   # 예외(v16): 심층 분석 중인 회사와의 관계는 상대가 범위 밖이어도 받는다
+        if out and not focus:
             raise FinanceError(f"{', '.join(out)} 는 관계도 범위(S&P 500·나스닥 100) 밖입니다. 범위 안 회사끼리의 관계만 올립니다 "
-                               "(중요하면 조사 기록 요약에만 적어 주세요).")
+                               "(중요하면 조사 기록 요약에만 적어 주세요). 심층 분석 중인 회사와의 관계는 예외.")
     if kind == "고객":  # 옛 이름: 'A→B 고객' = B 가 A 의 고객 = A 가 B 에 공급 (방향 그대로)
         kind = "공급"
     if kind not in EDGE_KINDS:
@@ -754,6 +755,11 @@ def decide_edge(eid: int, decision: str, basis: str) -> dict:
     finally:
         conn.close()
     return get_edge(eid)
+
+
+def dossier_tickers() -> set[str]:
+    """심층 분석(v16) 목록의 회사들 — 관계 범위 예외."""
+    return {r["ticker"] for r in _q("SELECT ticker FROM fin_dossiers")}
 
 
 def _scope_filter(edges: list[dict], scope: str, sector: Optional[str], uni: dict) -> tuple[list[dict], int]:
@@ -952,6 +958,7 @@ EDGE_RULES = [
     "추정: 기사·보도자료·실적발표 통화에서 확인한 것. 출처 주소(source_url)와 기준 시점(as_of)을 꼭 적는다. '보도'면 note 에 그렇게 적는다.",
     "범위: 관계도는 S&P 500·나스닥 100 회사끼리만(병철 요청 2026-09). 두 끝이 모두 범위 안일 때만 올린다 — "
     "범위 밖 회사(TSMC·삼성전자·SK하이닉스 등)와의 관계는 올리지 않고, 중요하면 조사 기록 요약에만 적는다. "
+    "예외: 한쪽이 심층 분석 중인 회사(dossier)면 상대가 범위 밖이어도 올린다(그 회사 심층 분석 화면에만 보이고, 전체 관계도에는 안 보임). "
     "같은 회사의 다른 주식은 하나로(GOOG→GOOGL, FOX→FOXA, NWS→NWSA). 한국어 이름이 널리 쓰이면 src_name/dst_name 으로 준다.",
     "같은 업종끼리: 한 번에 같은 세부 업종(GICS sub-industry) 회사들을 묶어 보므로, 10-K 경쟁 문단에 서로의 이름이 나오면 경쟁으로, "
     "공급사·고객 문단에 나오면 공급으로 올린다. 업종 밖이라도 범위 안 회사와의 관계면 올린다.",

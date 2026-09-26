@@ -575,8 +575,19 @@ METRIC_TAGS = {
     "capex": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"],
     "ocf": ["NetCashProvidedByUsedInOperatingActivities"],
     "inventory": ["InventoryNet"],
+    # ---- 심층 분석(v16)용: 비용 구조·주주 환원·재무 상태
+    "sga": ["SellingGeneralAndAdministrativeExpense"],
+    "sbc": ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],
+    "da": ["DepreciationDepletionAndAmortization", "DepreciationAndAmortization", "DepreciationAmortizationAndAccretionNet"],
+    "buyback": ["PaymentsForRepurchaseOfCommonStock"],
+    "dividends": ["PaymentsOfDividendsCommonStock", "PaymentsOfDividends"],
+    "cash": ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"],
+    "st_invest": ["ShortTermInvestments", "MarketableSecuritiesCurrent", "AvailableForSaleSecuritiesDebtSecuritiesCurrent"],
+    "debt": ["LongTermDebt", "LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations"],
+    "equity": ["StockholdersEquity"],
+    "receivables": ["AccountsReceivableNetCurrent"],
 }
-INSTANT = {"inventory"}  # 특정 날짜의 잔액 (나머지는 기간 동안의 흐름)
+INSTANT = {"inventory", "cash", "st_invest", "debt", "equity", "receivables"}  # 특정 날짜의 잔액 (나머지는 기간 동안의 흐름)
 
 
 def _days(a: str, b: str) -> int:
@@ -667,6 +678,19 @@ def quarters_from_facts(facts: dict) -> dict[str, list[dict]]:
                         rows[e] = {"period_end": e, "value": v["val"] - sum(r["value"] for r in inside),
                                    "fy": v["_fy"], "fp": "Q4", "derived": 1}
         out[metric] = sorted(rows.values(), key=lambda r: r["period_end"])
+    # 발행 주식 수(dei, 표지에 적는 날짜 기준). 주식 종류가 여럿이면(GOOGL A·B·C) 같은 서류의 값을 더한다
+    dei = ((facts.get("facts") or {}).get("dei") or {}).get("EntityCommonStockSharesOutstanding") or {}
+    by = {}
+    for v in (dei.get("units") or {}).get("shares") or []:
+        if v.get("form") in ("10-Q", "10-K", "10-Q/A", "10-K/A") and "end" in v:
+            k = (v.get("accn"), v["end"])
+            by.setdefault(k, {"period_end": v["end"], "value": 0.0, "fy": v.get("fy"), "fp": v.get("fp"), "derived": 0})
+            by[k]["value"] += v["val"]
+    if by:
+        last = {}
+        for r in by.values():   # 같은 날짜가 여러 서류에 있으면 나중 것
+            last[r["period_end"]] = r
+        out["shares_out"] = sorted(last.values(), key=lambda r: r["period_end"])
     return out
 
 

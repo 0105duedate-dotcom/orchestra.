@@ -1,0 +1,350 @@
+// 금융 탭 ⑤ 기업 심층 분석 (v16): 목록 → 한 회사(판 고르기) → 한눈에 요약·달라진 것 → 숫자(재무 흐름) → 밸류에이션 → 관계 → 9칸.
+// 회사 등록과 글은 Claude 가 채팅 요청으로 쓴다. 여기서는 읽기 + 자동 갱신 멈춤·동종 회사·지우기만.
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const B = (v) => v == null ? "–" : (v / 1e9).toLocaleString(undefined, { maximumFractionDigits: Math.abs(v) >= 1e10 ? 1 : 2 });
+  const P = (v, sign = false) => v == null ? "–" : `${sign && v > 0 ? "+" : ""}${(+v).toFixed(1)}%`;
+  const X = (v, nd = 1) => v == null ? "–" : `${(+v).toFixed(nd)}배`;
+  const ROLE_COLOR = { "고객": "--pine", "공급사": "--indigo", "경쟁사": "--clay", "제휴": "--gold", "합작": "--gold", "투자한 곳": "--muted", "투자자": "--muted" };
+  const ROLE_CLASS = { "고객": "r-cust", "공급사": "r-supp", "경쟁사": "r-comp", "제휴": "r-part", "합작": "r-part", "투자한 곳": "r-inv", "투자자": "r-inv" };
+
+  let cur = null, curN = null, inited = false, cyz = null, delArm = null;
+  const charts = {};
+
+  async function api(path, opts = {}) {
+    const res = await fetch(`/api/finance${path}`, { ...opts, headers: opts.body ? { "Content-Type": "application/json" } : undefined,
+                                                     body: opts.body ? JSON.stringify(opts.body) : undefined });
+    const body = res.status === 204 ? null : await res.json().catch(() => null);
+    if (!res.ok) {
+      const d = body?.detail;
+      throw new Error(typeof d === "string" ? d : Array.isArray(d) ? "입력 칸을 확인해 주세요" : `오류 ${res.status}`);
+    }
+    return body;
+  }
+
+  // ---------------------------------------------------------------- 짧은 마크다운 (Claude 가 쓴 칸 본문)
+  function inline(s) {   // s 는 이미 esc 된 글
+    return s.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+            .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  }
+
+  function md(text) {
+    const out = [];
+    let para = [], list = null, table = null;
+    const fPara = () => { if (para.length) out.push(`<p>${inline(esc(para.join(" ")))}</p>`); para = []; };
+    const fList = () => { if (list) out.push(`<${list.tag}>${list.items.map(i => `<li>${inline(esc(i))}</li>`).join("")}</${list.tag}>`); list = null; };
+    const fTable = () => {
+      if (!table) return;
+      const [h, ...rows] = table;
+      out.push(`<div class="tscroll"><table class="ftable mdt" data-nofold><thead><tr>${h.map(c => `<th>${inline(esc(c))}</th>`).join("")}</tr></thead>`
+        + `<tbody>${rows.map(r => `<tr>${r.map(c => `<td>${inline(esc(c))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+      table = null;
+    };
+    for (const raw of (text || "").replace(/\r/g, "").split("\n")) {
+      const l = raw.trim();
+      let m;
+      if (!l) { fPara(); fList(); fTable(); continue; }
+      if (/^\|.*\|$/.test(l)) {
+        fPara(); fList();
+        const cells = l.slice(1, -1).split("|").map(c => c.trim());
+        if (!cells.every(c => /^:?-{2,}:?$/.test(c))) (table ??= []).push(cells);
+        continue;
+      }
+      fTable();
+      if ((m = l.match(/^#{1,4}\s+(.*)$/))) { fPara(); fList(); out.push(`<h4>${inline(esc(m[1]))}</h4>`); continue; }
+      if ((m = l.match(/^[-*•]\s+(.*)$/))) { fPara(); if (list && list.tag !== "ul") fList(); (list ??= { tag: "ul", items: [] }).items.push(m[1]); continue; }
+      if ((m = l.match(/^\d+[.)]\s+(.*)$/))) { fPara(); if (list && list.tag !== "ol") fList(); (list ??= { tag: "ol", items: [] }).items.push(m[1]); continue; }
+      if ((m = l.match(/^>\s?(.*)$/))) { fPara(); fList(); out.push(`<blockquote>${inline(esc(m[1]))}</blockquote>`); continue; }
+      fList();
+      para.push(l);
+    }
+    fPara(); fList(); fTable();
+    return out.join("");
+  }
+
+  // ---------------------------------------------------------------- 목록
+  async function renderList() {
+    cur = null; curN = null;
+    $("dz-detail").hidden = true;
+    $("dz-listpanel").hidden = false;
+    let d;
+    try { d = await api("/dossiers"); } catch (e) { $("dz-list").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    const items = d.items;
+    $("dz-info").textContent = items.length ? `${items.length}곳` : "";
+    $("dz-list").innerHTML = items.length ? items.map(x => `
+      <button type="button" class="dzcard" data-t="${esc(x.ticker)}">
+        <span class="dzhead"><b>${esc(x.name)}</b> <span class="tiny">${esc(x.ticker)}</span>
+          ${x.status === "멈춤" ? `<span class="badge">자동 갱신 멈춤</span>` : ""}
+          ${x.drafting ? `<span class="badge s-후보">쓰는 중</span>` : ""}
+          ${x.last_n ? `<span class="badge ok">${x.last_n}판 · ${esc(x.as_of_period ?? "")}</span>` : `<span class="badge">완성된 판 없음</span>`}</span>
+        ${x.summary ? `<span class="dzsnip">${esc(x.summary)}${x.summary.length >= 180 ? "…" : ""}</span>`
+                    : x.note ? `<span class="dzsnip">요청: ${esc(x.note)}</span>` : ""}
+        <span class="tiny">${x.finished_at ? `마지막 판 ${esc(x.finished_at.slice(0, 10))}` : `등록 ${esc((x.created_at || "").slice(0, 10))}`}</span>
+      </button>`).join("")
+      : `<div class="panel empty"><b>아직 없습니다.</b> 채팅에서 “○○ 심층 분석해줘”라고 요청하면 여기에 생깁니다.</div>`;
+  }
+
+  // ---------------------------------------------------------------- 한 회사
+  async function openDossier(t, n = null) {
+    let d;
+    try { d = await api(`/dossiers/${encodeURIComponent(t)}${n ? `?n=${n}` : ""}`); }
+    catch (e) { await renderList(); $("dz-info").textContent = e.message; return; }
+    cur = d.ticker; curN = n;
+    $("dz-listpanel").hidden = true;
+    $("dz-detail").hidden = false;
+    $("dz-err").textContent = "";
+    const v = d.version, u = d.universe || {};
+    $("dz-title").textContent = `${d.name} (${d.ticker})`;
+    $("dz-sub").textContent = [u.sector_ko, u.sub_industry].filter(Boolean).join(" · ");
+    $("dz-ver").innerHTML = d.versions.length
+      ? d.versions.slice().reverse().map(x => `<option value="${x.n}">${x.n}판 · ${esc(x.trigger)} · ${esc(x.as_of_period ?? "")}${x.state === "작성 중" ? " (쓰는 중)" : ""}</option>`).join("")
+      : `<option value="">판 없음</option>`;
+    if (v) $("dz-ver").value = v.n;
+    $("dz-pause").textContent = d.status === "멈춤" ? "자동 갱신 다시 켜기" : "자동 갱신 멈추기";
+    $("dz-pause").dataset.next = d.status === "멈춤" ? "분석 중" : "멈춤";
+    disarmDelete();
+    $("dz-peers").value = (d.peers || []).join(", ");
+    $("dz-note").textContent = d.note ? `요청할 때 적은 관심사: ${d.note}` : "";
+    const lr = d.latest_report;
+    const newer = v && lr && v.as_of_period && lr.label !== v.as_of_period && v.state === "완성" && d.versions.at(-1)?.n === v.n;
+    $("dz-meta").innerHTML = v ? [
+      v.as_of_period ? `기준 분기 <b>${esc(v.as_of_period)}</b>` : "",
+      v.facts?.taken_at ? `숫자 저장 ${esc(v.facts.taken_at)}` : "",
+      v.state === "완성" ? `완성 ${esc((v.finished_at || "").slice(0, 16))}` : `쓰는 중 — ${9 - v.missing.length}/9칸`,
+      d.status === "멈춤" ? "자동 갱신 멈춤" : "새 분기 실적이 나오면 자동으로 새 판",
+      newer ? `<span class="badge s-후보">새 실적 ${esc(lr.label)} 들어옴 — 다음 정기 작업 때 새 판</span>` : "",
+    ].filter(Boolean).join(" · ") : "아직 쓴 판이 없습니다 — Claude 가 쓰는 중이거나 다음 정기 작업 때 씁니다.";
+
+    for (const id of ["dz-sumpanel", "dz-toc"]) $(id).hidden = !v;
+    for (const k of ["dz-numbers", "dz-valuation"]) document.querySelector(`[data-fold="${k}"]`).hidden = !v?.facts?.financials;
+    if (!v) { $("dz-sections").innerHTML = ""; drawRelations(d.ticker); return; }
+
+    $("dz-summary").innerHTML = v.summary ? md(v.summary)
+      : `<p class="tiny">아직 요약 전 (쓰는 중). 다 쓴 칸은 아래에서 먼저 볼 수 있습니다.</p>`;
+    $("dz-sumwhen").textContent = `${v.n}판 · ${v.trigger === "실적" ? "실적 뒤 갱신" : v.trigger === "다시" ? "다시 쓴 판" : "처음 요청"}`;
+    $("dz-changes").hidden = !v.changes;
+    $("dz-changes").innerHTML = v.changes ? `<b>${v.n - 1}판과 달라진 것</b>${md(v.changes)}` : "";
+    $("dz-toc").innerHTML = d.section_order.map((s, i) => {
+      const x = v.sections[s.key];
+      const tag = !x ? "없음" : x.carried ? "그대로" : "새로";
+      return `<button type="button" data-go="${s.key}" class="${!x ? "none" : x.carried ? "carried" : ""}" title="${tag === "그대로" ? "지난 판 그대로" : tag === "새로" ? "이번 판에 새로 씀" : "아직 안 씀"}">${i + 1}. ${esc(s.title)}</button>`;
+    }).join("");
+    if (v.facts?.financials) { drawNumbers(v.facts.financials); drawValuation(v.facts.valuation); }
+    drawSections(v, d.section_order);
+    drawRelations(d.ticker);
+  }
+
+  // ---- 숫자: 신호 · 작은 그래프 넷 · 최근 1년 vs 1년 전 · 회계연도
+  function chart(key, canvas, config) {
+    if (charts[key]) charts[key].destroy();
+    if (!window.Chart || !canvas) return;
+    charts[key] = new Chart(canvas, config);
+  }
+
+  function drawNumbers(F) {
+    const Q = F.quarters || [], t = F.ttm || {}, p = F.ttm_prev || {};
+    $("dz-numinfo").textContent = Q.length ? `${Q[0].label} ~ ${Q.at(-1).label} · ${Q.length}분기` : "";
+    $("dz-signals").innerHTML = (F.signals || []).length
+      ? `<b class="tiny">설명이 필요한 변화</b><ul>${F.signals.map(s => `<li>${esc(s.text)}</li>`).join("")}</ul>` : "";
+    const SM = [
+      { key: "rev", title: "매출(B$)과 전년 같은 분기 대비 성장률", bars: [["revenue", "매출", "--indigo"]], lines: [["yoy", "성장률 %", "--gold"]], y2: true },
+      { key: "mg", title: "이익률 — 총이익 · 영업 · 순이익 · FCF (%)", lines: [["gross_margin", "총이익률", "--muted"], ["op_margin", "영업이익률", "--pine"], ["net_margin", "순이익률", "--indigo"], ["fcf_margin", "FCF 마진", "--gold"]] },
+      { key: "cash", title: "현금 — 영업현금흐름 · 설비투자 · FCF (B$)", bars: [["ocf", "영업현금흐름", "--pine"], ["capex", "설비투자", "--clay"], ["fcf", "FCF", "--gold"]] },
+      { key: "cost", title: "매출 대비 비용 — 연구개발 · 판관비 · 주식보상 · 설비투자 (%)", lines: [["rnd_pct", "연구개발", "--indigo"], ["sga_pct", "판관비", "--muted"], ["sbc_pct", "주식보상", "--clay"], ["capex_pct", "설비투자", "--gold"]] },
+    ];
+    $("dz-charts").innerHTML = SM.map(s => `<div class="panel small"><div class="tiny">${esc(s.title)}</div><div class="chartbox mini"><canvas id="dzc-${s.key}"></canvas></div></div>`).join("");
+    if (window.Chart) { Chart.defaults.color = css("--muted"); Chart.defaults.borderColor = css("--line"); Chart.defaults.font.size = 11; }
+    const labels = Q.map(q => q.label);
+    for (const s of SM) {
+      const ds = [];
+      for (const [k, l, c] of s.bars || []) ds.push({ type: "bar", label: l, data: Q.map(q => q[k] == null ? null : q[k] / 1e9), backgroundColor: css(c), yAxisID: "y" });
+      for (const [k, l, c] of s.lines || []) ds.push({ type: "line", label: l, data: Q.map(q => q[k] ?? null), borderColor: css(c), backgroundColor: css(c),
+                                                       pointRadius: 2, borderWidth: 1.5, spanGaps: true, yAxisID: s.y2 ? "y2" : "y" });
+      const pctAxis = !s.bars;
+      chart(`dz-${s.key}`, $(`dzc-${s.key}`), {
+        data: { labels, datasets: ds },
+        options: { responsive: true, maintainAspectRatio: false, animation: false,
+                   scales: { y: { ticks: { callback: v => pctAxis ? v + "%" : v } },
+                             ...(s.y2 ? { y2: { position: "right", grid: { display: false }, ticks: { callback: v => v + "%" } } } : {}) },
+                   plugins: { legend: { display: ds.length > 1, labels: { boxWidth: 8 } },
+                              tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${c.raw == null ? "–" : (c.dataset.type === "bar" ? c.raw.toFixed(2) + "B" : c.raw + "%")}` } } } },
+      });
+    }
+    const rows = [
+      ["매출", B(t.revenue) + "B", B(p.revenue) + "B", t.revenue_growth != null ? P(t.revenue_growth, true) : ""],
+      ["매출총이익률", P(t.gross_margin), P(p.gross_margin), d(t.gross_margin, p.gross_margin)],
+      ["영업이익률", P(t.op_margin), P(p.op_margin), d(t.op_margin, p.op_margin)],
+      ["순이익률", P(t.net_margin), P(p.net_margin), d(t.net_margin, p.net_margin)],
+      ["FCF 마진 (잉여현금흐름 ÷ 매출)", P(t.fcf_margin), P(p.fcf_margin), d(t.fcf_margin, p.fcf_margin)],
+      ["연구개발비 ÷ 매출", P(t.rnd_pct), P(p.rnd_pct), d(t.rnd_pct, p.rnd_pct)],
+      ["주식보상 ÷ 매출", P(t.sbc_pct), P(p.sbc_pct), d(t.sbc_pct, p.sbc_pct)],
+      ["설비투자 ÷ 매출", P(t.capex_pct), P(p.capex_pct), d(t.capex_pct, p.capex_pct)],
+      ["영업현금흐름 ÷ 순이익", X(t.cash_conv, 2), X(p.cash_conv, 2), ""],
+      ["자사주 + 배당", B(t.shareholder_return) + "B", B(p.shareholder_return) + "B", ""],
+      ["순현금 (+) · 순부채 (−)", B(t.net_cash) + "B", B(p.net_cash) + "B", ""],
+    ];
+    function d(a, b) { return a == null || b == null ? "" : `${a - b > 0 ? "+" : ""}${(a - b).toFixed(1)}%p`; }
+    $("dz-ttm").innerHTML = `<thead><tr><th>최근 1년 (TTM)</th><th class="num">${esc(t.label ?? "")}까지</th><th class="num">1년 전 (${esc(p.label ?? "–")}까지)</th><th class="num">변화</th></tr></thead><tbody>`
+      + rows.map(r => `<tr><td>${esc(r[0])}</td><td class="num">${r[1]}</td><td class="num">${r[2]}</td><td class="num">${r[3]}</td></tr>`).join("") + "</tbody>";
+    const A = F.annual || [];
+    $("dz-annual").innerHTML = A.length ? `<thead><tr><th>회계연도</th>${A.map(a => `<th class="num">${esc(a.fy)}</th>`).join("")}</tr></thead><tbody>`
+      + [["매출 (B)", a => B(a.revenue)], ["성장률", a => P(a.revenue_growth, true)], ["영업이익률", a => P(a.op_margin)],
+         ["순이익률", a => P(a.net_margin)], ["FCF 마진", a => P(a.fcf_margin)], ["자사주 매입 (B)", a => B(a.buyback)]]
+        .map(([l, f]) => `<tr><td>${l}</td>${A.map(a => `<td class="num">${f(a)}</td>`).join("")}</tr>`).join("") + "</tbody>" : "";
+  }
+
+  // ---- 밸류에이션
+  function drawValuation(V) {
+    if (!V) return;
+    const c = V.company || {};
+    const all = [c, ...(V.peers || [])];
+    $("dz-valinfo").textContent = c.price_date ? `${c.price_date} 종가 기준` : "";
+    $("dz-val").innerHTML = `<thead><tr><th>회사</th><th class="num">주가</th><th class="num">시가총액</th><th class="num">PER</th><th class="num">선행 PER</th>`
+      + `<th class="num">PSR</th><th class="num">EV/EBITDA</th><th class="num">FCF 수익률</th><th class="num">매출 성장</th><th class="num">영업이익률</th></tr></thead><tbody>`
+      + all.map((x, i) => x.note && x.pe == null && x.ps == null
+        ? `<tr class="dim"><td>${esc(x.name ?? x.ticker)} <span class="tiny">${esc(x.ticker)}</span></td><td colspan="9" class="tiny">${esc(x.note)}</td></tr>`
+        : `<tr${i === 0 ? ' class="dzme"' : ""}><td>${esc(x.name ?? x.ticker)} <span class="tiny">${esc(x.ticker)}</span></td>`
+          + `<td class="num">${x.price != null ? "$" + x.price.toLocaleString() : "–"}</td><td class="num">${B(x.market_cap)}B</td>`
+          + `<td class="num">${X(x.pe)}</td><td class="num">${X(x.fwd_pe)}</td><td class="num">${X(x.ps, 2)}</td><td class="num">${X(x.ev_ebitda)}</td>`
+          + `<td class="num">${P(x.fcf_yield)}</td><td class="num">${P(x.revenue_growth, true)}</td><td class="num">${P(x.op_margin)}</td></tr>`).join("")
+      + "</tbody>";
+    const r = c.pe_range;
+    $("dz-valnote").innerHTML = [
+      r ? `과거 PER 범위(분기 말 ${r.n}개): 최저 ${r.min}배 · 가운데 ${r.median}배 · 최고 ${r.max}배 — 지금 ${c.pe ?? "–"}배` : "",
+      "PER = 시가총액 ÷ 최근 1년 순이익 · 선행 PER = 주가 ÷ 다음 회계연도 EPS 컨센서스 · PSR = 시가총액 ÷ 최근 1년 매출 · "
+      + "EV/EBITDA = (시가총액 − 현금 + 부채) ÷ (영업이익 + 감가상각) · FCF 수익률 = 최근 1년 잉여현금흐름 ÷ 시가총액. 비교용 숫자이지 판단이 아닙니다.",
+      c.shares_kind === "희석" ? "주식 수는 희석 주식 수로 계산(표지 발행 주식 수가 없음)." : "",
+      c.price_error ? `주가 새로 받기 실패: ${c.price_error}` : "",
+    ].filter(Boolean).map(esc).join("<br>");
+    const H = c.history || [];
+    chart("dz-pe", $("dz-pechart"), {
+      data: { labels: H.map(h => h.label), datasets: [
+        { type: "line", label: "PER (분기 말)", data: H.map(h => h.pe ?? null), borderColor: css("--pine"), pointRadius: 2, borderWidth: 1.5, yAxisID: "y", spanGaps: true },
+        { type: "line", label: "PSR", data: H.map(h => h.ps ?? null), borderColor: css("--gold"), pointRadius: 2, borderWidth: 1.2, borderDash: [4, 3], yAxisID: "y2", spanGaps: true },
+      ] },
+      options: { responsive: true, maintainAspectRatio: false, animation: false,
+                 scales: { y: { title: { display: true, text: "PER 배" } }, y2: { position: "right", grid: { display: false }, title: { display: true, text: "PSR 배" } } },
+                 plugins: { legend: { labels: { boxWidth: 8 } } } },
+    });
+  }
+
+  // ---- 관계: 이 회사 중심 (범위 밖 회사 포함)
+  async function drawRelations(t) {
+    let g;
+    try { g = await api(`/graph?center=${encodeURIComponent(t)}&hops=1&scope=all&candidates=true`); }
+    catch (e) { $("dz-rel").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    const links = (g.links || []).filter(l => l.other);
+    const out = g.nodes.filter(n => n.in_scope === false && n.id !== t).length;
+    $("dz-relinfo").textContent = links.length ? `${links.length}곳${out ? ` (범위 밖 ${out}곳)` : ""}` : "";
+    const inScope = Object.fromEntries(g.nodes.map(n => [n.id, n.in_scope]));
+    $("dz-rel").innerHTML = links.length ? links.map(l => `
+      <details class="relx${l.mixed ? " mixed" : ""}" data-o="${esc(l.other)}">
+        <summary><span class="relx-t">${esc(l.other_name)}</span><span class="tiny">${esc(l.other)}</span>
+          ${(l.roles || []).map(r => `<span class="badge ${ROLE_CLASS[r] ?? ""}">${esc(r)}</span>`).join("")}
+          ${inScope[l.other] === false ? `<span class="badge">범위 밖</span>` : ""}
+          ${l.status === "후보" ? `<span class="badge s-후보">후보</span>` : ""}
+          <span class="relx-s">${esc(l.summary ?? "")}</span></summary>
+        <div class="relx-b">
+          ${l.summary ? `<p class="relx-sum">${esc(l.summary)}</p>` : ""}
+          <ul>${l.facets.map(f => `<li>${esc(f.sentence)} <span class="badge ${f.confidence === "공시" ? "ok" : ""}">${esc(f.confidence)}</span>
+            ${f.why ? `<br><span class="tiny">왜? ${esc(f.why)}</span>` : ""}
+            ${f.source_url ? ` <a class="tiny" href="${esc(f.source_url)}" target="_blank" rel="noopener">근거</a>` : ""}</li>`).join("")}</ul>
+        </div>
+      </details>`).join("")
+      : `<p class="tiny">아직 이 회사의 관계가 없습니다. 심층 분석을 쓰며 Claude 가 찾은 관계를 후보로 올립니다.</p>`;
+    drawMiniGraph(t, g, links);
+  }
+
+  async function drawMiniGraph(t, g, links) {
+    const box = $("dz-graph");
+    box.hidden = !links.length;
+    if (!links.length) return;
+    try { await window.finUI?.loadScript("cytoscape"); } catch (e) { box.hidden = true; return; }
+    if (!window.cytoscape) { box.hidden = true; return; }
+    if (cyz) cyz.destroy();
+    const inScope = Object.fromEntries(g.nodes.map(n => [n.id, n.in_scope]));
+    const nodes = [{ data: { id: t, label: g.nodes.find(n => n.id === t)?.name ?? t, center: 1, lvl: 2 } }]
+      .concat(links.map(l => ({ data: { id: l.other, label: l.other_name, role: (l.roles || [])[0] ?? "", out: inScope[l.other] === false ? 1 : 0, lvl: 1 } })));
+    const edges = links.map(l => ({ data: { id: l.key, source: t, target: l.other, role: (l.roles || [])[0] ?? "", mixed: l.mixed ? 1 : 0,
+                                            label: (l.roles || []).join("·"), conf: l.confidence } }));
+    cyz = cytoscape({
+      container: box, elements: [...nodes, ...edges],
+      style: [
+        { selector: "node", style: { label: "data(label)", "font-size": 11, color: css("--ink"), "text-valign": "bottom", "text-margin-y": 4,
+                                     width: 16, height: 16, "background-color": css("--muted") } },
+        { selector: "node[center = 1]", style: { width: 30, height: 30, "background-color": css("--ink"), "border-width": 3, "border-color": css("--gold"), "font-weight": 700 } },
+        { selector: "node[out = 1]", style: { "background-opacity": 0.35, "border-width": 1.5, "border-style": "dashed", "border-color": css("--muted") } },
+        ...Object.entries(ROLE_COLOR).map(([r, c]) => ({ selector: `node[role = "${r}"]`, style: { "background-color": css(c) } })),
+        { selector: "edge", style: { width: 2, "curve-style": "straight", "line-color": css("--line") } },
+        ...Object.entries(ROLE_COLOR).map(([r, c]) => ({ selector: `edge[role = "${r}"]`, style: { "line-color": css(c) } })),
+        { selector: "edge[mixed = 1]", style: { width: 3.5, "line-color": css("--ink") } },
+        { selector: 'edge[conf = "추정"]', style: { "line-style": "dashed" } },
+      ],
+      layout: { name: "concentric", concentric: n => n.data("lvl"), levelWidth: () => 1, minNodeSpacing: 30, padding: 24, animate: false },
+    });
+    cyz.on("tap", "node", (e) => {
+      const o = e.target.id();
+      if (o === t) return;
+      const det = $("dz-rel").querySelector(`details[data-o="${CSS.escape(o)}"]`);
+      if (det) { det.open = true; det.classList.add("hl"); det.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => det.classList.remove("hl"), 1600); }
+    });
+  }
+
+  // ---- 9칸
+  function drawSections(v, order) {
+    $("dz-sections").innerHTML = order.map((s, i) => {
+      const x = v.sections[s.key];
+      if (!x) return `<details class="panel dzsec none" id="dz-s-${s.key}"><summary><b>${i + 1}. ${esc(s.title)}</b> <span class="badge">아직 안 씀</span></summary></details>`;
+      const src = x.sources || [];
+      return `<details class="panel dzsec" id="dz-s-${s.key}" open>
+        <summary><b>${i + 1}. ${esc(s.title)}</b> ${x.carried ? `<span class="badge" title="이번 판에서 다시 쓰지 않고 지난 판 글을 그대로 가져옴">지난 판 그대로</span>` : `<span class="badge ok">이번 판에 씀</span>`}
+          <span class="tiny">${esc((x.updated_at || "").slice(0, 16))}</span></summary>
+        ${x.delta ? `<p class="dzdelta"><b>지난 판과 달라진 점</b> ${esc(x.delta)}</p>` : ""}
+        <div class="md">${md(x.body)}</div>
+        ${src.length ? `<details class="dzsrc"><summary class="tiny">자료 ${src.length}개</summary><ol>${src.map(r =>
+          `<li>${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title)}${r.date ? ` <span class="tiny">${esc(r.date)}</span>` : ""}</li>`).join("")}</ol></details>` : ""}
+      </details>`;
+    }).join("");
+  }
+
+  // ---------------------------------------------------------------- 손으로 하는 것: 멈춤 · 동종 회사 · 지우기
+  function disarmDelete() { clearTimeout(delArm); delArm = null; $("dz-del").textContent = "목록에서 지우기"; }
+
+  function init() {
+    inited = true;
+    $("dz-list").addEventListener("click", (e) => { const b = e.target.closest("[data-t]"); if (b) openDossier(b.dataset.t); });
+    $("dz-back").addEventListener("click", renderList);
+    $("dz-ver").addEventListener("change", () => { if ($("dz-ver").value) openDossier(cur, +$("dz-ver").value); });
+    $("dz-pause").addEventListener("click", async () => {
+      try { await api(`/dossiers/${encodeURIComponent(cur)}`, { method: "PATCH", body: { status: $("dz-pause").dataset.next } }); openDossier(cur, curN); }
+      catch (e) { $("dz-err").textContent = e.message; }
+    });
+    $("dz-del").addEventListener("click", async () => {
+      if (!delArm) { $("dz-del").textContent = "정말 지울까요? 한 번 더 누르면 모든 판이 지워집니다"; delArm = setTimeout(disarmDelete, 5000); return; }
+      disarmDelete();
+      try { await api(`/dossiers/${encodeURIComponent(cur)}`, { method: "DELETE" }); renderList(); }
+      catch (e) { $("dz-err").textContent = e.message; }
+    });
+    $("dz-peerform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const peers = $("dz-peers").value.split(/[\s,]+/).map(s => s.trim().toUpperCase()).filter(Boolean).slice(0, 6);
+      try { await api(`/dossiers/${encodeURIComponent(cur)}`, { method: "PATCH", body: { peers } }); $("dz-err").textContent = ""; openDossier(cur, curN); }
+      catch (err) { $("dz-err").textContent = err.message; }
+    });
+    $("dz-toc").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-go]"); if (!b) return;
+      const el = $(`dz-s-${b.dataset.go}`); if (!el) return;
+      el.open = true; el.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    $("dz-open").addEventListener("click", () => $("dz-sections").querySelectorAll("details.dzsec:not(.none)").forEach(d => { d.open = true; }));
+    $("dz-close").addEventListener("click", () => $("dz-sections").querySelectorAll("details.dzsec").forEach(d => { d.open = false; }));
+    $("dz-tograph").addEventListener("click", () => window.finUI?.showGraph(cur));
+  }
+
+  document.addEventListener("findossier", () => {
+    if (!inited) init();
+    if (cur) openDossier(cur, curN); else renderList();
+  });
+})();

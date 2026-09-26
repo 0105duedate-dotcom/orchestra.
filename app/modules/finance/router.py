@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.core import memory
-from app.modules.finance import analysis, collect, scheduler, store
+from app.modules.finance import analysis, collect, dossier, scheduler, store
 
 router = APIRouter(prefix="/api/finance", tags=["금융"])
 
@@ -249,4 +249,33 @@ def views(scope: Optional[str] = None, target: Optional[str] = None, limit: int 
 @router.delete("/views/{vid}", status_code=204)
 def delete_view(vid: int):
     store.delete_view(vid)
+    return Response(status_code=204)
+
+
+# ---- 기업 심층 분석 (v16). 회사 등록·글쓰기는 Claude(채팅 요청), 화면은 읽기 + 멈춤·동종 회사·지우기
+
+@router.get("/dossiers")
+def dossiers():
+    return {"items": dossier.list_dossiers(), "sections": [{"key": k, "title": t} for k, t, _ in dossier.SECTIONS]}
+
+
+@router.get("/dossiers/{ticker}")
+def dossier_one(ticker: str, n: Optional[int] = Query(None, ge=1)):
+    return _guard(dossier.get_dossier, ticker, n)
+
+
+class DossierPatch(BaseModel):
+    status: Optional[Literal["분석 중", "멈춤"]] = None
+    peers: Optional[list[str]] = Field(None, max_length=6)
+
+
+@router.patch("/dossiers/{ticker}")
+def dossier_patch(ticker: str, body: DossierPatch):
+    d = _guard(dossier.set_dossier, ticker, body.status, body.peers)
+    return {k: d[k] for k in ("ticker", "status", "peers")}
+
+
+@router.delete("/dossiers/{ticker}", status_code=204)
+def dossier_delete(ticker: str):
+    dossier.delete_dossier(ticker)
     return Response(status_code=204)

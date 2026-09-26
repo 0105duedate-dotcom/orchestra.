@@ -51,7 +51,7 @@
       .sort((a, b) => (b.kinds - a.kinds) || (b.count - a.count) || a.name.localeCompare(b.name));
     const roots = list.filter(t => !t.parent || !list.some(x => x.name === t.parent));
     const row = (t, depth = 0) => `
-      <button type="button" class="tirow${t.id === openTheme ? " on" : ""}" data-theme="${t.id}" style="padding-left:${8 + depth * 14}px">
+      <button type="button" class="tirow${t.id === openTheme ? " on" : ""}" data-theme-id="${t.id}" style="padding-left:${8 + depth * 14}px">
         <span class="nm">${esc(t.name)}</span>
         ${t.kinds >= 3 ? `<span class="badge good" title="서로 다른 종류 ${t.kinds}개가 모임 — 엮어 쓰기 좋은 주제">글감</span>` : ""}
         <span class="ct">${t.count}</span>
@@ -87,7 +87,7 @@
               <div class="why"><span class="${m.weight < 1 ? "side" : ""}">${m.weight < 1 ? "곁가지 · " : ""}${esc(m.reason ?? "이유 없음")}</span>
                 <button type="button" class="unth" data-un="${m.id}" title="이 주제에서 빼기">×</button></div></div>`).join("")}</div></div>`).join("")
         || `<p class="tiny">속한 게시물·글이 없습니다.</p>`}
-      ${t.related.length ? `<div class="tiny" style="margin-top:10px">같이 자주 붙는 주제: ${t.related.map(r => `<a data-theme="${r.id}">${esc(r.name)}</a> ${r.n}`).join(" · ")}</div>` : ""}
+      ${t.related.length ? `<div class="tiny" style="margin-top:10px">같이 자주 붙는 주제: ${t.related.map(r => `<a data-theme-id="${r.id}">${esc(r.name)}</a> ${r.n}`).join(" · ")}</div>` : ""}
       ${t.combos.length ? `<div class="tiny">이 주제로 만든 조합: ${t.combos.map(c => `<a data-combo="${c.id}">#${c.id} ${esc(c.title)}</a> (${esc(c.status)})`).join(" · ")}</div>` : ""}
       <details class="thdanger"><summary class="tiny">합치기 · 지우기</summary>
         <div class="row"><label class="field">이 주제를 <select id="th-into">${others.map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join("")}</select> 에</label>
@@ -153,7 +153,7 @@
           <h3 class="sctitle">${esc(c.title)}</h3>
           <span class="tiny">#${c.id} · ${esc(WHO[c.created_by] ?? c.created_by)} · ${esc(c.created_at.slice(5, 16))}</span>
         </div>
-        <div class="chips">${c.themes.map(t => `<span class="chip th" data-theme="${t.id}">${esc(t.name)}</span>`).join("")}
+        <div class="chips">${c.themes.map(t => `<span class="chip th" data-theme-id="${t.id}">${esc(t.name)}</span>`).join("")}
           <span class="tiny">${kindsLine(c.topics)}</span></div>
         <div class="synth${c.synthesis ? "" : " wait"}"><b>종합</b> ${c.synthesis ? esc(c.synthesis) : "종합 설명 대기 — Claude에게 \"저장한 조합 설명 채워줘\""}</div>
         ${c.angle ? `<div class="angle"><b>글쓰기 방향</b> ${esc(c.angle)}</div>` : ""}
@@ -371,16 +371,18 @@
     $("ti-q").addEventListener("input", drawThemeList);
     for (const el of [$("ti-list"), $("ti-detail"), $("sc-list"), $("mp-side")]) {
       el.addEventListener("click", (e) => {
-        const o = e.target.closest("[data-open]");
+        // 이 목록 안의 요소만 (예전: <html data-theme="dark"> 명암 설정까지 잡혀서, 채택 이유 칸을 누르면 주제 색인으로 넘어갔음)
+        const pick = (sel) => { const x = e.target.closest(sel); return x && el.contains(x) ? x : null; };
+        const o = pick("[data-open]");
         if (o) { open(Number(o.dataset.open)); return; }
-        const th = e.target.closest("[data-theme]");
-        if (th && el !== $("sc-list")) { showTheme(Number(th.dataset.theme)); return; }
-        if (th) { openTheme = Number(th.dataset.theme); window.refUI?.setView("themes"); return; }
-        const cb = e.target.closest("[data-combo]");
+        const th = pick("[data-theme-id]");
+        if (th && el !== $("sc-list")) { showTheme(Number(th.dataset.themeId)); return; }
+        if (th) { openTheme = Number(th.dataset.themeId); window.refUI?.setView("themes"); return; }
+        const cb = pick("[data-combo]");
         if (cb) { window.refUI?.setView("saved"); return; }
-        const ce = e.target.closest("[data-center]");
+        const ce = pick("[data-center]");
         if (ce) { drawMap(ce.dataset.center); return; }
-        const gt = e.target.closest("[data-goto-theme]");
+        const gt = pick("[data-goto-theme]");
         if (gt) { openTheme = Number(gt.dataset.gotoTheme); window.refUI?.setView("themes"); return; }
       });
     }

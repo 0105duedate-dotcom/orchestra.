@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field  # noqa: E402
 from app.core import memory  # noqa: E402
 from app.core.db import init_db  # noqa: E402
 from app.modules.finance import collect as fin_collect  # noqa: E402
+from app.modules.finance import dossier as fin_dossier  # noqa: E402
 from app.modules.finance import scheduler as fin_scheduler  # noqa: E402
 from app.modules.finance import store as fin  # noqa: E402
 from app.modules.problem import store as problems  # noqa: E402
@@ -50,7 +51,10 @@ mcp = MCPServer(
         "list_reference_inbox 로 확인하고 import_reference_inbox 로 가져온다. 설명이 없는 이미지는 view_reference 로 직접 보고 describe_reference 로 붙인다. "
         "게시물은 디자인 겹(design_desc)과 내용 겹(content_desc·keywords)으로 나뉜다. 자동 연결은 글자 겹침 기반이므로, "
         "묶음이 들어오면 list_batch_references 로 읽고 뜻이 통하는 다른 주제 쌍에 add_insight_link 로 이유를 단다. "
-        "combine_references(mode='linked')는 연결을 따라 서로 다른 주제 3개 이상 × 주제당 1~2개를 모은다."
+        "combine_references(mode='linked')는 연결을 따라 서로 다른 주제 3개 이상 × 주제당 1~2개를 모은다. "
+        "금융 심층 분석: 병철이 채팅에서 '○○ 심층 분석해줘'라고 할 때만 add_dossier → dossier_facts → start_dossier_version → "
+        "(공시·실적 통화·애널리스트 보고서·기사를 충분히 읽고) save_dossier_section × 9 → finish_dossier_version. "
+        "실적 뒤 갱신은 dossier_plan 이 알려 준다. 투자 판단(사라·팔라)은 쓰지 않는다."
     ),
 )
 
@@ -876,6 +880,7 @@ def add_edge_candidate(
 ) -> dict:
     """기업 관계를 '후보'로 올린다. 채택·기각은 병철이 화면에서 근거와 함께 한다.
     두 회사 모두 관계도 범위(S&P 500·나스닥 100) 안이어야 한다 — 범위 밖(TSMC·삼성전자 등)은 거절된다.
+    예외: 한쪽이 심층 분석 중인 회사(list_dossiers)면 상대가 범위 밖이어도 받는다 (TSMC→NVDA 공급 등).
     가장 강한 근거는 10-K 의 고객 집중도(매출 10% 이상 고객)·공급사·경쟁 문단이다. 같은 관계가 있으면 update_edge_candidate 로 보탠다."""
     e = _fin(fin.add_edge_candidate, src, dst, kind, confidence, "claude", source_url, section, as_of, note, item,
              src_name, dst_name, why)
@@ -981,6 +986,113 @@ def list_edges(
 ) -> list[dict]:
     """기업 관계 목록. sentence = 사람이 읽는 한 줄 (예: '마이크론 → 엔비디아 : HBM 메모리 공급')."""
     return fin.list_edges(status, ticker)
+
+
+# ---- 기업 심층 분석 (v16): 병철이 채팅에서 요청한 회사만. 판(version)마다 9개 칸 + 한눈에 요약
+
+SectionKey = Literal["business", "financials", "industry", "moat", "relations", "management", "analysts", "risks", "valuation"]
+
+
+class DossierSource(BaseModel):
+    title: str = Field(description="문서 이름 (예: 'NVIDIA 10-K FY2026 Item 1', 'Morgan Stanley 보고서 요약 — Bigdata.com')")
+    url: Optional[str] = Field(default=None, description="주소 (Bigdata.com 이면 결과의 주소 그대로)")
+    date: Optional[str] = Field(default=None, description="문서 날짜 YYYY-MM-DD")
+
+
+@mcp.tool()
+def add_dossier(
+    ticker: Annotated[str, Field(description="미국 공시 기업 티커 (예: NVDA). SEC 자료가 없으면 바로 받는다")],
+    note: Annotated[Optional[str], Field(description="병철이 요청하며 말한 관심사·질문 (예: '해자가 얼마나 단단한가')")] = None,
+    peers: Annotated[Optional[list[str]], Field(description="밸류에이션을 견줄 동종 회사 티커 3~6개 (미국 공시 기업)")] = None,
+) -> dict:
+    """심층 분석 목록에 회사를 올린다. 병철이 채팅에서 직접 요청했을 때만 쓴다 (스스로 고르지 않는다).
+    올린 회사는 매일 SEC 로 새로 받고, 새 분기 실적이 들어오면 정기 작업이 새 판을 쓴다."""
+    d = _fin(fin_dossier.add_dossier, ticker, note, peers, "claude")
+    return {k: d[k] for k in ("ticker", "name", "status", "note", "peers", "universe", "latest_report")} | {"versions": len(d["versions"])}
+
+
+@mcp.tool()
+def set_dossier(
+    ticker: Annotated[str, Field(description="티커")],
+    peers: Annotated[Optional[list[str]], Field(description="동종 회사 목록 (통째로 바뀜)")] = None,
+    status: Annotated[Optional[Literal["분석 중", "멈춤"]], Field(description="병철이 채팅에서 멈추라고/다시 하라고 했을 때만")] = None,
+) -> dict:
+    """심층 분석 회사의 동종 회사 목록이나 상태(분석 중·멈춤)를 바꾼다. 멈춤이면 실적 뒤 자동 갱신을 하지 않는다."""
+    d = _fin(fin_dossier.set_dossier, ticker, status, peers)
+    return {k: d[k] for k in ("ticker", "status", "peers")}
+
+
+@mcp.tool()
+def list_dossiers() -> list[dict]:
+    """심층 분석 목록: 회사마다 상태·판 수·마지막 판 기준 분기·요약 앞부분."""
+    return fin_dossier.list_dossiers()
+
+
+@mcp.tool()
+def dossier_plan() -> dict:
+    """실적 뒤 자동 갱신 차례. due = 지금 써야 하는 회사(작성 중인 판 마저 쓰기 / 아직 판 없음 / 새 분기 실적이 들어옴 / 120일 넘음)와
+    trigger(요청·실적·다시), waiting = 다음 실적 발표를 기다리는 회사. sections·rules = 칸마다 무엇을 쓰나·지켜야 할 규칙."""
+    return _fin(fin_dossier.plan)
+
+
+@mcp.tool()
+def dossier_facts(ticker: Annotated[str, Field(description="티커")]) -> dict:
+    """쓰기 전에 읽는 숫자와 자료 한 묶음: financials(분기 흐름·TTM·회계연도·signals), valuation(PER·선행 PER·PSR·EV/EBITDA·
+    FCF 수익률, 과거 범위, 동종 회사), estimates(컨센서스), next_announce, relations(관계도), market_views(저장된 견해),
+    previous(지난 판의 칸), sections(칸마다 무엇을 쓰나), rules. 숫자는 여기 값을 쓰고, 그 밖의 숫자는 출처를 단다.
+    주가·동종 회사 자료를 받느라 몇십 초 걸릴 수 있다."""
+    return _fin(fin_dossier.facts, ticker)
+
+
+@mcp.tool()
+def start_dossier_version(
+    ticker: Annotated[str, Field(description="티커")],
+    trigger: Annotated[Literal["요청", "실적", "다시"], Field(description="요청 = 병철이 처음 요청 / 실적 = 새 분기 실적 뒤 갱신 / 다시 = 병철이 처음부터 다시 요청")] = "요청",
+) -> dict:
+    """새 판을 시작한다 (숫자 스냅숏 저장, 지난 판의 칸은 '가져옴'으로 복사). 작성 중인 판이 있으면 그것을 이어 쓴다(resumed, have)."""
+    return _fin(fin_dossier.start_version, ticker, trigger, "claude")
+
+
+@mcp.tool()
+def save_dossier_section(
+    ticker: Annotated[str, Field(description="티커")],
+    key: Annotated[SectionKey, Field(description="business=사업 구조·매출 구성, financials=재무제표 흐름, industry=업종 특성, moat=기술적 해자, "
+                                                  "relations=다른 기업과의 관계, management=경영진·자본 배분, analysts=애널리스트 보고서, "
+                                                  "risks=리스크와 반대 논리, valuation=밸류에이션 숫자·체크포인트")],
+    body: Annotated[str, Field(min_length=150, description="본문 (마크다운: '### 소제목', '- 목록', '**굵게**', 표는 '| a | b |'). 쉬운 말로, "
+                                                           "전문 용어는 처음 한 번 풀어 쓴다. 숫자마다 기준 시점. 원문 복사 금지(인용 300자 이하)")],
+    sources: Annotated[Optional[list[DossierSource]], Field(description="이 칸에 쓴 자료 (문서 이름·주소·날짜)")] = None,
+    delta: Annotated[Optional[str], Field(description="갱신 판에서: 지난 판과 달라진 점 한두 문장")] = None,
+) -> dict:
+    """작성 중인 판에 칸 하나를 쓴다 (같은 칸을 다시 쓰면 바뀜). 남은 칸(missing)·가져온 칸(carried)을 돌려준다."""
+    return _fin(fin_dossier.save_section, ticker, key, body, [x.model_dump() for x in sources or []], delta)
+
+
+@mcp.tool()
+def finish_dossier_version(
+    ticker: Annotated[str, Field(description="티커")],
+    summary: Annotated[str, Field(min_length=100, description="한눈에 요약 5~8문장: 이 회사가 무엇으로 돈을 벌고, 지금 숫자가 말하는 것, "
+                                                              "해자와 약점, 강세·약세 논리의 핵심, 다음에 볼 것. 사라·팔라 판단은 쓰지 않는다")],
+    changes: Annotated[Optional[str], Field(description="두 번째 판부터 필수: 지난 판과 달라진 것 (숫자·견해·관계·리스크)")] = None,
+) -> dict:
+    """판을 마무리한다. 9칸이 모두 있어야 하고, 요청·다시 판은 모든 칸을, 실적 판은 재무·애널리스트·리스크·밸류에이션을 이번에 새로 써야 한다."""
+    return _fin(fin_dossier.finish_version, ticker, summary, changes)
+
+
+@mcp.tool()
+def get_dossier(
+    ticker: Annotated[str, Field(description="티커")],
+    n: Annotated[Optional[int], Field(description="몇 번째 판 (비우면 가장 최근 완성 판)")] = None,
+) -> dict:
+    """심층 분석 한 회사의 판 목록과 고른 판의 칸 본문·출처 (숫자 스냅숏은 빼고)."""
+    d = _fin(fin_dossier.get_dossier, ticker, n)
+    v = d.get("version")
+    if v:
+        v = {k: v[k] for k in ("n", "trigger", "state", "as_of_period", "summary", "changes", "created_at", "finished_at", "missing")} | {
+            "sections": {k: {"title": s["title"], "body": s["body"], "delta": s["delta"], "carried": bool(s["carried"]),
+                             "sources": s["sources"]} for k, s in v["sections"].items()}}
+    return {k: d[k] for k in ("ticker", "name", "status", "note", "peers", "latest_report")} | {
+        "versions": [{k: x[k] for k in ("n", "trigger", "state", "as_of_period", "finished_at")} for x in d["versions"]], "version": v}
 
 
 if __name__ == "__main__":

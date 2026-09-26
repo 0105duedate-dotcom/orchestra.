@@ -1,4 +1,4 @@
-// 금융 탭 (6단계): ① 거시 선행·후행 ② 섹터 상대강도 ③ 분기 실적 궤적 ④ 기업 관계 그래프.
+// 금융 탭 (6단계): ① 거시 선행·후행 ② 섹터 상대강도 ③ 분기 실적 궤적 ④ 기업 관계 그래프 (⑤ 심층 분석은 fin_dossier.js).
 // 차트는 Chart.js, 그래프는 cytoscape.js (둘 다 CDN, 금융 탭을 처음 열 때만 불러옴).
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -808,6 +808,7 @@
       if (view === "sector") await loadSector();
       if (view === "company") await initCompany();
       if (view === "graph") { await loadScript("cytoscape").catch(() => {}); await loadGraph(); }
+      if (view === "dossier") document.dispatchEvent(new CustomEvent("findossier"));   // fin_dossier.js
     } catch (e) { console.error(e); }
   }
 
@@ -904,6 +905,20 @@
     });
     refreshView();
   }
+
+  // fin_dossier.js 가 쓰는 것: 화면 전환, 관계 그래프를 특정 회사 중심으로 열기
+  window.finUI = {
+    setView: (v) => setView(v),
+    loadScript: (n) => loadScript(n),
+    showGraph: (center) => {
+      $("e-scope").value = "all"; $("e-hops").value = "1";
+      const sel = $("e-center");
+      if (![...sel.options].some(o => o.value === center)) sel.add(new Option(center, center));
+      sel.value = center;
+      setView("graph");   // loadGraph 가 고른 중심을 그대로 쓴다
+      setTimeout(() => $("e-graph").scrollIntoView({ behavior: "smooth", block: "center" }), 300);
+    },
+  };
 
   document.addEventListener("tabshown", (e) => {
     if (e.detail !== "finance") return;

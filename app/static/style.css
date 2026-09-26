@@ -358,7 +358,7 @@ table.ftable td.up { color: var(--pine); } table.ftable td.down { color: var(--c
 .geulbox a { color: var(--indigo); }
 .chip.th { background: none; border: 1px solid var(--pine); color: var(--pine); cursor: default; }
 .chip.th.side { border-style: dashed; }
-.chip.th[data-theme] { cursor: pointer; }
+.chip.th[data-theme-id] { cursor: pointer; }
 .unth { border: none; background: none; color: var(--muted); cursor: pointer; padding: 0 0 0 3px; font-size: 11px; }
 .unth:hover { color: var(--clay); }
 #r-readq { margin-top: 8px; }
@@ -393,7 +393,7 @@ table.ftable td.up { color: var(--pine); } table.ftable td.down { color: var(--c
 .thm .why { font-size: 10.5px; color: var(--muted); display: flex; gap: 3px; align-items: flex-start; }
 .thm .why span { flex: 1; }
 .thm .why .side { font-style: italic; }
-.tidetail a[data-theme], .tidetail a[data-combo], .sidelist a { color: var(--indigo); cursor: pointer; }
+.tidetail a[data-theme-id], .tidetail a[data-combo], .sidelist a { color: var(--indigo); cursor: pointer; }
 .thdanger { margin-top: 6px; }
 .thdanger summary { cursor: pointer; }
 .scard { display: grid; gap: 8px; }
@@ -596,3 +596,43 @@ table.rtable td .up { color: var(--pine); font-weight: 600; } table.rtable td .d
   .drtext { max-height: 420px; }
   .drmine { min-height: 420px; }
 }
+
+/* ---- 금융 ⑤ 기업 심층 분석 (v16) */
+.dzlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.dzcard { display: flex; flex-direction: column; gap: 6px; text-align: left; background: var(--card); border: 1px solid var(--line);
+          border-radius: 3px; padding: 10px 12px; cursor: pointer; color: var(--ink); font: inherit; }
+.dzcard:hover { border-color: var(--pine); }
+.dzhead { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.dzsnip { font-size: 12.5px; line-height: 1.55; color: var(--ink); }
+.dzsum { border-left: 3px solid var(--gold); }
+.dzchanges { margin-top: 10px; padding: 8px 12px; background: var(--sunk); border-radius: 3px; font-size: 13px; }
+.dztoc { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.dztoc button { font: inherit; font-size: 12px; background: var(--card); border: 1px solid var(--pine); color: var(--ink); border-radius: 12px; padding: 3px 10px; cursor: pointer; }
+.dztoc button.carried { border-color: var(--line); color: var(--muted); }
+.dztoc button.none { border-style: dashed; border-color: var(--line); color: var(--muted); }
+.dzsig ul { margin: 4px 0 10px; padding-left: 18px; font-size: 12.5px; line-height: 1.6; }
+.dzgraph { height: 340px; }
+table.ftable tr.dzme td { font-weight: 700; background: var(--sunk); }
+.dztools { justify-content: flex-end; margin: 4px 0 8px; }
+.dzsec > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; list-style: none; }
+.dzsec > summary::-webkit-details-marker { display: none; }
+.dzsec > summary::before { content: "▸"; color: var(--muted); }
+.dzsec[open] > summary::before { content: "▾"; }
+.dzsec > summary b { font-size: 15px; }
+.dzsec.none { opacity: .6; }
+.dzdelta { margin: 8px 0 0; padding: 6px 10px; border-left: 3px solid var(--gold); background: var(--sunk); font-size: 12.5px; }
+.dzsrc { margin-top: 8px; }
+.dzsrc summary { cursor: pointer; }
+.dzsrc ol { font-size: 12px; line-height: 1.6; padding-left: 20px; margin: 4px 0 0; }
+.md { font-size: 14px; line-height: 1.75; max-width: 78ch; }
+.md h4 { font-size: 14px; margin: 16px 0 4px; color: var(--pine); }
+.md p { margin: 6px 0; }
+.md ul, .md ol { margin: 6px 0; padding-left: 22px; }
+.md li { margin: 3px 0; }
+.md blockquote { margin: 8px 0; padding: 4px 12px; border-left: 3px solid var(--line); color: var(--muted); }
+.md table.mdt { margin: 8px 0; }
+.md table.mdt td { white-space: normal; }
+@media (max-width: 720px) { .dzgraph { height: 280px; } .md { font-size: 13.5px; } }
+.dzlegend { margin: -2px 0 8px; }
+.dzlegend .lg { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--c); margin: 0 3px 0 8px; vertical-align: -1px; }
+.dzlegend .lg:first-child { margin-left: 0; }
