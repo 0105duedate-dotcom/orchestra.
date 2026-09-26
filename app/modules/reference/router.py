@@ -9,7 +9,7 @@ import base64
 import binascii
 
 from app.core.db import REF_TOPICS
-from app.modules.reference import collect, instagram, links, reading, store, themes, watcher
+from app.modules.reference import collect, drafts, instagram, links, reading, store, style, themes, watcher
 
 router = APIRouter(prefix="/api/references", tags=["레퍼런스"])
 
@@ -72,7 +72,7 @@ def _guard(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except store.DuplicateReference as e:
         raise HTTPException(409, {"message": str(e), "existing_id": e.existing_id})
-    except store.ReferenceRuleError as e:
+    except (store.ReferenceRuleError, drafts.DraftError) as e:
         raise HTTPException(400, str(e))
 
 
@@ -394,6 +394,133 @@ def post_reading_queue(q: QueueIn):
 @router.delete("/reading/queue", status_code=200)
 def delete_reading_queue(url: str):
     return reading.queue_remove(url)
+
+
+# ---- 초고 · 병철이 고친 글 · 문체 장부 (drafts.py, style.py)
+
+class PieceRequestIn(BaseModel):
+    combo_id: int
+    note: Optional[str] = Field(None, description="초고에 바라는 점 (선택)")
+
+
+class MineIn(BaseModel):
+    body: str = Field(min_length=1)
+    note: Optional[str] = None
+
+
+class PieceStatusIn(BaseModel):
+    status: str
+
+
+class RewriteIn(BaseModel):
+    note: Optional[str] = None
+
+
+class CommentIn(BaseModel):
+    comment: str = Field(min_length=1)
+    quote: Optional[str] = None
+    version_id: Optional[int] = None
+
+
+class CommentStatusIn(BaseModel):
+    status: str
+
+
+class RuleIn(BaseModel):
+    category: str = "기타"
+    rule: str = Field(min_length=1)
+    form: Optional[str] = None
+
+
+class RulePatch(BaseModel):
+    rule: Optional[str] = None
+    category: Optional[str] = None
+    status: Optional[str] = None
+    form: Optional[str] = "__keep__"
+
+
+@router.get("/pieces")
+def get_pieces(status: Optional[str] = None, form: Optional[str] = None):
+    """Claude 가 쓴 초고(에세이·인스타)와 병철이 고친 글 목록."""
+    return drafts.list_pieces(status or None, form or None)
+
+
+@router.post("/pieces", status_code=201)
+def post_piece(r: PieceRequestIn):
+    """조합으로 초고 요청 — 다음 작업(매일 아침) 때 Claude 가 에세이와 인스타 판을 쓴다."""
+    return _guard(drafts.request_draft, r.combo_id, r.note, "byeong")
+
+
+@router.get("/pieces/{pid}")
+def get_piece(pid: int):
+    return _guard(drafts.get_piece, pid)
+
+
+@router.put("/pieces/{pid}/mine")
+def put_mine(pid: int, m: MineIn):
+    """병철이 고친 글 저장 (정리 전이면 같은 판을 고쳐 씀)."""
+    return _guard(drafts.save_mine, pid, m.body, m.note)
+
+
+@router.post("/pieces/{pid}/status")
+def post_piece_status(pid: int, s: PieceStatusIn):
+    return _guard(drafts.set_status, pid, s.status)
+
+
+@router.post("/pieces/{pid}/rewrite")
+def post_rewrite(pid: int, r: RewriteIn):
+    """'메모대로 다시 써 줘'."""
+    return _guard(drafts.request_rewrite, pid, r.note)
+
+
+@router.delete("/pieces/{pid}", status_code=204)
+def delete_piece(pid: int):
+    drafts.delete_piece(pid)
+    return Response(status_code=204)
+
+
+@router.post("/pieces/{pid}/comments", status_code=201)
+def post_comment(pid: int, c: CommentIn):
+    """고른 부분(quote)에 메모 — 무엇을 어떻게 바꾸고 싶은지."""
+    return _guard(drafts.add_comment, pid, c.comment, c.quote, c.version_id, "byeong")
+
+
+@router.post("/piece-comments/{cid}/status")
+def post_comment_status(cid: int, s: CommentStatusIn):
+    return _guard(drafts.set_comment_status, cid, s.status)
+
+
+@router.delete("/piece-comments/{cid}", status_code=204)
+def delete_comment(cid: int):
+    drafts.delete_comment(cid)
+    return Response(status_code=204)
+
+
+@router.get("/style")
+def get_style(form: Optional[str] = None):
+    """문체 장부: 규칙 · 버릇 숫자(Claude 초고 vs 병철) · 자주 바꾼 말 · 고친 정도 추이."""
+    prof = _guard(drafts.style_profile, form or None, 6)
+    prof["all_rules"] = drafts.list_rules(form or None)
+    prof["categories"] = list(drafts.RULE_CATEGORIES)
+    prof["metric_labels"] = style.METRIC_LABEL
+    return prof
+
+
+@router.post("/style/rules", status_code=201)
+def post_rule(r: RuleIn):
+    """병철이 직접 적는 문체 규칙."""
+    return _guard(drafts.add_rule, r.category, r.rule, "byeong", r.form or None, None, "병철이 직접")
+
+
+@router.patch("/style/rules/{rid}")
+def patch_rule(rid: int, r: RulePatch):
+    return _guard(drafts.update_rule, rid, r.rule, r.category, r.status, r.form)
+
+
+@router.delete("/style/rules/{rid}", status_code=204)
+def delete_rule(rid: int):
+    drafts.delete_rule(rid)
+    return Response(status_code=204)
 
 
 @router.get("/{ref_id}/themes")

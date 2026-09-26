@@ -194,9 +194,12 @@
         <div class="row">
           <label class="field">중심 <select id="e-center"><option value="">전체</option></select></label>
           <label class="field">거리 <select id="e-hops"><option value="1">1단계</option><option value="2">2단계</option></select></label>
+          <label class="field">범위 <select id="e-scope"><option value="in">S&amp;P 500·나스닥 100 끼리</option><option value="all">범위 밖 회사도 (TSMC·삼성전자 등)</option></select></label>
+          <label class="field">섹터 <select id="e-sector"><option value="">모든 섹터</option></select></label>
           <span id="e-kinds" class="filters"></span>
           <label class="field"><input type="checkbox" id="e-cand" checked> 후보도 보기</label>
         </div>
+        <p class="tiny" id="e-scopeinfo" style="margin:6px 0 0"></p>
         <div class="graphwrap"><div id="e-graph" class="graphbox"></div><div id="e-pop" class="epop" hidden></div></div>
         <p class="tiny" id="e-edgeinfo" style="min-height:1.2em"></p>
         <p class="tiny legend">두 회사 사이 선은 하나 — 공급·경쟁·제휴가 겹치면 <b>굵은 검은 선</b>(예: 엔비디아–메타 '공급+경쟁'). <b>선을 누르면 왜 그런 관계인지</b> 카드로 나옵니다 ·
@@ -210,7 +213,8 @@
       </div>
       <div class="panel" data-fold="edge-research">
         <div class="row"><b class="ptitle">관계 탐구 기록</b><span class="tiny" id="e-research-info"></span></div>
-        <p class="tiny" style="margin:4px 0 6px">Claude 가 정기적으로 공시(10-K 고객·공급·경쟁 문단)·Bigdata.com 기사·웹 검색으로 회사마다 관계를 찾아 후보로 올립니다. 아래는 무엇을 조사했는지와, 다음에 볼 차례.</p>
+        <p class="tiny" style="margin:4px 0 6px">Claude 가 <b>매일 아침</b> S&amp;P 500·나스닥 100 회사를 같은 업종끼리 묶어 8곳 안팎씩 공시(10-K 고객·공급·경쟁 문단)·Bigdata.com 기사·웹 검색으로 조사하고, 범위 안 회사끼리의 관계를 후보로 올립니다. 아래는 진행률, 무엇을 조사했는지, 다음에 볼 차례.</p>
+        <div id="e-coverage" class="covbar"></div>
         <div id="e-next" class="tiny"></div>
         <div id="e-research"></div>
       </div>
@@ -331,6 +335,8 @@
       <button type="button" data-view="themes" aria-selected="false">주제 색인</button>
       <button type="button" data-view="saved" aria-selected="false">저장한 조합</button>
       <button type="button" data-view="map" aria-selected="false">주제 지도</button>
+      <button type="button" data-view="drafts" aria-selected="false">초고</button>
+      <button type="button" data-view="style" aria-selected="false">문체 장부</button>
       <select id="r-batch" title="수집 묶음"><option value="">모든 묶음</option></select>
     </nav>
     <div id="r-grid" class="rgrid"></div>
@@ -373,6 +379,43 @@
         <p class="tiny legend">● 주제(클수록 많이 모임) · ◆ 조합(글감) · ■ 게시물/글 — 색은 종류: <span class="t-영화">영화</span> <span class="t-철학">철학</span> <span class="t-음악">음악</span> <span class="t-책">책</span>,
           글은 테두리 점선 · 선: 가는 회색 = 주제에 속함(점선은 곁가지), 굵은 금색 = 조합의 구성품, 남색 = 뜻으로 이은 연결, 흐린 점선 = 자동 내용 연결</p>
       </div>
+    </div>
+
+    <div id="r-drafts" hidden>
+      <div class="panel">
+        <div class="row"><b class="ptitle">초고</b>
+          <div class="filters" id="dr-status" role="group" aria-label="상태"></div>
+          <div class="filters" id="dr-form" role="group" aria-label="형태"></div></div>
+        <p class="tiny" style="margin:8px 0 0">Claude 가 <b>매일 아침 한 편</b>, 조합(글감)으로 <b>에세이·칼럼</b>을 쓰고 같은 내용을 <b>인스타 게시물</b>(카드 + 캡션)로 다시 엮습니다.
+          오른쪽 칸에서 <b>직접 고쳐 저장</b>하고, 글자를 골라 <b>메모</b>를 달 수 있습니다. 고친 글은 Claude 초고와 비교해 문체 장부에 쌓이고, 다음 초고에 반영됩니다.
+          특정 조합으로 쓰게 하려면 '저장한 조합' 카드의 <b>[초고 요청]</b>.</p>
+      </div>
+      <div id="dr-list" class="drlist"></div>
+      <div id="dr-detail" hidden></div>
+    </div>
+
+    <div id="r-style" hidden>
+      <div class="panel">
+        <div class="row"><b class="ptitle">문체 장부</b><div class="filters" id="st-form" role="group" aria-label="형태"></div>
+          <span class="tiny" id="st-info"></span></div>
+        <p class="tiny" style="margin:8px 0 0">머신러닝 모델을 훈련하는 것이 아니라, <b>병철이 고친 흔적을 장부에 적어 두고 Claude 가 초고를 쓰기 전에 읽는</b> 방식입니다.
+          ① 두 글을 문장마다 맞춰 무엇을 지우고·보태고·고쳤는지, ② 문장 길이·끝맺음 같은 버릇을 센 숫자, ③ 메모와 고친 흔적에서 Claude 가 뽑은 규칙.
+          <b>고친 정도</b>가 글마다 내려가면 초고가 병철 문체에 가까워지고 있다는 뜻입니다.</p>
+      </div>
+      <div class="panel" data-fold="style-trend"><div class="row"><b class="ptitle">고친 정도 추이</b><span class="tiny">0% = 손대지 않음 · 100% = 모두 새로 씀</span></div><div id="st-trend"></div></div>
+      <div class="panel" data-fold="style-rules">
+        <div class="row"><b class="ptitle">규칙</b><span class="tiny" id="st-rules-info"></span></div>
+        <div id="st-rules" class="foldlist"></div>
+        <form id="st-add" class="row" style="margin-top:8px">
+          <select id="st-add-cat"></select>
+          <select id="st-add-form"><option value="">공통</option><option>에세이</option><option>인스타</option></select>
+          <input type="text" id="st-add-rule" placeholder="내 문체 규칙 직접 적기 (예: 문단 첫 문장은 짧게)" style="flex:1;min-width:220px" required>
+          <button type="submit" class="send">더하기</button><span class="error" id="st-add-err"></span>
+        </form>
+      </div>
+      <div class="panel" data-fold="style-numbers"><div class="row"><b class="ptitle">버릇 숫자 — Claude 초고 vs 병철이 고친 글</b></div><div id="st-numbers"></div></div>
+      <div class="panel" data-fold="style-subs"><div class="row"><b class="ptitle">자주 바꾼 말</b></div><div id="st-subs"></div></div>
+      <div class="panel" data-fold="style-examples"><div class="row"><b class="ptitle">최근에 고친 문장</b></div><div id="st-examples"></div></div>
     </div>
 
     <dialog id="r-detail"></dialog>
@@ -460,6 +503,7 @@
 <script src="/static/problem.js"></script>
 <script src="/static/reference.js"></script>
 <script src="/static/ref_index.js"></script>
+<script src="/static/ref_drafts.js"></script>
 <script src="/static/finance.js"></script>
 <script src="/static/dashboard.js"></script>
 </body>

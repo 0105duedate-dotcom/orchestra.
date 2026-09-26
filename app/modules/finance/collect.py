@@ -386,22 +386,29 @@ class _Tables(HTMLParser):
 
 
 def fetch_index_members() -> dict:
-    """지수별로 따로 받는다 — 하나가 실패해도 다른 하나는 남긴다 (실패는 errors 에)."""
-    out = {"as_of": date.today().isoformat(), "errors": []}
+    """지수별로 따로 받는다 — 하나가 실패해도 다른 하나는 남긴다 (실패는 errors 에).
+    out[지수] = 티커 목록, out["info"] = {티커: {name, sector, sub_industry, cik}} (관계도 범위 fin_universe 용)."""
+    out = {"as_of": date.today().isoformat(), "errors": [], "info": {}}
     for key in INDEX_PAGES:
         try:
-            out[key] = _fetch_index(key)
+            got = _fetch_index(key)
+            out[key] = got["tickers"]
+            for t, inf in got["info"].items():
+                out["info"].setdefault(t, {}).update({k: v for k, v in inf.items() if v})
         except FinanceError as e:
             etf = INDEX_ETF.get(key)
             try:  # 위키백과 표가 없으면 그 지수를 그대로 따라가는 ETF 의 보유 종목(Alpha Vantage ETF_PROFILE, 한 번)
                 if not etf:
                     raise
                 hold = json.loads(av_get("ETF_PROFILE", etf)).get("holdings") or []
-                ticks = sorted({h["symbol"].upper().replace(".", "-") for h in hold
-                                if h.get("symbol") and h["symbol"] != "n/a"})
-                if len(ticks) < 90:
-                    raise FinanceError(f"{key}: {etf} 보유 종목이 {len(ticks)}개뿐")
-                out[key] = ticks
+                names = {h["symbol"].upper().replace(".", "-"): (h.get("description") or "").strip()
+                         for h in hold if h.get("symbol") and h["symbol"] != "n/a"}
+                if len(names) < 90:
+                    raise FinanceError(f"{key}: {etf} 보유 종목이 {len(names)}개뿐")
+                out[key] = sorted(names)
+                for t, n in names.items():
+                    if n:
+                        out["info"].setdefault(t, {}).setdefault("name", n)
             except (FinanceError, ValueError) as e2:
                 out["errors"].append(f"{e} / {e2}" if e2 is not e else str(e))
     if not any(k in out for k in INDEX_PAGES):
@@ -409,25 +416,92 @@ def fetch_index_members() -> dict:
     return out
 
 
-def _fetch_index(key: str) -> list[str]:
+def _fetch_index(key: str) -> dict:
+    """위키백과 편입 종목 표 → {"tickers": [...], "info": {티커: {name, sector, sub_industry, cik}}}."""
     ua = _env("SEC_USER_AGENT") or UA_DEFAULT
     p = _Tables()
     p.feed(_get(INDEX_PAGES[key], ua=f"orchestra/1.0 ({ua})", timeout=40).decode("utf-8", errors="replace"))
     tables = sorted((t for t in p.tables if t and t["rows"]), key=lambda t: t["id"] != "constituents")
     need = 450 if key == "S&P500" else 90
     ticks: list[str] = []
+    info: dict = {}
     for t in tables:
         head = [h.split("[")[0].strip().lower() for h in t["rows"][0]]  # 'Ticker[13]' 처럼 각주가 붙기도 함
         col = next((i for i, h in enumerate(head) if h in ("symbol", "ticker", "ticker symbol")), None)
         if col is None:
             continue
-        ticks = sorted({r[col].strip().upper().replace(".", "-") for r in t["rows"][1:]
-                        if len(r) > col and r[col].strip() and len(r[col].strip()) <= 6})
+        cols = {k: next((i for i, h in enumerate(head) if h in names), None) for k, names in (
+            ("name", ("security", "company", "name")), ("sector", ("gics sector",)),
+            ("sub_industry", ("gics sub-industry", "gics sub industry")), ("cik", ("cik",)))}
+        info = {}
+        for r in t["rows"][1:]:
+            if len(r) <= col or not r[col].strip() or len(r[col].strip()) > 6:
+                continue
+            tk = r[col].strip().upper().replace(".", "-")
+            info[tk] = {k: (r[i].strip() if i is not None and len(r) > i else None) for k, i in cols.items()}
+        ticks = sorted(info)
         if len(ticks) >= need:
             break
     if len(ticks) < need:
         raise FinanceError(f"{key}: 위키백과에서 편입 종목 표를 못 찾았습니다 ({len(ticks)}개)")
-    return ticks
+    return {"tickers": ticks, "info": info}
+
+
+# 나스닥 100 에만 있는 회사(S&P 500 표에 없어 섹터를 모름) 중 잘 알려진 곳의 GICS 섹터·세부 업종 — 없으면 '업종 모름'
+EXTRA_SECTORS = {
+    "ASML": ("Information Technology", "Semiconductor Materials & Equipment"),
+    "ARM": ("Information Technology", "Semiconductors"), "MRVL": ("Information Technology", "Semiconductors"),
+    "GFS": ("Information Technology", "Semiconductors"), "MSTR": ("Information Technology", "Application Software"),
+    "TEAM": ("Information Technology", "Application Software"), "SHOP": ("Information Technology", "Internet Services & Infrastructure"),
+    "MDB": ("Information Technology", "Internet Services & Infrastructure"), "ZS": ("Information Technology", "Systems Software"),
+    "AZN": ("Health Care", "Pharmaceuticals"), "PDD": ("Consumer Discretionary", "Broadline Retail"),
+    "MELI": ("Consumer Discretionary", "Broadline Retail"), "CCEP": ("Consumer Staples", "Soft Drinks & Non-alcoholic Beverages"),
+    "TRI": ("Industrials", "Research & Consulting Services"), "BIDU": ("Communication Services", "Interactive Media & Services"),
+    "JD": ("Consumer Discretionary", "Broadline Retail"), "SIRI": ("Communication Services", "Cable & Satellite"),
+    "LULU": ("Consumer Discretionary", "Apparel, Accessories & Luxury Goods"), "ALNY": ("Health Care", "Biotechnology"),
+    "INSM": ("Health Care", "Biotechnology"), "FER": ("Industrials", "Construction & Engineering"),
+}
+
+
+def _save_universe(members: dict) -> int:
+    """관계도 범위 = S&P 500 ∪ 나스닥 100. 같은 회사의 여러 주식(GOOG·GOOGL, FOX·FOXA, NWS·NWSA)은 CIK 로 묶어
+    긴 티커(보통 A주) 하나만 남긴다."""
+    info = members.get("info") or {}
+    idx: dict[str, list[str]] = {}
+    for key in INDEX_PAGES:
+        for t in members.get(key) or []:
+            idx.setdefault(t, []).append(key)
+    by_cik: dict[str, str] = {}
+    for t in sorted(idx, key=lambda x: (-len(x), x)):
+        cik = (info.get(t) or {}).get("cik")
+        if cik:
+            cik = cik.lstrip("0")
+            if cik in by_cik:   # 같은 회사의 다른 주식 → 먼저 남긴 티커에 지수만 보탬
+                keep = by_cik[cik]
+                idx[keep] = sorted(set(idx[keep]) | set(idx[t]))
+                idx[t] = []
+                continue
+            by_cik[cik] = t
+    rows = [(t, (info.get(t) or {}).get("name"),
+             (info.get(t) or {}).get("sector") or EXTRA_SECTORS.get(t, (None, None))[0],
+             (info.get(t) or {}).get("sub_industry") or EXTRA_SECTORS.get(t, (None, None))[1],
+             (info.get(t) or {}).get("cik"), ",".join(sorted(ks))) for t, ks in idx.items() if ks]
+    if not rows:
+        return 0
+    conn = get_conn()
+    try:
+        with conn:
+            old = {r[0]: r for r in conn.execute("SELECT ticker, name, sector, sub_industry, cik FROM fin_universe")}
+            conn.execute("DELETE FROM fin_universe")
+            # 이번에 이름·섹터를 못 받은 회사(ETF 로만 받은 경우 등)는 예전 값을 둔다
+            conn.executemany(
+                "INSERT INTO fin_universe (ticker, name, sector, sub_industry, cik, indexes) VALUES (?, ?, ?, ?, ?, ?)",
+                [(t, n or (old.get(t) or [None, None])[1], sec or (old.get(t) or [None] * 3)[2],
+                  sub or (old.get(t) or [None] * 4)[3], cik or (old.get(t) or [None] * 5)[4], ix)
+                 for t, n, sec, sub, cik, ix in rows])
+    finally:
+        conn.close()
+    return len(rows)
 
 
 # ---- Alpha Vantage: 실적·컨센서스 (무료 키 하루 25번 → 하루 예산을 세며 쓴다) ----
@@ -891,18 +965,24 @@ def refresh_companies() -> dict:
 
 
 def refresh_index_members(force: bool = False) -> dict:
-    """S&P 500·나스닥 100 편입 목록 (30일에 한 번). 관심 기업에 편입 표시를 붙인다."""
+    """S&P 500·나스닥 100 편입 목록 (30일에 한 번). 관심 기업에 편입 표시를 붙이고, 관계도 범위(fin_universe)를 만든다."""
     from app.modules.finance.store import get_setting, set_setting
     cur = get_setting("index_members") or {}
-    if not force and cur.get("as_of") and all(cur.get(k) for k in INDEX_PAGES) \
+    conn = get_conn()
+    try:
+        have_universe = conn.execute("SELECT COUNT(*) FROM fin_universe WHERE sector IS NOT NULL").fetchone()[0] > 0
+    finally:
+        conn.close()
+    if not force and have_universe and cur.get("as_of") and all(cur.get(k) for k in INDEX_PAGES) \
             and (date.today() - date.fromisoformat(cur["as_of"])).days < 30:
-        return {"as_of": cur["as_of"], "fresh": False}  # 빠진 지수가 있으면 30일 안 됐어도 다시
+        return {"as_of": cur["as_of"], "fresh": False}  # 빠진 지수·범위 목록이 있으면 30일 안 됐어도 다시
     new = fetch_index_members()
-    merged = {**{k: v for k, v in cur.items() if k in INDEX_PAGES}, **new}  # 실패한 지수는 예전 목록을 둔다
-    set_setting("index_members", merged)
+    merged = {**{k: v for k, v in cur.items() if k in INDEX_PAGES}, **{k: v for k, v in new.items() if k != "info"}}
+    set_setting("index_members", merged)  # 실패한 지수는 예전 목록을 둔다
+    n = _save_universe({**merged, "info": new.get("info") or {}})
     if new["errors"]:
         raise FinanceError(" / ".join(new["errors"]))
-    return {"as_of": new["as_of"], "fresh": True, **{k: len(merged.get(k) or []) for k in INDEX_PAGES}}
+    return {"as_of": new["as_of"], "fresh": True, "universe": n, **{k: len(merged.get(k) or []) for k in INDEX_PAGES}}
 
 
 def refresh_consensus(tickers: Optional[list[str]] = None, max_calls: Optional[int] = None) -> dict:

@@ -555,11 +555,26 @@
   }
 
   async function loadGraph() {
-    const q = new URLSearchParams({ hops: $("e-hops").value, candidates: $("e-cand").checked });
+    const q = new URLSearchParams({ hops: $("e-hops").value, candidates: $("e-cand").checked, scope: $("e-scope").value });
     if ($("e-center").value) q.set("center", $("e-center").value);
+    if ($("e-sector").value) q.set("sector", $("e-sector").value);
     const ks = kindsSelected();
     if (ks.length && ks.length < meta.edge_kinds.length) q.set("kinds", ks.join(","));
+    if (!sectorsLoaded) {   // 섹터 목록 (범위 목록을 받은 뒤에만 생김)
+      try {
+        const sd = await api("/edge-sectors");
+        $("e-sector").innerHTML = `<option value="">모든 섹터</option>` + sd.sectors.map(x => `<option>${esc(x)}</option>`).join("");
+        sectorsLoaded = sd.sectors.length > 0;
+      } catch (e) { /* 섹터 없이 */ }
+    }
     const [g, all] = await Promise.all([api(`/graph?${q}`), api("/edges")]);
+    const sc = g.scope || {};
+    $("e-scopeinfo").textContent = !sc.universe
+      ? "범위 목록(S&P 500·나스닥 100)을 아직 못 받아 모든 관계를 보여 줍니다 — 다음 자동 받기(하루 한 번) 때 생깁니다."
+      : `범위: ${sc.mode === "in" ? "S&P 500·나스닥 100 회사끼리" : "범위 밖 회사 포함"} (범위 안 ${sc.universe}곳)`
+        + (sc.hidden_out_of_scope ? ` · 범위 밖 회사가 낀 관계 ${sc.hidden_out_of_scope}개는 숨김` : "")
+        + (sc.sector ? ` · 섹터: ${sc.sector} (한쪽이라도 이 섹터인 관계)` : "")
+        + (sc.trimmed ? ` · 회사가 많아 관계가 많은 ${sc.trimmed.shown}곳만 그림 (전체 ${sc.trimmed.total}곳) — 섹터나 중심을 고르면 더 자세히` : "");
     // 중심 선택지: 관계에 나오는 모든 회사 + 받은 회사 (이름으로 보여 줌)
     const cos = await api("/companies");
     const nm = {};
@@ -577,7 +592,7 @@
   }
 
   // ---- 관계 설명 (맨 아래): 두 회사씩 묶어 왜 공급하고 왜 경쟁·제휴하는지. 접기·펴기
-  let lastLinks = [];
+  let lastLinks = [], sectorsLoaded = false;
   const confBadge = (c) => `<span class="badge ${c === "공시" ? "ok" : ""}">${esc(c)}</span>`;
   const kindBadge = (k) => `<span class="badge k-${esc(k)}">${esc(k === "파트너" ? "제휴" : k)}</span>`;
   const pairTitle = (p) => p.other
@@ -592,8 +607,9 @@
 
   async function loadExplain() {
     const center = $("e-center").value;
-    const q = new URLSearchParams({ only_mixed: $("e-x-mixed").checked });
+    const q = new URLSearchParams({ only_mixed: $("e-x-mixed").checked, scope: $("e-scope").value });
     if (center) q.set("center", center);
+    if ($("e-sector").value) q.set("sector", $("e-sector").value);
     let d;
     try { d = await api(`/relations-explain?${q}`); } catch (e) { $("e-x").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
     const cname = center ? ($("e-center").selectedOptions[0]?.textContent || center) : "";
@@ -653,7 +669,14 @@
     const p = d.plan;
     $("e-research-info").textContent = `조사 ${d.log.length}번 · 관계 ${p.edges_total}개 (후보 ${p.candidates_waiting})`
       + (p.missing_item?.length ? ` · '무엇을'이 빈 관계 ${p.missing_item.length}개` : "");
-    $("e-next").innerHTML = p.next.length ? `다음 차례: ${p.next.map(n => `<b>${esc(n.name || n.ticker)}</b>${n.last_researched ? "" : " (처음)"}`).join(" · ")}` : "";
+    const cv = p.coverage;
+    $("e-coverage").innerHTML = cv && cv.total ? `
+      <div class="row"><b>범위 안 조사 ${cv.researched} / ${cv.total}곳</b>
+        <span class="covtrack"><span style="width:${(100 * cv.researched / cv.total).toFixed(1)}%"></span></span>
+        <span class="tiny">하루 8곳 안팎이면 한 바퀴 약 ${Math.ceil((cv.total - cv.researched) / 8)}일 남음</span></div>
+      <div class="tiny">${cv.by_sector.map(g => `${esc(g.sector)} ${g.researched}/${g.total}`).join(" · ")}</div>` : "";
+    $("e-next").innerHTML = (p.cluster ? `이번 업종 묶음: <b>${esc(p.cluster.sector || "")}</b> — ${p.cluster.sub_industries.map(esc).join(", ")}<br>` : "")
+      + (p.next.length ? `다음 차례: ${p.next.map(n => `<b>${esc(n.name || n.ticker)}</b>${n.last_researched ? "" : " (처음)"}`).join(" · ")}` : "");
     $("e-research").innerHTML = d.log.length ? d.log.map(r => `
       <div class="vrow"><div class="row"><b>${esc(r.ticker)}</b><span class="badge">${r.found}개 올림</span>
         <span class="tiny">${esc(r.created_at.slice(0, 16))} · ${esc(r.created_by === "claude" ? "Claude" : r.created_by)}</span></div>
@@ -839,7 +862,7 @@
       const b = e.target.closest("[data-gdel]");
       if (b) { await api(`/guidance/${b.dataset.gdel}`, { method: "DELETE" }); loadCompany(); }
     });
-    for (const id of ["e-center", "e-hops", "e-cand"]) $(id).addEventListener("change", loadGraph);
+    for (const id of ["e-center", "e-hops", "e-cand", "e-scope", "e-sector"]) $(id).addEventListener("change", loadGraph);
     $("e-kinds").addEventListener("click", (e) => {
       const b = e.target.closest("button"); if (!b) return;
       b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"); loadGraph();

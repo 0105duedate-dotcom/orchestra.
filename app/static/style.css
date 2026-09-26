@@ -528,3 +528,71 @@ table.rtable td .up { color: var(--pine); font-weight: 600; } table.rtable td .d
 .relx.hl { background: color-mix(in srgb, var(--gold) 14%, transparent); }
 .xtools { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .legend .k-mixed { font-weight: 700; }
+
+/* 관계 탐구 진행률 */
+.covbar { margin: 4px 0 8px; display: grid; gap: 4px; }
+.covtrack { flex: 1; min-width: 120px; max-width: 320px; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.covtrack > span { display: block; height: 100%; background: var(--pine); }
+
+/* ── 레퍼런스: 초고 · 고친 글 · 메모 · 비교 · 문체 장부 ── */
+.badge.s-요청 { color: var(--indigo); border-color: var(--indigo); border-style: dashed; }
+.badge.s-초고 { color: var(--indigo); border-color: var(--indigo); }
+.badge.s-고치는\ 중 { color: var(--gold); border-color: var(--gold); }
+.badge.s-다\ 고침 { background: var(--pine); border-color: var(--pine); color: var(--card); }
+.badge.f-에세이 { color: var(--ink); } .badge.f-인스타 { color: var(--clay); border-color: var(--clay); }
+.badge.warn { color: var(--clay); border-color: var(--clay); }
+.dcard { display: grid; gap: 4px; }
+.dline { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; cursor: pointer; padding: 3px 0; }
+.dline b { font-family: var(--serif); font-size: 14px; }
+.dline:hover b { color: var(--pine); }
+.dcard .dline + .dline { border-top: 1px dashed var(--line); padding-top: 6px; margin-top: 2px; }
+.dex { margin: 2px 0; font-size: 12.5px; color: var(--muted); font-family: var(--serif); }
+#dr-detail .btns, #dr-memo .btns { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+#dr-detail .btns button:not(.mini):not(.danger) { border: 1px solid var(--line); background: var(--card); border-radius: 3px; padding: 5px 14px; font-size: 12px; cursor: pointer; }
+#dr-detail .btns button:disabled { opacity: .45; cursor: not-allowed; }
+#dr-detail .btns button[data-act=done]:not(:disabled) { border-color: var(--pine); color: var(--pine); }
+#dr-detail .btns button[data-act=rewrite]:not(:disabled) { border-color: var(--indigo); color: var(--indigo); }
+.drpanes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.drpane { display: grid; gap: 8px; align-content: start; margin-bottom: 12px; }
+.drtext { font-family: var(--serif); font-size: 14.5px; line-height: 1.95; max-height: 640px; overflow: auto; padding-right: 6px; }
+.drtext p { margin: 0 0 1em; }
+.drtext mark { background: color-mix(in srgb, var(--gold) 28%, transparent); color: inherit; border-radius: 2px; }
+.drtext.insta { display: grid; gap: 8px; font-size: 14px; line-height: 1.75; }
+.icard { border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; background: var(--paper); min-height: 70px; }
+.icard .tiny { display: block; margin-bottom: 2px; }
+.icap { font-family: var(--sans); font-size: 12.5px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 8px; }
+.drmine { min-height: 560px; font-family: var(--serif); font-size: 14.5px; line-height: 1.9; }
+.dquote blockquote, .dcomment blockquote { margin: 4px 0; padding: 4px 10px; border-left: 3px solid var(--gold); color: var(--muted);
+  font-family: var(--serif); font-size: 13px; white-space: pre-wrap; }
+#dr-memo { display: grid; gap: 8px; }
+#dr-memo textarea { min-height: 64px; }
+.dcomment { border-top: 1px solid var(--line); padding: 8px 0; }
+.dcomment p { margin: 2px 0; font-size: 13px; white-space: pre-wrap; }
+.dcomment.closed { opacity: .6; }
+#dr-compare summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.dops { margin-top: 10px; display: grid; gap: 4px; font-family: var(--serif); font-size: 13.5px; line-height: 1.8; }
+.dop { padding: 2px 0; }
+.dop.same { color: var(--muted); font-size: 12.5px; }
+.dop .tag { font-family: var(--sans); font-size: 10px; border: 1px solid var(--line); border-radius: 2px; padding: 0 5px; margin-right: 6px; color: var(--muted); }
+.dops del, .sex del { color: var(--clay); text-decoration: line-through; text-decoration-thickness: 1px; }
+.dops ins, .sex ins { color: var(--pine); text-decoration: none; background: color-mix(in srgb, var(--pine) 12%, transparent); border-radius: 2px; }
+.dnum { width: 100%; border-collapse: collapse; font-size: 12px; margin: 8px 0; }
+.dnum th, .dnum td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.dnum th { font-weight: 500; color: var(--muted); font-size: 11px; }
+.dnum tr.muted td { color: var(--muted); }
+.dsubs { margin: 6px 0; }
+.strend { width: 100%; height: auto; max-height: 220px; }
+.strend .sgrid { stroke: var(--line); stroke-width: 1; }
+.strend .saxis { fill: var(--muted); font-size: 10px; }
+.strend .sline { fill: none; stroke: var(--indigo); stroke-width: 2; }
+.strend .sdot { fill: var(--indigo); stroke: var(--card); stroke-width: 1.5; }
+.strend .sdot.i { fill: var(--card); stroke: var(--clay); stroke-width: 2; }
+.srule { border-top: 1px solid var(--line); padding: 8px 0; display: grid; gap: 4px; }
+.srule b { font-size: 13px; font-weight: 500; }
+.srule.off { opacity: .55; }
+.sex { font-family: var(--serif); font-size: 13px; line-height: 1.7; padding: 6px 0; border-top: 1px dashed var(--line); }
+@media (max-width: 800px) {
+  .drpanes { grid-template-columns: 1fr; }
+  .drtext { max-height: 420px; }
+  .drmine { min-height: 420px; }
+}

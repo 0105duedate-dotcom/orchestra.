@@ -130,8 +130,11 @@
   }
 
   // ---------------------------------------------------------------- 저장한 조합
+  let pieceOf = {};   // 조합 id → 그 조합으로 쓴 에세이 (보관 빼고)
   async function renderSaved() {
-    const all = await api(`${BASE}/saved-combos`);
+    const [all, pieces] = await Promise.all([api(`${BASE}/saved-combos`), api(`${BASE}/pieces?form=에세이`).catch(() => [])]);
+    pieceOf = {};
+    for (const p of pieces) if (p.combo_id && p.status !== "보관" && !pieceOf[p.combo_id]) pieceOf[p.combo_id] = p;
     const counts = { "후보": 0, "채택": 0, "보관": 0 };
     all.forEach(c => counts[c.status]++);
     $("sc-status").innerHTML = `<span class="lbl">상태</span>` + [["", `모두 ${all.length}`], ...Object.entries(counts).map(([k, n]) => [k, `${k} ${n}`])]
@@ -175,6 +178,8 @@
             <button type="button" data-act="보관"${c.status === "보관" ? " disabled" : ""}>보관</button>
             <button type="button" data-act="후보"${c.status === "후보" ? " disabled" : ""}>후보로</button>
             <button type="button" class="mini" data-act="map">지도에서 보기</button>
+            ${pieceOf[c.id] ? `<button type="button" class="mini" data-act="piece" data-pid="${pieceOf[c.id].id}">초고 보기 (#${pieceOf[c.id].id} · ${esc(pieceOf[c.id].status)})</button>`
+              : `<button type="button" class="mini" data-act="draft" title="다음 아침 작업 때 Claude 가 이 조합으로 에세이와 인스타 판을 씁니다">초고 요청</button>`}
             <button type="button" class="danger" data-act="del">지우기</button>
             <span class="error"></span>
           </div>
@@ -186,6 +191,14 @@
     const id = Number(card.dataset.comboCard), err = card.querySelector(".error");
     try {
       if (act === "map") { window.refUI?.setView("map"); setTimeout(() => drawMap(`c:${id}`), 50); return; }
+      if (act === "piece") { document.dispatchEvent(new CustomEvent("open-piece", { detail: card.querySelector("[data-pid]").dataset.pid })); return; }
+      if (act === "draft") {
+        await api(`${BASE}/pieces`, { method: "POST", body: { combo_id: id } });
+        await renderSaved();
+        const e2 = document.querySelector(`[data-combo-card="${id}"] .error`);
+        if (e2) e2.textContent = "요청했습니다 — 다음 아침 작업 때 Claude 가 에세이와 인스타 판을 씁니다.";
+        return;
+      }
       if (act === "del") {
         if (!confirm(`조합 #${id} 을 지울까요? 게시물·글은 그대로 남습니다.`)) return;
         await api(`${BASE}/saved-combos/${id}`, { method: "DELETE" });

@@ -2,7 +2,7 @@
 개인용 로컬 웹사이트. Python 64비트 + FastAPI + SQLite. 5개월간 모듈을 하나씩 추가한다.
 
 ## 모듈
-- finance: 거시 선행·후행 관계, 섹터 상대강도(거시×혁신), 해외상장사 분기 실적 궤적, 기업 관계 그래프, 미국 주요 지수 (스키마 v7, v9, v10, v11, v12, v13, v14)
+- finance: 거시 선행·후행 관계, 섹터 상대강도(거시×혁신), 해외상장사 분기 실적 궤적, 기업 관계 그래프, 미국 주요 지수 (스키마 v7, v9~v15)
   - 코드: app/modules/finance/ — collect.py(FRED·토스증권·Alpha Vantage·Stooq·SEC 받기), analysis.py(통계, 표준 라이브러리만), store.py(조회·가이던스·가중치·관계·견해), scheduler.py(하루 한 번 + 지수 3시간마다), router.py
   - 출처(.env, 설정법 config/금융_API_설정방법.txt): FRED_API_KEY 있으면 FRED 공식 API(없으면 키 없는 CSV — 2026-09 막힘 확인).
     가격은 TOSS_CLIENT_ID·TOSS_CLIENT_SECRET(토스증권 Open API 일봉→월말 종가, 처음 15년·이후 1년) → ALPHAVANTAGE_API_KEY → Stooq(막힘) 순
@@ -57,9 +57,15 @@
     fin_pairs(v14, a<b): 두 회사 사이 관계 전체를 한두 문장으로(예: 메타 ↔ 엔비디아 '지금은 고객, 일부는 대체자'). set_pair_summary, 없으면 why 를 이어 붙인 자동 요약.
     store.relation_pairs: 두 회사 선을 하나로 묶음(kinds, flow ab/ba/both, mixed=종류 둘 이상). relation_explanations(center, only_mixed) → 화면 맨 아래 '관계 설명'
     '공시'는 출처 링크 필수. 가장 강한 근거는 10-K 고객 집중도(매출 10% 이상)·공급사·경쟁 문단
-    관계 탐구(v12, fin_edge_research): Claude 정기 작업(수·토 아침)이 edge_research_plan 순서(관심 기업 중 안 본 곳 → 관계에 나온 곳 → 오래전에 본 곳)로
+    범위(v15, fin_universe, 병철 요청 2026-09): 관계도는 S&P 500·나스닥 100 회사끼리만. 위키백과 S&P 500 표(이름·GICS 섹터·세부 업종·CIK) +
+    나스닥 100(위키 표 없으면 QQQ 보유 종목) → collect._save_universe (30일마다, 목록이 비면 바로). 같은 회사 다른 주식은 CIK 로 묶어 긴 티커(GOOGL·FOXA·NWSA)
+    나스닥 100 에만 있는 회사의 섹터는 collect.EXTRA_SECTORS (없으면 '업종 모름'). store.norm_ticker(GOOG→GOOGL), store.universe(), research_coverage()
+    Claude 의 add_edge_candidate 는 두 끝이 범위 안일 때만 받음(병철이 화면에서 올리는 것은 제한 없음). 범위 목록이 비어 있으면 거르지 않음
+    graph/relation_explanations: scope=in(기본, 범위 밖 회사가 낀 관계 숨김)/all, sector(한국어 GICS 섹터, 한쪽 끝이라도), 전체 보기는 관계 많은 150곳까지
+    관계 탐구(v12, fin_edge_research): Claude 정기 작업 '기업 관계 탐구 (매일 아침)'. edge_research_plan(8) 이 같은 세부 업종끼리 묶어 줌 —
+    안 본 관심 기업이 든 업종 → 안 본 회사가 많은 업종 → 같은 섹터 다른 업종으로 채움, 다 봤으면 오래전에 본 순. cluster(섹터·업종·peers)·coverage(진행률)
     10-K 고객·공급·경쟁 문단, Bigdata.com, 웹 검색을 보고 add_edge_candidate(why 포함) → set_pair_summary(여러 겹이면) → log_edge_research.
-    edge_research_plan 의 missing_item·missing_why 도 채움. 규칙은 store.EDGE_RULES
+    edge_research_plan 의 missing_item·missing_why 도 채움. 규칙은 store.EDGE_RULES. 화면: 범위·섹터 고르기, 탐구 기록 위 진행률 막대
     그래프: 두 회사 = 선 하나(여러 겹은 굵은 검은 선 '공급+경쟁', 양쪽 흐름이면 양쪽 화살표, 투자는 마름모, 추정은 점선). 선을 누르면 작은 카드(요약·관계마다 왜),
     좁은 화면은 그래프 아래에 펼침. 카드의 링크 → 맨 아래 '관계 설명'(data-fold edge-explain, 여러 겹 먼저, 모두 펼치기·접기, 8쌍 넘으면 fold.js 로 접힘)
     중심을 고르고 1단계면 중심과 직접 이어진 선만 그림(별 모양), 2단계부터 이웃끼리도
@@ -106,6 +112,19 @@
   - 주제 지도: themes.graph → 화면 static/ref_index.js (cytoscape, 중심을 고르면 동심원). API /api/references/themes·saved-combos·map·reading
   - MCP: reading_plan, fetch_web_text, save_reading, list_themes, view_theme, set_theme, merge_themes, index_reference,
     list_unindexed_references, save_combination, describe_combination, list_saved_combinations
+  - 초고와 문체 장부(v15, drafts.py·style.py, 화면 static/ref_drafts.js '초고'·'문체 장부'): 병철 요청 2026-09
+    하루 한 편: 조합(글감) → 에세이·칼럼(2,000~3,000자) → 같은 내용을 인스타 게시물(카드 5~10장, 카드 사이 '---', 마지막 '캡션:')로 다시 엮음 = 글 두 편
+    ref_pieces(form 에세이/인스타, 인스타는 parent_id=에세이, status 요청/초고/고치는 중/다 고침/보관, rewrite_requested) ·
+    ref_piece_versions(n, author claude/byeong — 번갈아 쌓임. 병철 판은 Claude 가 정리(reviewed_at)하기 전까지 같은 줄을 고쳐 씀) ·
+    ref_piece_comments(quote = 고른 부분, comment, 열림/반영/닫힘) · ref_style_rules(문체 장부: form 비면 공통, category, rule, examples, evidence, source, 켜짐/꺼짐)
+    Claude 는 '요청'된 글이나 병철이 '메모대로 다시 써 줘'를 누른 글에만 새 판을 씀(고치는 중인 글을 덮지 않음). 새 판을 쓰면 열린 메모는 '반영'
+    학습 = 머신러닝이 아님: style.compare 가 Claude 판과 병철 판을 문장 단위로 맞춤(같음/고침/나눔/합침/지움/보탬, 고친 문장은 어절 단위),
+    치환 쌍(자주 바꾼 말), 버릇 숫자(문장 길이·끝맺음·~것이다·접속어·강조어·얼버무림·1인칭·피동 등). '고친 정도' edit_ratio 추이가 내려가면 가까워지는 것
+    Claude 정기 작업 'orchestra 초고 쓰기 (매일)': draft_plan → reviews(style_diff → add_style_rule/reinforce_style_rule → mark_style_reviewed)
+    → rewrites → 새 글(요청 우선, 없으면 next_combo: 채택→후보 중 글 없는 조합) — 쓰기 전에 style(style_profile) 을 읽음
+    병철은 화면에서: 조합 카드 [초고 요청]/[초고 보기], 두 칸(Claude 초고 | 내가 고친 글) 나란히, 글자 골라 메모, 저장·다 고침·다시 써 줘·보관, 비교,
+    문체 장부(규칙 켜기/끄기·직접 적기, 버릇 숫자, 자주 바꾼 말, 추이)
+    MCP: draft_plan, get_draft, save_draft, style_profile, style_diff, add_style_rule, reinforce_style_rule, mark_style_reviewed
 - problem: 사회 문제 후보 수집 → 보험가능성 1차 판정 → 채택은 사용자가 결정
   - 코드: app/modules/problem/ (store.py 로직, router.py API), 화면 static/problem.js, 테이블 problems·insurability (스키마 v3)
   - 상태 변경은 store.decide() 하나뿐이고 화면 버튼에서만 부른다. 근거 필수, 결과는 byeong의 결정 note로 남는다

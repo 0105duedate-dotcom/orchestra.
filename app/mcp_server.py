@@ -26,6 +26,7 @@ from app.modules.finance import scheduler as fin_scheduler  # noqa: E402
 from app.modules.finance import store as fin  # noqa: E402
 from app.modules.problem import store as problems  # noqa: E402
 from app.modules.reference import collect as ref_collect  # noqa: E402
+from app.modules.reference import drafts as ref_drafts  # noqa: E402
 from app.modules.reference import instagram as ref_instagram  # noqa: E402
 from app.modules.reference import links as ref_links  # noqa: E402
 from app.modules.reference import reading as ref_reading  # noqa: E402
@@ -194,7 +195,7 @@ def list_problems(
 def _ref(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
-    except refs.ReferenceRuleError as e:
+    except (refs.ReferenceRuleError, ref_drafts.DraftError) as e:
         raise ToolError(str(e)) from None
 
 
@@ -640,6 +641,101 @@ def list_saved_combinations(
     return out
 
 
+# ---------------------------------------------------------------- 레퍼런스: 초고 · 병철이 고친 글 · 문체 장부
+
+PieceForm = Literal["에세이", "인스타"]
+
+
+class StyleExample(BaseModel):
+    before: str = Field(description="Claude 가 쓴 문장(또는 구절)")
+    after: str = Field(description="병철이 고친 문장")
+    piece_id: Optional[int] = None
+
+
+@mcp.tool()
+def draft_plan() -> dict:
+    """매일 초고 작업의 할 일: reviews(문체 장부로 정리할 병철 판) · rewrites(병철이 '메모대로 다시 써 줘'를 누른 글, 최신 판과 열린 메모)
+    · requests(병철이 조합 카드에서 요청한 초고, 조합 내용 포함) · next_combo(요청이 없을 때 오늘 쓸 조합)
+    · style(에세이·인스타 문체 장부: 켜진 규칙, 버릇 숫자, 병철이 자주 바꾼 말, 고친 예시, 메모) · how(형태별 쓰는 법과 순서)."""
+    return _ref(ref_drafts.draft_plan)
+
+
+@mcp.tool()
+def get_draft(piece_id: Annotated[int, Field(description="글 id")]) -> dict:
+    """글 하나: 모든 판(Claude/병철), 메모, 연결된 에세이·인스타 판, 가장 최근 병철 판과 바로 앞 Claude 판의 비교."""
+    g = _ref(ref_drafts.get_piece, piece_id)
+    if g.get("compare"):
+        g["compare"] = {k: g["compare"][k] for k in ("summary", "shifts", "substitutions")}
+    return g
+
+
+@mcp.tool()
+def save_draft(
+    body: Annotated[str, Field(description="본문 전체. 에세이는 문단 사이 빈 줄. 인스타는 카드 사이 '---' 한 줄, 마지막에 '캡션:' 과 해시태그")],
+    form: Annotated[PieceForm, Field(description="에세이 / 인스타")],
+    title: Annotated[str, Field(description="제목")],
+    combo_id: Annotated[Optional[int], Field(description="에세이를 새로 쓸 때: 어떤 조합(글감)으로 썼나")] = None,
+    parent_id: Annotated[Optional[int], Field(description="인스타 판을 새로 쓸 때: 원래 에세이 id")] = None,
+    piece_id: Annotated[Optional[int], Field(description="요청된 글이나 병철이 다시 써 달라고 한 글에 새 판을 쓸 때")] = None,
+    note: Annotated[Optional[str], Field(description="무엇을 참고해 썼나 (조합 구성품, 반영한 규칙·메모) 2~4문장")] = None,
+) -> dict:
+    """Claude 가 쓴 초고(판)를 저장한다. 병철이 고치는 중인 글은 덮지 않는다 — 새 판은 '요청' 상태이거나 '다시 써 줘'를 누른 글에만.
+    그 조합에 병철이 요청해 둔 빈 글이 있으면 거기에 채운다."""
+    g = _ref(ref_drafts.save_claude_version, body, form, title, combo_id, piece_id, parent_id, note)
+    return {"piece_id": g["id"], "form": g["form"], "title": g["title"], "status": g["status"], "versions": g["versions"],
+            "chars": g["chars"], "parent_id": g["parent_id"]}
+
+
+@mcp.tool()
+def style_profile(form: Annotated[Optional[PieceForm], Field(description="에세이 / 인스타 (비우면 둘 다)")] = None) -> dict:
+    """문체 장부 한 장 — 초고를 쓰기 전에 읽는다: 켜진 규칙(rules), 병철 글과 Claude 초고의 버릇 숫자 비교(numbers: 늘릴 것·줄일 것),
+    병철이 자주 바꾼 말(substitutions), 최근에 고친 문장 예시, 열린·지난 메모, 고친 정도 추이(trend: 낮아질수록 초고가 병철 문체에 가까움)."""
+    return _ref(ref_drafts.style_profile, form)
+
+
+@mcp.tool()
+def style_diff(
+    version_id: Annotated[Optional[int], Field(description="정리할 병철 판 id (draft_plan 의 reviews)")] = None,
+    piece_id: Annotated[Optional[int], Field(description="version_id 가 없으면 이 글의 가장 최근 병철 판")] = None,
+) -> dict:
+    """병철 판과 바로 앞 Claude 판 비교: changes(문장마다 고침·지움·보탬, 고친 문장은 낱말 단위), substitutions(바뀐 말),
+    shifts(뚜렷하게 늘리거나 줄인 버릇), 메모, 지금 장부의 규칙. 이것을 읽고 add_style_rule / reinforce_style_rule 로 장부에 적는다."""
+    return _ref(ref_drafts.style_diff, piece_id, version_id)
+
+
+@mcp.tool()
+def add_style_rule(
+    category: Annotated[str, Field(description="어휘 · 문장 길이 · 끝맺음 · 접속·흐름 · 구성 · 도입·마무리 · 태도·목소리 · 인용·예시 · 형식 · 기타")],
+    rule: Annotated[str, Field(min_length=8, description="다음 초고에 바로 쓸 수 있는 규칙 한 문장 (예: \"'~것이다'로 맺지 않고 바로 '~다'로 끝낸다\")")],
+    source: Annotated[Literal["고친 글", "메모"], Field(description="어디서 배웠나")],
+    form: Annotated[Optional[PieceForm], Field(description="한 형태에만 해당하면 (비우면 공통)")] = None,
+    examples: Annotated[Optional[list[StyleExample]], Field(description="근거가 된 고침 1~3개 (Claude 문장 → 병철 문장)")] = None,
+) -> dict:
+    """문체 장부에 새 규칙. 한 번의 고침에서 우연히 보인 것보다, 여러 곳에서 되풀이된 버릇·메모로 분명히 적힌 바람을 적는다.
+    이미 비슷한 규칙이 있으면 reinforce_style_rule 로 근거만 보탠다."""
+    return _ref(ref_drafts.add_rule, category, rule, "claude", form, [e.model_dump() for e in examples or []], source)
+
+
+@mcp.tool()
+def reinforce_style_rule(
+    rule_id: Annotated[int, Field(description="규칙 id")],
+    before: Annotated[Optional[str], Field(description="Claude 문장")] = None,
+    after: Annotated[Optional[str], Field(description="병철이 고친 문장")] = None,
+    piece_id: Annotated[Optional[int], Field(description="글 id")] = None,
+) -> dict:
+    """같은 버릇을 또 봤을 때: 근거 수 +1, 예시 보탬."""
+    return _ref(ref_drafts.reinforce_rule, rule_id, before, after, piece_id)
+
+
+@mcp.tool()
+def mark_style_reviewed(
+    version_id: Annotated[int, Field(description="정리한 병철 판 id")],
+    summary: Annotated[str, Field(description="이번 고침에서 배운 것 1~3문장 (예: 문장을 절반으로 자르고 1인칭을 씀)")],
+) -> dict:
+    """병철 판 하나를 장부로 정리했다고 표시 (다음 draft_plan 의 reviews 에서 빠진다)."""
+    return _ref(ref_drafts.mark_reviewed, version_id, summary)
+
+
 # ---------------------------------------------------------------- 금융 (6단계)
 # 관계 채택·기각과 혁신 가중치 변경은 병철만 화면에서 한다. 여기에는 만들지 않는다.
 
@@ -779,6 +875,7 @@ def add_edge_candidate(
     dst_name: Annotated[Optional[str], Field(description="dst 의 한국어 이름")] = None,
 ) -> dict:
     """기업 관계를 '후보'로 올린다. 채택·기각은 병철이 화면에서 근거와 함께 한다.
+    두 회사 모두 관계도 범위(S&P 500·나스닥 100) 안이어야 한다 — 범위 밖(TSMC·삼성전자 등)은 거절된다.
     가장 강한 근거는 10-K 의 고객 집중도(매출 10% 이상 고객)·공급사·경쟁 문단이다. 같은 관계가 있으면 update_edge_candidate 로 보탠다."""
     e = _fin(fin.add_edge_candidate, src, dst, kind, confidence, "claude", source_url, section, as_of, note, item,
              src_name, dst_name, why)
@@ -857,8 +954,9 @@ def list_market_views(
 
 
 @mcp.tool()
-def edge_research_plan(limit: Annotated[int, Field(ge=1, le=20, description="몇 곳")] = 5) -> dict:
-    """기업 관계를 이어서 탐구할 차례: 아직 안 본 관심 기업 → 관계로 새로 이어진 회사 → 오래전에 본 순.
+def edge_research_plan(limit: Annotated[int, Field(ge=1, le=20, description="몇 곳")] = 8) -> dict:
+    """기업 관계를 이어서 탐구할 차례. 범위(S&P 500·나스닥 100)를 같은 세부 업종끼리 묶어 — 안 본 관심 기업이 든 업종 →
+    안 본 회사가 많은 업종 순, 모두 봤으면 오래전에 본 순. cluster = 이번 업종 묶음과 같은 업종 회사들(peers), coverage = 진행률.
     회사마다 이미 아는 관계, 지난 조사 요약, 검색어 제안, 지켜야 할 규칙(rules)을 준다.
     조사는 Bigdata.com 같은 커넥터(공시·기사), 웹 검색, SEC 공시로 하고 찾은 것은 add_edge_candidate(있으면 update_edge_candidate),
     끝나면 log_edge_research. missing_item = '무엇을'이 빈 관계 (채워야 할 것)."""

@@ -531,8 +531,48 @@ ROLE_OF = {  # 중심 회사에서 본 상대의 역할: (kind, 중심이 src �
 }
 
 
+# ---- 관계도 범위: S&P 500 ∪ 나스닥 100 (fin_universe, 위키백과 표·QQQ 보유 종목에서 30일마다)
+
+SECTOR_KO = {
+    "Information Technology": "정보기술", "Communication Services": "커뮤니케이션", "Consumer Discretionary": "경기소비재",
+    "Consumer Staples": "필수소비재", "Energy": "에너지", "Financials": "금융", "Health Care": "헬스케어",
+    "Industrials": "산업재", "Materials": "소재", "Real Estate": "부동산", "Utilities": "유틸리티",
+}
+TICKER_ALIASES = {"GOOG": "GOOGL", "FOX": "FOXA", "NWS": "NWSA", "BRK.B": "BRK-B", "BF.B": "BF-B"}  # 같은 회사의 다른 주식
+
+
+def norm_ticker(t: str) -> str:
+    t = (t or "").upper().strip()
+    return TICKER_ALIASES.get(t, t)
+
+
+def universe() -> dict:
+    """관계도 범위 {티커: {name, sector, sector_ko, sub_industry, indexes}}. 아직 목록을 못 받았으면 빈 dict(= 거르지 않음)."""
+    out = {}
+    for r in _q("SELECT ticker, name, sector, sub_industry, indexes FROM fin_universe"):
+        r["sector_ko"] = SECTOR_KO.get(r["sector"] or "", r["sector"])
+        out[r["ticker"]] = r
+    return out
+
+
+def research_coverage(uni: Optional[dict] = None) -> dict:
+    """범위 안 회사 중 몇 곳을 조사했나 (섹터별)."""
+    uni = universe() if uni is None else uni
+    done = {r["ticker"] for r in _q("SELECT DISTINCT ticker FROM fin_edge_research")}
+    by = {}
+    for t, r in uni.items():
+        k = r["sector_ko"] or "섹터 모름"
+        g = by.setdefault(k, {"sector": k, "total": 0, "researched": 0})
+        g["total"] += 1
+        g["researched"] += t in done
+    return {"total": len(uni), "researched": sum(1 for t in uni if t in done),
+            "by_sector": sorted(by.values(), key=lambda g: -g["total"])}
+
+
 def company_names(tickers=None) -> dict:
     names = {t: n for t, n in KNOWN_NAMES.items()}
+    for r in _q("SELECT ticker, name FROM fin_universe WHERE name IS NOT NULL"):
+        names.setdefault(r["ticker"], r["name"])
     for r in _q("SELECT ticker, name FROM fin_companies"):
         if r["ticker"] not in names and r.get("name"):
             names[r["ticker"]] = r["name"]
@@ -598,9 +638,15 @@ def add_edge_candidate(src: str, dst: str, kind: str, confidence: str, created_b
                        as_of: Optional[str] = None, note: Optional[str] = None, item: Optional[str] = None,
                        src_name: Optional[str] = None, dst_name: Optional[str] = None,
                        why: Optional[str] = None) -> dict:
-    src, dst = src.upper().strip(), dst.upper().strip()
+    src, dst = norm_ticker(src), norm_ticker(dst)
     if not src or not dst or src == dst:
         raise FinanceError("서로 다른 두 회사(티커)가 필요합니다.")
+    if created_by == "claude":   # 병철 요청(2026-09): 관계도는 S&P 500·나스닥 100 회사끼리만
+        uni = universe()
+        out = [t for t in (src, dst) if uni and t not in uni]
+        if out:
+            raise FinanceError(f"{', '.join(out)} 는 관계도 범위(S&P 500·나스닥 100) 밖입니다. 범위 안 회사끼리의 관계만 올립니다 "
+                               "(중요하면 조사 기록 요약에만 적어 주세요).")
     if kind == "고객":  # 옛 이름: 'A→B 고객' = B 가 A 의 고객 = A 가 B 에 공급 (방향 그대로)
         kind = "공급"
     if kind not in EDGE_KINDS:
@@ -710,13 +756,29 @@ def decide_edge(eid: int, decision: str, basis: str) -> dict:
     return get_edge(eid)
 
 
+def _scope_filter(edges: list[dict], scope: str, sector: Optional[str], uni: dict) -> tuple[list[dict], int]:
+    """scope='in': 두 끝이 모두 범위(S&P 500·나스닥 100) 안인 관계만. sector: 한쪽 끝이라도 그 섹터면 남김."""
+    hidden = 0
+    if scope == "in" and uni:
+        kept = [e for e in edges if e["src"] in uni and e["dst"] in uni]
+        hidden = len(edges) - len(kept)
+        edges = kept
+    if sector:
+        sec = lambda t: ((uni.get(t) or {}).get("sector_ko"), (uni.get(t) or {}).get("sector"))
+        edges = [e for e in edges if sector in sec(e["src"]) or sector in sec(e["dst"])]
+    return edges, hidden
+
+
 def graph(center: Optional[str] = None, hops: int = 1, kinds: Optional[list[str]] = None,
-          include_candidates: bool = True) -> dict:
+          include_candidates: bool = True, scope: str = "in", sector: Optional[str] = None, max_nodes: int = 150) -> dict:
     statuses = ("채택", "후보") if include_candidates else ("채택",)
+    uni = universe()
     edges = [e for e in _q("SELECT * FROM fin_edges") if e["status"] in statuses
              and (not kinds or e["kind"] in kinds)]
+    edges, hidden = _scope_filter(edges, scope, sector, uni)
+    trimmed = None
     if center:
-        center = center.upper()
+        center = norm_ticker(center)
         keep, frontier = {center}, {center}
         for _ in range(max(1, min(hops, 3))):
             nxt = set()
@@ -729,16 +791,32 @@ def graph(center: Optional[str] = None, hops: int = 1, kinds: Optional[list[str]
             edges = [e for e in edges if center in (e["src"], e["dst"])]
         else:
             edges = [e for e in edges if e["src"] in keep and e["dst"] in keep]
+    else:   # 전체: 회사가 너무 많으면 관계가 많은 회사부터 max_nodes 곳만
+        deg: dict[str, int] = {}
+        for e in edges:
+            for t in (e["src"], e["dst"]):
+                deg[t] = deg.get(t, 0) + 1
+        if len(deg) > max_nodes:
+            top = set(sorted(deg, key=lambda t: (-deg[t], t))[:max_nodes])
+            trimmed = {"shown": len(top), "total": len(deg)}
+            edges = [e for e in edges if e["src"] in top and e["dst"] in top]
     watch = {c["ticker"]: c for c in _q("SELECT ticker, name, sector FROM fin_companies")}
     names = company_names()
     nodes = sorted({e["src"] for e in edges} | {e["dst"] for e in edges} | ({center} if center else set()))
     edges = _decorate(edges)
     return {
-        "nodes": [{"id": t, "name": names.get(t, t), "watched": t in watch, "sector": (watch.get(t) or {}).get("sector"),
-                   "center": t == center} for t in nodes],
+        "nodes": [{"id": t, "name": names.get(t, t), "watched": t in watch,
+                   "sector": (uni.get(t) or {}).get("sector_ko") or (watch.get(t) or {}).get("sector"),
+                   "in_scope": (t in uni) if uni else None, "center": t == center} for t in nodes],
         "edges": edges,
         "links": relation_pairs(edges, center),   # 두 회사당 선 하나 (공급·경쟁이 겹치면 한 선에 함께)
+        "scope": {"mode": scope, "universe": len(uni), "hidden_out_of_scope": hidden, "sector": sector, "trimmed": trimmed},
     }
+
+
+def sectors() -> list[str]:
+    """관계도 섹터 거르기 목록 (한국어)."""
+    return sorted({r["sector_ko"] for r in universe().values() if r["sector_ko"]})
 
 
 # ---- 두 회사 사이 관계 묶음: 공급·경쟁·제휴가 겹치는 현실을 한 덩어리로 보여 준다
@@ -809,11 +887,14 @@ def relation_pairs(edges: list[dict], center: Optional[str] = None) -> list[dict
     return out
 
 
-def relation_explanations(center: Optional[str] = None, only_mixed: bool = False, include_rejected: bool = False) -> dict:
+def relation_explanations(center: Optional[str] = None, only_mixed: bool = False, include_rejected: bool = False,
+                          scope: str = "in", sector: Optional[str] = None) -> dict:
     """화면 맨 아래 '관계 설명': 두 회사씩 묶어, 왜 공급하고 왜 경쟁·제휴하는지."""
+    center = norm_ticker(center) if center else None
     edges = list_edges(ticker=center) if center else list_edges()
     if not include_rejected:
         edges = [e for e in edges if e["status"] != "기각"]
+    edges, _ = _scope_filter(edges, scope, sector, universe())
     pairs = relation_pairs(edges, center)
     if only_mixed:
         pairs = [p for p in pairs if p["mixed"]]
@@ -825,7 +906,7 @@ def relation_explanations(center: Optional[str] = None, only_mixed: bool = False
 def company_relations(ticker: str, include_rejected: bool = False) -> dict:
     """한 회사에서 본 관계 한눈에: 상대 회사마다 역할(고객·공급사·경쟁사·제휴·투자)과 관계 문장들.
     예: 엔비디아에서 본 메타 = [고객, 경쟁사] — GPU 를 사 가면서 자체 칩(MTIA)으로 경쟁."""
-    t = (ticker or "").upper().strip()
+    t = norm_ticker(ticker)
     if not t:
         raise FinanceError("티커가 필요합니다.")
     rows = [e for e in list_edges(ticker=t) if include_rejected or e["status"] != "기각"]
@@ -869,43 +950,88 @@ EDGE_RULES = [
     "제휴면 서로 무엇을 얻는지. 두 회사 관계가 여러 겹이면 set_pair_summary 로 전체 그림을 한 문단(2~4문장)으로 남긴다.",
     "공시: 10-K·10-Q·8-K·20-F 에 회사 이름이 적혀 있을 때만, 그 문서 주소와 어느 부분(section)인지 함께. 나머지는 추정.",
     "추정: 기사·보도자료·실적발표 통화에서 확인한 것. 출처 주소(source_url)와 기준 시점(as_of)을 꼭 적는다. '보도'면 note 에 그렇게 적는다.",
-    "외국 회사는 미국 티커(ADR 포함, 예: TSM, ASML, ASX)로. 미국 상장이 없으면 거래소 코드(예: 005930.KS 삼성전자, 000660.KS SK하이닉스). "
-    "처음 나오는 회사는 src_name/dst_name 에 한국어 이름을 준다.",
+    "범위: 관계도는 S&P 500·나스닥 100 회사끼리만(병철 요청 2026-09). 두 끝이 모두 범위 안일 때만 올린다 — "
+    "범위 밖 회사(TSMC·삼성전자·SK하이닉스 등)와의 관계는 올리지 않고, 중요하면 조사 기록 요약에만 적는다. "
+    "같은 회사의 다른 주식은 하나로(GOOG→GOOGL, FOX→FOXA, NWS→NWSA). 한국어 이름이 널리 쓰이면 src_name/dst_name 으로 준다.",
+    "같은 업종끼리: 한 번에 같은 세부 업종(GICS sub-industry) 회사들을 묶어 보므로, 10-K 경쟁 문단에 서로의 이름이 나오면 경쟁으로, "
+    "공급사·고객 문단에 나오면 공급으로 올린다. 업종 밖이라도 범위 안 회사와의 관계면 올린다.",
     "같은 관계가 이미 있으면 새로 올리지 말고 update_edge_candidate 로 item·note·출처를 보탠다. 추측으로 만들지 않는다. 채택·기각은 병철이 한다.",
 ]
 
 
-def edge_research_plan(limit: int = 5) -> dict:
-    """다음에 조사할 회사: 한 번도 안 본 관심 기업 → 관계로 새로 이어진 회사 → 오래전에 본 순."""
+def _plan_entry(t: str, why: str, edges: list[dict], last: dict, names: dict, uni: dict) -> dict:
+    mine = [e for e in edges if t in (e["src"], e["dst"])]
+    prev = _q("SELECT summary, created_at FROM fin_edge_research WHERE ticker = ? ORDER BY id DESC LIMIT 1", (t,))
+    u = uni.get(t) or {}
+    sec = _q("SELECT name FROM fin_companies WHERE ticker = ?", (t,))
+    nm = u.get("name") or (sec[0]["name"] if sec and sec[0].get("name") else t)   # 검색어는 영어 공식 이름
+    return {
+        "ticker": t, "name": names.get(t, t), "english_name": nm, "why": why,
+        "sector": u.get("sector_ko"), "sub_industry": u.get("sub_industry"),
+        "last_researched": (last.get(t) or {}).get("at"), "times": (last.get(t) or {}).get("n") or 0,
+        "known_edges": [f"#{e['id']} {e['sentence']} [{e['confidence']}·{e['status']}]" for e in mine],
+        "roles_so_far": {g["name"]: g["roles"] for g in company_relations(t)["counterparts"]} if mine else {},
+        "last_summary": prev[0]["summary"] if prev else None,
+        "suggested_searches": [
+            f"{nm} 10-K competition section: main competitors named",
+            f"{nm} 10-K customer concentration (customers over 10% of revenue)",
+            f"{nm} major suppliers, foundry or contract manufacturers named in 10-K",
+            f"{nm} strategic partnership, supply agreement or equity investment announced",
+        ],
+    }
+
+
+def edge_research_plan(limit: int = 8) -> dict:
+    """다음에 조사할 회사들. 범위(S&P 500·나스닥 100) 목록이 있으면 같은 세부 업종끼리 묶어서 —
+    아직 안 본 관심 기업이 든 업종 → 안 본 회사가 많은 업종 순. 모두 한 번씩 봤으면 가장 오래전에 본 순.
+    범위 목록이 아직 없으면 예전처럼 관심 기업 → 관계로 이어진 회사 순."""
+    limit = max(1, min(limit, 20))
+    uni = universe()
     watch = [c["ticker"] for c in watch_tickers()]
     edges = list_edges()
-    linked = sorted(({e["src"] for e in edges} | {e["dst"] for e in edges}) - set(watch))
     last = {r["ticker"]: r for r in _q("SELECT ticker, MAX(created_at) AS at, COUNT(*) AS n, SUM(found) AS found "
                                         "FROM fin_edge_research GROUP BY ticker")}
     names = company_names()
-    sec_names = {c["ticker"]: c["name"] for c in _q("SELECT ticker, name FROM fin_companies") if c.get("name")}
-    cands = [(t, "관심 기업", 0) for t in watch] + [(t, "관계로 이어진 회사", 1) for t in linked]
-    cands.sort(key=lambda x: ((last.get(x[0]) or {}).get("at") or "", x[2]))
-    out = []
-    for t, why, _ in cands[:max(1, min(limit, 20))]:
-        mine = [e for e in edges if t in (e["src"], e["dst"])]
-        prev = _q("SELECT summary, created_at FROM fin_edge_research WHERE ticker = ? ORDER BY id DESC LIMIT 1", (t,))
-        nm = sec_names.get(t) or t   # 검색어는 영어 공식 이름(없으면 티커)
-        out.append({
-            "ticker": t, "name": names.get(t, t), "why": why,
-            "last_researched": (last.get(t) or {}).get("at"), "times": (last.get(t) or {}).get("n") or 0,
-            "known_edges": [f"#{e['id']} {e['sentence']} [{e['confidence']}·{e['status']}]" for e in mine],
-            "roles_so_far": {g["name"]: g["roles"] for g in company_relations(t)["counterparts"]} if mine else {},
-            "last_summary": prev[0]["summary"] if prev else None,
-            "suggested_searches": [
-                f"{nm} 10-K customer concentration (customers over 10% of revenue)",
-                f"{nm} major suppliers and foundry / contract manufacturers",
-                f"{nm} strategic partnership or joint venture announced",
-                f"{nm} main competitors named in 10-K competition section",
-                f"{nm} supply agreement or multi-year purchase commitment",
-            ],
-        })
-    return {"next": out, "rules": EDGE_RULES, "edges_total": len(edges),
+    deg: dict[str, int] = {}
+    for e in edges:
+        for t in (e["src"], e["dst"]):
+            deg[t] = deg.get(t, 0) + 1
+    cluster = None
+    if not uni:
+        linked = sorted(({e["src"] for e in edges} | {e["dst"] for e in edges}) - set(watch))
+        cands = [(t, "관심 기업", 0) for t in watch] + [(t, "관계로 이어진 회사", 1) for t in linked]
+        cands.sort(key=lambda x: ((last.get(x[0]) or {}).get("at") or "", x[2]))
+        picks = [(t, why) for t, why, _ in cands[:limit]]
+    else:
+        groups: dict[str, list[str]] = {}
+        for t, r in uni.items():
+            groups.setdefault(r["sub_industry"] or r["sector"] or "업종 모름", []).append(t)   # 세부 업종(GICS) 단위
+        fresh = lambda g: [t for t in groups[g] if t not in last]
+        rank = lambda t: (t not in watch, -deg.get(t, 0), "NDX100" not in (uni[t]["indexes"] or ""), t)
+        todo = [g for g in groups if fresh(g)]
+        picks = []
+        if todo:
+            # 안 본 관심 기업이 든 업종 → 안 본 회사가 많은 업종. 섹터를 모르는 묶음은 맨 뒤
+            todo.sort(key=lambda g: (g == "업종 모름", not any(t in watch for t in fresh(g)), -len(fresh(g)), g))
+            first = todo[0]
+            sector = uni[groups[first][0]]["sector"]
+            order = [first] + [g for g in todo[1:] if uni[groups[g][0]]["sector"] == sector] + todo[1:]
+            used = []
+            for g in order:
+                if len(picks) >= limit:
+                    break
+                add = sorted(fresh(g), key=rank)[:limit - len(picks)]
+                if add:
+                    used.append(g)
+                    picks += [(t, f"업종 묶음: {g}") for t in add]
+            cluster = {"sector": SECTOR_KO.get(sector or "", sector), "sub_industries": used,
+                       "peers": {g: [f"{names.get(t, t)} ({t})" for t in sorted(groups[g])] for g in used}}
+        else:   # 모두 한 번씩 봤으면 오래전에 본 순
+            old = sorted(uni, key=lambda t: ((last.get(t) or {}).get("at") or "", t))[:limit]
+            picks = [(t, "다시 보기 (가장 오래전에 조사)") for t in old]
+    out = [_plan_entry(t, why, edges, last, names, uni) for t, why in picks]
+    return {"next": out, "cluster": cluster, "rules": EDGE_RULES, "edges_total": len(edges),
+            "coverage": research_coverage(uni) if uni else None,
             "candidates_waiting": sum(1 for e in edges if e["status"] == "후보"),
             "missing_item": [f"#{e['id']} {e['sentence']}" for e in edges if not e.get("item")][:30],
             "missing_why": [f"#{e['id']} {e['sentence']}" for e in edges if not e.get("why") and e["status"] != "기각"][:30]}

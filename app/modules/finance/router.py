@@ -197,9 +197,10 @@ def patch_edge(eid: int, p: EdgePatchIn):
 
 
 @router.get("/relations-explain")
-def relations_explain(center: Optional[str] = None, only_mixed: bool = False):
-    """맨 아래 '관계 설명': 두 회사씩 묶어 왜 공급·경쟁·제휴하는지."""
-    return store.relation_explanations(center or None, only_mixed)
+def relations_explain(center: Optional[str] = None, only_mixed: bool = False,
+                      scope: Literal["in", "all"] = "in", sector: Optional[str] = None):
+    """맨 아래 '관계 설명': 두 회사씩 묶어 왜 공급·경쟁·제휴하는지. scope=in 이면 S&P 500·나스닥 100 끼리만."""
+    return store.relation_explanations(center or None, only_mixed, scope=scope, sector=sector or None)
 
 
 @router.get("/relations/{ticker}")
@@ -220,14 +221,22 @@ def decide_edge(eid: int, d: EdgeDecisionIn):
 
 @router.get("/graph")
 def graph(center: Optional[str] = None, hops: int = Query(1, ge=1, le=3), kinds: Optional[str] = None,
-          candidates: bool = True):
-    return store.graph(center or None, hops, [k for k in (kinds or "").split(",") if k], candidates)
+          candidates: bool = True, scope: Literal["in", "all"] = "in", sector: Optional[str] = None,
+          max_nodes: int = Query(150, ge=20, le=600)):
+    return store.graph(center or None, hops, [k for k in (kinds or "").split(",") if k], candidates,
+                       scope=scope, sector=sector or None, max_nodes=max_nodes)
+
+
+@router.get("/edge-sectors")
+def edge_sectors():
+    """관계도 섹터 거르기 목록 + 범위 안 조사 진행률."""
+    return {"sectors": store.sectors(), "coverage": store.research_coverage()}
 
 
 @router.get("/edge-research")
 def edge_research(limit: int = Query(30, ge=1, le=200)):
     """관계 탐구 기록 (Claude 가 정기적으로 조사한 것) + 다음에 볼 회사."""
-    return {"log": store.list_edge_research(limit), "plan": store.edge_research_plan(5)}
+    return {"log": store.list_edge_research(limit), "plan": store.edge_research_plan(8)}
 
 
 # ---- 애널리스트·기관 견해

@@ -19,7 +19,7 @@ BACKUP_DIR = DB_PATH.parent / "backups"
 WHO_VALUES = ("byeong", "claude", "meta")
 KIND_VALUES = ("질문", "제안", "결정", "반박", "메모", "결론", "수집")
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 # 문제 정의 모듈(5단계)
 PROBLEM_STATUS = ("후보", "보류", "채택", "기각")
@@ -560,9 +560,90 @@ CREATE TABLE IF NOT EXISTS fin_daily (
 )""")
 
 
+PIECE_FORMS = ("에세이", "인스타")
+PIECE_STATUS = ("요청", "초고", "고치는 중", "다 고침", "보관")
+
+
+def _migrate_to_15(conn: sqlite3.Connection) -> None:
+    """관계도 범위(S&P 500·나스닥 100 목록)와, 레퍼런스로 쓰는 초고·병철이 고친 판·문체 장부.
+
+    - fin_universe: 관계도에 담을 회사 목록(위키백과 S&P 500 표 + 나스닥 100 ETF 보유 종목). 이름·GICS 섹터·세부 업종
+    - ref_pieces: 글 한 편(에세이 / 인스타). 인스타 판은 parent_id 로 원래 에세이를 가리킨다
+    - ref_piece_versions: 판마다 쓴 사람(claude / byeong)과 본문. 병철이 고친 판은 Claude 가 새 판을 쓸 때까지 한 줄을 고쳐 씀
+    - ref_piece_comments: 병철이 고를 부분(quote)에 단 메모 — 무엇을 어떻게 바꾸고 싶은지
+    - ref_style_rules: 문체 장부. 고친 글·메모에서 찾은 병철의 문체 규칙과 예시, 근거 수
+    """
+    who = _in_list(WHO_VALUES)
+    ddl = f"""
+CREATE TABLE IF NOT EXISTS fin_universe (
+    ticker        TEXT PRIMARY KEY,         -- 미국 티커 (BRK-B 처럼 점 대신 -)
+    name          TEXT,                     -- 영어 회사 이름 (위키백과·ETF 보유 종목)
+    sector        TEXT,                     -- GICS 섹터 (영어). 나스닥 100 에만 있는 회사는 비어 있을 수 있음
+    sub_industry  TEXT,                     -- GICS 세부 업종 (영어)
+    cik           TEXT,
+    indexes       TEXT NOT NULL,            -- 'S&P500', 'NDX100', 'S&P500,NDX100'
+    updated_at    TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE TABLE IF NOT EXISTS ref_pieces (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    combo_id          INTEGER REFERENCES ref_combos(id) ON DELETE SET NULL,   -- 어떤 조합(글감)으로 썼나
+    parent_id         INTEGER REFERENCES ref_pieces(id) ON DELETE CASCADE,   -- 인스타 판이면 원래 에세이
+    form              TEXT NOT NULL CHECK (form IN ({_in_list(PIECE_FORMS)})),
+    title             TEXT NOT NULL CHECK (length(trim(title)) > 0),
+    status            TEXT NOT NULL DEFAULT '초고' CHECK (status IN ({_in_list(PIECE_STATUS)})),
+    rewrite_requested INTEGER NOT NULL DEFAULT 0,  -- 병철이 '메모대로 다시 써 줘'를 누름
+    request_note      TEXT,                        -- 초고를 부탁할 때 병철이 적은 말
+    created_by        TEXT NOT NULL CHECK (created_by IN ({who})),
+    created_at        TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at        TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE INDEX IF NOT EXISTS ref_pieces_combo ON ref_pieces(combo_id);
+CREATE TABLE IF NOT EXISTS ref_piece_versions (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    piece_id     INTEGER NOT NULL REFERENCES ref_pieces(id) ON DELETE CASCADE,
+    n            INTEGER NOT NULL,          -- 1, 2, 3 … (Claude 판과 병철 판이 번갈아)
+    author       TEXT NOT NULL CHECK (author IN ('claude', 'byeong')),
+    body         TEXT NOT NULL CHECK (length(trim(body)) > 0),
+    note         TEXT,                      -- Claude: 무엇을 참고해 썼나 / 병철: 고친 뜻(선택)
+    reviewed_at  TEXT,                      -- 병철 판: Claude 가 문체 장부로 정리한 때
+    review_note  TEXT,                      -- 그때 Claude 가 적은 요약
+    created_at   TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at   TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    UNIQUE (piece_id, n)
+);
+CREATE TABLE IF NOT EXISTS ref_piece_comments (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    piece_id    INTEGER NOT NULL REFERENCES ref_pieces(id) ON DELETE CASCADE,
+    version_id  INTEGER REFERENCES ref_piece_versions(id) ON DELETE SET NULL,  -- 어느 판을 보고 단 메모인가
+    quote       TEXT,                       -- 고칠 부분 (고른 글자). 없으면 글 전체에 대한 메모
+    comment     TEXT NOT NULL CHECK (length(trim(comment)) > 0),
+    status      TEXT NOT NULL DEFAULT '열림' CHECK (status IN ('열림', '반영', '닫힘')),
+    created_by  TEXT NOT NULL CHECK (created_by IN ({who})),
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE TABLE IF NOT EXISTS ref_style_rules (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    form            TEXT CHECK (form IS NULL OR form IN ({_in_list(PIECE_FORMS)})),  -- 비면 두 형태 공통
+    category        TEXT NOT NULL,          -- 어휘 · 문장 길이 · 끝맺음 · 접속 · 구성 · 태도 · 형식 …
+    rule            TEXT NOT NULL CHECK (length(trim(rule)) > 0),
+    examples        TEXT NOT NULL DEFAULT '[]',   -- [{{"before": Claude 문장, "after": 병철 문장, "piece_id": n}}]
+    evidence        INTEGER NOT NULL DEFAULT 1,   -- 이 규칙을 뒷받침하는 고침·메모 수
+    source          TEXT NOT NULL DEFAULT '고친 글' CHECK (source IN ('고친 글', '메모', '병철이 직접')),
+    status          TEXT NOT NULL DEFAULT '켜짐' CHECK (status IN ('켜짐', '꺼짐')),
+    created_by      TEXT NOT NULL CHECK (created_by IN ({who})),
+    created_at      TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at      TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+"""
+    for stmt in ddl.split(";\n"):
+        if stmt.strip():
+            conn.execute(stmt)
+
+
 MIGRATIONS = {2: _migrate_to_2, 3: _migrate_to_3, 4: _migrate_to_4, 5: _migrate_to_5, 6: _migrate_to_6,
               7: _migrate_to_7, 8: _migrate_to_8, 9: _migrate_to_9, 10: _migrate_to_10, 11: _migrate_to_11,
-              12: _migrate_to_12, 13: _migrate_to_13, 14: _migrate_to_14}
+              12: _migrate_to_12, 13: _migrate_to_13, 14: _migrate_to_14,
+              15: _migrate_to_15}
 
 
 def _backup(db_path: Path, from_version: int) -> Path:
