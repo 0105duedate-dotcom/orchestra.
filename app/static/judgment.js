@@ -59,6 +59,11 @@
       + `</tbody></table></div>`;
   }
 
+  function amended(r) {
+    const a = r?.body?.amended;
+    return a?.length ? `<p class="tiny jdamend" title="Claude 가 병철이 답하기 전에 스스로 고친 기록">✎ 고침 ${a.map(x => `${esc(x.at)} — ${esc(x.note)}`).join(" / ")}</p>` : "";
+  }
+
   // ---------------------------------------------------------------- 확인할 판단 (카드)
   function card(p) {
     const r = p.round, isRel = p.subject_type === "관계";
@@ -70,6 +75,7 @@
       <div class="row">${recB(r.recommendation)} ${confB(r.confidence)}</div>
       <p class="jdsum">${esc(r.summary)}</p>
       ${steps(r.steps)}
+      ${amended(r)}
       ${isRel ? slotTable(r, true) : ""}
       ${p.memos?.length ? `<div class="tiny jdmemo">병철 메모: ${p.memos.map(m => esc(m.basis)).join(" / ")}</div>` : ""}
       <textarea data-basis rows="2" placeholder="${isRel ? "근거·생각 (다시 생각은 필수) — Claude 가 이 글로 배웁니다" : "근거 (채택 말고는 필수) — Claude 가 이 글로 배웁니다"}"></textarea>
@@ -156,7 +162,7 @@
           ${r.agree != null ? `<span class="badge" title="Claude 직전 권고와 같은 정도">일치 ${Math.round(r.agree * 100)}%</span>` : ""}
           ${r.legacy ? `<span class="badge">예전 기록</span>` : ""}<span class="tiny">${when(r.created_at)}</span></div>
         ${r.summary ? `<p class="jdsum">${esc(r.summary)}</p>` : ""}
-        ${r.who === "claude" ? steps(r.steps) : ""}
+        ${r.who === "claude" ? steps(r.steps) + amended(r) : ""}
         ${r.who === "claude" && c.subject_type === "관계" && r.body?.slots ? slotTable(r, false) : ""}
         ${r.basis ? `<p class="jdbasis"><b>${r.who === "byeong" ? "근거" : "메모"}</b> ${esc(r.basis)}</p>` : ""}
         ${r.who === "byeong" && r.body?.decisions ? decisionsTable(r.body) : ""}

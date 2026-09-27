@@ -506,12 +506,23 @@ def _combo_for_draft(c: dict) -> dict:
                        "keywords": i.get("keywords")} for i in c["items"]]}
 
 
+def _held_by_judgment(combo_id: int) -> bool:
+    """판단 사슬(v18): Claude 가 '수정'·'기각'을 권하고 병철의 답을 기다리는 조합은 초고를 쓰지 않고 기다린다."""
+    from app.modules.judgment import store as jd
+    rs = jd.rounds("조합", str(combo_id))
+    if jd.state_of(rs) == jd.WAITING:
+        lc = jd.last_claude(rs)
+        return bool(lc and lc["recommendation"] in ("수정", "기각"))
+    return jd.state_of(rs) == jd.CLAUDE_TURN
+
+
 def next_combo() -> Optional[dict]:
-    """요청이 없을 때 쓸 조합: 채택 → 후보(종합 설명 있는 것) 중 아직 글이 없는 가장 최근 것."""
+    """요청이 없을 때 쓸 조합: 채택 → 후보(종합 설명 있는 것) 중 아직 글이 없는 가장 최근 것.
+    판단 사슬에서 고치거나 보관하자는 권고가 병철의 답을 기다리는 조합, 병철이 다시 생각·수정을 요청한 조합은 건너뛴다."""
     used = {r["combo_id"] for r in _q("SELECT DISTINCT combo_id FROM ref_pieces WHERE combo_id IS NOT NULL")}
     for status in ("채택", "후보"):
         for r in _q("SELECT id FROM ref_combos WHERE status = ? AND synthesis IS NOT NULL ORDER BY id DESC", (status,)):
-            if r["id"] not in used:
+            if r["id"] not in used and not _held_by_judgment(r["id"]):
                 return themes.get_combo(r["id"])
     return None
 

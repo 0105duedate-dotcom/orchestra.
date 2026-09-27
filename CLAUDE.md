@@ -192,8 +192,10 @@
     없음/모름 칸을 기각·수정하면 item 을 받아 병철 이름으로 관계를 만들고 채택. pair_plan: 다시 생각한 쌍 → 후보가 기다리는 쌍 → 이번 업종 묶음의 쌍
   - 판단 장부 jd_rules(domain, category, rule, examples [{round_id,text}], strength, source 불일치/근거/메모/병철, 켜짐/꺼짐). 화면에서 끄기·지우기·직접 적기
   - MCP: judgment_plan(분야: to_review·rethink·rules·stats·how), mark_judgment_reviewed, add_judgment_rule, reinforce_judgment_rule, record_judgment,
-    judgment_chain, pair_review_plan, propose_relation_review. 수집 도구 save_reading·add_market_view·save_combination·add_insight_link·add_problem_candidate 는
+    judgment_chain, pair_review_plan, propose_relation_review, amend_judgment(병철이 답하기 전 자기 판의 잘못을 고침 — body.amended 에 언제·왜, 화면에 '✎ 고침'). 수집 도구 save_reading·add_market_view·save_combination·add_insight_link·add_problem_candidate 는
     judgment 가 필수(없으면 거절). 결정 도구는 MCP 에 없음(화면에서만)
+  - 초고 작업의 next_combo 는 판단 사슬에서 Claude 가 수정·기각을 권하고 병철 답을 기다리는 조합, 병철이 다시 생각·수정을 요청한 조합을 건너뜀(drafts._held_by_judgment)
+  - 노트북 리눅스 셸(device_bash)에서 data/orchestra.db 에 쓰면 'disk I/O error'(마운트된 윈도 폴더의 잠금) — DB 쓰기는 반드시 서버·MCP 도구로
   - 화면: 금융 ⑥ 판단 사슬 · ④ 맨 위 '확인할 관계 검토' · 레퍼런스 '판단 사슬' · 문제 정의 맨 위. 일치율·주별 막대, 확인할 판단 카드, 두 줄 타임라인(SVG: Claude 줄/병철 줄,
     같은 대상의 판을 곡선으로 이음, 초고 판=네모·심층 분석 판=마름모도 함께), 점을 누르면 사슬, 판단 장부. API /api/judgment/(overview·pending·timeline·chain·decide·rules)
 

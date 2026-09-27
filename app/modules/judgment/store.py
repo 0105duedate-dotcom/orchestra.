@@ -92,8 +92,8 @@ def subject_label(typ: str, key: str) -> str:
             r = _q("SELECT title FROM problems WHERE id = ?", (int(key),))
             return r[0]["title"] if r else f"문제 #{key}"
         if typ == "글":
-            r = _q("SELECT title, site FROM refs WHERE id = ?", (int(key),))
-            return (r[0]["title"] or f"글 #{key}") + (f" ({r[0]['site']})" if r and r[0]["site"] else "") if r else f"글 #{key}"
+            r = _q("SELECT title, description, site FROM refs WHERE id = ?", (int(key),))
+            return (r[0]["title"] or r[0]["description"] or f"글 #{key}") + (f" ({r[0]['site']})" if r and r[0]["site"] else "") if r else f"글 #{key}"
         if typ == "견해":
             r = _q("SELECT target, house, stance FROM fin_views WHERE id = ?", (int(key),))
             return f"{r[0]['target']} · {r[0]['house'] or '출처 미상'}" + (f" ({r[0]['stance']})" if r[0]["stance"] else "") if r else f"견해 #{key}"
@@ -101,7 +101,8 @@ def subject_label(typ: str, key: str) -> str:
             r = _q("SELECT a, b FROM ref_links WHERE id = ?", (int(key),))
             if not r:
                 return f"연결 #{key}"
-            t = {x["id"]: x["title"] for x in _q("SELECT id, title FROM refs WHERE id IN (?, ?)", (r[0]["a"], r[0]["b"]))}
+            t = {x["id"]: (x["title"] or x["description"] or f"#{x['id']}")
+                 for x in _q("SELECT id, title, description FROM refs WHERE id IN (?, ?)", (r[0]["a"], r[0]["b"]))}
             return f"{(t.get(r[0]['a']) or '')[:24]} ↔ {(t.get(r[0]['b']) or '')[:24]}"
     except (ValueError, TypeError):
         pass
@@ -212,6 +213,45 @@ def get_round(rid: int) -> dict:
     if not r:
         raise JudgmentError(f"판 #{rid} 가 없습니다.")
     return _parse(r[0])
+
+
+def amend_claude_round(rid: int, note: str, summary: Optional[str] = None, steps=None,
+                       recommendation: Optional[str] = None, confidence: Optional[str] = None) -> dict:
+    """Claude 가 자기 판의 잘못(사실·숫자·추론)을 병철이 답하기 전에 고친다. 무엇을 왜 고쳤는지 body.amended 에 남는다.
+    병철이 이미 답했으면(다음 판이 있으면) 고칠 수 없다 — 그때는 다음 판에서 바로잡는다."""
+    r = get_round(rid)
+    if r["who"] != "claude" or r["legacy"]:
+        raise JudgmentError("Claude 가 쓴 판만 고칠 수 있습니다.")
+    rs = rounds(r["subject_type"], r["subject_key"])
+    if rs[-1]["id"] != rid:
+        raise JudgmentError("뒤에 다른 판(병철의 답·메모)이 있어 고칠 수 없습니다 — 다음 판에서 바로잡으세요.")
+    note = _clean(note)
+    if not note or len(note) < 10:
+        raise JudgmentError("무엇을 왜 고치는지(note) 적어 주세요.")
+    f = {}
+    if summary is not None:
+        summary = _clean(summary)
+        if not summary or len(summary) < 10:
+            raise JudgmentError("한 줄 판단(summary)을 적어 주세요.")
+        f["summary"] = summary
+    if steps is not None:
+        f["steps"] = json.dumps(check_steps(steps), ensure_ascii=False)
+    if recommendation is not None:
+        if r["subject_type"] == "관계" or recommendation not in RECS:
+            raise JudgmentError(f"권고는 {RECS} 중 하나 (관계는 고칠 수 없음)")
+        f["recommendation"] = recommendation
+    if confidence is not None:
+        if confidence not in CONFS:
+            raise JudgmentError(f"확신은 {CONFS} 중 하나")
+        f["confidence"] = confidence
+    if not f:
+        raise JudgmentError("고칠 것(summary·steps·recommendation·confidence)이 없습니다.")
+    body = r["body"] if isinstance(r["body"], dict) else ({} if r["body"] is None else {"value": r["body"]})
+    body.setdefault("amended", []).append({"at": datetime.now().strftime("%Y-%m-%d %H:%M"), "note": note,
+                                           "fields": sorted(f)})
+    f["body"] = json.dumps(body, ensure_ascii=False)
+    _x("UPDATE jd_rounds SET " + ", ".join(f"{k} = ?" for k in f) + " WHERE id = ?", (*f.values(), rid))
+    return get_round(rid)
 
 
 # ---------------------------------------------------------------- 병철 판

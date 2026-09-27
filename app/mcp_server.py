@@ -61,7 +61,7 @@ mcp = MCPServer(
         "오케스트라 대화창에서 넘어온 조사는 우편함(mailbox_plan → claim_mailbox → answer_mailbox)으로 처리하고 답은 같은 대화에 달린다. "
         "판단 사슬(v18): 수집·제안하기 전에 judgment_plan(분야)로 병철의 지난 결정에서 배우고(to_review → 규칙 → mark_judgment_reviewed), "
         "rethink 부터 다시 판단한다. 새 수집은 분야마다 2~4건만, 모든 수집·제안에 judgment(권고·확신·이유 단계)를 붙인다. "
-        "기업 관계는 pair_review_plan → propose_relation_review(7칸 모두)로."
+        "기업 관계는 pair_review_plan → propose_relation_review(7칸 모두)로. 올린 판에서 사실·숫자 잘못을 찾으면 병철이 답하기 전에 amend_judgment 로 고친다(고친 기록이 남음)."
     ),
 )
 
@@ -1316,6 +1316,22 @@ def record_judgment(
     또는 판단 없이 들어온 것에 처음 판단을 붙일 때. 병철의 확인을 기다리는 중이면 거절된다."""
     return _jd(lambda: jd.add_claude_round(subject_type, subject_id, judgment.recommendation, judgment.confidence, judgment.summary,
                                            [x.model_dump() for x in judgment.steps]))
+
+
+@mcp.tool()
+def amend_judgment(
+    round_id: Annotated[int, Field(description="고칠 Claude 판 id (record_judgment·propose_relation_review 결과의 id/round_id)")],
+    note: Annotated[str, Field(min_length=10, description="무엇을 왜 고치나 (예: '초고 순서를 잘못 적음 — 최근 것부터 고름')")],
+    summary: Annotated[Optional[str], Field(description="새 한 줄 판단")] = None,
+    steps: Annotated[Optional[list[JudgmentStep]], Field(description="새 이유 단계 전체 (근거·반론·결론 필수)")] = None,
+    recommendation: Annotated[Optional[Literal["채택", "기각", "수정", "보류"]], Field(description="새 권고 (관계는 불가)")] = None,
+    confidence: Annotated[Optional[Literal["상", "중", "하"]], Field(description="새 확신")] = None,
+) -> dict:
+    """자기 판의 잘못(사실·숫자·추론)을 병철이 답하기 전에 고친다. 고친 기록(언제·왜)은 판에 남아 화면에 보인다.
+    병철이 이미 답했거나 메모를 달았으면 거절 — 그때는 다음 판에서 바로잡는다."""
+    return _jd(lambda: jd.amend_claude_round(round_id, note, summary,
+                                             [x.model_dump() for x in steps] if steps is not None else None,
+                                             recommendation, confidence))
 
 
 @mcp.tool()
