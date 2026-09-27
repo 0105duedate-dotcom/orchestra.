@@ -26,6 +26,7 @@
     <a href="#problem" data-tab="problem" role="tab"><span class="n">03</span>문제 정의</a>
     <a href="#insurance" data-tab="insurance" role="tab"><span class="n">04</span>보험</a>
     <a href="#memory" data-tab="memory" role="tab">기억 저장소</a>
+    <a href="#chat" data-tab="chat" role="tab" class="chattab">Claude 와 대화<span class="cbadge" id="chat-badge" hidden></span></a>
   </nav>
 </header>
 
@@ -523,6 +524,59 @@
     <div class="panel empty"><b>준비 중</b>8단계 · 4개월차부터</div>
   </section>
 
+  <section class="tab" id="tab-chat" hidden>
+    <h2>Claude 와 대화<small>노트북의 Claude Code 엔진 · 구독</small></h2>
+    <p class="sub">orchestra 자료(기억 저장소·금융·레퍼런스)와 코드를 보며 이야기합니다. 파일 수정·명령 실행은 아래에서 <b>[허락]</b>을 눌러야 실행됩니다.
+      오래 걸리는 조사(심층 분석, 커넥터가 필요한 것)는 Claude 가 <b>Cowork 우편함</b>에 넘기고, 한 시간 안에 같은 대화에 답이 달립니다.
+      Cowork 채팅의 대화와 기억은 이어지지 않습니다 — 기억 저장소와 CLAUDE.md 로 프로젝트를 압니다.</p>
+    <div class="chatgrid">
+      <aside class="panel chatside">
+        <div class="row"><b class="ptitle">대화</b><button type="button" class="mini" id="ch-new" style="margin-left:auto">+ 새 대화</button></div>
+        <div id="ch-threads" class="chthreads"></div>
+        <label class="tiny"><input type="checkbox" id="ch-archived"> 보관한 대화도</label>
+        <div id="ch-status" class="tiny chstatus"></div>
+      </aside>
+      <div class="chatmain">
+        <div class="panel chathead">
+          <div class="row">
+            <b class="ptitle" id="ch-title">대화를 고르거나 새로 시작하세요</b>
+            <span class="tiny" id="ch-sub"></span>
+            <span style="margin-left:auto" class="row">
+              <button type="button" class="mini" id="ch-rename" hidden>이름 바꾸기</button>
+              <button type="button" class="mini" id="ch-archive" hidden>보관</button>
+              <button type="button" class="mini danger" id="ch-delete" hidden>지우기</button>
+            </span>
+          </div>
+        </div>
+        <div id="ch-log" class="chlog" aria-live="polite"></div>
+        <div id="ch-approvals"></div>
+        <div class="panel chcompose">
+          <textarea id="ch-input" rows="3" placeholder="무엇이든 물어보세요. 예) 엔비디아 재고일수가 왜 늘었는지 숫자로 설명해줘 / 금융 탭 ⑤에 PBR 칸을 추가해줘 (Ctrl+Enter 보내기)"></textarea>
+          <div class="row">
+            <label class="field">모델 <select id="ch-model"><option value="">기본</option><option value="sonnet">Sonnet</option><option value="opus">Opus</option><option value="haiku">Haiku</option></select></label>
+            <label class="field" title="바로 답하지 않고 Cowork 정기 작업에 맡깁니다 (한 시간 안에 답, Bigdata.com 같은 커넥터 사용)"><input type="checkbox" id="ch-cowork"> Cowork 에 맡기기</label>
+            <span class="tiny" id="ch-run"></span>
+            <span style="margin-left:auto" class="row">
+              <button type="button" class="mini danger" id="ch-stop" hidden>멈추기</button>
+              <button type="button" class="send" id="ch-send">보내기</button>
+            </span>
+          </div>
+          <div id="ch-err" class="error"></div>
+        </div>
+        <details class="panel chapply" id="ch-apply">
+          <summary><b>업데이트 적용</b> <span class="tiny">대화에서 고친 코드를 커밋하고 서버를 다시 켭니다</span></summary>
+          <div class="row">
+            <input type="text" id="ch-apply-title" placeholder="커밋 제목 (비우면 대화 이름)" style="flex:1;min-width:200px">
+            <label class="field" title="app/ 의 파이썬(특히 mcp_server.py)을 고쳤으면 켜세요 — Cowork 쪽 도구도 새 코드를 읽습니다"><input type="checkbox" id="ch-apply-app"> Claude 데스크톱 앱도 다시 켜기</label>
+            <button type="button" class="send" id="ch-apply-go">적용</button>
+          </div>
+          <p class="tiny">화면 파일(static)만 고쳤으면 적용 없이 새로고침(F5)만 해도 됩니다. 서버가 다시 켜지는 10~40초 동안 이 화면이 잠시 끊깁니다.</p>
+          <div id="ch-apply-out" class="tiny"></div>
+        </details>
+      </div>
+    </div>
+  </section>
+
   <section class="tab" id="tab-memory" hidden>
     <h2>기억 저장소<small>모든 메뉴의 바닥</small></h2>
     <p class="sub">누가 한 말인지, 어떤 종류의 발언인지, 어떤 근거에서 나왔는지가 함께 쌓입니다.</p>
@@ -571,6 +625,7 @@
 <script src="/static/ref_drafts.js"></script>
 <script src="/static/finance.js"></script>
 <script src="/static/fin_dossier.js"></script>
+<script src="/static/chat.js"></script>
 <script src="/static/dashboard.js"></script>
 </body>
 </html>

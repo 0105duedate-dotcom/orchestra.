@@ -25,6 +25,7 @@ from app.modules.finance import collect as fin_collect  # noqa: E402
 from app.modules.finance import dossier as fin_dossier  # noqa: E402
 from app.modules.finance import scheduler as fin_scheduler  # noqa: E402
 from app.modules.finance import store as fin  # noqa: E402
+from app.modules.chat import store as chat  # noqa: E402
 from app.modules.problem import store as problems  # noqa: E402
 from app.modules.reference import collect as ref_collect  # noqa: E402
 from app.modules.reference import drafts as ref_drafts  # noqa: E402
@@ -54,7 +55,8 @@ mcp = MCPServer(
         "combine_references(mode='linked')는 연결을 따라 서로 다른 주제 3개 이상 × 주제당 1~2개를 모은다. "
         "금융 심층 분석: 병철이 채팅에서 '○○ 심층 분석해줘'라고 할 때만 add_dossier → dossier_facts → start_dossier_version → "
         "(공시·실적 통화·애널리스트 보고서·기사를 충분히 읽고) save_dossier_section × 9 → finish_dossier_version. "
-        "실적 뒤 갱신은 dossier_plan 이 알려 준다. 투자 판단(사라·팔라)은 쓰지 않는다."
+        "실적 뒤 갱신은 dossier_plan 이 알려 준다. 투자 판단(사라·팔라)은 쓰지 않는다. "
+        "오케스트라 대화창에서 넘어온 조사는 우편함(mailbox_plan → claim_mailbox → answer_mailbox)으로 처리하고 답은 같은 대화에 달린다."
     ),
 )
 
@@ -1093,6 +1095,101 @@ def get_dossier(
                              "sources": s["sources"]} for k, s in v["sections"].items()}}
     return {k: d[k] for k in ("ticker", "name", "status", "note", "peers", "latest_report")} | {
         "versions": [{k: x[k] for k in ("n", "trigger", "state", "as_of_period", "finished_at")} for x in d["versions"]], "version": v}
+
+
+# ---- 업데이트 적용 (병철 요청 2026-09-26): 커밋 → 서버 다시 켜기 → 데스크톱 앱 다시 켜기를 한 번에 (tools/apply_update.py)
+
+def _updater():
+    import importlib.util
+    path = Path(__file__).resolve().parents[1] / "tools" / "apply_update.py"
+    spec = importlib.util.spec_from_file_location("orchestra_apply_update", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@mcp.tool()
+def apply_update(
+    message: Annotated[str, Field(min_length=10, description="커밋 메시지: 첫 줄 = 무엇을 바꿨나(한국어 한 줄), 빈 줄, '- ' 목록으로 바뀐 점, "
+                                                          "끝에 세션이 알려 준 서명 줄(없으면 'Co-Authored-By: Claude <noreply@anthropic.com>')")],
+    restart_server: Annotated[bool, Field(description="웹 서버를 다시 켤지 — app/ 의 파이썬·config 를 바꿨으면 True, 화면 파일(static)·문서만이면 False")] = True,
+    restart_app: Annotated[bool, Field(description="Claude 데스크톱 앱을 다시 켤지 — mcp_server.py 나 app/ 의 파이썬을 바꿨으면 True(새 MCP 도구·코드를 읽게). "
+                                                   "다시 켜는 동안 노트북 연결이 1~2분 끊긴다")] = False,
+    commit: Annotated[bool, Field(description="git 커밋 (바뀐 파일이 없으면 건너뜀)")] = True,
+    install_deps: Annotated[bool, Field(description="requirements.txt 패키지 설치 (이미 있으면 몇 초, 서버 다시 켜기 전에)")] = True,
+) -> dict:
+    """노트북(C:\\orchestra)에 올려 둔 코드 바꿈을 적용한다: git 커밋 → 웹 서버 다시 켜기 → (restart_app) Claude 데스크톱 앱 다시 켜기.
+    병철이 요청한 코드 수정을 노트북에 올린 뒤에만 쓴다. 따로 떨어진 프로세스로 돌고 바로 돌아온다(job 이름) —
+    결과는 update_status 또는 data\\update_result.json(같은 job 인지 확인) · logs\\update.log.
+    .env·data·logs·inbox 는 .gitignore 라 커밋되지 않는다. push 는 하지 않는다."""
+    try:
+        job = _updater().spawn(commit=commit, server=restart_server, app=restart_app, message=message, deps=install_deps)
+    except Exception as e:
+        raise ToolError(f"업데이트 적용을 시작하지 못함: {type(e).__name__}: {e}") from None
+    return {"job": job, "started": True, "steps": [n for n, on in (("커밋", commit), ("패키지 설치", install_deps), ("서버 다시 켜기", restart_server),
+                                                                    ("데스크톱 앱 다시 켜기", restart_app)) if on],
+            "note": "몇 초~몇 분 걸림. update_status 로 확인. 앱을 다시 켜면 이 연결이 잠시 끊겼다가 돌아온다."}
+
+
+@mcp.tool()
+def update_status() -> dict:
+    """마지막 업데이트 적용 결과(data\\update_result.json: job·단계마다 ok/오류·커밋)와 logs\\update.log 끝 20줄."""
+    root = Path(__file__).resolve().parents[1]
+    res = root / "data" / "update_result.json"
+    logf = root / "logs" / "update.log"
+    out = {"result": json.loads(res.read_text(encoding="utf-8")) if res.exists() else None}
+    out["log_tail"] = logf.read_text(encoding="utf-8").splitlines()[-20:] if logf.exists() else []
+    return out
+
+
+# ---- 오케스트라 대화창 ↔ Cowork 우편함 (v17): 오래 걸리는 조사는 대화창의 Claude 가 넘기고, Cowork 정기 작업이 같은 대화에 답을 단다
+
+def _chat(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except chat.ChatError as e:
+        raise ToolError(str(e)) from None
+
+
+class MailSource(BaseModel):
+    title: str = Field(description="자료 이름 (예: 'NVIDIA 10-Q FY27 Q2', 'Bigdata.com — Morgan Stanley 보고서 요약')")
+    url: Optional[str] = Field(default=None, description="주소")
+    date: Optional[str] = Field(default=None, description="자료 날짜 YYYY-MM-DD")
+
+
+@mcp.tool()
+def queue_for_cowork(
+    thread_id: Annotated[int, Field(description="오케스트라 대화 id (대화창 지시문에 적힌 thread_id)")],
+    request: Annotated[str, Field(min_length=10, description="Cowork 가 할 일: 무엇을, 왜, 병철이 말한 조건·관심사까지 (예: 'NVDA 심층 분석 — "
+                                                          "병철 관심: 해자가 얼마나 단단한가, 동종 AMD·AVGO')")],
+) -> dict:
+    """[오케스트라 대화창용] 오래 걸리거나 커넥터(Bigdata.com 등)가 필요한 조사를 Cowork 우편함에 넘긴다.
+    Cowork 정기 작업이 한 시간 안에 처리하고 같은 대화에 답을 단다."""
+    b = _chat(chat.add_mailbox, thread_id, request, "claude")
+    return {"id": b["id"], "state": b["state"], "note": "Cowork 정기 작업이 한 시간 안에 이 대화에 답을 답니다."}
+
+
+@mcp.tool()
+def mailbox_plan(limit: Annotated[int, Field(ge=1, le=10, description="몇 건")] = 3) -> dict:
+    """[Cowork 정기 작업용] 오케스트라 대화창에서 넘어온 조사 요청 — 오래된 것부터. context = 그 대화의 최근 메시지(무슨 이야기 중이었나)."""
+    return chat.mailbox_plan(limit)
+
+
+@mcp.tool()
+def claim_mailbox(mailbox_id: Annotated[int, Field(description="우편함 id")]) -> dict:
+    """[Cowork 정기 작업용] 이 요청을 지금 처리한다고 표시 ('처리 중', 3시간 넘게 답이 없으면 다시 차례가 됨)."""
+    return _chat(chat.claim_mailbox, mailbox_id)
+
+
+@mcp.tool()
+def answer_mailbox(
+    mailbox_id: Annotated[int, Field(description="우편함 id")],
+    answer: Annotated[str, Field(min_length=20, description="답 (마크다운). 병철에게 쓰는 말투, 개념을 먼저 풀고 순서대로. 오케스트라에 저장한 것이 있으면 어디서 보는지")],
+    sources: Annotated[Optional[list[MailSource]], Field(description="쓴 자료")] = None,
+) -> dict:
+    """[Cowork 정기 작업용] 우편함 요청에 답한다 — 오케스트라의 같은 대화에 'Cowork' 메시지로 달린다."""
+    b = _chat(chat.answer_mailbox, mailbox_id, answer, [x.model_dump() for x in sources or []])
+    return {"id": b["id"], "state": b["state"], "thread_id": b["thread_id"]}
 
 
 if __name__ == "__main__":

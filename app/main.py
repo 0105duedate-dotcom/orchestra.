@@ -15,6 +15,8 @@ from pydantic import BaseModel, Field
 
 from app.core import memory
 from app.core.db import KIND_VALUES, ROOT_DIR, WHO_VALUES, init_db
+from app.modules.chat import store as chat_store
+from app.modules.chat.router import router as chat_router
 from app.modules.dashboard.router import router as dashboard_router
 from app.modules.finance import scheduler as finance_scheduler
 from app.modules.finance.router import router as finance_router
@@ -30,6 +32,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    chat_store.orphan_runs()  # 서버가 꺼지며 끊긴 대화 답은 '실패'로 정리
     inbox_watcher.start()  # inbox 자동 가져오기 (.env ORCHESTRA_AUTO_IMPORT=0 이면 꺼짐)
     finance_scheduler.start()  # 금융 자료 하루 한 번 (.env ORCHESTRA_FIN_AUTO=0 이면 꺼짐)
     yield
@@ -43,6 +46,7 @@ app.include_router(problem_router)  # 5단계 문제 정의
 app.include_router(reference_router)  # 레퍼런스
 app.include_router(finance_router)  # 6단계 금융
 app.include_router(dashboard_router)  # 대시보드
+app.include_router(chat_router)  # Claude 대화창 (v17)
 
 
 @app.middleware("http")

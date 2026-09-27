@@ -155,12 +155,45 @@
   - MCP: add_problem_candidate(항상 '후보') / set_insurability / list_problems. 결정 도구는 MCP에 만들지 않는다
 - insurance: 보험 상품개발 실무 단계별 학습, 요율 산출 실습
 
+- chat: 오케스트라 안의 Claude 대화창(v17, 병철 요청 2026-09-26) — 화면 static/chat.js 'Claude 와 대화' 탭, 코드 app/modules/chat/
+  - 엔진(engine.py): 노트북의 Claude Code 를 Agent SDK(claude-agent-sdk, requirements.txt — 윈도우 휠에 claude.exe 가 들어 있음)로 부름.
+    인증 기본 = 병철의 Claude 구독 로그인(%USERPROFILE%\.claude\.credentials.json 또는 .env CLAUDE_CODE_OAUTH_TOKEN). 구독 모드에선 ANTHROPIC_API_KEY 를
+    빈 값으로 넘겨 API 요금이 나가지 않게 함. .env ORCHESTRA_CHAT_AUTH=api 면 ANTHROPIC_API_KEY(종량제). 로그인: tools\claude_login.bat
+    (Anthropic 도움말 2026-06: 본인 프로젝트에서 본인 구독으로 Agent SDK 사용 가능, 남에게 제공하는 제품에 구독 로그인은 금지 — 정책 바뀌면 api 로)
+  - 한 번 답 = 따로 스레드(윈도우는 ProactorEventLoop) + ClaudeSDKClient. cwd=C:\orchestra, setting_sources=['project'](CLAUDE.md 읽음),
+    MCP 는 orchestra-memory 를 이름 'orchestra' 로(strict), system_prompt = claude_code 프리셋 + engine.system_append(병철 소개·규칙·thread_id).
+    이어 말하기 = chat_threads.session_id 로 resume (세션을 못 찾으면 새로 시작하고 알림). 답은 글자가 오는 대로(StreamEvent) DB 에 쌓고 화면이 1초마다 가져감.
+    창 없는 서버가 claude.exe 를 띄울 때 까만 창이 안 뜨게 anyio.open_process 에 CREATE_NO_WINDOW 를 끼움
+  - 도구 권한(engine.policy, PreToolUse 훅 + can_use_tool): 읽기·검색·웹·orchestra 도구 = 바로 / 파일 고치기·명령 실행·record_my_decision·다른 MCP =
+    병철이 화면에서 [허락](chat_approvals, 15분 넘으면 하지 않음, 거절 이유는 Claude 에게 전달) / .env 등 비밀값, C:\orchestra 밖·data·.git·.venv·logs 고치기,
+    환경변수 보는 명령, MCP apply_update·우편함 처리 도구 = 막음. 허락·거절은 대화에 system 줄로 남음
+  - 대화창에서 고친 코드는 Claude 가 커밋하지 않음 — 화면 [업데이트 적용](POST /api/chat/apply-update → tools/apply_update.py: 커밋 → 패키지 설치 → 서버 → (선택) 앱)
+  - Cowork 우편함(chat_mailbox): 오래 걸리는 조사(심층 분석·관계 탐구·커넥터가 필요한 것)는 대화창 Claude 가 MCP queue_for_cowork 로,
+    또는 병철이 [Cowork 에 맡기기]로 넣음 → Cowork 정기 작업 'orchestra 대화창 우편함 (매시간)'이 mailbox_plan → claim_mailbox → 조사 → answer_mailbox
+    → 같은 대화에 'Cowork 답'(role=cowork, 자료 목록)으로 달림. 3시간 넘게 '처리 중'이면 다시 차례
+  - 테이블(v17): chat_threads(title, session_id, model, archived) · chat_messages(role user/assistant/tool/error/cowork/system, body, meta JSON) ·
+    chat_runs(도는 중/끝/실패/멈춤, result JSON: 걸린 시간·오간 횟수·모델) · chat_approvals · chat_mailbox. 서버가 켜질 때 '도는 중'은 '실패'로 정리
+  - API /api/chat: status · threads(GET/POST, PATCH 이름·모델·보관, DELETE) · threads/{id}?after= · send(to_cowork) · stop · approvals/{id} ·
+    mailbox/{id}/cancel · apply-update · update-status. MCP: queue_for_cowork(대화창용), mailbox_plan·claim_mailbox·answer_mailbox(Cowork 정기 작업용)
+  - Cowork 채팅과 대화·기억이 이어지지 않음. 모델 고르기: 기본/Sonnet/Opus/Haiku(대화마다)
+
 ## 기억 저장소 (모든 모듈의 바닥)
 - notes 테이블. 반드시 app/core/memory.py 함수로만 읽고 쓴다
 - who: byeong | claude | meta   (meta는 수집 전용, 판단하지 않음)
 - kind: 질문 | 제안 | 결정 | 반박 | 메모 | 결론 | 수집
 - stage: 모듈 이름
 - kind=결정 은 사용자만 내린다. 자동 코드가 사용자 이름으로 결정을 기록하면 안 된다
+
+## 업데이트 적용 (병철 요청 2026-09-26, tools/apply_update.py · 업데이트.bat)
+- Claude 가 코드를 C:\orchestra 에 올린 뒤: MCP apply_update(message, restart_server, restart_app) 한 번 →
+  따로 떨어진 프로세스(가상환경 실행기를 거치지 않은 pythonw, 작업 묶음에서 떨어져 나옴)가 git add -A·commit(-F, data\update_message.txt)
+  → 서버 다시 켜기(server.pid 의 pythonw 끄고 tools\serve.py 다시, 브라우저는 안 엶) → (restart_app) Claude 데스크톱 앱 다시 켜기
+  (claude.exe 중 resources\app.asar 가 있거나 --type= 도우미를 거느린 것만 끔 — Claude Code 명령줄은 건드리지 않음,
+  시작 메뉴 Get-StartApps 'Claude' 로 다시 켬, 없으면 exe). 앱은 맨 마지막(노트북 연결이 1~2분 끊김)
+- 단계: 커밋 → (--deps) requirements.txt 설치 → 서버 → (--app) 앱. 결과 data\update_result.json(job·단계마다 ok/오류·커밋) · logs\update.log, MCP update_status. push 는 하지 않음
+- 화면 파일(static)만 바꿨으면 restart_server·restart_app 모두 False(브라우저 새로고침), app/ 파이썬이면 둘 다 True(MCP 서버도 같은 코드를 읽음)
+- 병철이 손으로: C:\orchestra\업데이트.bat 더블클릭(전부) / '업데이트.bat noapp'(앱은 그대로). 끝나면 브라우저를 엶
+- 노트북의 리눅스 셸(device_bash)에서 git 을 쓰면 잠금 파일을 못 지워 .git\index.lock 이 남는다 — 읽기만, git --no-optional-locks
 
 ## 규칙
 - 계층 분리: 수집(modules/*/collect.py) / 모듈 로직 / 저장(core) / API / 화면(static)
@@ -170,3 +203,4 @@
 - 차트는 CDN의 Chart.js, 그래프는 cytoscape.js 사용
 - 사용자는 머신러닝을 모른다. ML 관련 설명은 아주 기초적인 수준으로
 - 작업이 끝나면: 서버 실행 확인 → 무엇이 바뀌었는지 한국어로 짧게 설명 → git commit
+  (오케스트라 대화창 안에서는 커밋하지 않고 병철에게 화면의 [업데이트 적용]을 누르라고 안내 — 서버가 다시 켜지면 대화가 끊김)

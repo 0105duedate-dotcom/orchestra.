@@ -19,7 +19,7 @@ BACKUP_DIR = DB_PATH.parent / "backups"
 WHO_VALUES = ("byeong", "claude", "meta")
 KIND_VALUES = ("질문", "제안", "결정", "반박", "메모", "결론", "수집")
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 # 문제 정의 모듈(5단계)
 PROBLEM_STATUS = ("후보", "보류", "채택", "기각")
@@ -693,10 +693,84 @@ CREATE TABLE IF NOT EXISTS fin_dossier_sections (
             conn.execute(stmt)
 
 
+CHAT_ROLES = ("user", "assistant", "tool", "error", "cowork", "system")
+CHAT_RUN_STATES = ("도는 중", "끝", "실패", "멈춤")
+CHAT_APPROVAL_STATES = ("대기", "허락", "거절", "시간 초과")
+MAILBOX_STATES = ("대기", "처리 중", "답함", "취소")
+
+
+def _migrate_to_17(conn: sqlite3.Connection) -> None:
+    """오케스트라 안의 Claude 대화창(병철 요청 2026-09-26).
+
+    - chat_threads: 대화 하나 (session_id = 노트북 Claude Code(Agent SDK) 대화 id — 이어 말하기)
+    - chat_messages: 병철 말 · Claude 답 · 도구 사용 줄 · 오류 · Cowork 가 우편함으로 단 답
+    - chat_runs: Claude 가 한 번 답하는 동안 (도는 중 → 끝/실패/멈춤)
+    - chat_approvals: 파일 수정·명령 실행 전에 병철의 허락을 기다리는 것
+    - chat_mailbox: 오래 걸리는 조사를 Cowork 정기 작업에 넘긴 것 (답은 같은 대화에 cowork 로 달림)
+    """
+    who = _in_list(WHO_VALUES)
+    ddl = f"""
+CREATE TABLE IF NOT EXISTS chat_threads (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    title       TEXT NOT NULL DEFAULT '새 대화',
+    session_id  TEXT,
+    model       TEXT,
+    archived    INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE TABLE IF NOT EXISTS chat_runs (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id    INTEGER NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+    state        TEXT NOT NULL DEFAULT '도는 중' CHECK (state IN ({_in_list(CHAT_RUN_STATES)})),
+    error        TEXT,
+    result       TEXT,
+    started_at   TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    finished_at  TEXT
+);
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id   INTEGER NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+    run_id      INTEGER REFERENCES chat_runs(id) ON DELETE SET NULL,
+    role        TEXT NOT NULL CHECK (role IN ({_in_list(CHAT_ROLES)})),
+    body        TEXT NOT NULL DEFAULT '',
+    meta        TEXT,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE INDEX IF NOT EXISTS chat_messages_thread ON chat_messages(thread_id, id);
+CREATE TABLE IF NOT EXISTS chat_approvals (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id      INTEGER REFERENCES chat_runs(id) ON DELETE CASCADE,
+    thread_id   INTEGER NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+    tool        TEXT NOT NULL,
+    input       TEXT,
+    summary     TEXT,
+    state       TEXT NOT NULL DEFAULT '대기' CHECK (state IN ({_in_list(CHAT_APPROVAL_STATES)})),
+    reason      TEXT,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    decided_at  TEXT
+);
+CREATE TABLE IF NOT EXISTS chat_mailbox (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id    INTEGER REFERENCES chat_threads(id) ON DELETE SET NULL,
+    request      TEXT NOT NULL,
+    state        TEXT NOT NULL DEFAULT '대기' CHECK (state IN ({_in_list(MAILBOX_STATES)})),
+    answer       TEXT,
+    sources      TEXT NOT NULL DEFAULT '[]',
+    created_by   TEXT NOT NULL CHECK (created_by IN ({who})),
+    created_at   TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    answered_at  TEXT
+);
+"""
+    for stmt in ddl.split(";\n"):
+        if stmt.strip():
+            conn.execute(stmt)
+
+
 MIGRATIONS = {2: _migrate_to_2, 3: _migrate_to_3, 4: _migrate_to_4, 5: _migrate_to_5, 6: _migrate_to_6,
               7: _migrate_to_7, 8: _migrate_to_8, 9: _migrate_to_9, 10: _migrate_to_10, 11: _migrate_to_11,
               12: _migrate_to_12, 13: _migrate_to_13, 14: _migrate_to_14,
-              15: _migrate_to_15, 16: _migrate_to_16}
+              15: _migrate_to_15, 16: _migrate_to_16, 17: _migrate_to_17}
 
 
 def _backup(db_path: Path, from_version: int) -> Path:
