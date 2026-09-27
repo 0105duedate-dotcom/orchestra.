@@ -587,6 +587,8 @@
     lastLinks = g.links || [];
     drawGraph(g);
     drawCandidates(all.filter(e => e.status === "후보"), all);
+    window.judgmentUI?.mount($("e-review"), "금융", { compact: true, types: ["관계"],
+      onCount: (n) => { $("e-rev-info").textContent = n ? `${n}쌍이 확인을 기다림` : ""; } });
     loadResearch();
     loadExplain();
   }
@@ -809,6 +811,7 @@
       if (view === "company") await initCompany();
       if (view === "graph") { await loadScript("cytoscape").catch(() => {}); await loadGraph(); }
       if (view === "dossier") document.dispatchEvent(new CustomEvent("findossier"));   // fin_dossier.js
+      if (view === "judgment") window.judgmentUI?.mount($("fv-judgment"), "금융");   // judgment.js (v18)
     } catch (e) { console.error(e); }
   }
 
@@ -919,6 +922,9 @@
       setTimeout(() => $("e-graph").scrollIntoView({ behavior: "smooth", block: "center" }), 300);
     },
   };
+
+  // 관계 검토를 확정하면 그래프·후보 목록도 새로
+  document.addEventListener("judgment-changed", (e) => { if (e.detail === "금융" && view === "graph") loadGraph(); });
 
   document.addEventListener("tabshown", (e) => {
     if (e.detail !== "finance") return;

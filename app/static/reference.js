@@ -186,7 +186,8 @@
     $("r-grid").hidden = v !== "posts";
     $("r-design").hidden = v !== "design";
     $("r-links").hidden = v !== "content";
-    for (const k of ["themes", "saved", "map", "drafts", "style"]) $(`r-${k}`).hidden = v !== k;
+    for (const k of ["themes", "saved", "map", "drafts", "style", "judgment"]) $(`r-${k}`).hidden = v !== k;
+    if (v === "judgment") window.judgmentUI?.mount($("r-judgment"), "레퍼런스");   // judgment.js (v18)
     if (v === "design") renderDesign();
     if (v === "content") renderLinks();
     // 주제 색인 · 저장한 조합 · 주제 지도는 ref_index.js, 초고 · 문체 장부는 ref_drafts.js 가 그린다

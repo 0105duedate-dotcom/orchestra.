@@ -18,6 +18,7 @@ from app.core.db import KIND_VALUES, ROOT_DIR, WHO_VALUES, init_db
 from app.modules.chat import store as chat_store
 from app.modules.chat.router import router as chat_router
 from app.modules.dashboard.router import router as dashboard_router
+from app.modules.judgment.router import router as judgment_router
 from app.modules.finance import scheduler as finance_scheduler
 from app.modules.finance.router import router as finance_router
 from app.modules.problem.router import router as problem_router
@@ -47,6 +48,7 @@ app.include_router(reference_router)  # 레퍼런스
 app.include_router(finance_router)  # 6단계 금융
 app.include_router(dashboard_router)  # 대시보드
 app.include_router(chat_router)  # Claude 대화창 (v17)
+app.include_router(judgment_router)  # 판단 사슬 (v18)
 
 
 @app.middleware("http")

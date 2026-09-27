@@ -699,3 +699,73 @@ pre.add { background: color-mix(in srgb, var(--pine) 12%, transparent); border: 
   .chappr .diff { grid-template-columns: 1fr; }
   nav a.chattab { margin-left: 0; }
 }
+
+/* ---- 판단 사슬 (v18) */
+.jdhead .jdstats b { font-size: 15px; color: var(--pine); }
+.jdtrendrow { margin-top: 8px; }
+.jdtrend { display: inline-flex; gap: 4px; align-items: flex-end; height: 46px; }
+.jdtrend .bar { position: relative; width: 26px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.jdtrend .bar i { display: block; width: 100%; height: var(--h); background: color-mix(in srgb, var(--pine) 55%, transparent); border-radius: 2px 2px 0 0; }
+.jdtrend .bar b { position: absolute; top: -2px; font-size: 9.5px; font-weight: 500; color: var(--muted); }
+.jdcard { border-left: 3px solid var(--indigo); }
+.jdcard .jdlabel { font-size: 14px; }
+.jdsum { margin: 6px 0; font-weight: 600; font-size: 13.5px; line-height: 1.55; }
+.jdsteps { margin: 4px 0 8px; padding-left: 20px; font-size: 13px; line-height: 1.65; }
+.jdsteps li { margin: 2px 0; }
+.jdk { display: inline-block; min-width: 3.6em; font-size: 11px; font-weight: 700; color: var(--muted); }
+.jdk.k-근거 { color: var(--indigo); } .jdk.k-반론 { color: var(--clay); } .jdk.k-결론 { color: var(--pine); } .jdk.k-확인할\ 것 { color: var(--gold); }
+.badge.jdtype { color: var(--indigo); border-color: var(--indigo); }
+.badge.jdrec.ok, .badge.jdact.ok { color: var(--pine); border-color: var(--pine); }
+.badge.jdrec.bad, .badge.jdact.bad { color: var(--clay); border-color: var(--clay); }
+.badge.jdrec.mid, .badge.jdact.mid, .badge.mid { color: var(--gold); border-color: var(--gold); }
+.badge.jdact.c { color: var(--indigo); border-color: var(--indigo); }
+.badge.jdconf.c-상 { border-style: solid; } .badge.jdconf.c-하 { border-style: dashed; }
+.badge.jdv.v-있음 { color: var(--pine); border-color: var(--pine); font-weight: 700; }
+.badge.jdv.v-모름 { border-style: dashed; }
+.jdslots td.wrap { white-space: normal; min-width: 240px; line-height: 1.5; }
+.jdslots tr.v-없음 td, .jdslots tr.v-모름 td { color: var(--muted); }
+.jdslots tr.v-없음 td b, .jdslots tr.v-모름 td b { color: var(--ink); }
+.jdpick { min-width: 190px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+.seg button { font: inherit; font-size: 12px; background: var(--card); color: var(--ink); border: none; border-right: 1px solid var(--line); padding: 3px 9px; cursor: pointer; }
+.seg button:last-child { border-right: none; }
+.seg button[aria-pressed=true][data-d=채택] { background: var(--pine); color: var(--card); }
+.seg button[aria-pressed=true][data-d=기각] { background: var(--clay); color: var(--card); }
+.seg button[aria-pressed=true][data-d=수정] { background: var(--gold); color: var(--card); }
+.jdfix { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.jdfix input { font-size: 12px; }
+.jdcard textarea[data-basis] { width: 100%; min-height: 0; margin-top: 6px; }
+.jdbtns { flex-wrap: wrap; gap: 6px; }
+.jdmemo { margin: 4px 0; }
+.jdsvg { display: block; margin: 6px 0 2px; }
+.jdsvg .jdlane { stroke: var(--line); stroke-width: 1; }
+.jdsvg .jdgrid { stroke: var(--line); stroke-width: .5; stroke-dasharray: 2 3; }
+.jdsvg .jdtick, .jdsvg .jdlanel { fill: var(--muted); font-size: 10.5px; font-family: var(--sans); }
+.jdsvg .jdlanel { font-weight: 700; }
+.jdsvg .jdlink { fill: none; stroke: var(--muted); stroke-width: 1; opacity: .45; }
+.jdsvg .jdlink.hl { stroke: var(--gold); stroke-width: 2.4; opacity: 1; }
+.jdsvg .jddot.click { cursor: pointer; }
+.jdsvg .jddot.click:hover circle, .jdsvg .jddot.click:hover path { stroke-width: 3.5; }
+.jdlegend .lg { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--c); margin: 0 3px 0 8px; vertical-align: -1px; }
+.jdlegend .lg:first-child { margin-left: 0; }
+.jdchain { border-left: 3px solid var(--gold); }
+.jdchainlist { list-style: none; padding: 0; margin: 8px 0 0; }
+.jdr { border: 1px solid var(--line); border-radius: 4px; padding: 8px 12px; margin: 0; background: var(--card); }
+.jdr.claude { border-left: 3px solid var(--indigo); margin-right: 12%; }
+.jdr.byeong { border-left: 3px solid var(--pine); margin-left: 12%; }
+.jdr.legacy { opacity: .75; }
+.jdarrow { text-align: center; color: var(--muted); margin: 2px 0 -2px; }
+.jdbasis { margin: 6px 0; font-size: 13px; }
+.jdlesson { margin: 6px 0 0; padding: 5px 9px; background: var(--sunk); border-radius: 3px; font-size: 12.5px; }
+.jdrg ul { margin: 4px 0 10px; padding-left: 18px; }
+.jdrg li { margin: 4px 0; font-size: 13px; line-height: 1.5; }
+.jdrg li.off { opacity: .5; text-decoration: line-through; }
+.jdrg li .mini { margin-left: 4px; }
+.jddialog { border: none; padding: 0; max-width: min(900px, 94vw); width: 94vw; background: transparent; }
+.jddialog::backdrop { background: rgba(0,0,0,.35); }
+.jddialog .panel { max-height: 86vh; overflow-y: auto; margin: 0; }
+.jdwrapdet > summary { cursor: pointer; }
+@media (max-width: 720px) {
+  .jdr.claude, .jdr.byeong { margin-left: 0; margin-right: 0; }
+  .jdslots td.wrap { min-width: 180px; }
+}

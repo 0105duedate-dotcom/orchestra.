@@ -19,7 +19,7 @@ BACKUP_DIR = DB_PATH.parent / "backups"
 WHO_VALUES = ("byeong", "claude", "meta")
 KIND_VALUES = ("질문", "제안", "결정", "반박", "메모", "결론", "수집")
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 # 문제 정의 모듈(5단계)
 PROBLEM_STATUS = ("후보", "보류", "채택", "기각")
@@ -767,10 +767,116 @@ CREATE TABLE IF NOT EXISTS chat_mailbox (
             conn.execute(stmt)
 
 
+JD_DOMAINS = ("금융", "레퍼런스", "문제 정의")
+JD_TYPES = ("관계", "견해", "조합", "글", "연결", "문제")
+JD_ACTIONS = ("제안", "다시 판단", "확정", "채택", "기각", "수정", "보류", "다시 생각", "메모")
+
+
+def _migrate_to_18(conn: sqlite3.Connection) -> None:
+    """판단 사슬(병철 요청 2026-09-27): Claude 의 판단(이유 단계·권고·확신) ↔ 병철의 결정·근거가 번갈아 이어지는 기록 + 판단 장부.
+
+    - jd_rounds: 한 대상(관계 쌍·조합·문제·글·견해·연결)에 대한 판 하나. n = 사슬 안 순서. who claude/byeong.
+    - jd_rules: 병철의 결정·근거에서 Claude 가 뽑은 판단 규칙 (다음 판단 전에 읽음).
+    예전 기록(조합·문제·채택된 관계)은 legacy 판으로 옮겨 시간 축에 보이게 한다.
+    """
+    who = _in_list(WHO_VALUES)
+    ddl = f"""
+CREATE TABLE IF NOT EXISTS jd_rounds (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    domain          TEXT NOT NULL CHECK (domain IN ({_in_list(JD_DOMAINS)})),
+    subject_type    TEXT NOT NULL CHECK (subject_type IN ({_in_list(JD_TYPES)})),
+    subject_key     TEXT NOT NULL,
+    subject_label   TEXT,
+    n               INTEGER NOT NULL,
+    who             TEXT NOT NULL CHECK (who IN ('claude', 'byeong')),
+    action          TEXT NOT NULL CHECK (action IN ({_in_list(JD_ACTIONS)})),
+    recommendation  TEXT,
+    confidence      TEXT,
+    summary         TEXT,
+    steps           TEXT NOT NULL DEFAULT '[]',
+    body            TEXT,
+    basis           TEXT,
+    agree           REAL,
+    lesson          TEXT,
+    reviewed_at     TEXT,
+    legacy          INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    UNIQUE (subject_type, subject_key, n)
+);
+CREATE INDEX IF NOT EXISTS jd_rounds_domain ON jd_rounds(domain, created_at);
+CREATE TABLE IF NOT EXISTS jd_rules (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    domain        TEXT NOT NULL CHECK (domain IN ({_in_list(JD_DOMAINS)})),
+    subject_type  TEXT,
+    category      TEXT NOT NULL,
+    rule          TEXT NOT NULL,
+    examples      TEXT NOT NULL DEFAULT '[]',
+    strength      INTEGER NOT NULL DEFAULT 1,
+    source        TEXT,
+    state         TEXT NOT NULL DEFAULT '켜짐' CHECK (state IN ('켜짐', '꺼짐')),
+    created_by    TEXT NOT NULL CHECK (created_by IN ({who})),
+    created_at    TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at    TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+"""
+    for stmt in ddl.split(";\n"):
+        if stmt.strip():
+            conn.execute(stmt)
+
+    def tables():
+        return {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+    def note(nid):
+        if not nid:
+            return None
+        r = conn.execute("SELECT basis, created_at, body FROM notes WHERE id = ?", (nid,)).fetchone()
+        return r
+
+    def add(domain, typ, key, label, n, who_, action, summary, created_at, basis=None, body=None):
+        conn.execute("INSERT OR IGNORE INTO jd_rounds (domain, subject_type, subject_key, subject_label, n, who, action, summary, basis, body, "
+                     "legacy, reviewed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+                     (domain, typ, key, label, n, who_, action, summary, basis, body, created_at, created_at))
+
+    have = tables()
+    if "ref_combos" in have:
+        for cid, title, synth, status, dn, created in conn.execute(
+                "SELECT id, title, synthesis, status, decision_note_id, created_at FROM ref_combos").fetchall():
+            add("레퍼런스", "조합", str(cid), title, 1, "claude", "제안", (synth or title or "")[:300], created)
+            nt = note(dn)
+            if nt and status in ("채택", "보관"):
+                add("레퍼런스", "조합", str(cid), title, 2, "byeong", "채택" if status == "채택" else "기각", nt[2][:300], nt[1], nt[0])
+    if "problems" in have:
+        for pid, title, status, dn, created, by in conn.execute(
+                "SELECT id, title, status, decision_note_id, created_at, created_by FROM problems").fetchall():
+            if by == "claude":
+                add("문제 정의", "문제", str(pid), title, 1, "claude", "제안", title, created)
+            nt = note(dn)
+            if nt and status in ("채택", "보류", "기각"):
+                add("문제 정의", "문제", str(pid), title, 2 if by == "claude" else 1, "byeong", status, nt[2][:300], nt[1], nt[0])
+    if "fin_edges" in have:
+        pairs = {}
+        for eid, src, dst, kind, item, status, dn, created in conn.execute(
+                "SELECT id, src, dst, kind, item, status, decision_note_id, created_at FROM fin_edges WHERE status IN ('채택', '기각') "
+                "ORDER BY created_at").fetchall():
+            a, b = sorted((src, dst))
+            pairs.setdefault(f"{a}|{b}", []).append((eid, src, dst, kind, item, status, dn, created))
+        for key, es in pairs.items():
+            add("금융", "관계", key, key.replace("|", " ↔ "), 1, "claude", "제안",
+                "; ".join(f"{e[1]}→{e[2]} {e[3]}: {e[4] or ''}" for e in es)[:300], es[0][7])
+            n = 2
+            for e in es:
+                nt = note(e[6])
+                if nt:
+                    add("금융", "관계", key, key.replace("|", " ↔ "), n, "byeong", e[5], nt[2][:300], nt[1], nt[0],
+                        '{"edge": %d}' % e[0])
+                    n += 1
+
+
 MIGRATIONS = {2: _migrate_to_2, 3: _migrate_to_3, 4: _migrate_to_4, 5: _migrate_to_5, 6: _migrate_to_6,
               7: _migrate_to_7, 8: _migrate_to_8, 9: _migrate_to_9, 10: _migrate_to_10, 11: _migrate_to_11,
               12: _migrate_to_12, 13: _migrate_to_13, 14: _migrate_to_14,
-              15: _migrate_to_15, 16: _migrate_to_16, 17: _migrate_to_17}
+              15: _migrate_to_15, 16: _migrate_to_16, 17: _migrate_to_17,
+              18: _migrate_to_18}
 
 
 def _backup(db_path: Path, from_version: int) -> Path:

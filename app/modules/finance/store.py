@@ -733,8 +733,8 @@ def list_edges(status: Optional[str] = None, ticker: Optional[str] = None) -> li
     return _decorate(_q(sql, params))
 
 
-def decide_edge(eid: int, decision: str, basis: str) -> dict:
-    """병철의 채택·기각. 화면 버튼에서만 부른다."""
+def decide_edge(eid: int, decision: str, basis: str, record: bool = True) -> dict:
+    """병철의 채택·기각. 화면 버튼에서만 부른다. 판단 사슬(v18)에도 병철 판으로 남긴다."""
     if decision not in EDGE_DECISIONS:
         raise FinanceError(f"결정은 {EDGE_DECISIONS} 중 하나")
     basis = _clean(basis)
@@ -754,6 +754,9 @@ def decide_edge(eid: int, decision: str, basis: str) -> dict:
                          "WHERE id = ?", (decision, note["id"], eid))
     finally:
         conn.close()
+    if record:
+        from app.modules.judgment import store as judgment
+        judgment.record_external("관계", f"{e['src']}|{e['dst']}", decision, basis, {"edge": eid, "sentence": e["sentence"]})
     return get_edge(eid)
 
 

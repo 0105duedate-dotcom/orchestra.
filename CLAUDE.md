@@ -126,7 +126,7 @@
     원문 전체는 저장하지 않는다: 링크 + Claude 가 쓴 요약(content_desc) + 300자 이하 인용(caption) + 키워드
     reading.py: fetch_web_text(노트북에서 본문 뽑기, 표준 라이브러리) / save_reading / 읽어 줘 대기열(data/reading_queue.json)
     읽을 곳 config/reading_sources.json (20곳, 2026-09 영화·음악·책 사이트 추가). 브라우저: 크롬 확장은 미연결, 데스크톱 앱 브라우저 창으로 읽을 수 있음(사이트마다 허용)
-    정기 작업: 'orchestra 인문학 글 읽기 (매일)' 하루 12편 이하 + 대기열 전부 / 'orchestra 레퍼런스 정리 (3일마다)' 는 가져오기·설명·색인·조합만(읽기 없음)
+    정기 작업: 'orchestra 인문학 글 읽기 (매일)' 하루 2~4편(v18부터, 판단과 함께) + 대기열 전부 / 'orchestra 레퍼런스 정리 (3일마다)' 는 가져오기·설명·색인·조합만(읽기 없음)
     정기 작업은 노트북 도구(orchestra-memory)를 쓰므로 반드시 '이 컴퓨터 필요'(requires_local_device)로 만든다 — 클라우드 전용이면 도구가 없음
     reading_plan: recent_readings 80개(주소 포함, 다시 읽지 않게) · readings_by_topic
   - 내용 주제 색인(themes.py): ref_themes(이름·설명·큰 주제) · ref_theme_items(게시물/글 ↔ 주제, 이유, 비중 1/0.5)
@@ -176,6 +176,26 @@
   - API /api/chat: status · threads(GET/POST, PATCH 이름·모델·보관, DELETE) · threads/{id}?after= · send(to_cowork) · stop · approvals/{id} ·
     mailbox/{id}/cancel · apply-update · update-status. MCP: queue_for_cowork(대화창용), mailbox_plan·claim_mailbox·answer_mailbox(Cowork 정기 작업용)
   - Cowork 채팅과 대화·기억이 이어지지 않음. 모델 고르기: 기본/Sonnet/Opus/Haiku(대화마다)
+
+- judgment: 판단 사슬(v18, 병철 요청 2026-09-27) — app/modules/judgment/(store.py 사슬·장부·계획·타임라인, relations.py 관계 7칸 검토, router.py), 화면 static/judgment.js
+  - 목적: ① Claude 가 수집·제안하는 모든 것에 판단 이유를 논리 순서로 남기고 ② 병철의 채택·기각·수정·보류·다시 생각·메모와 근거를 읽어 판단 장부(규칙)를 쌓고
+    ③ 탭마다 시간에 따른 Claude 판 ↔ 병철 판을 도식화 ④ 수집은 분야마다 2~4건으로 줄이고 깊게. 학습은 머신러닝이 아님(기록을 읽고 규칙을 적음)
+  - jd_rounds: 대상(subject_type 관계·견해·조합·글·연결·문제, subject_key — 관계는 'A|B' 알파벳 순)마다 n 번째 판. who claude/byeong.
+    Claude 판 = recommendation(채택·기각·수정·보류, 관계는 없음) · confidence(상·중·하) · summary · steps [{kind 전제/근거/추론/반론/결론/확인할 것, text, source}]
+    (근거·반론·결론 필수, 4단계 이상 — store.check_steps). 병철 판 = action · basis · agree(직전 Claude 권고와 같은 정도: 같음 1, 수정 0.5, 다름 0) · lesson(Claude 가 배운 것)
+    상태(store.state_of): 마지막 판이 Claude = 확인 대기 / 병철의 다시 생각·수정 = Claude 차례 / 그 밖 = 확정. 메모는 상태를 바꾸지 않음. legacy=1 은 v18 이관 때 옮긴 예전 기록
+  - 병철 판 반영(store._apply): 조합 채택/기각/보류 → themes.set_combo_status(채택/보관/후보), 문제 → problem.decide, 연결 기각 → 연결 지움, 글·견해는 기록만.
+    기각·수정·보류·다시 생각은 근거 필수. 예전 버튼(조합 채택·문제 결정·관계 한 줄 결정)도 record_external 로 사슬에 남음(관계 검토가 기다리는 중이면 메모로)
+  - 관계 검토(relations.py): 두 회사 A<B 사이 7칸 supply_ab·supply_ba·compete·partner·jv·invest_ab·invest_ba 를 모두 있음/없음/모름 + 확신 + 이유,
+    있음이면 item·why·evidence(공시면 주소) + overall(입체적 종합 판단) + steps. 올리면 있음 칸은 fin_edges 후보로도 올라감(있으면 빈 설명만 보탬).
+    병철은 ④ '확인할 관계 검토'(또는 ⑥)에서 칸마다 채택(맞음)·기각(틀림)·수정(고쳐서) 또는 'Claude 판단대로 모두 확정' → fin_edges 상태 반영 + 결정 note 한 개.
+    없음/모름 칸을 기각·수정하면 item 을 받아 병철 이름으로 관계를 만들고 채택. pair_plan: 다시 생각한 쌍 → 후보가 기다리는 쌍 → 이번 업종 묶음의 쌍
+  - 판단 장부 jd_rules(domain, category, rule, examples [{round_id,text}], strength, source 불일치/근거/메모/병철, 켜짐/꺼짐). 화면에서 끄기·지우기·직접 적기
+  - MCP: judgment_plan(분야: to_review·rethink·rules·stats·how), mark_judgment_reviewed, add_judgment_rule, reinforce_judgment_rule, record_judgment,
+    judgment_chain, pair_review_plan, propose_relation_review. 수집 도구 save_reading·add_market_view·save_combination·add_insight_link·add_problem_candidate 는
+    judgment 가 필수(없으면 거절). 결정 도구는 MCP 에 없음(화면에서만)
+  - 화면: 금융 ⑥ 판단 사슬 · ④ 맨 위 '확인할 관계 검토' · 레퍼런스 '판단 사슬' · 문제 정의 맨 위. 일치율·주별 막대, 확인할 판단 카드, 두 줄 타임라인(SVG: Claude 줄/병철 줄,
+    같은 대상의 판을 곡선으로 이음, 초고 판=네모·심층 분석 판=마름모도 함께), 점을 누르면 사슬, 판단 장부. API /api/judgment/(overview·pending·timeline·chain·decide·rules)
 
 ## 기억 저장소 (모든 모듈의 바닥)
 - notes 테이블. 반드시 app/core/memory.py 함수로만 읽고 쓴다

@@ -140,7 +140,7 @@ def set_insurability(problem_id: int, grades: dict[str, dict]) -> dict:
         conn.close()
 
 
-def decide(problem_id: int, decision: str, basis: str) -> dict:
+def decide(problem_id: int, decision: str, basis: str, record: bool = True) -> dict:
     """병철의 결정(채택·보류·기각). 화면의 버튼에서만 부른다.
 
     결정은 기억 저장소에 who=byeong, kind=결정 으로 먼저 남기고, 그 note id 를 문제에 연결한다.
@@ -169,6 +169,9 @@ def decide(problem_id: int, decision: str, basis: str) -> dict:
             )
     finally:
         conn.close()
+    if record:   # 판단 사슬(v18)에도 병철 판으로
+        from app.modules.judgment import store as judgment
+        judgment.record_external("문제", problem_id, decision, basis)
     return get_problem(problem_id)
 
 

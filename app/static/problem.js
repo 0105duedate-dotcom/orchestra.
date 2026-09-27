@@ -177,5 +177,7 @@
   document.addEventListener("tabshown", (e) => {
     if (e.detail !== "problem") return;
     if (!started) { started = true; init(); } else if (meta) load();
+    window.judgmentUI?.mount(document.getElementById("p-judgment"), "문제 정의");   // 판단 사슬 (v18)
   });
+  document.addEventListener("judgment-changed", (e) => { if (e.detail === "문제 정의" && started && meta) load(); });
 })();

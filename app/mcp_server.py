@@ -26,6 +26,8 @@ from app.modules.finance import dossier as fin_dossier  # noqa: E402
 from app.modules.finance import scheduler as fin_scheduler  # noqa: E402
 from app.modules.finance import store as fin  # noqa: E402
 from app.modules.chat import store as chat  # noqa: E402
+from app.modules.judgment import relations as jd_rel  # noqa: E402
+from app.modules.judgment import store as jd  # noqa: E402
 from app.modules.problem import store as problems  # noqa: E402
 from app.modules.reference import collect as ref_collect  # noqa: E402
 from app.modules.reference import drafts as ref_drafts  # noqa: E402
@@ -56,7 +58,10 @@ mcp = MCPServer(
         "금융 심층 분석: 병철이 채팅에서 '○○ 심층 분석해줘'라고 할 때만 add_dossier → dossier_facts → start_dossier_version → "
         "(공시·실적 통화·애널리스트 보고서·기사를 충분히 읽고) save_dossier_section × 9 → finish_dossier_version. "
         "실적 뒤 갱신은 dossier_plan 이 알려 준다. 투자 판단(사라·팔라)은 쓰지 않는다. "
-        "오케스트라 대화창에서 넘어온 조사는 우편함(mailbox_plan → claim_mailbox → answer_mailbox)으로 처리하고 답은 같은 대화에 달린다."
+        "오케스트라 대화창에서 넘어온 조사는 우편함(mailbox_plan → claim_mailbox → answer_mailbox)으로 처리하고 답은 같은 대화에 달린다. "
+        "판단 사슬(v18): 수집·제안하기 전에 judgment_plan(분야)로 병철의 지난 결정에서 배우고(to_review → 규칙 → mark_judgment_reviewed), "
+        "rethink 부터 다시 판단한다. 새 수집은 분야마다 2~4건만, 모든 수집·제안에 judgment(권고·확신·이유 단계)를 붙인다. "
+        "기업 관계는 pair_review_plan → propose_relation_review(7칸 모두)로."
     ),
 )
 
@@ -66,6 +71,39 @@ def _add(**fields) -> dict:
         return memory.add_note(**fields)
     except memory.NoteRuleError as e:
         raise ToolError(str(e)) from None
+
+
+# ---- 판단 사슬(v18): Claude 가 수집·제안하는 모든 것에 '판단 한 판'(권고·확신·이유 단계)을 붙인다
+
+class JudgmentStep(BaseModel):
+    kind: Literal["전제", "근거", "추론", "반론", "결론", "확인할 것"] = Field(
+        description="전제(무엇을 기준으로 보나) → 근거(자료·숫자, 출처) → 추론(그래서 무엇을 뜻하나) → 반론(이 판단이 틀릴 수 있는 이유) → 결론 → 확인할 것(무엇을 보면 판단이 바뀌나)")
+    text: str = Field(description="쉬운 말 한두 문장")
+    source: Optional[str] = Field(default=None, description="근거 주소나 문서 이름 (있으면)")
+
+
+class JudgmentIn(BaseModel):
+    recommendation: Literal["채택", "기각", "수정", "보류"] = Field(description="병철에게 권하는 결정")
+    confidence: Literal["상", "중", "하"] = Field(description="확신")
+    summary: str = Field(min_length=10, description="한 줄 판단 (무엇을 왜 권하나)")
+    steps: list[JudgmentStep] = Field(min_length=4, description="이유 단계 4~7개 — 근거·반론·결론은 꼭")
+
+
+def _check_judgment(j: Optional["JudgmentIn"]) -> None:
+    if j is None:
+        raise ToolError("judgment(권고·확신·한 줄 판단·이유 단계)가 필요합니다 — 판단 사슬 규칙(v18). judgment_plan 의 how 를 보세요.")
+    try:
+        jd.check_steps([x.model_dump() for x in j.steps])
+    except jd.JudgmentError as e:
+        raise ToolError(str(e)) from None
+
+
+def _judge(typ: str, key, j: "JudgmentIn") -> Optional[dict]:
+    try:
+        r = jd.add_claude_round(typ, key, j.recommendation, j.confidence, j.summary, [x.model_dump() for x in j.steps])
+        return {"round_id": r["id"], "n": r["n"], "state": "확인 대기"}
+    except jd.JudgmentError as e:
+        return {"error": str(e)}
 
 
 @mcp.tool()
@@ -148,14 +186,19 @@ def add_problem_candidate(
     cost_bearer: Annotated[Optional[str], Field(description="지금 그 비용을 누가 부담하나")] = None,
     why_unsolved: Annotated[Optional[str], Field(description="왜 시장(보험사 등)이 아직 안 풀었나")] = None,
     sources: Annotated[Optional[list[str]], Field(description="출처 링크 목록 (금감원·국회 의안정보·보험연구원 등)")] = None,
+    judgment: Annotated[Optional[JudgmentIn], Field(description="판단 한 판 (필수): 이 문제를 병철이 채택할 만한가 — 권고·확신·이유 단계")] = None,
 ) -> dict:
-    """문제 정의 모듈에 사회 문제 '후보'를 하나 올린다. 상태는 항상 '후보'로만 생긴다.
+    """문제 정의 모듈에 사회 문제 '후보'를 하나 올린다. 상태는 항상 '후보'로만 생긴다. 한 번에 2~4개만, 깊게.
 
-    채택·보류·기각은 사용자가 화면 버튼으로 직접 한다. 올린 뒤 set_insurability 로 1차 판정을 붙인다.
+    채택·보류·기각은 사용자가 화면에서 직접 한다. 올린 뒤 set_insurability 로 1차 판정을 붙인다.
+    먼저 judgment_plan('문제 정의') 의 규칙을 읽는다.
     """
-    return _prob(problems.add_candidate, title=title, created_by="claude", victim=victim, loss=loss,
-                 freq_severity=freq_severity, cost_bearer=cost_bearer, why_unsolved=why_unsolved,
-                 sources=sources)
+    _check_judgment(judgment)
+    p = _prob(problems.add_candidate, title=title, created_by="claude", victim=victim, loss=loss,
+              freq_severity=freq_severity, cost_bearer=cost_bearer, why_unsolved=why_unsolved,
+              sources=sources)
+    p["judgment"] = _judge("문제", p["id"], judgment)
+    return p
 
 
 @mcp.tool()
@@ -403,9 +446,14 @@ def add_insight_link(
         "같이 보면 어떤 인사이트가 생기는지 2~3문장. 글자가 겹치지 않아도 뜻이 통하는 연결이 핵심 "
         "(예: 영화의 '반복되는 복도 장면' ↔ 키에르케고르의 '반복' 개념)"))],
     strength: Annotated[float, Field(ge=0, le=1, description="연결의 강도 0~1")] = 0.8,
+    judgment: Annotated[Optional[JudgmentIn], Field(description="판단 한 판 (필수): 이 연결이 억지가 아닌가 — 권고·확신·이유 단계(반론 포함)")] = None,
 ) -> dict:
-    """두 게시물 사이에 Claude가 판단한 insight 연결을 단다. 조합(linked)에서 자동 연결보다 무겁게 쓰인다."""
-    return _ref(ref_links.add_insight, a, b, reason, who="claude", score=strength)
+    """두 게시물 사이에 Claude가 판단한 insight 연결을 단다. 조합(linked)에서 자동 연결보다 무겁게 쓰인다. 한 번에 2~4개만.
+    병철이 화면에서 기각하면 연결이 지워진다."""
+    _check_judgment(judgment)
+    link = _ref(ref_links.add_insight, a, b, reason, who="claude", score=strength)
+    link["judgment"] = _judge("연결", link["id"], judgment)
+    return link
 
 
 @mcp.tool()
@@ -534,12 +582,15 @@ def save_reading(
     excerpt: Annotated[Optional[str], Field(description="가장 중요한 한 대목 인용 300자 이하 (원문 그대로)")] = None,
     author: Annotated[Optional[str], Field(description="글쓴이")] = None,
     site: Annotated[Optional[str], Field(description="실린 곳 (예: Aeon)")] = None,
+    judgment: Annotated[Optional[JudgmentIn], Field(description="판단 한 판 (필수): 이 글을 왜 골랐고 무엇에 쓸 수 있나 — 권고(채택=좋은 자료)·확신·이유 단계")] = None,
 ) -> dict:
-    """읽은 웹 글을 '글'로 저장하고 내용 주제를 단다. 같은 주소면 새로 고친다. 원문 전체는 저장하지 않는다."""
+    """읽은 웹 글을 '글'로 저장하고 내용 주제를 단다. 같은 주소면 새로 고친다. 원문 전체는 저장하지 않는다. 하루 2~4편만, 깊게."""
+    _check_judgment(judgment)
     r = _ref(ref_reading.save_reading, url, title, topic, summary, "claude", author, site, excerpt, keywords,
              _theme_dicts(themes))
     return {"action": r["action"], "reference": _ref_summary(r["reference"]),
-            "themes": [t["name"] for t in r["themes"]], "links": r["links"]}
+            "themes": [t["name"] for t in r["themes"]], "links": r["links"],
+            "judgment": _judge("글", r["reference"]["id"], judgment)}
 
 
 @mcp.tool()
@@ -612,10 +663,13 @@ def save_combination(
     synthesis: Annotated[str, Field(description="종합 설명 4~8문장: 이것들을 엮으면 어떤 이야기·질문이 되는지, 구성품들이 어떻게 서로를 비추는지")],
     themes: Annotated[list[str], Field(description="이 조합이 다루는 내용 주제 이름 1~3개")],
     angle: Annotated[Optional[str], Field(description="글쓰기 방향: 첫 문장 제안과 3~4단 구성")] = None,
+    judgment: Annotated[Optional[JudgmentIn], Field(description="판단 한 판 (필수): 이 조합이 좋은 글감인가 — 권고·확신·이유 단계(반론: 억지로 엮은 곳은 없나)")] = None,
 ) -> dict:
-    """주제를 중심으로 게시물·글을 묶어 글감(조합)으로 저장한다. 상태는 '후보'. 채택은 병철이 화면에서."""
+    """주제를 중심으로 게시물·글을 묶어 글감(조합)으로 저장한다. 상태는 '후보'. 채택은 병철이 화면에서. 한 번에 1~2개만."""
+    _check_judgment(judgment)
     c = _ref(ref_themes.save_combo, title, [p.model_dump() for p in parts], "claude", synthesis, angle, themes)
-    return {"combo_id": c["id"], "title": c["title"], "topics": c["topics"], "themes": [t["name"] for t in c["themes"]]}
+    return {"combo_id": c["id"], "title": c["title"], "topics": c["topics"], "themes": [t["name"] for t in c["themes"]],
+            "judgment": _judge("조합", c["id"], judgment)}
 
 
 @mcp.tool()
@@ -943,11 +997,13 @@ def add_market_view(
     source: Annotated[Optional[str], Field(description="어디서 봤나 (Bigdata.com, Pinegap, FactSet, 웹 검색, 기사 이름)")] = None,
     url: Annotated[Optional[str], Field(description="근거 주소")] = None,
     as_of: Annotated[Optional[str], Field(description="견해가 나온 날 YYYY-MM-DD")] = None,
+    judgment: Annotated[Optional[JudgmentIn], Field(description="판단 한 판 (필수): 이 견해를 왜 골랐고 얼마나 믿을 만한가 — 권고(채택=믿을 만함)·확신·이유 단계")] = None,
 ) -> dict:
-    """거시 이코노미스트·산업 애널리스트·기관의 견해를 요약해 금융 탭에 저장한다 (같은 주소·같은 대상은 한 번만).
+    """거시 이코노미스트·산업 애널리스트·기관의 견해를 요약해 금융 탭에 저장한다 (같은 주소·같은 대상은 한 번만). 한 번에 2~4건만.
     커넥터(Bigdata.com·Pinegap·FactSet·Alpha Vantage 뉴스 등)나 웹 검색으로 읽은 것을 넣는다. 추측으로 만들지 않는다."""
+    _check_judgment(judgment)
     v = _fin(fin.add_view, scope, target, summary, "claude", house, analyst, stance, horizon, key_numbers, source, url, as_of)
-    return {"id": v["id"], "duplicate": v.get("duplicate", False)}
+    return {"id": v["id"], "duplicate": v.get("duplicate", False), "judgment": _judge("견해", v["id"], judgment)}
 
 
 @mcp.tool()
@@ -1190,6 +1246,128 @@ def answer_mailbox(
     """[Cowork 정기 작업용] 우편함 요청에 답한다 — 오케스트라의 같은 대화에 'Cowork' 메시지로 달린다."""
     b = _chat(chat.answer_mailbox, mailbox_id, answer, [x.model_dump() for x in sources or []])
     return {"id": b["id"], "state": b["state"], "thread_id": b["thread_id"]}
+
+
+# ---- 판단 사슬 도구 (v18)
+
+Domain = Literal["금융", "레퍼런스", "문제 정의"]
+SubjectType = Literal["관계", "견해", "조합", "글", "연결", "문제"]
+
+
+def _jd(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except (jd.JudgmentError, fin_collect.FinanceError) as e:
+        raise ToolError(str(e)) from None
+
+
+@mcp.tool()
+def judgment_plan(domain: Annotated[Domain, Field(description="분야")]) -> dict:
+    """판단하기 전에 먼저 부른다. to_review = 아직 정리하지 않은 병철의 판(직전 Claude 판과 나란히 — 무엇이 같고 달랐나),
+    rethink = 병철이 '다시 생각'·'수정'을 요청한 대상(다시 판단할 차례), rules = 켜진 판단 규칙(반드시 지킴), stats = 일치율 추이, how = 순서."""
+    return _jd(jd.plan, domain)
+
+
+@mcp.tool()
+def mark_judgment_reviewed(
+    round_id: Annotated[int, Field(description="정리한 병철 판 id")],
+    lesson: Annotated[str, Field(min_length=10, description="이 판에서 배운 것 1~2문장 (병철의 기준이 무엇이었나, 내 판단의 어디가 달랐나)")],
+) -> dict:
+    """병철 판을 읽고 배운 것을 적는다 (화면의 사슬에 'Claude 가 배운 것'으로 보임)."""
+    r = _jd(jd.mark_reviewed, round_id, lesson)
+    return {"id": r["id"], "lesson": r["lesson"]}
+
+
+class RuleExample(BaseModel):
+    round_id: Optional[int] = Field(default=None, description="근거가 된 판 id")
+    text: Optional[str] = Field(default=None, description="짧은 설명 (병철 근거 요약 등)")
+
+
+@mcp.tool()
+def add_judgment_rule(
+    domain: Annotated[Domain, Field(description="분야")],
+    category: Annotated[str, Field(description="갈래 (예: 근거의 질, 관계 방향, 글감 고르기, 믿을 만한 출처, 보험가능성)")],
+    rule: Annotated[str, Field(min_length=10, description="다음 판단에 바로 쓸 수 있는 규칙 한 문장 (예: '기사 한 건만으로는 공급 관계를 있음으로 보지 않는다 — 10-K·실적 통화에서 한 번 더 확인')")],
+    examples: Annotated[Optional[list[RuleExample]], Field(description="근거 판 1~3개")] = None,
+    source: Annotated[Optional[Literal["불일치", "근거", "메모"]], Field(description="어디서 배웠나: 불일치=내 권고와 병철 결정이 달랐음, 근거=병철이 적은 이유, 메모")] = None,
+    subject_type: Annotated[Optional[SubjectType], Field(description="특정 대상에만 해당하면")] = None,
+) -> dict:
+    """판단 장부에 규칙을 적는다. 한 번 우연히 보인 것은 적지 않는다 — 되풀이됐거나 병철이 분명히 밝힌 기준만. 비슷한 규칙이 있으면 reinforce_judgment_rule."""
+    return _jd(jd.add_rule, domain, category, rule, "claude", [e.model_dump() for e in examples or []], source, subject_type)
+
+
+@mcp.tool()
+def reinforce_judgment_rule(
+    rule_id: Annotated[int, Field(description="규칙 id")],
+    round_id: Annotated[Optional[int], Field(description="새 근거 판 id")] = None,
+    text: Annotated[Optional[str], Field(description="짧은 설명")] = None,
+) -> dict:
+    """이미 있는 규칙에 새 근거를 보탠다 (강도 +1)."""
+    return _jd(jd.reinforce_rule, rule_id, round_id, text)
+
+
+@mcp.tool()
+def record_judgment(
+    subject_type: Annotated[Literal["견해", "조합", "글", "연결", "문제"], Field(description="대상 종류 (관계는 propose_relation_review)")],
+    subject_id: Annotated[int, Field(description="대상 id (견해 id·조합 id·글 id·연결 id·문제 id)")],
+    judgment: Annotated[JudgmentIn, Field(description="판단 한 판")],
+) -> dict:
+    """이미 있는 대상에 판단 한 판을 남긴다 — 병철이 '다시 생각'·'수정'을 요청한 뒤 다시 판단할 때(judgment_plan.rethink),
+    또는 판단 없이 들어온 것에 처음 판단을 붙일 때. 병철의 확인을 기다리는 중이면 거절된다."""
+    return _jd(lambda: jd.add_claude_round(subject_type, subject_id, judgment.recommendation, judgment.confidence, judgment.summary,
+                                           [x.model_dump() for x in judgment.steps]))
+
+
+@mcp.tool()
+def judgment_chain(
+    subject_type: Annotated[SubjectType, Field(description="대상 종류")],
+    subject_id: Annotated[str, Field(description="대상 id (관계는 'AMD|NVDA')")],
+) -> dict:
+    """한 대상의 판단 사슬 전체: Claude 판(권고·이유 단계) ↔ 병철 판(결정·근거) ↔ 배운 것."""
+    return _jd(jd.chain, subject_type, subject_id)
+
+
+@mcp.tool()
+def pair_review_plan(limit: Annotated[int, Field(ge=1, le=4, description="오늘 볼 두 회사 쌍 수 (2~4)")] = 3) -> dict:
+    """관계 탐구: 오늘 깊게 검토할 두 회사 쌍. ① 병철이 다시 생각해 달라고 한 쌍 ② 후보 관계가 확인을 기다리는 쌍 ③ 이번 업종 묶음의 쌍.
+    쌍마다 이미 아는 관계·사슬·검색어, 그리고 7칸(slots) 설명과 관계 규칙."""
+    return _jd(jd_rel.pair_plan, limit)
+
+
+class Evidence(BaseModel):
+    title: str = Field(description="문서 이름 (예: 'NVIDIA 10-K FY2026 Item 1A 경쟁', 'Bigdata.com — Reuters 2026-08-12')")
+    url: Optional[str] = Field(default=None, description="주소")
+    section: Optional[str] = Field(default=None, description="어느 부분")
+    as_of: Optional[str] = Field(default=None, description="기준 시점 YYYY-MM 또는 FY")
+
+
+class RelationSlot(BaseModel):
+    slot: Literal["supply_ab", "supply_ba", "compete", "partner", "jv", "invest_ab", "invest_ba"] = Field(
+        description="a<b (티커 알파벳 순): supply_ab = a 가 b 에 판다, supply_ba = b 가 a 에 판다, compete 경쟁, partner 제휴, jv 합작, invest_ab = a 가 b 주식을 산다, invest_ba")
+    verdict: Literal["있음", "없음", "모름"]
+    confidence: Literal["상", "중", "하"] = "중"
+    reason: str = Field(min_length=10, description="왜 이 판단인지 한두 문장 (없음·모름도 이유를: 무엇을 찾아봤는데 없었나)")
+    item: Optional[str] = Field(default=None, description="있음이면: 무엇을 (제품·분야·규모)")
+    why: Optional[str] = Field(default=None, description="있음이면: 왜 이 관계인가 쉬운 말 한두 문장")
+    basis_type: Optional[Literal["공시", "추정"]] = Field(default=None, description="있음이면: 공시(10-K 등, 주소 필수) / 추정(기사·통화)")
+    evidence: Optional[list[Evidence]] = None
+
+
+@mcp.tool()
+def propose_relation_review(
+    a: Annotated[str, Field(description="회사 티커 (순서는 상관없음 — 알파벳 순으로 a<b 로 맞춰짐, slot 방향도 그 순서 기준)")],
+    b: Annotated[str, Field(description="다른 회사 티커")],
+    slots: Annotated[list[RelationSlot], Field(min_length=7, max_length=7, description="7칸 모두: supply_ab, supply_ba, compete, partner, jv, invest_ab, invest_ba")],
+    overall: Annotated[str, Field(min_length=40, description="두 회사 관계를 입체적으로 본 종합 판단 2~4문장 (예: '지금은 고객, 길게 보면 경쟁자' 같은 복합 관계와 그 무게)")],
+    steps: Annotated[list[JudgmentStep], Field(min_length=4, description="종합 판단의 이유 단계 — 근거·반론·결론 필수")],
+    confidence: Annotated[Literal["상", "중", "하"], Field(description="종합 확신")],
+) -> dict:
+    """두 회사 관계 검토 한 판을 올린다 (병철이 칸마다 확정). '있음' 칸은 관계도에 후보로도 올라간다. 병철의 확인을 기다리는 쌍이면 거절.
+    a<b 는 티커 알파벳 순 — 넘긴 순서와 다르면 supply_ab/ba·invest_ab/ba 의 방향을 알파벳 순서 기준으로 적어야 한다."""
+    x, y = sorted([fin.norm_ticker(a), fin.norm_ticker(b)])
+    r = _jd(jd_rel.propose, x, y, [s.model_dump() for s in slots], overall, [st.model_dump() for st in steps], confidence)
+    return {"round_id": r["id"], "pair": r["subject_key"], "n": r["n"], "label": r["subject_label"],
+            "slots": [{"slot": s["slot"], "label": s["label"], "verdict": s["verdict"], "edge_ids": s.get("edge_ids")} for s in r["body"]["slots"]]}
 
 
 if __name__ == "__main__":

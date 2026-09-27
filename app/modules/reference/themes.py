@@ -344,8 +344,8 @@ def update_combo(combo_id: int, title: Optional[str] = None, synthesis: Optional
     return get_combo(combo_id)
 
 
-def set_combo_status(combo_id: int, status: str, basis: Optional[str] = None) -> dict:
-    """병철이 화면에서만: 후보 → 채택 / 보관. 채택은 병철의 결정 note 로 남는다."""
+def set_combo_status(combo_id: int, status: str, basis: Optional[str] = None, record: bool = True) -> dict:
+    """병철이 화면에서만: 후보 → 채택 / 보관. 채택은 병철의 결정 note 로 남는다. 판단 사슬(v18)에도 병철 판으로."""
     if status not in COMBO_STATUS:
         raise store.ReferenceRuleError(f"상태는 {COMBO_STATUS} 중 하나")
     c = get_combo(combo_id)
@@ -362,6 +362,9 @@ def set_combo_status(combo_id: int, status: str, basis: Optional[str] = None) ->
                          "WHERE id = ?", (status, note_id, combo_id))
     finally:
         conn.close()
+    if record and status != c["status"]:
+        from app.modules.judgment import store as judgment
+        judgment.record_external("조합", combo_id, {"채택": "채택", "보관": "기각", "후보": "보류"}[status], basis)
     return get_combo(combo_id)
 
 
