@@ -265,7 +265,7 @@
       <div class="srule ${r.status === "꺼짐" ? "off" : ""}" data-rid="${r.id}">
         <div class="row"><span class="badge">${esc(r.category)}</span>${r.form ? `<span class="badge f-${esc(r.form)}">${esc(r.form)}</span>` : `<span class="badge">공통</span>`}
           <b>${esc(r.rule)}</b>
-          <span class="tiny">근거 ${r.evidence} · ${esc(r.source)} · ${r.created_by === "claude" ? "Claude" : "병철"}</span>
+          <span class="tiny">근거 ${r.evidence} · ${esc(r.source)} · ${esc(whoLabel(r.created_by))}</span>
           <span class="btns" style="margin-left:auto"><button type="button" class="mini" data-rst="${r.status === "켜짐" ? "꺼짐" : "켜짐"}">${r.status === "켜짐" ? "끄기" : "켜기"}</button>
             <button type="button" class="mini" data-rdel="${r.id}">지우기</button></span></div>
         ${r.examples.length ? `<details class="tiny"><summary>예시 ${r.examples.length}</summary>${r.examples.map(e => `<div class="sex"><del>${esc(e.before)}</del> → <ins>${esc(e.after)}</ins></div>`).join("")}</details>` : ""}

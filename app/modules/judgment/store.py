@@ -10,7 +10,7 @@ import json
 from datetime import date, datetime, timedelta
 from typing import Optional
 
-from app.core import memory
+from app.core import authors, memory
 from app.core.db import get_conn
 
 
@@ -139,7 +139,7 @@ def state_of(rs: list[dict]) -> str:
     if not main:
         return "없음"
     last = main[-1]
-    if last["who"] == "claude":
+    if authors.is_ai(last["who"]):
         return OLD if last["legacy"] else WAITING
     if last["action"] in ("다시 생각", "수정") or (last["action"] == "확정" and any(
             (d.get("decision") == "다시 생각") for d in ((last["body"] or {}).get("decisions") or []))):
@@ -148,7 +148,7 @@ def state_of(rs: list[dict]) -> str:
 
 
 def last_claude(rs: list[dict]) -> Optional[dict]:
-    return next((r for r in reversed(rs) if r["who"] == "claude"), None)
+    return next((r for r in reversed(rs) if authors.is_ai(r["who"])), None)
 
 
 def chain(typ: str, key) -> dict:
@@ -200,10 +200,10 @@ def add_claude_round(typ: str, key, recommendation: Optional[str], confidence: s
     if st == WAITING:
         raise JudgmentError(f"'{subject_label(typ, key)}' 은 병철의 확인을 기다리는 중입니다 (#{last_claude(rs)['id']}). 병철이 답한 뒤 다시 판단하세요.")
     n = (rs[-1]["n"] if rs else 0) + 1
-    action = "제안" if not [r for r in rs if r["who"] == "claude" and not r["legacy"]] else "다시 판단"
+    action = "제안" if not [r for r in rs if authors.is_ai(r["who"]) and not r["legacy"]] else "다시 판단"
     rid = _x("INSERT INTO jd_rounds (domain, subject_type, subject_key, subject_label, n, who, action, recommendation, confidence, summary, "
-             "steps, body) VALUES (?, ?, ?, ?, ?, 'claude', ?, ?, ?, ?, ?, ?)",
-             (DOMAIN_OF[typ], typ, key, label or subject_label(typ, key), n, action, recommendation, confidence, summary,
+             "steps, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (DOMAIN_OF[typ], typ, key, label or subject_label(typ, key), n, authors.current(), action, recommendation, confidence, summary,
               json.dumps(steps, ensure_ascii=False), json.dumps(body, ensure_ascii=False) if body is not None else None))
     return get_round(rid)
 
@@ -220,8 +220,10 @@ def amend_claude_round(rid: int, note: str, summary: Optional[str] = None, steps
     """Claude 가 자기 판의 잘못(사실·숫자·추론)을 병철이 답하기 전에 고친다. 무엇을 왜 고쳤는지 body.amended 에 남는다.
     병철이 이미 답했으면(다음 판이 있으면) 고칠 수 없다 — 그때는 다음 판에서 바로잡는다."""
     r = get_round(rid)
-    if r["who"] != "claude" or r["legacy"]:
-        raise JudgmentError("Claude 가 쓴 판만 고칠 수 있습니다.")
+    if not authors.is_ai(r["who"]) or r["legacy"]:
+        raise JudgmentError("AI 가 쓴 판만 고칠 수 있습니다.")
+    if r["who"] != authors.current():
+        raise JudgmentError(f"이 판은 {authors.label(r['who'])} 이 썼습니다 — 쓴 모델만 고칠 수 있습니다.")
     rs = rounds(r["subject_type"], r["subject_key"])
     if rs[-1]["id"] != rid:
         raise JudgmentError("뒤에 다른 판(병철의 답·메모)이 있어 고칠 수 없습니다 — 다음 판에서 바로잡으세요.")
@@ -448,7 +450,7 @@ def plan(domain: str) -> dict:
     to_review = []
     for r in _q("SELECT * FROM jd_rounds WHERE domain = ? AND who = 'byeong' AND reviewed_at IS NULL AND legacy = 0 ORDER BY id", (domain,)):
         r = _parse(r)
-        prev = next((x for x in reversed(rounds(r["subject_type"], r["subject_key"])) if x["who"] == "claude" and x["n"] < r["n"]), None)
+        prev = next((x for x in reversed(rounds(r["subject_type"], r["subject_key"])) if authors.is_ai(x["who"]) and x["n"] < r["n"]), None)
         to_review.append({"round": r, "claude_before": prev})
     rethink = []
     for s in _q("SELECT DISTINCT subject_type, subject_key FROM jd_rounds WHERE domain = ?", (domain,)):
@@ -504,9 +506,9 @@ def timeline(domain: str, days: int = 30) -> dict:
                         "who": r["author"], "action": "초고" if r["author"] == "claude" else "고침", "created_at": r["created_at"]})
     if domain == "금융":   # 심층 분석 판 (Claude)
         try:
-            for r in _q("SELECT id, ticker, n, trigger, finished_at FROM fin_dossier_versions WHERE state = '완성' AND finished_at >= ?", (since,)):
+            for r in _q("SELECT id, ticker, n, trigger, finished_at, created_by FROM fin_dossier_versions WHERE state = '완성' AND finished_at >= ?", (since,)):
                 pts.append({"id": f"d{r['id']}", "kind": "심층 분석", "subject": f"심층:{r['ticker']}", "subject_type": "심층 분석",
-                            "subject_key": r["ticker"], "subject_label": f"{r['ticker']} 심층 분석", "n": r["n"], "who": "claude",
+                            "subject_key": r["ticker"], "subject_label": f"{r['ticker']} 심층 분석", "n": r["n"], "who": r["created_by"] or "claude",
                             "action": f"{r['n']}판({r['trigger']})", "created_at": r["finished_at"]})
         except Exception:   # 심층 분석 표가 없는 옛 DB
             pass

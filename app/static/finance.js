@@ -681,7 +681,7 @@
       + (p.next.length ? `다음 차례: ${p.next.map(n => `<b>${esc(n.name || n.ticker)}</b>${n.last_researched ? "" : " (처음)"}`).join(" · ")}` : "");
     $("e-research").innerHTML = d.log.length ? d.log.map(r => `
       <div class="vrow"><div class="row"><b>${esc(r.ticker)}</b><span class="badge">${r.found}개 올림</span>
-        <span class="tiny">${esc(r.created_at.slice(0, 16))} · ${esc(r.created_by === "claude" ? "Claude" : r.created_by)}</span></div>
+        <span class="tiny">${esc(r.created_at.slice(0, 16))} · ${esc(whoLabel(r.created_by))}</span></div>
         <p>${esc(r.summary)}</p>${r.sources ? `<p class="tiny">본 곳 — ${esc(r.sources)}</p>` : ""}</div>`).join("")
       : `<p class="tiny">아직 조사 기록이 없습니다. 정기 작업이 돌면 여기에 쌓입니다.</p>`;
   }
@@ -757,7 +757,7 @@
           <b>${esc(e.sentence)}</b>
           <span class="badge k-${esc(e.kind)}">${esc(e.kind)}</span>
           <span class="badge ${e.confidence === "공시" ? "ok" : ""}">${esc(e.confidence)}</span>
-          <span class="tiny">#${e.id} · ${esc(e.created_by === "claude" ? "Claude" : e.created_by === "byeong" ? "병철" : e.created_by)} · ${esc(e.created_at?.slice(0, 16))}</span>
+          <span class="tiny">#${e.id} · ${esc(whoLabel(e.created_by))} · ${esc(e.created_at?.slice(0, 16))}</span>
         </div>
         ${e.section || e.as_of ? `<div class="tiny">${esc([e.section, e.as_of].filter(Boolean).join(" · "))}</div>` : ""}
         ${e.source_url ? `<div class="tiny"><a href="${esc(e.source_url)}" target="_blank" rel="noopener">${esc(e.source_url)}</a></div>` : ""}

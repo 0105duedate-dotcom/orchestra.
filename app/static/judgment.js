@@ -105,11 +105,12 @@
     const perDay = {};
     const pos = new Map();
     for (const p of points) {
-      const d = Math.floor(t(p.created_at) / day), k = `${d}|${p.who}`;
+      const ai = p.who !== "byeong";
+      const d = Math.floor(t(p.created_at) / day), k = `${d}|${ai ? "a" : "b"}`;
       perDay[k] = (perDay[k] || 0) + 1;
       const i = perDay[k] - 1;
       const x = X(d * day + day / 2) + ((i % 5) - 2) * 7;
-      const y = (p.who === "claude" ? yC : yB) + (Math.floor(i / 5) * 9) * (p.who === "claude" ? -1 : 1);
+      const y = (ai ? yC : yB) + (Math.floor(i / 5) * 9) * (ai ? -1 : 1);
       pos.set(String(p.id), [x, y]);
     }
     const lines = [], dots = [];
@@ -123,15 +124,16 @@
         lines.push(`<path d="M${x0},${y0} C${x0},${my} ${xy[0]},${my} ${xy[0]},${xy[1]}" class="jdlink" data-s="${esc(p.subject)}"/>`);
       }
       lastOf[p.subject] = p;
-      const cls = p.who === "claude" ? "c" : (ACT_CLASS[p.action] ?? "");
-      const col = p.who === "claude" ? C.claude : cls === "ok" ? C.ok : cls === "bad" ? C.bad : cls === "mid" ? C.mid : C.muted;
-      const tip = `${p.subject_label || ""}\n${p.who === "claude" ? "Claude" : "병철"} · ${p.action}${p.recommendation ? ` (권고 ${p.recommendation})` : ""}${p.agree != null ? ` · 일치 ${Math.round(p.agree * 100)}%` : ""}\n${(p.summary || p.basis || "").slice(0, 120)}`;
+      const ai = p.who !== "byeong", other = ai && p.who !== "claude";   // other = Claude 가 아닌 다른 회사 모델 (점선)
+      const cls = ai ? "c" : (ACT_CLASS[p.action] ?? "");
+      const col = ai ? C.claude : cls === "ok" ? C.ok : cls === "bad" ? C.bad : cls === "mid" ? C.mid : C.muted;
+      const tip = `${p.subject_label || ""}\n${whoLabel(p.who)} · ${p.action}${p.recommendation ? ` (권고 ${p.recommendation})` : ""}${p.agree != null ? ` · 일치 ${Math.round(p.agree * 100)}%` : ""}\n${(p.summary || p.basis || "").slice(0, 120)}`;
       const shape = p.kind === "초고" ? `<rect x="${xy[0] - 5}" y="${xy[1] - 5}" width="10" height="10" rx="2"`
         : p.kind === "심층 분석" ? `<path d="M${xy[0]},${xy[1] - 7} L${xy[0] + 7},${xy[1]} L${xy[0]},${xy[1] + 7} L${xy[0] - 7},${xy[1]} Z"`
         : `<circle cx="${xy[0]}" cy="${xy[1]}" r="${p.action === "메모" ? 3.5 : 6}"`;
       const fill = p.legacy || p.action === "다시 생각" ? css("--card") : col;
       const clickable = p.kind === "판단";
-      dots.push(`<g class="jddot${clickable ? " click" : ""}" data-s="${esc(p.subject)}" ${clickable ? `data-type="${esc(p.subject_type)}" data-key="${esc(p.subject_key)}"` : ""}>${shape} fill="${fill}" stroke="${col}" stroke-width="2"/><title>${esc(tip)}</title></g>`);
+      dots.push(`<g class="jddot${clickable ? " click" : ""}" data-s="${esc(p.subject)}" ${clickable ? `data-type="${esc(p.subject_type)}" data-key="${esc(p.subject_key)}"` : ""}>${shape} fill="${fill}" stroke="${col}" stroke-width="2"${other ? ` stroke-dasharray="2 2"` : ""}/><title>${esc(tip)}</title></g>`);
     }
     const ticks = [];
     const step = days <= 10 ? 1 : days <= 35 ? 7 : days <= 120 ? 14 : 30;
@@ -142,7 +144,7 @@
     return `<svg class="jdsvg" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Claude 와 병철의 판단 타임라인">
       ${ticks.join("")}
       <line x1="${L}" x2="${W - R}" y1="${yC}" y2="${yC}" class="jdlane"/><line x1="${L}" x2="${W - R}" y1="${yB}" y2="${yB}" class="jdlane"/>
-      <text x="4" y="${yC + 4}" class="jdlanel">Claude</text><text x="4" y="${yB + 4}" class="jdlanel">병철</text>
+      <text x="4" y="${yC + 4}" class="jdlanel">${points.some(p => p.who?.startsWith("ai:")) ? "AI" : "Claude"}</text><text x="4" y="${yB + 4}" class="jdlanel">병철</text>
       ${lines.join("")}${dots.join("")}</svg>`;
   }
 
@@ -157,13 +159,13 @@
     const rs = c.rounds;
     return `<div class="row"><b class="ptitle">사슬 — ${esc(c.label)}</b><span class="badge">${esc(c.subject_type)}</span><span class="badge ${c.state === "확인 대기" ? "s-후보" : c.state === "Claude 차례" ? "mid" : "ok"}">${esc(c.state)}</span>
         <button type="button" class="mini" data-close style="margin-left:auto">닫기</button></div>
-      <ol class="jdchainlist">${rs.map((r, i) => `<li class="jdr ${r.who}${r.legacy ? " legacy" : ""}">
-        <div class="row"><b>${r.who === "claude" ? "Claude" : "병철"} ${r.n}판</b> ${actB(r.action)} ${r.who === "claude" ? recB(r.recommendation) + confB(r.confidence) : ""}
+      <ol class="jdchainlist">${rs.map((r, i) => `<li class="jdr ${r.who === "byeong" ? "byeong" : "claude"}${r.legacy ? " legacy" : ""}">
+        <div class="row"><b>${esc(whoLabel(r.who))} ${r.n}판</b> ${actB(r.action)} ${r.who !== "byeong" ? recB(r.recommendation) + confB(r.confidence) : ""}
           ${r.agree != null ? `<span class="badge" title="Claude 직전 권고와 같은 정도">일치 ${Math.round(r.agree * 100)}%</span>` : ""}
           ${r.legacy ? `<span class="badge">예전 기록</span>` : ""}<span class="tiny">${when(r.created_at)}</span></div>
         ${r.summary ? `<p class="jdsum">${esc(r.summary)}</p>` : ""}
-        ${r.who === "claude" ? steps(r.steps) + amended(r) : ""}
-        ${r.who === "claude" && c.subject_type === "관계" && r.body?.slots ? slotTable(r, false) : ""}
+        ${r.who !== "byeong" ? steps(r.steps) + amended(r) : ""}
+        ${r.who !== "byeong" && c.subject_type === "관계" && r.body?.slots ? slotTable(r, false) : ""}
         ${r.basis ? `<p class="jdbasis"><b>${r.who === "byeong" ? "근거" : "메모"}</b> ${esc(r.basis)}</p>` : ""}
         ${r.who === "byeong" && r.body?.decisions ? decisionsTable(r.body) : ""}
         ${r.lesson ? `<p class="jdlesson"><b>Claude 가 배운 것</b> ${esc(r.lesson)}</p>` : r.who === "byeong" && !r.legacy && r.action !== "메모" ? `<p class="tiny">Claude 가 다음 작업 때 이 판을 읽고 배운 것을 적습니다.</p>` : ""}

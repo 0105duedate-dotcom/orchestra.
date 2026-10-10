@@ -2,7 +2,6 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
-  const WHO = { byeong: "병철", claude: "Claude", meta: "Meta" };
   const when = (s) => (s && s.length >= 16 ? s.slice(5, 16) : s ?? "");
 
   function card(tab, num, title, big, bigLabel, lines, alert) {
@@ -66,8 +65,8 @@
       + card("insurance", "04", "보험", "–", "", ["8단계 · 4개월차부터"], "") + memCard(d.memory);
     $("d-notes").innerHTML = d.memory.recent.map(n => `
       <a class="dnote" href="#memory">
-        <span class="who ${esc(n.who)}"></span>
-        <span class="name ${esc(n.who)}">${esc(WHO[n.who] ?? n.who)}</span>
+        <span class="who ${esc(whoClass(n.who))}"></span>
+        <span class="name ${esc(whoClass(n.who))}">${esc(whoLabel(n.who))}</span>
         <span class="kind">${esc(n.kind)}</span>
         ${n.stage ? `<span class="ref">${esc(n.stage)}</span>` : ""}
         <span class="body">${esc(n.body)}</span>

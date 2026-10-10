@@ -2,8 +2,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
-  const WHO_LABEL = { byeong: "병철", claude: "Claude", meta: "Meta" };
-  const whoLabel = (w) => WHO_LABEL[w] ?? w;
+  const whoLabel = (w) => (w === "ai" ? "다른 모델" : window.whoLabel(w));   // 이름표 글자는 app.js (v19 'ai:회사/모델')
   // "2026-09-22 14:43:29" → "09-22 14:43"
   const when = (s) => (s && s.length >= 16 ? s.slice(5, 16) : s ?? "");
 
@@ -37,7 +36,7 @@
     fillSelect($("f-who"), meta.who, { label: whoLabel });
     fillSelect($("f-kind"), meta.kind);
     fillSelect($("f-stage"), meta.stage, { blank: "(없음)" });
-    fillPills($("q-who"), "who", meta.who, whoLabel);
+    fillPills($("q-who"), "who", meta.who_filter ?? meta.who, whoLabel);
     fillPills($("q-kind"), "kind", meta.kind);
     fillPills($("q-stage"), "stage", meta.stage);
     $("f-who").value = "byeong";
@@ -47,10 +46,10 @@
   function noteHtml(n, { clamp = false, inThread = false } = {}) {
     return `
       <div class="utt${clamp ? " clamp" : ""}" data-id="${n.id}"${inThread ? "" : ' tabindex="0"'}>
-        <span class="who ${esc(n.who)}"></span>
+        <span class="who ${esc(whoClass(n.who))}"></span>
         <div class="bd">
           <div class="hd">
-            <span class="name ${esc(n.who)}">${esc(whoLabel(n.who))}</span>
+            <span class="name ${esc(whoClass(n.who))}">${esc(whoLabel(n.who))}</span>
             <span class="kind">${esc(n.kind)}</span>
             ${n.stage ? `<span class="kind">${esc(n.stage)}</span>` : ""}
             <span class="ref">#${n.id}${n.replies_to ? ` ↳ #${n.replies_to}` : ""}</span>

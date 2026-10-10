@@ -1,0 +1,228 @@
+"""다른 회사 모델로 가는 '통로' (스키마 v19, 병철 요청 2026-10-10).
+
+통로 = OpenAI 방식(/chat/completions)으로 말하는 서버. 지금은 OpenRouter 하나로 GPT·Gemini·Grok·DeepSeek·Qwen 등을 부른다.
+통로 목록은 config/ai_providers.json — 새 통로(회사 키 직접 등)는 그 파일에 한 칸을 더하면 된다. 키는 .env 에만(key_env 이름).
+
+stream(): 글자가 오는 대로 on_text 로 넘기고, 끝나면 {text, tool_calls, usage, finish, reasoning_details} 를 돌려준다.
+도구 부르기(tool calling) = 모델이 '이 도구를 이 값으로 불러 달라'고 답하면, 엔진이 orchestra 도구를 실행해 결과를 돌려주고 다시 묻는 것.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from app.core.db import ROOT_DIR
+
+CONFIG = Path(ROOT_DIR) / "config" / "ai_providers.json"
+_CACHE: dict[str, Any] = {"mtime": None, "data": None}
+
+
+class ProviderError(Exception):
+    def __init__(self, message: str, status: Optional[int] = None, raw: Optional[str] = None):
+        super().__init__(message)
+        self.status = status
+        self.raw = raw
+
+
+def config() -> dict:
+    try:
+        m = CONFIG.stat().st_mtime
+    except OSError:
+        return {"providers": {}, "featured": [], "monthly_limit_usd_default": 10}
+    if _CACHE["mtime"] != m:
+        _CACHE["data"] = json.loads(CONFIG.read_text(encoding="utf-8"))
+        _CACHE["mtime"] = m
+    return _CACHE["data"]
+
+
+def providers() -> dict[str, dict]:
+    """켜진 통로만 ('_' 로 시작하는 이름은 예시라 끔)."""
+    return {k: v for k, v in (config().get("providers") or {}).items() if not k.startswith("_") and isinstance(v, dict)}
+
+
+def get(name: str) -> dict:
+    p = providers().get(name)
+    if not p:
+        raise ProviderError(f"통로 '{name}' 이 config/ai_providers.json 에 없습니다.")
+    return p
+
+
+def api_key(name: str) -> Optional[str]:
+    env = get(name).get("key_env")
+    v = (os.environ.get(env) or "").strip() if env else ""
+    return v or None
+
+
+def has_key(name: str) -> bool:
+    try:
+        return bool(api_key(name))
+    except ProviderError:
+        return False
+
+
+def _headers(name: str) -> dict:
+    key = api_key(name)
+    if not key:
+        p = get(name)
+        raise ProviderError(f"{p.get('label', name)} 키가 없습니다 — .env 에 {p.get('key_env')}=... 를 넣고 서버를 다시 켜세요 "
+                            "(설정 방법: config/OpenRouter_설정방법.txt).", 401)
+    h = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    h.update(get(name).get("headers") or {})
+    return h
+
+
+def _body_extra(name: str) -> dict:
+    extra = json.loads(json.dumps(get(name).get("body") or {}))
+    dc = (os.environ.get("ORCHESTRA_AI_DATA_COLLECTION") or "").strip().lower()
+    if dc in ("allow", "deny") and isinstance(extra.get("provider"), dict):
+        extra["provider"]["data_collection"] = dc
+    return extra
+
+
+def friendly(status: Optional[int], message: str, label: str = "OpenRouter") -> str:
+    low = (message or "").lower()
+    if status == 401 or "invalid api key" in low or "no auth" in low:
+        return f"{label} 키가 맞지 않습니다 — .env 의 키를 확인하세요."
+    if status == 402 or "insufficient" in low or "credits" in low and "limit" not in low:
+        return f"{label} 잔액(크레딧)이 모자랍니다 — {label} 사이트에서 충전하거나 키의 사용 한도를 올리세요."
+    if "key limit" in low or "limit exceeded" in low:
+        return f"{label} 키에 걸어 둔 사용 한도를 다 썼습니다 — 사이트의 Keys 에서 한도를 올리거나 다음 달까지 기다리세요."
+    if status == 404 and ("tool" in low or "endpoints" in low or "data policy" in low):
+        return ("이 모델을 '도구 부르기 + 자료를 저장·학습하지 않는 제공사' 조건으로 서비스하는 곳이 지금 없습니다 — 다른 모델을 고르거나 "
+                ".env 에 ORCHESTRA_AI_DATA_COLLECTION=allow 를 넣으세요(대신 제공사가 대화를 저장할 수 있음).")
+    if status == 404:
+        return "모델을 찾을 수 없습니다 — 이름이 바뀌었을 수 있으니 '모델 찾기'에서 다시 고르세요."
+    if status == 429 or "rate limit" in low:
+        return "요청이 너무 잦아 잠시 막혔습니다 — 조금 뒤 다시 보내 주세요."
+    if status in (502, 503, 504) or "overloaded" in low or "unavailable" in low:
+        return "모델 제공사가 지금 바쁘거나 멈춰 있습니다 — 조금 뒤 다시 보내거나 다른 모델을 고르세요."
+    if status == 403 or "moderation" in low or "flagged" in low:
+        return f"제공사가 이 요청을 거절했습니다 (내용 검사): {message[:200]}"
+    if status == 400 and "context" in low:
+        return "대화가 너무 길어 모델이 한 번에 읽을 수 있는 양을 넘었습니다 — 새 대화로 시작하세요."
+    return f"{label} 오류{f' {status}' if status else ''}: {message[:300]}"
+
+
+def _merge_reasoning(acc: list, items: list) -> None:
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        idx = it.get("index")
+        tgt = next((a for a in acc if idx is not None and a.get("index") == idx), None)
+        if tgt is None:
+            acc.append(dict(it))
+            continue
+        for k, v in it.items():
+            if isinstance(v, str) and isinstance(tgt.get(k), str) and k not in ("type", "id", "format"):
+                tgt[k] += v
+            elif k not in tgt or tgt[k] in (None, ""):
+                tgt[k] = v
+
+
+def stream(name: str, model: str, messages: list[dict], tools: Optional[list[dict]] = None,
+           on_text: Optional[Callable[[str], None]] = None, stop_check: Optional[Callable[[], bool]] = None,
+           max_tokens: Optional[int] = None, timeout_s: float = 180.0, tool_choice: str = "auto") -> dict:
+    """한 번 묻고 답 받기 (스트리밍). 도구를 부르겠다는 답이면 tool_calls 가 채워진다.
+    tool_choice='none' = 도구 목록은 보여 주되 이번에는 부르지 말고 답하라 (도구 기록이 있는 대화는 목록을 빼면 거절하는 제공사가 있음)."""
+    import httpx
+    p = get(name)
+    label = p.get("label", name)
+    body: dict[str, Any] = {"model": model, "messages": messages, "stream": True}
+    if tools:
+        body["tools"] = tools
+        body["tool_choice"] = tool_choice
+    if max_tokens:
+        body["max_tokens"] = max_tokens
+    body.update(_body_extra(name))
+    url = p["base_url"].rstrip("/") + "/chat/completions"
+    text, finish, usage, gen_id = "", None, None, None
+    calls: dict[int, dict] = {}
+    reasoning: list = []
+    stopped = False
+    timeout = httpx.Timeout(timeout_s, connect=20.0)
+    try:
+        with httpx.Client(timeout=timeout) as cli:
+            with cli.stream("POST", url, headers=_headers(name), json=body) as r:
+                if r.status_code >= 400:
+                    raw = r.read().decode("utf-8", "replace")
+                    try:
+                        msg = (json.loads(raw).get("error") or {}).get("message") or raw
+                    except ValueError:
+                        msg = raw
+                    raise ProviderError(friendly(r.status_code, str(msg), label), r.status_code, raw[:2000])
+                for line in r.iter_lines():
+                    if stop_check and stop_check():
+                        stopped = True
+                        break
+                    if not line or line.startswith(":"):
+                        continue
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        ch = json.loads(data)
+                    except ValueError:
+                        continue
+                    if ch.get("error"):
+                        e = ch["error"]
+                        raise ProviderError(friendly(e.get("code") if isinstance(e.get("code"), int) else None, str(e.get("message", e)), label),
+                                            e.get("code") if isinstance(e.get("code"), int) else None, data[:2000])
+                    gen_id = gen_id or ch.get("id")
+                    if ch.get("usage"):
+                        usage = ch["usage"]
+                    for c in ch.get("choices") or []:
+                        if c.get("error"):
+                            e = c["error"]
+                            raise ProviderError(friendly(e.get("code") if isinstance(e.get("code"), int) else None, str(e.get("message", e)), label),
+                                                None, data[:2000])
+                        d = c.get("delta") or {}
+                        piece = d.get("content")
+                        if piece:
+                            text += piece
+                            if on_text:
+                                on_text(text)
+                        for tc in d.get("tool_calls") or []:
+                            i = tc.get("index", len(calls))
+                            slot = calls.setdefault(i, {"id": None, "name": "", "arguments": ""})
+                            if tc.get("id"):
+                                slot["id"] = tc["id"]
+                            f = tc.get("function") or {}
+                            if f.get("name"):
+                                slot["name"] = f["name"] if not slot["name"] or slot["name"] == f["name"] else slot["name"] + f["name"]
+                            if f.get("arguments"):
+                                slot["arguments"] += f["arguments"]
+                        if d.get("reasoning_details"):
+                            _merge_reasoning(reasoning, d["reasoning_details"])
+                        if c.get("finish_reason"):
+                            finish = c["finish_reason"]
+    except httpx.TimeoutException:
+        raise ProviderError(f"{label} 가 {int(timeout_s)}초 안에 답하지 않았습니다 — 다시 보내거나 다른 모델을 고르세요.", 408)
+    except httpx.HTTPError as e:
+        raise ProviderError(f"{label} 에 닿지 못했습니다 ({type(e).__name__}: {e}) — 인터넷 연결을 확인하세요.")
+    tool_calls = []
+    for i in sorted(calls):
+        c = calls[i]
+        if not c["name"]:
+            continue
+        tool_calls.append({"id": c["id"] or f"call_{i}_{int(time.time())}", "type": "function",
+                           "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}})
+    return {"text": text, "tool_calls": tool_calls, "usage": usage, "finish": finish, "id": gen_id,
+            "reasoning_details": reasoning or None, "stopped": stopped}
+
+
+def get_json(name: str, path: str, auth: bool = True, timeout_s: float = 30.0) -> Any:
+    import httpx
+    p = get(name)
+    url = p["base_url"].rstrip("/") + path
+    try:
+        r = httpx.get(url, headers=_headers(name) if auth else {}, timeout=timeout_s)
+    except httpx.HTTPError as e:
+        raise ProviderError(f"{p.get('label', name)} 에 닿지 못했습니다 ({type(e).__name__}).")
+    if r.status_code >= 400:
+        raise ProviderError(friendly(r.status_code, r.text[:300], p.get("label", name)), r.status_code)
+    return r.json()

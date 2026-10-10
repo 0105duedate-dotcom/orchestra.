@@ -3,4 +3,5 @@ uvicorn[standard]
 pydantic
 python-dotenv
 mcp>=2,<3
+httpx
 claude-agent-sdk

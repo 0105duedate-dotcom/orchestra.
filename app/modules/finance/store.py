@@ -11,7 +11,7 @@ import statistics
 from datetime import date
 from typing import Optional
 
-from app.core import memory
+from app.core import authors, memory
 from app.core.db import get_conn
 from app.modules.finance import analysis
 from app.modules.finance.collect import FinanceError, config, source_status
@@ -641,7 +641,7 @@ def add_edge_candidate(src: str, dst: str, kind: str, confidence: str, created_b
     src, dst = norm_ticker(src), norm_ticker(dst)
     if not src or not dst or src == dst:
         raise FinanceError("서로 다른 두 회사(티커)가 필요합니다.")
-    if created_by == "claude":   # 병철 요청(2026-09): 관계도는 S&P 500·나스닥 100 회사끼리만
+    if authors.is_ai(created_by):   # 병철 요청(2026-09): 관계도는 S&P 500·나스닥 100 회사끼리만 (AI 가 올릴 때)
         uni = universe()
         out = [t for t in (src, dst) if uni and t not in uni]
         focus = dossier_tickers() & {src, dst}   # 예외(v16): 심층 분석 중인 회사와의 관계는 상대가 범위 밖이어도 받는다

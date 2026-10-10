@@ -3,7 +3,6 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
   const when = (s) => (s && s.length >= 16 ? s.slice(5, 16) : s ?? "");
-  const WHO = { byeong: "병철", claude: "Claude", meta: "Meta" };
 
   let axes = [];
   let status = "";
@@ -224,7 +223,7 @@
           <div class="mid"><span class="badge ${l.kind === "insight" ? "k-insight" : ""}">${l.kind === "insight" ? "insight" : "자동"}</span><br>${Math.round(l.score * 100)}
             ${l.kind === "insight" ? `<br><button type="button" class="mini" data-unlink="${l.link_id}">지우기</button>` : ""}</div>
           ${side(l.b)}
-          <div class="why">${esc(l.reason ?? "")}${l.by && l.kind === "insight" ? ` — ${esc(WHO[l.by] ?? l.by)}` : ""}</div>
+          <div class="why">${esc(l.reason ?? "")}${l.by && l.kind === "insight" ? ` — ${esc(whoLabel(l.by))}` : ""}</div>
         </div>`).join("") : `<p class="tiny">아직 연결이 없습니다.</p>`}</div>`;
   }
 
@@ -287,9 +286,9 @@
             <label>종류<select id="d-topic">${topicOptions(r.topic)}</select></label>
             <label>제목<input type="text" id="d-title" value="${esc(r.title ?? "")}"></label>
           </div>
-          <label ${r.medium === "글" ? "hidden" : ""}>디자인 — 구성·서체·색·여백${r.described_by ? ` · ${esc(WHO[r.described_by] ?? r.described_by)}` : ""}
+          <label ${r.medium === "글" ? "hidden" : ""}>디자인 — 구성·서체·색·여백${r.described_by ? ` · ${esc(whoLabel(r.described_by))}` : ""}
             <textarea id="d-design">${esc(r.design_desc ?? "")}</textarea></label>
-          <label>${r.medium === "글" ? `요약 — 무엇을 말하는 글인지${r.described_by ? ` · ${esc(WHO[r.described_by] ?? r.described_by)}` : ""}` : "내용 — 무엇을 말하는 게시물인지"}<textarea id="d-content">${esc(r.content_desc ?? "")}</textarea></label>
+          <label>${r.medium === "글" ? `요약 — 무엇을 말하는 글인지${r.described_by ? ` · ${esc(whoLabel(r.described_by))}` : ""}` : "내용 — 무엇을 말하는 게시물인지"}<textarea id="d-content">${esc(r.content_desc ?? "")}</textarea></label>
           <label>키워드 (쉼표로)<input type="text" id="d-kw" value="${esc((r.keywords ?? []).join(", "))}"></label>
           ${r.description ? `<label>전체 설명<textarea id="d-desc">${esc(r.description)}</textarea></label>` : ""}
           <div class="axes2" ${r.medium === "글" ? "hidden" : ""}>${axisInputs}</div>

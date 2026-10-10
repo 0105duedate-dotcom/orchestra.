@@ -19,7 +19,7 @@ from mcp.server.mcpserver import MCPServer  # noqa: E402
 from mcp.server.mcpserver.exceptions import ToolError  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
 
-from app.core import memory  # noqa: E402
+from app.core import authors, memory  # noqa: E402
 from app.core.db import init_db  # noqa: E402
 from app.modules.finance import collect as fin_collect  # noqa: E402
 from app.modules.finance import dossier as fin_dossier  # noqa: E402
@@ -37,7 +37,7 @@ from app.modules.reference import reading as ref_reading  # noqa: E402
 from app.modules.reference import themes as ref_themes  # noqa: E402
 from app.modules.reference import store as refs  # noqa: E402
 
-Who = Literal["byeong", "claude", "meta"]
+Who = str   # byeong | claude | meta | ai:회사/모델 (v19 이름표)
 Kind = Literal["질문", "제안", "결정", "반박", "메모", "결론", "수집"]
 ClaudeKind = Literal["질문", "제안", "반박", "메모", "결론", "수집"]
 
@@ -109,7 +109,7 @@ def _judge(typ: str, key, j: "JudgmentIn") -> Optional[dict]:
 @mcp.tool()
 def search_notes(
     stage: Annotated[Optional[str], Field(description="모듈 이름(예: 금융, 문제정의). 비우면 전체")] = None,
-    who: Annotated[Optional[Who], Field(description="누가 남긴 note인지. 비우면 전체")] = None,
+    who: Annotated[Optional[Who], Field(description="누가 남긴 note인지 (byeong·claude·meta·ai:회사/모델 — 다른 회사 모델은 'ai:' 로 시작). 비우면 전체")] = None,
     kind: Annotated[Optional[Kind], Field(description="note 종류. 비우면 전체")] = None,
     keyword: Annotated[Optional[str], Field(description="body·basis에서 찾을 단어. 비우면 전체")] = None,
     limit: Annotated[int, Field(ge=1, le=200, description="최대 개수")] = 20,
@@ -144,11 +144,11 @@ def add_note(
     basis: Annotated[Optional[str], Field(description="판단 근거")] = None,
     replies_to: Annotated[Optional[int], Field(description="답하는 대상 note의 id")] = None,
 ) -> dict:
-    """Claude 이름(who="claude")으로 기억 저장소에 note를 하나 남기고, 저장된 note를 반환한다.
+    """도구를 부른 AI 의 이름표(Claude 면 who="claude", 다른 모델이면 who="ai:회사/모델")로 기억 저장소에 note를 하나 남기고, 저장된 note를 반환한다.
 
-    who는 항상 "claude"로 고정된다. kind="결정"은 거부된다. 결정은 사용자만 내린다.
+    who는 부른 AI 로 정해진다(고를 수 없음). kind="결정"은 거부된다. 결정은 사용자만 내린다.
     """
-    return _add(who="claude", kind=kind, body=body, stage=stage, basis=basis, replies_to=replies_to)
+    return _add(who=authors.current(), kind=kind, body=body, stage=stage, basis=basis, replies_to=replies_to)
 
 
 @mcp.tool()
@@ -194,7 +194,7 @@ def add_problem_candidate(
     먼저 judgment_plan('문제 정의') 의 규칙을 읽는다.
     """
     _check_judgment(judgment)
-    p = _prob(problems.add_candidate, title=title, created_by="claude", victim=victim, loss=loss,
+    p = _prob(problems.add_candidate, title=title, created_by=authors.current(), victim=victim, loss=loss,
               freq_severity=freq_severity, cost_bearer=cost_bearer, why_unsolved=why_unsolved,
               sources=sources)
     p["judgment"] = _judge("문제", p["id"], judgment)
@@ -332,7 +332,7 @@ def describe_reference(
         fields["description"] = description
     if axes:
         fields["axes"] = _ref(refs.axes_from_labels, axes)
-    r = _ref(refs.update_reference, reference_id, "claude", **fields)
+    r = _ref(refs.update_reference, reference_id, authors.current(), **fields)
     ref_links.update_links([reference_id])
     return _ref_summary(r)
 
@@ -451,7 +451,7 @@ def add_insight_link(
     """두 게시물 사이에 Claude가 판단한 insight 연결을 단다. 조합(linked)에서 자동 연결보다 무겁게 쓰인다. 한 번에 2~4개만.
     병철이 화면에서 기각하면 연결이 지워진다."""
     _check_judgment(judgment)
-    link = _ref(ref_links.add_insight, a, b, reason, who="claude", score=strength)
+    link = _ref(ref_links.add_insight, a, b, reason, who=authors.current(), score=strength)
     link["judgment"] = _judge("연결", link["id"], judgment)
     return link
 
@@ -586,7 +586,7 @@ def save_reading(
 ) -> dict:
     """읽은 웹 글을 '글'로 저장하고 내용 주제를 단다. 같은 주소면 새로 고친다. 원문 전체는 저장하지 않는다. 하루 2~4편만, 깊게."""
     _check_judgment(judgment)
-    r = _ref(ref_reading.save_reading, url, title, topic, summary, "claude", author, site, excerpt, keywords,
+    r = _ref(ref_reading.save_reading, url, title, topic, summary, authors.current(), author, site, excerpt, keywords,
              _theme_dicts(themes))
     return {"action": r["action"], "reference": _ref_summary(r["reference"]),
             "themes": [t["name"] for t in r["themes"]], "links": r["links"],
@@ -617,7 +617,7 @@ def set_theme(
     new_name: Annotated[Optional[str], Field(description="이름을 바꿀 때")] = None,
 ) -> dict:
     """주제를 만들거나 설명·큰 주제·이름을 고친다."""
-    t = _ref(ref_themes.ensure_theme, name, "claude", description, parent)
+    t = _ref(ref_themes.ensure_theme, name, authors.current(), description, parent)
     if new_name or description or parent:
         t = _ref(ref_themes.update_theme, t["id"], new_name, description, parent)
     return {k: t.get(k) for k in ("id", "name", "description", "parent_id")}
@@ -642,7 +642,7 @@ def index_reference(
     replace: Annotated[bool, Field(description="True 면 기존 주제를 지우고 이것으로 바꿈")] = False,
 ) -> dict:
     """게시물(또는 글)의 내용을 읽고 내용 주제를 단다. 먼저 list_themes 로 있는 주제를 확인하고 뜻이 같으면 재사용."""
-    got = _ref(ref_themes.assign, reference_id, _theme_dicts(themes), "claude", replace)
+    got = _ref(ref_themes.assign, reference_id, _theme_dicts(themes), authors.current(), replace)
     return {"reference_id": reference_id, "themes": [{"name": t["name"], "reason": t["reason"]} for t in got]}
 
 
@@ -667,7 +667,7 @@ def save_combination(
 ) -> dict:
     """주제를 중심으로 게시물·글을 묶어 글감(조합)으로 저장한다. 상태는 '후보'. 채택은 병철이 화면에서. 한 번에 1~2개만."""
     _check_judgment(judgment)
-    c = _ref(ref_themes.save_combo, title, [p.model_dump() for p in parts], "claude", synthesis, angle, themes)
+    c = _ref(ref_themes.save_combo, title, [p.model_dump() for p in parts], authors.current(), synthesis, angle, themes)
     return {"combo_id": c["id"], "title": c["title"], "topics": c["topics"], "themes": [t["name"] for t in c["themes"]],
             "judgment": _judge("조합", c["id"], judgment)}
 
@@ -683,7 +683,7 @@ def describe_combination(
 ) -> dict:
     """저장된 조합(병철이 화면에서 저장한 것 포함)에 종합 설명·구성품 역할·글쓰기 방향을 채운다."""
     c = _ref(ref_themes.update_combo, combo_id, title, synthesis, angle,
-             {int(k): v for k, v in (roles or {}).items()}, themes, None, "claude")
+             {int(k): v for k, v in (roles or {}).items()}, themes, None, authors.current())
     return {"combo_id": c["id"], "missing": c["missing"]}
 
 
@@ -773,7 +773,7 @@ def add_style_rule(
 ) -> dict:
     """문체 장부에 새 규칙. 한 번의 고침에서 우연히 보인 것보다, 여러 곳에서 되풀이된 버릇·메모로 분명히 적힌 바람을 적는다.
     이미 비슷한 규칙이 있으면 reinforce_style_rule 로 근거만 보탠다."""
-    return _ref(ref_drafts.add_rule, category, rule, "claude", form, [e.model_dump() for e in examples or []], source)
+    return _ref(ref_drafts.add_rule, category, rule, authors.current(), form, [e.model_dump() for e in examples or []], source)
 
 
 @mcp.tool()
@@ -938,7 +938,7 @@ def add_edge_candidate(
     두 회사 모두 관계도 범위(S&P 500·나스닥 100) 안이어야 한다 — 범위 밖(TSMC·삼성전자 등)은 거절된다.
     예외: 한쪽이 심층 분석 중인 회사(list_dossiers)면 상대가 범위 밖이어도 받는다 (TSMC→NVDA 공급 등).
     가장 강한 근거는 10-K 의 고객 집중도(매출 10% 이상 고객)·공급사·경쟁 문단이다. 같은 관계가 있으면 update_edge_candidate 로 보탠다."""
-    e = _fin(fin.add_edge_candidate, src, dst, kind, confidence, "claude", source_url, section, as_of, note, item,
+    e = _fin(fin.add_edge_candidate, src, dst, kind, confidence, authors.current(), source_url, section, as_of, note, item,
              src_name, dst_name, why)
     return {"id": e["id"], "sentence": e["sentence"], "confidence": e["confidence"], "status": e["status"]}
 
@@ -956,7 +956,7 @@ def update_edge_candidate(
 ) -> dict:
     """관계의 설명만 고친다. '후보'는 모든 설명을, 이미 채택·기각된 관계는 비어 있는 item·why 만 채울 수 있다.
     두 회사·종류·상태(채택/기각)는 못 바꾼다 — 틀렸으면 새 후보를 올리고 note 에 적는다."""
-    e = _fin(fin.update_edge_candidate, edge_id, "claude", item=item, why=why, note=note, source_url=source_url,
+    e = _fin(fin.update_edge_candidate, edge_id, authors.current(), item=item, why=why, note=note, source_url=source_url,
              section=section, as_of=as_of, confidence=confidence)
     return {"id": e["id"], "sentence": e["sentence"], "confidence": e["confidence"], "why": e.get("why"), "note": e["note"]}
 
@@ -970,7 +970,7 @@ def set_pair_summary(
                                                              "옮기며 의존을 줄이고 있다. 그래서 지금은 고객, 길게 보면 경쟁자다.'")],
 ) -> dict:
     """두 회사 관계 전체 그림(공급·경쟁·제휴가 겹치는 모습)을 한 문단으로 저장한다. 화면의 관계 선을 누르면 맨 위에 나온다."""
-    return _fin(fin.set_pair_summary, a, b, summary, "claude")
+    return _fin(fin.set_pair_summary, a, b, summary, authors.current())
 
 
 @mcp.tool()
@@ -1002,7 +1002,7 @@ def add_market_view(
     """거시 이코노미스트·산업 애널리스트·기관의 견해를 요약해 금융 탭에 저장한다 (같은 주소·같은 대상은 한 번만). 한 번에 2~4건만.
     커넥터(Bigdata.com·Pinegap·FactSet·Alpha Vantage 뉴스 등)나 웹 검색으로 읽은 것을 넣는다. 추측으로 만들지 않는다."""
     _check_judgment(judgment)
-    v = _fin(fin.add_view, scope, target, summary, "claude", house, analyst, stance, horizon, key_numbers, source, url, as_of)
+    v = _fin(fin.add_view, scope, target, summary, authors.current(), house, analyst, stance, horizon, key_numbers, source, url, as_of)
     return {"id": v["id"], "duplicate": v.get("duplicate", False), "judgment": _judge("견해", v["id"], judgment)}
 
 
@@ -1034,7 +1034,7 @@ def log_edge_research(
     sources: Annotated[Optional[str], Field(description="본 곳 (커넥터 이름·검색어·문서)")] = None,
 ) -> dict:
     """관계 탐구 기록을 남긴다 (다음 차례를 정하는 데 쓰임)."""
-    return _fin(fin.log_edge_research, ticker, summary, found, sources, "claude")
+    return _fin(fin.log_edge_research, ticker, summary, found, sources, authors.current())
 
 
 @mcp.tool()
@@ -1065,7 +1065,7 @@ def add_dossier(
 ) -> dict:
     """심층 분석 목록에 회사를 올린다. 병철이 채팅에서 직접 요청했을 때만 쓴다 (스스로 고르지 않는다).
     올린 회사는 매일 SEC 로 새로 받고, 새 분기 실적이 들어오면 정기 작업이 새 판을 쓴다."""
-    d = _fin(fin_dossier.add_dossier, ticker, note, peers, "claude")
+    d = _fin(fin_dossier.add_dossier, ticker, note, peers, authors.current())
     return {k: d[k] for k in ("ticker", "name", "status", "note", "peers", "universe", "latest_report")} | {"versions": len(d["versions"])}
 
 
@@ -1108,7 +1108,7 @@ def start_dossier_version(
     trigger: Annotated[Literal["요청", "실적", "다시"], Field(description="요청 = 병철이 처음 요청 / 실적 = 새 분기 실적 뒤 갱신 / 다시 = 병철이 처음부터 다시 요청")] = "요청",
 ) -> dict:
     """새 판을 시작한다 (숫자 스냅숏 저장, 지난 판의 칸은 '가져옴'으로 복사). 작성 중인 판이 있으면 그것을 이어 쓴다(resumed, have)."""
-    return _fin(fin_dossier.start_version, ticker, trigger, "claude")
+    return _fin(fin_dossier.start_version, ticker, trigger, authors.current())
 
 
 @mcp.tool()
@@ -1221,7 +1221,7 @@ def queue_for_cowork(
 ) -> dict:
     """[오케스트라 대화창용] 오래 걸리거나 커넥터(Bigdata.com 등)가 필요한 조사를 Cowork 우편함에 넘긴다.
     Cowork 정기 작업이 한 시간 안에 처리하고 같은 대화에 답을 단다."""
-    b = _chat(chat.add_mailbox, thread_id, request, "claude")
+    b = _chat(chat.add_mailbox, thread_id, request, authors.current())
     return {"id": b["id"], "state": b["state"], "note": "Cowork 정기 작업이 한 시간 안에 이 대화에 답을 답니다."}
 
 
@@ -1293,7 +1293,7 @@ def add_judgment_rule(
     subject_type: Annotated[Optional[SubjectType], Field(description="특정 대상에만 해당하면")] = None,
 ) -> dict:
     """판단 장부에 규칙을 적는다. 한 번 우연히 보인 것은 적지 않는다 — 되풀이됐거나 병철이 분명히 밝힌 기준만. 비슷한 규칙이 있으면 reinforce_judgment_rule."""
-    return _jd(jd.add_rule, domain, category, rule, "claude", [e.model_dump() for e in examples or []], source, subject_type)
+    return _jd(jd.add_rule, domain, category, rule, authors.current(), [e.model_dump() for e in examples or []], source, subject_type)
 
 
 @mcp.tool()

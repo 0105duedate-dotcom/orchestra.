@@ -3,7 +3,6 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
   const when = (s) => (s && s.length >= 16 ? s.slice(5, 16) : s ?? "");
-  const WHO_LABEL = { byeong: "병철", claude: "Claude", meta: "Meta" };
   const FIELDS = [
     ["victim", "누가 피해를 입나"],
     ["loss", "무엇을 잃나"],
@@ -69,7 +68,7 @@
           <span class="badge s-${esc(p.status)}">${esc(p.status)}</span>
           <h3>${esc(p.title)}</h3>
           ${gradesHtml(p)}
-          <span class="ref">#${p.id} · ${esc(WHO_LABEL[p.created_by] ?? p.created_by)} · ${esc(when(p.created_at))}</span>
+          <span class="ref">#${p.id} · ${esc(whoLabel(p.created_by))} · ${esc(when(p.created_at))}</span>
         </div>
       </article>`;
   }

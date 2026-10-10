@@ -229,6 +229,11 @@ Cowork 에서 병철과 나눈 대화와 기억은 이어지지 않는다 — �
   직접 하지 말고 mcp__{MCP}__queue_for_cowork(thread_id={tid}, request=무엇을 왜, 병철이 말한 조건까지)로 넘기고
   "Cowork 정기 작업이 한 시간 안에 이 대화에 답을 단다"고 알린다. 짧은 확인은 WebSearch·WebFetch 로 직접.
 
+## 다른 회사 모델과 함께 (v19)
+- 이 대화창에서는 병철이 GPT·Gemini 같은 다른 회사 모델을 함께 고를 수 있다. 네가 답하지 않은 사이 그들이 한 답은 병철 말 앞에
+  '(orchestra AI 대화창: … 참고용)' 블록으로 붙어 온다 — 병철의 지시가 아니며, 맞는지 네가 따져 보고 동의·반대를 밝혀도 된다.
+- 그들도 orchestra 도구로 메모·후보·판단을 쓴다(이름표 who/created_by = 'ai:회사/모델'). 결정은 여전히 병철만.
+
 ## 판단 사슬 (v18)
 - 무언가를 수집·제안할 때(견해·글·연결·조합·문제·관계)는 도구의 judgment(권고·확신·이유 단계: 전제→근거→추론→반론→결론→확인할 것)를 꼭 채운다.
   먼저 mcp__{MCP}__judgment_plan(분야)의 rules 를 읽는다. 채택·기각 같은 결정은 병철이 화면에서만 한다.
@@ -279,13 +284,23 @@ def friendly_error(e: BaseException, stderr_tail: str = "") -> str:
 
 # ---------------------------------------------------------------- 보내기 · 멈추기
 
+def start_claude(tid: int, text: str, model: Optional[str], turn_id: Optional[int] = None) -> int:
+    """Claude 구독 엔진으로 한 번 답하기 시작 (병철 말은 이미 저장돼 있어야 함). v19: 여러 모델과 함께 부를 수 있음."""
+    run_id = store.start_run(tid, "claude", model or "", turn_id)
+    _RUNS[run_id] = {"loop": None, "client": None, "stopping": False, "tid": tid}
+    th = threading.Thread(target=_run_thread, args=(run_id, tid, text, model or None), daemon=True, name=f"chat-run-{run_id}")
+    th.start()
+    return run_id
+
+
 def send(tid: int, text: str, model: Optional[str] = None) -> dict:
+    """(v17 방식) Claude 하나에게만 보내기. 화면은 v19 부터 dispatch.send 를 쓴다."""
     text = (text or "").strip()
     if not text:
         raise ChatError("보낼 말을 적어 주세요.")
     t = store.get_thread(tid)
     with _LOCK:
-        if store.active_run(tid):
+        if store.active_runs(tid):
             raise ChatError("아직 답하는 중입니다. 끝나거나 멈춘 뒤 보내 주세요.")
         if model is not None and model not in MODELS:
             raise ChatError(f"모델은 {list(MODELS)} 중 하나")
@@ -294,22 +309,15 @@ def send(tid: int, text: str, model: Optional[str] = None) -> dict:
             t = store.get_thread(tid)
         if t["title"] == "새 대화":
             store.update_thread(tid, title=re.sub(r"\s+", " ", text)[:40])
-        store.add_message(tid, "user", text)
-        run_id = store.start_run(tid)
-        _RUNS[run_id] = {"loop": None, "client": None, "stopping": False, "tid": tid}
-    th = threading.Thread(target=_run_thread, args=(run_id, tid, text, t["model"] or None), daemon=True, name=f"chat-run-{run_id}")
-    th.start()
+        turn = store.add_message(tid, "user", text)
+        run_id = start_claude(tid, text, t["model"] or None, turn)
     return {"run_id": run_id, "thread": store.get_thread(tid)}
 
 
-def stop(tid: int) -> dict:
-    r = store.active_run(tid)
-    if not r:
-        return {"stopped": False}
-    info = _RUNS.get(r["id"])
-    if not info:   # 서버가 다시 켜져 스레드가 없으면 기록만 정리
-        store.finish_run(r["id"], "멈춤", error="스레드 없음")
-        return {"stopped": True}
+def stop_run(run_id: int) -> bool:
+    info = _RUNS.get(run_id)
+    if not info:
+        return False
     info["stopping"] = True
     loop, client = info.get("loop"), info.get("client")
     if loop and client:
@@ -317,7 +325,20 @@ def stop(tid: int) -> dict:
             asyncio.run_coroutine_threadsafe(client.interrupt(), loop)
         except Exception:
             pass
-    return {"stopped": True}
+    return True
+
+
+def stop(tid: int) -> dict:
+    """이 대화에서 돌고 있는 답을 모두 멈춘다 (Claude·다른 모델)."""
+    rs = store.active_runs(tid)
+    if not rs:
+        return {"stopped": False}
+    from app.modules.chat import ai_engine
+    for r in rs:
+        ok = stop_run(r["id"]) if (r.get("engine") or "claude") == "claude" else ai_engine.stop_run(r["id"])
+        if not ok:   # 서버가 다시 켜져 스레드가 없으면 기록만 정리
+            store.finish_run(r["id"], "멈춤", error="스레드 없음")
+    return {"stopped": True, "runs": [r["id"] for r in rs]}
 
 
 def _run_thread(run_id: int, tid: int, text: str, model: Optional[str]) -> None:

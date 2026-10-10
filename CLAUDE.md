@@ -155,7 +155,7 @@
   - MCP: add_problem_candidate(항상 '후보') / set_insurability / list_problems. 결정 도구는 MCP에 만들지 않는다
 - insurance: 보험 상품개발 실무 단계별 학습, 요율 산출 실습
 
-- chat: 오케스트라 안의 Claude 대화창(v17, 병철 요청 2026-09-26) — 화면 static/chat.js 'Claude 와 대화' 탭, 코드 app/modules/chat/
+- chat: 오케스트라 안의 Claude 대화창(v17, 병철 요청 2026-09-26) — 화면 static/chat.js 'AI 대화' 탭(v19 부터 여러 회사 모델, 아래 'AI 대화'), 코드 app/modules/chat/
   - 엔진(engine.py): 노트북의 Claude Code 를 Agent SDK(claude-agent-sdk, requirements.txt — 윈도우 휠에 claude.exe 가 들어 있음)로 부름.
     인증 기본 = 병철의 Claude 구독 로그인(%USERPROFILE%\.claude\.credentials.json 또는 .env CLAUDE_CODE_OAUTH_TOKEN). 구독 모드에선 ANTHROPIC_API_KEY 를
     빈 값으로 넘겨 API 요금이 나가지 않게 함. .env ORCHESTRA_CHAT_AUTH=api 면 ANTHROPIC_API_KEY(종량제). 로그인: tools\claude_login.bat
@@ -176,6 +176,37 @@
   - API /api/chat: status · threads(GET/POST, PATCH 이름·모델·보관, DELETE) · threads/{id}?after= · send(to_cowork) · stop · approvals/{id} ·
     mailbox/{id}/cancel · apply-update · update-status. MCP: queue_for_cowork(대화창용), mailbox_plan·claim_mailbox·answer_mailbox(Cowork 정기 작업용)
   - Cowork 채팅과 대화·기억이 이어지지 않음. 모델 고르기: 기본/Sonnet/Opus/Haiku(대화마다)
+
+- AI 대화 — 여러 회사 모델(v19, 병철 요청 2026-10-10): 'Claude 와 대화' 탭을 'AI 대화'로. Claude 구독 엔진 + OpenRouter(키 하나로 여러 회사)
+  - 목적: 병철과 Claude 가 쌓은 orchestra DB 를 다른 회사 모델(GPT·Gemini·Grok·DeepSeek·Qwen 등)도 읽고, 자기 이름표로 더 쌓게. 한 모델 / 여럿 함께(최대 4, 같은 질문에 나란히)
+  - 이름표(app/core/authors.py): who·created_by = byeong | claude | meta | 'ai:<회사>/<모델>'(OpenRouter 모델 이름 소문자, ':free' 같은 꼬리 뺌).
+    v19 이관이 20개 테이블의 CHECK 를 "기존 셋 OR GLOB 'ai:*'" 로 넓힘(writable_schema — 테이블을 다시 만들지 않음, db._loosen_who_checks).
+    MCP 도구는 authors.current() 로 쓴 이를 정함: 따로 뜬 MCP 서버(Cowork·데스크톱 앱) = 'claude', 대화창이 다른 모델 대신 부를 때 = authors.acting('ai:…').
+    모든 쓰기 경로의 이름표 검사는 authors.valid / is_ai(Claude 든 다른 모델이든 AI 쪽 판). 판단 사슬: AI 판 = who != byeong, 고치기(amend)는 쓴 모델만.
+    화면 글자는 app.js 의 window.whoLabel/whoClass(/api/chat/names — 병철이 붙인 이름), CSS .who.ai/.name.ai(금색). /api/notes 응답 who 는 str, /api/meta who_filter 에 'ai'
+  - 통로(app/modules/chat/providers.py, config/ai_providers.json): OpenAI 방식 /chat/completions 스트리밍(SSE). 지금은 openrouter 하나(.env OPENROUTER_API_KEY).
+    body.provider = {data_collection: deny(.env ORCHESTRA_AI_DATA_COLLECTION=allow 로 풂), require_parameters: true}, usage.include, max_tokens 8000.
+    새 통로 = json 에 한 칸(base_url·key_env·vendor). 오류는 providers.friendly 가 한국어로(401 키·402 잔액·키 한도·404 조건 맞는 제공사 없음·429·5xx·문맥 초과)
+  - 모델(models.py): ai_models(key '통로:회사/모델', label, company, enabled, sort, 가격 100만 토큰당 달러, context_length, tools).
+    catalog = OpenRouter /models 를 data/ai_catalog_openrouter.json 에 24시간 보관, 도구(tools) 지원 모델만 넣을 수 있음. 키가 처음 생기면 featured 회사마다 최신 도구 모델 하나(Claude 는 뺌).
+    비용: 답마다 chat_runs.result.cost_usd(OpenRouter usage.cost, 없으면 가격×토큰 어림 estimated). 이번 달 합이 ORCHESTRA_AI_MONTHLY_USD(기본 10)를 넘으면 새 답 시작 안 함·도중이면 멈춤.
+    키 잔액 /key 를 5분 보관(키 값은 절대 내보내지 않음)
+  - 도구 다리(tools.py): 같은 프로세스에서 app.mcp_server 의 MCP 도구를 그대로 부름(규칙이 Claude 와 같음: 판단 필수·후보만·결정 금지).
+    모델에게는 CORE 15개 + orchestra_find_tools(찾기·인자 설명) + orchestra_call(부르기)만 보여 줌(89개 설명 전부는 7만 자라 비쌈). $ref 풀고 Optional 은 한 타입으로.
+    DENY: apply_update, 우편함 처리 3개, record_my_decision, 대량 수집(instagram_collect_now·fetch_meta_links·import_*·refresh_finance), 초고·문체 장부 4개(Claude 몫).
+    쓰기 도구(add_·save_·record_·propose_·set_·update_… 접두어)는 ai_writes 에 누가·무엇을·결과(성공/실패) 남김
+  - 엔진(ai_engine.py): 한 모델 = 한 run(chat_runs.engine='openrouter', model=키, turn_id=병철 말 id). 스레드에서 스트리밍 → 도구 부르기 → 결과 돌려주기, 최대 14번,
+    마지막 번은 tool_choice none. reasoning_details 는 다음 요청에 되돌려 줌. 지시문 = 병철 소개 + orchestra 지도 + Claude 와 같은 규칙 + 이름표·thread_id.
+    앞 내용(history): 내 답 = assistant, 다른 모델·Claude·Cowork 답 = 다음 병철 말 앞 '[참고 — 다른 모델의 답: 이름]'(하나 2,000자, 병철이 고른 답 표시),
+    같은 차례의 다른 모델 답은 넣지 않음, 전체 4만 자(오래된 것부터 뺌, 합치기 전에)
+  - 나눠 주기(dispatch.py): send(tid, text, models, claude_model) — 검사(최대 4·켜짐·키) → participants 기억 → 병철 말 1개 → 모델마다 시작.
+    Claude 구독 엔진은 자기 세션만 기억하므로 지난 Claude 답 뒤의 다른 모델·Cowork 답을 이번 말 앞에 붙여 보냄(claude_text). engine.start_claude/stop_run, engine.stop = 모두 멈춤
+  - 테이블(v19): chat_runs 에 engine·model·turn_id, chat_threads.participants(JSON, 비면 None), ai_models, ai_writes, chat_picks(turn_id → '이 답이 낫다' run)
+  - API /api/chat: send 에 models[], GET threads/{id} 에 runs·active·picks(순서: 도는 것 → 메시지 → run), POST runs/{id}/stop, POST turns/{id}/pick,
+    GET/POST models, PATCH/DELETE models/{key:path}, GET models/catalog, POST models-refresh-prices, GET usage, GET ai-writes, GET names
+  - 화면(static/chat.js): [한 모델|여럿 함께] + 모델 칩(회사 색), Claude 를 고르면 세부 모델 선택, 여럿이면 차례마다 칸을 나란히(좁은 화면은 세로) — 칸마다 도구·비용·[멈춤]·[이 답이 낫다].
+    [모델 관리]: 키·잔액·이번 달 비용(모델별)·고른 횟수·내 모델(켜기·이름·빼기)·모델 찾기(회사·이름, 넣기)·다른 모델이 쓴 것. 전역 CSS 'header' 가 sticky 라 칸 머리는 div(.chcolhead)
+  - 설정 안내 config/OpenRouter_설정방법.txt (가입·충전·키 한도·개인정보·.env). 시험: 가짜 OpenRouter SSE 서버로 끝에서 끝까지(스크래치패드 or/)
 
 - judgment: 판단 사슬(v18, 병철 요청 2026-09-27) — app/modules/judgment/(store.py 사슬·장부·계획·타임라인, relations.py 관계 7칸 검토, router.py), 화면 static/judgment.js
   - 목적: ① Claude 가 수집·제안하는 모든 것에 판단 이유를 논리 순서로 남기고 ② 병철의 채택·기각·수정·보류·다시 생각·메모와 근거를 읽어 판단 장부(규칙)를 쌓고
@@ -201,7 +232,7 @@
 
 ## 기억 저장소 (모든 모듈의 바닥)
 - notes 테이블. 반드시 app/core/memory.py 함수로만 읽고 쓴다
-- who: byeong | claude | meta   (meta는 수집 전용, 판단하지 않음)
+- who: byeong | claude | meta | ai:<회사>/<모델>   (meta는 수집 전용, 판단하지 않음. ai: = AI 대화 탭의 다른 회사 모델, v19 — app/core/authors.py)
 - kind: 질문 | 제안 | 결정 | 반박 | 메모 | 결론 | 수집
 - stage: 모듈 이름
 - kind=결정 은 사용자만 내린다. 자동 코드가 사용자 이름으로 결정을 기록하면 안 된다

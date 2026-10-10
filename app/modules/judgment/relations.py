@@ -7,6 +7,7 @@
 """
 from typing import Optional
 
+from app.core import authors
 from app.core.db import get_conn
 from app.modules.finance import store as fin
 from app.modules.finance.collect import FinanceError
@@ -124,14 +125,14 @@ def propose(a: str, b: str, slots: list[dict], overall: str, steps, confidence: 
                     ids.append(e["id"])
                     if e["status"] == "후보":
                         try:
-                            fin.update_edge_candidate(e["id"], "claude", why=why if not e.get("why") else None,
+                            fin.update_edge_candidate(e["id"], authors.current(), why=why if not e.get("why") else None,
                                                       item=item if not e.get("item") else None)
                         except FinanceError:
                             pass
             else:
                 e0 = ev[0] if ev else {}
                 try:
-                    e = fin.add_edge_candidate(src, dst, kind, basis_type, "claude", url, e0.get("section"), e0.get("as_of") or e0.get("date"),
+                    e = fin.add_edge_candidate(src, dst, kind, basis_type, authors.current(), url, e0.get("section"), e0.get("as_of") or e0.get("date"),
                                                f"관계 검토에서 올림: {reason[:200]}", item, why=why)
                     ids.append(e["id"])
                 except FinanceError as err:
@@ -147,7 +148,7 @@ def propose(a: str, b: str, slots: list[dict], overall: str, steps, confidence: 
     r = J.add_claude_round("관계", key, None, confidence, overall, steps, body, f"{names[a]} ↔ {names[b]}")
     if sum(1 for x in out if x["verdict"] == "있음") >= 2:
         try:
-            fin.set_pair_summary(a, b, overall, "claude")
+            fin.set_pair_summary(a, b, overall, authors.current())
         except Exception:
             pass
     return r

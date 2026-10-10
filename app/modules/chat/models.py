@@ -1,0 +1,299 @@
+"""모델 목록 (스키마 v19): 통로가 파는 전체 모델(catalog) · 병철이 고른 내 모델(ai_models) · 이번 달 비용.
+
+- catalog: OpenRouter 의 /models 를 하루 한 번 받아 data/ai_catalog_<통로>.json 에 보관. 도구 부르기를 지원하는 모델만 고를 수 있다
+  (도구가 없으면 orchestra DB 를 읽고 쓸 수 없으므로).
+- 내 모델: 처음 키가 생기면 config 의 featured 회사마다 가장 최근 모델을 하나씩 자동으로 넣는다(병철이 끄거나 지울 수 있음).
+- 가격은 '100만 토큰당 달러'로 바꿔 보여 준다 (토큰 = 글자 조각, 한국어 한 글자 ≈ 1~2 토큰).
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+from datetime import date
+from pathlib import Path
+from typing import Any, Optional
+
+from app.core import authors
+from app.core.db import DATA_DIR, get_conn
+from app.modules.chat import providers as P
+
+CATALOG_TTL = 24 * 3600
+KEYINFO_TTL = 300
+_KEYINFO: dict[str, tuple[float, Any]] = {}
+CLAUDE_KEY = "claude"          # 노트북 Claude 구독 엔진 (v17)
+
+
+class ModelError(Exception):
+    pass
+
+
+def _q(sql: str, params=()) -> list[dict]:
+    conn = get_conn()
+    try:
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    finally:
+        conn.close()
+
+
+def _x(sql: str, params=()) -> None:
+    conn = get_conn()
+    try:
+        with conn:
+            conn.execute(sql, params)
+    finally:
+        conn.close()
+
+
+def split_key(key: str) -> tuple[str, str]:
+    """'openrouter:openai/gpt-6.1-sol' → ('openrouter', 'openai/gpt-6.1-sol')."""
+    if key == CLAUDE_KEY:
+        return CLAUDE_KEY, ""
+    prov, sep, mid = (key or "").partition(":")
+    if not sep or not mid:
+        raise ModelError(f"모델 이름이 올바르지 않습니다: {key}")
+    return prov, mid
+
+
+def who_for(key: str) -> str:
+    """대화 모델 → 이름표 (Claude 구독 = 'claude', 다른 모델 = 'ai:회사/모델')."""
+    if key == CLAUDE_KEY:
+        return "claude"
+    prov, mid = split_key(key)
+    vendor = (P.providers().get(prov) or {}).get("vendor")
+    if vendor and "/" not in mid:
+        mid = f"{vendor}/{mid}"
+    return authors.ai_who(mid)
+
+
+# ---------------------------------------------------------------- 전체 목록 (catalog)
+
+def _per_m(v) -> Optional[float]:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return round(x * 1_000_000, 4) if x >= 0 else None
+
+
+def _simplify(m: dict, prov: str) -> dict:
+    mid = m.get("id", "")
+    pr = m.get("pricing") or {}
+    params = m.get("supported_parameters") or []
+    name = (m.get("name") or "").strip()
+    if ": " in name:              # 'OpenAI: GPT-6.1 Sol' → 'GPT-6.1 Sol' (회사는 따로 보여 줌)
+        name = name.split(": ", 1)[1]
+    return {"key": f"{prov}:{mid}", "provider": prov, "model_id": mid, "name": name or authors.pretty_model(mid),
+            "company": authors.company_of(mid), "vendor": mid.split("/")[0] if "/" in mid else "",
+            "context_length": m.get("context_length"), "price_in": _per_m(pr.get("prompt")), "price_out": _per_m(pr.get("completion")),
+            "tools": "tools" in params, "created": m.get("created") or 0,
+            "input": (m.get("architecture") or {}).get("input_modalities") or [],
+            "description": (m.get("description") or "")[:300]}
+
+
+def _catalog_path(prov: str) -> Path:
+    return Path(DATA_DIR) / f"ai_catalog_{prov}.json"
+
+
+def catalog(prov: str = "openrouter", refresh: bool = False) -> dict:
+    """통로가 파는 모델 전체 (하루 한 번 새로). 네트워크가 안 되면 받아 둔 것."""
+    path = _catalog_path(prov)
+    cached = None
+    if path.exists():
+        try:
+            cached = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            cached = None
+    fresh = cached and time.time() - cached.get("fetched_at", 0) < CATALOG_TTL
+    if refresh or not fresh:
+        p = P.get(prov)
+        if p.get("catalog"):
+            try:
+                raw = P.get_json(prov, p["catalog"], auth=False)
+                items = [_simplify(m, prov) for m in (raw.get("data") or []) if m.get("id")]
+                cached = {"provider": prov, "fetched_at": time.time(), "models": items}
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(cached, ensure_ascii=False), encoding="utf-8")
+            except P.ProviderError as e:
+                if not cached:
+                    return {"provider": prov, "fetched_at": None, "models": [], "error": str(e)}
+                cached["error"] = str(e)
+    return cached or {"provider": prov, "fetched_at": None, "models": []}
+
+
+def search_catalog(prov: str = "openrouter", q: str = "", company: str = "", tools_only: bool = True, limit: int = 60) -> dict:
+    cat = catalog(prov)
+    words = [w for w in (q or "").lower().split() if w]
+    mine = {m["key"] for m in my_models(include_off=True)}
+    out = []
+    for m in cat.get("models", []):
+        if tools_only and not m["tools"]:
+            continue
+        if company and m["vendor"] != company:
+            continue
+        hay = f"{m['model_id']} {m['name']} {m['company']}".lower()
+        if words and not all(w in hay for w in words):
+            continue
+        out.append({**m, "mine": m["key"] in mine})
+    out.sort(key=lambda m: -m["created"])
+    vendors = sorted({m["vendor"] for m in cat.get("models", []) if m["tools"] and m["vendor"]})
+    return {"models": out[:limit], "total": len(out), "fetched_at": cat.get("fetched_at"), "error": cat.get("error"),
+            "vendors": [{"vendor": v, "company": authors.company_of(v + "/x")} for v in vendors]}
+
+
+# ---------------------------------------------------------------- 내 모델
+
+def my_models(include_off: bool = False) -> list[dict]:
+    rows = _q("SELECT * FROM ai_models " + ("" if include_off else "WHERE enabled = 1 ") + "ORDER BY sort, added_at")
+    for r in rows:
+        r["who"] = who_for(r["key"])
+        r["label"] = r["label"] or authors.pretty_model(r["model_id"])
+    return rows
+
+
+def names() -> dict:
+    """이름표 → 병철이 붙인 이름 (authors.label 에 넘김)."""
+    out = {}
+    for r in _q("SELECT key, model_id, label FROM ai_models"):
+        try:
+            out[who_for(r["key"])] = r["label"] or authors.pretty_model(r["model_id"])
+        except (ModelError, ValueError):
+            pass
+    return out
+
+
+def get_model(key: str) -> dict:
+    r = _q("SELECT * FROM ai_models WHERE key = ?", (key,))
+    if not r:
+        raise ModelError(f"내 모델 목록에 없는 모델입니다: {key} — '모델 찾기'에서 먼저 넣어 주세요.")
+    r[0]["who"] = who_for(key)
+    r[0]["label"] = r[0]["label"] or authors.pretty_model(r[0]["model_id"])
+    return r[0]
+
+
+def add_model(key: str, label: Optional[str] = None) -> dict:
+    prov, mid = split_key(key)
+    P.get(prov)
+    m = next((x for x in catalog(prov).get("models", []) if x["model_id"] == mid), None)
+    if m and not m["tools"]:
+        raise ModelError(f"{mid} 는 도구 부르기를 지원하지 않아 orchestra 자료를 읽고 쓸 수 없습니다 — 다른 모델을 고르세요.")
+    who_for(key)   # 이름표로 바꿀 수 있는지 확인
+    n = (_q("SELECT COALESCE(MAX(sort), 0) AS s FROM ai_models")[0]["s"] or 0) + 10
+    _x("INSERT INTO ai_models (key, provider, model_id, label, company, sort, context_length, price_in, price_out, tools) "
+       "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET enabled = 1",
+       (key, prov, mid, (label or "").strip() or (m["name"] if m else None), authors.company_of(mid), n,
+        m["context_length"] if m else None, m["price_in"] if m else None, m["price_out"] if m else None, 1))
+    return get_model(key)
+
+
+def update_model(key: str, **f) -> dict:
+    if not _q("SELECT 1 FROM ai_models WHERE key = ?", (key,)):
+        raise ModelError(f"내 모델 목록에 없는 모델입니다: {key}")
+    sets, vals = [], []
+    for k in ("label", "enabled", "sort", "note"):
+        if f.get(k) is not None:
+            sets.append(f"{k} = ?")
+            vals.append(f[k])
+    if sets:
+        _x(f"UPDATE ai_models SET {', '.join(sets)} WHERE key = ?", (*vals, key))
+    r = _q("SELECT * FROM ai_models WHERE key = ?", (key,))[0]
+    r["who"] = who_for(key)
+    return r
+
+
+def delete_model(key: str) -> None:
+    _x("DELETE FROM ai_models WHERE key = ?", (key,))
+
+
+def refresh_prices(prov: str = "openrouter") -> None:
+    cat = {m["model_id"]: m for m in catalog(prov).get("models", [])}
+    for r in _q("SELECT key, model_id FROM ai_models WHERE provider = ?", (prov,)):
+        m = cat.get(r["model_id"])
+        if m:
+            _x("UPDATE ai_models SET price_in = ?, price_out = ?, context_length = ?, tools = ? WHERE key = ?",
+               (m["price_in"], m["price_out"], m["context_length"], 1 if m["tools"] else 0, r["key"]))
+
+
+def seed_defaults(prov: str = "openrouter") -> list[str]:
+    """내 모델이 비어 있고 키가 있으면: 대표 회사마다 도구를 지원하는 가장 최근 모델 하나씩."""
+    if _q("SELECT 1 FROM ai_models LIMIT 1") or not P.has_key(prov):
+        return []
+    cat = catalog(prov).get("models", [])
+    added = []
+    for vendor in P.config().get("featured") or []:
+        cands = [m for m in cat if m["vendor"] == vendor and m["tools"] and ":" not in m["model_id"]
+                 and not any(w in m["model_id"] for w in ("preview", "beta", "-exp", "guard", "embed", "audio", "image", "search", "realtime"))]
+        if not cands:
+            continue
+        cands.sort(key=lambda m: -m["created"])
+        try:
+            add_model(cands[0]["key"])
+            added.append(cands[0]["key"])
+        except (ModelError, P.ProviderError):
+            pass
+    return added
+
+
+# ---------------------------------------------------------------- 비용
+
+def monthly_limit() -> float:
+    v = (os.environ.get("ORCHESTRA_AI_MONTHLY_USD") or "").strip()
+    try:
+        return float(v) if v else float(P.config().get("monthly_limit_usd_default") or 10)
+    except ValueError:
+        return 10.0
+
+
+def month_cost(month: Optional[str] = None) -> dict:
+    month = month or date.today().strftime("%Y-%m")
+    rows = _q("SELECT model, result FROM chat_runs WHERE engine != 'claude' AND substr(started_at, 1, 7) = ?", (month,))
+    by: dict[str, dict] = {}
+    total = 0.0
+    for r in rows:
+        try:
+            res = json.loads(r["result"]) if r["result"] else {}
+        except ValueError:
+            res = {}
+        c = float(res.get("cost_usd") or 0)
+        total += c
+        b = by.setdefault(r["model"] or "?", {"model": r["model"], "cost_usd": 0.0, "runs": 0, "tokens_in": 0, "tokens_out": 0})
+        b["cost_usd"] += c
+        b["runs"] += 1
+        b["tokens_in"] += int(res.get("tokens_in") or 0)
+        b["tokens_out"] += int(res.get("tokens_out") or 0)
+    for b in by.values():
+        b["cost_usd"] = round(b["cost_usd"], 4)
+    return {"month": month, "total_usd": round(total, 4), "limit_usd": monthly_limit(),
+            "by_model": sorted(by.values(), key=lambda b: -b["cost_usd"])}
+
+
+def key_info(prov: str = "openrouter") -> Optional[dict]:
+    """통로 키의 잔액·한도 (5분 보관). 키 값은 내보내지 않는다."""
+    p = P.providers().get(prov)
+    if not p or not p.get("key_info") or not P.has_key(prov):
+        return None
+    hit = _KEYINFO.get(prov)
+    if hit and time.time() - hit[0] < KEYINFO_TTL:
+        return hit[1]
+    try:
+        d = (P.get_json(prov, p["key_info"], timeout_s=8) or {}).get("data") or {}
+        info = {k: d.get(k) for k in ("limit", "limit_remaining", "limit_reset", "usage", "usage_daily", "usage_monthly", "is_free_tier")}
+    except P.ProviderError as e:
+        info = {"error": str(e)}
+    _KEYINFO[prov] = (time.time(), info)
+    return info
+
+
+def overview() -> dict:
+    provs = []
+    for name, p in P.providers().items():
+        provs.append({"name": name, "label": p.get("label", name), "has_key": P.has_key(name), "key_env": p.get("key_env"),
+                      "key_info": key_info(name)})
+    if any(x["has_key"] for x in provs):
+        for x in provs:
+            if x["has_key"]:
+                try:
+                    seed_defaults(x["name"])
+                except Exception:
+                    pass
+    return {"providers": provs, "models": my_models(include_off=True), "usage": month_cost()}

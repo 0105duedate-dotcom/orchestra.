@@ -69,8 +69,15 @@ class NoteIn(BaseModel):
     replies_to: Optional[int] = None
 
 
-class Note(NoteIn):
+class Note(BaseModel):
+    """읽기용 — v19 부터 who 에 다른 회사 모델 이름표('ai:회사/모델')도 온다."""
     id: int
+    who: str
+    kind: str
+    body: str
+    stage: Optional[str] = None
+    basis: Optional[str] = None
+    replies_to: Optional[int] = None
     created_at: str
 
 
@@ -115,4 +122,4 @@ def read_thread(note_id: int):
 @app.get("/api/meta")
 def read_meta():
     """화면 드롭다운에 쓰는 선택지."""
-    return {"who": list(WHO_VALUES), "kind": list(KIND_VALUES), "stage": memory.list_stages()}
+    return {"who": list(WHO_VALUES), "who_filter": [*WHO_VALUES, "ai"], "kind": list(KIND_VALUES), "stage": memory.list_stages()}

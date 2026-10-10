@@ -1,16 +1,30 @@
-// 'Claude 와 대화' 탭 (v17): 대화 목록 · 메시지(1초마다 새로 받음, 답이 쓰이는 대로 보임) · 허락 카드 · Cowork 우편함 · 업데이트 적용.
+// 'AI 대화' 탭 (v17 Claude 대화 → v19 여러 회사 모델): 대화 목록 · 모델 고르기(한 모델 / 여럿 함께) · 메시지(1초마다 새로 받음) ·
+// 여럿에게 물으면 모델마다 칸을 나란히 · '이 답이 낫다' · 허락 카드 · Cowork 우편함 · 모델 관리(키·비용·내 모델·모델 찾기) · 업데이트 적용.
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
-  const LAST_KEY = "orchestra-chat-last";
-  let cur = null, msgs = [], byId = new Map(), approvals = [], run = null, thread = null, mailbox = [];
+  const LAST_KEY = "orchestra-chat-last", PICK_KEY = "orchestra-chat-models";
+  const CLAUDE = "claude";
+  let cur = null, msgs = [], byId = new Map(), approvals = [], thread = null, mailbox = [];
+  let runs = new Map(), active = [], picks = {};
   let timer = null, busyPoll = false, inited = false, sig = "", openGroups = new Set(), delArm = null, shown = false;
+  let ov = null, mode = "one", selected = [CLAUDE], maxPar = 4;
   const mdCache = new Map();
   const EXAMPLES = `<div class="chempty"><p><b>이렇게 쓸 수 있어요</b></p><ul>
       <li>“기억 저장소에서 지난주 금융 노트만 요약해줘”</li>
-      <li>“엔비디아 FY27 Q2 재고일수가 왜 늘었는지 숫자로 설명해줘”</li>
-      <li>“레퍼런스 초고 화면에 글자 수 표시를 넣어줘” — 코드를 고치기 전에 [허락]을 물어봅니다</li>
+      <li><b>여럿 함께</b>를 누르고 “엔비디아와 AMD 의 관계를 판단 근거와 함께 정리해줘” — 모델마다 답이 나란히 나오고, 더 나은 답을 고를 수 있습니다</li>
+      <li>“레퍼런스 초고 화면에 글자 수 표시를 넣어줘” — 코드는 Claude 만 고치며, 고치기 전에 [허락]을 물어봅니다</li>
       <li>“AMD 심층 분석해줘” — 오래 걸리는 조사는 Cowork 우편함으로 넘어가 한 시간 안에 답이 달립니다</li></ul></div>`;
+
+  // 회사마다 색 (hue) — 다크/라이트는 CSS 가 밝기를 바꿈
+  const HUE = { anthropic: 225, openai: 160, google: 210, "x-ai": 0, deepseek: 235, qwen: 265, moonshotai: 30, "z-ai": 195, mistralai: 20, meta: 205, "meta-llama": 205 };
+  const hueOf = (key) => {
+    if (key === CLAUDE) return HUE.anthropic;
+    const v = (String(key).split(":")[1] || "").split("/")[0];
+    if (v in HUE) return HUE[v];
+    let h = 0; for (const c of v) h = (h * 31 + c.charCodeAt(0)) % 360;
+    return h;
+  };
 
   async function api(path, opts = {}) {
     const res = await fetch(`/api/chat${path}`, { ...opts, headers: opts.body ? { "Content-Type": "application/json" } : undefined,
@@ -22,8 +36,9 @@
     }
     return body;
   }
+  const enc = (k) => k.split("/").map(encodeURIComponent).join("/");
 
-  // ---------------------------------------------------------------- 마크다운 (Claude 답)
+  // ---------------------------------------------------------------- 마크다운 (모델 답)
   function inline(s) {   // s 는 esc 된 글
     return s.replace(/`([^`]+)`/g, "<code>$1</code>")
             .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
@@ -78,6 +93,64 @@
     return mdCache.get(k);
   }
 
+  // ---------------------------------------------------------------- 모델 (칩 · 고르기)
+  function modelList() {   // 칩으로 보일 모델: Claude + 켜 둔 내 모델
+    const out = [{ key: CLAUDE, label: "Claude", company: "Anthropic · 구독", ok: true, title: "노트북의 Claude Code 엔진 (구독). 코드 수정도 할 수 있습니다." }];
+    const keyOK = Object.fromEntries((ov?.providers || []).map(p => [p.name, p.has_key]));
+    for (const m of ov?.models || []) {
+      if (!m.enabled) continue;
+      const ok = !!keyOK[m.provider];
+      out.push({ key: m.key, label: m.label, company: m.company || "", ok, price: m,
+                 title: ok ? `${m.model_id} · 100만 토큰당 $${fmtP(m.price_in)} / $${fmtP(m.price_out)}` : "OpenRouter 키가 아직 없습니다 — 모델 관리를 보세요" });
+    }
+    return out;
+  }
+  const fmtP = (v) => v == null ? "?" : v < 1 ? v.toFixed(2) : v < 10 ? v.toFixed(1) : Math.round(v);
+  const labelOf = (key) => key === CLAUDE ? "Claude" : (ov?.models || []).find(m => m.key === key)?.label || key.split("/").pop();
+
+  function drawPicker() {
+    const list = modelList();
+    if (ov) {   // 모델 목록을 받은 뒤에만 고른 것을 거른다 (받기 전엔 대화에 저장된 고른 모델을 그대로)
+      const okKeys = new Set(list.filter(m => m.ok).map(m => m.key));
+      selected = selected.filter(k => okKeys.has(k));
+    }
+    if (!selected.length) selected = [CLAUDE];
+    if (mode === "one" && selected.length > 1) selected = [selected[0]];
+    for (const b of document.querySelectorAll(".chpick [data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+    $("ch-models").innerHTML = list.map(m => `<button type="button" class="mchip${selected.includes(m.key) ? " on" : ""}" data-k="${esc(m.key)}"
+        style="--h:${hueOf(m.key)}" aria-pressed="${selected.includes(m.key)}" ${m.ok ? "" : "disabled"} title="${esc(m.title || "")}">
+        <i class="dot"></i><span>${esc(m.label)}</span><small>${esc(m.company)}</small></button>`).join("")
+      + (list.length === 1 ? `<span class="tiny chnokey">다른 회사 모델은 OpenRouter 키를 넣으면 여기 나타납니다 — <a href="#" data-openmgr>모델 관리</a></span>` : "");
+    $("ch-model-wrap").hidden = !selected.includes(CLAUDE);
+    $("ch-pickhint").textContent = mode === "many" ? `같은 질문에 ${selected.length}개 모델이 나란히 답합니다 (최대 ${maxPar})` : "고른 모델 하나가 답합니다";
+  }
+
+  function choose(key) {
+    if (mode === "one") selected = [key];
+    else if (selected.includes(key)) { if (selected.length > 1) selected = selected.filter(k => k !== key); }
+    else if (selected.length < maxPar) selected = [...selected, key];
+    else { $("ch-err").textContent = `한 번에 ${maxPar}개까지 함께 물을 수 있습니다.`; return; }
+    $("ch-err").textContent = "";
+    remember();
+    drawPicker();
+  }
+
+  function remember() {
+    try { localStorage.setItem(PICK_KEY, JSON.stringify({ mode, selected })); } catch (e) { /* 무시 */ }
+  }
+
+  function fromThread(t) {
+    const p = (t?.participants || []).filter(Boolean);
+    if (p.length) { selected = p; mode = p.length > 1 ? "many" : "one"; }
+    drawPicker();
+  }
+
+  async function loadModels() {
+    try { ov = await api("/models"); maxPar = ov.max_parallel || 4; } catch (e) { ov = ov || { providers: [], models: [] }; }
+    drawPicker();
+    drawMgr();
+  }
+
   // ---------------------------------------------------------------- 대화 목록
   async function loadThreads() {
     let list;
@@ -85,19 +158,24 @@
     const waiting = list.reduce((a, t) => a + (t.waiting || 0), 0);
     const b = $("chat-badge");
     b.hidden = !waiting; b.textContent = waiting ? `허락 ${waiting}` : "";
-    $("ch-threads").innerHTML = list.length ? list.map(t => `
-      <button type="button" class="chthread${t.id === cur ? " on" : ""}${t.archived ? " arch" : ""}" data-t="${t.id}">
-        <span class="cht">${esc(t.title)}</span>
+    $("ch-threads").innerHTML = list.length ? list.map(t => {
+      let parts = [];
+      try { parts = JSON.parse(t.participants || "null") || []; } catch (e) { parts = []; }
+      const dots = parts.length > 1 || (parts[0] && parts[0] !== CLAUDE) ? `<span class="tdots">${parts.map(k => `<i style="--h:${hueOf(k)}" title="${esc(labelOf(k))}"></i>`).join("")}</span>` : "";
+      return `<button type="button" class="chthread${t.id === cur ? " on" : ""}${t.archived ? " arch" : ""}" data-t="${t.id}">
+        <span class="cht">${dots}${esc(t.title)}</span>
         <span class="tiny">${esc((t.updated_at || "").slice(5, 16))}${t.run_state === "도는 중" ? " · <b>답하는 중</b>" : ""}${t.waiting ? ` · <b class="warn">허락 ${t.waiting}</b>` : ""}${t.mailbox ? ` · Cowork 대기 ${t.mailbox}` : ""}</span>
-      </button>`).join("") : `<p class="tiny">아직 대화가 없습니다.</p>`;
+      </button>`;
+    }).join("") : `<p class="tiny">아직 대화가 없습니다.</p>`;
   }
 
   async function loadStatus() {
     try {
       const s = await api("/status");
       const lines = [];
-      lines.push(`엔진 ${s.sdk ? `claude-agent-sdk ${esc(s.sdk)}` : "<b class='warn'>없음</b>"} · ${s.auth === "api" ? "API 키(종량제)" : "구독 로그인"}`
+      lines.push(`Claude 엔진 ${s.sdk ? `claude-agent-sdk ${esc(s.sdk)}` : "<b class='warn'>없음</b>"} · ${s.auth === "api" ? "API 키(종량제)" : "구독 로그인"}`
         + (s.auth === "subscription" && s.logged_in ? " · 로그인됨" : ""));
+      for (const p of s.ai?.providers || []) lines.push(`${esc(p.label)} ${p.has_key ? "키 있음" : `<span class="warn">키 없음</span> (.env ${esc(p.key_env)})`}`);
       for (const h of s.hints || []) lines.push(`<span class="warn">${esc(h)}</span>`);
       $("ch-status").innerHTML = lines.join("<br>");
     } catch (e) { $("ch-status").textContent = e.message; }
@@ -105,10 +183,11 @@
 
   // ---------------------------------------------------------------- 한 대화
   async function openThread(tid) {
-    cur = tid; msgs = []; byId = new Map(); approvals = []; run = null; sig = ""; openGroups = new Set();
+    cur = tid; msgs = []; byId = new Map(); approvals = []; runs = new Map(); active = []; picks = {}; sig = ""; openGroups = new Set(); thread = null;
     try { localStorage.setItem(LAST_KEY, String(tid)); } catch (e) { /* 무시 */ }
     $("ch-log").innerHTML = "";
     await poll(true);
+    fromThread(thread);
     loadThreads();
     $("ch-input").focus();
   }
@@ -124,7 +203,10 @@
     busyPoll = true;
     try {
       const d = await api(`/threads/${cur}?after=${afterId()}`);
-      thread = d.thread; run = d.run; approvals = d.approvals; mailbox = d.mailbox || [];
+      thread = d.thread; approvals = d.approvals; mailbox = d.mailbox || [];
+      active = d.active || []; picks = d.picks || {};
+      for (const r of d.runs || []) runs.set(r.id, r);
+      if (d.run && !runs.has(d.run.id)) runs.set(d.run.id, d.run);
       for (const m of d.messages) {
         if (byId.has(m.id)) Object.assign(byId.get(m.id), m);
         else { byId.set(m.id, m); msgs.push(m); }
@@ -138,13 +220,12 @@
     schedule();
   }
 
-  function running() { return run && run.state === "도는 중"; }
+  const busy = () => active.length > 0;
 
   function schedule() {
     clearTimeout(timer);
     if (!shown) return;
-    const fast = running() || approvals.length;
-    timer = setTimeout(() => poll(), fast ? 900 : 5000);
+    timer = setTimeout(() => poll(), busy() || approvals.length ? 900 : 5000);
   }
 
   function drawEmpty() {
@@ -163,61 +244,150 @@
     return el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   }
 
-  function draw(force) {
-    if (!thread) return;
-    $("ch-title").textContent = thread.title;
-    const cowork = mailbox.filter(b => b.state === "대기" || b.state === "처리 중");
-    $("ch-sub").innerHTML = [`#${thread.id}`, thread.model ? `모델 ${esc(thread.model)}` : "",
-      cowork.length ? `Cowork 우편함 ${cowork.map(b => `#${b.id} ${esc(b.state)} <a data-mcancel="${b.id}" title="취소">×</a>`).join(", ")}` : ""].filter(Boolean).join(" · ");
-    for (const id of ["ch-rename", "ch-archive", "ch-delete"]) $(id).hidden = false;
-    $("ch-archive").textContent = thread.archived ? "보관 풀기" : "보관";
-    if (document.activeElement !== $("ch-model")) $("ch-model").value = thread.model || "";
-    const busy = running();
-    $("ch-stop").hidden = !busy;
-    $("ch-send").disabled = busy;
-    $("ch-send").textContent = busy ? "답하는 중…" : "보내기";
-    if (busy) {
-      const sec = Math.max(0, Math.round((Date.now() - new Date(run.started_at.replace(" ", "T")).getTime()) / 1000));
-      $("ch-run").textContent = `답하는 중 · ${sec}초`;
-    } else if (run?.result) {
-      const r = run.result;
-      $("ch-run").textContent = [`지난 답 ${r.duration_s ?? "?"}초`, r.turns ? `${r.turns}번 오감` : "", r.model ? r.model : "",
-        r.auth === "api" && r.cost_usd != null ? `$${r.cost_usd.toFixed(3)}` : ""].filter(Boolean).join(" · ");
-    } else $("ch-run").textContent = run?.state === "실패" ? "지난 답이 실패했습니다" : "";
+  const secs = (r) => Math.max(0, Math.round((Date.now() - new Date(String(r.started_at).replace(" ", "T")).getTime()) / 1000));
+  const isClaudeRun = (r) => (r?.engine || "claude") === "claude";
+  const runKey = (r) => isClaudeRun(r) ? CLAUDE : r?.model;
 
-    const s = msgs.map(m => `${m.id}:${m.body.length}:${m.meta?.streaming ? 1 : 0}`).join(",") + "|" + approvals.map(a => a.id).join(",") + "|" + busy;
-    if (s === sig && !force) return;
-    sig = s;
-    const stick = force || nearBottom();
+  function runFoot(r) {
+    if (!r) return "";
+    if (r.state === "도는 중") return `답하는 중 · ${secs(r)}초`;
+    const x = r.result || {};
+    const bits = [];
+    if (x.duration_s != null) bits.push(`${x.duration_s}초`);
+    if (isClaudeRun(r)) { if (x.turns) bits.push(`${x.turns}번 오감`); if (x.auth === "api" && x.cost_usd != null) bits.push(`$${Number(x.cost_usd).toFixed(3)}`); }
+    else {
+      if (x.tool_calls) bits.push(`도구 ${x.tool_calls}번`);
+      if (x.writes) bits.push(`<b>저장 ${x.writes}</b>`);
+      if (x.cost_usd != null) bits.push(`$${Number(x.cost_usd).toFixed(4)}${x.estimated ? "(추정)" : ""}`);
+      if (x.tokens_in || x.tokens_out) bits.push(`${((x.tokens_in || 0) / 1000).toFixed(1)}k→${((x.tokens_out || 0) / 1000).toFixed(1)}k 토큰`);
+    }
+    if (r.state !== "끝") bits.push(`<span class="warn">${esc(r.state)}</span>`);
+    return bits.join(" · ");
+  }
+
+  function whoHead(r) {
+    const k = runKey(r);
+    const m = (ov?.models || []).find(x => x.key === k);
+    return `<div class="chwho" style="--h:${hueOf(k)}"><i class="dot"></i><b>${esc(r?.label || labelOf(k))}</b>${m?.company ? ` <span class="tiny">${esc(m.company)}</span>` : isClaudeRun(r) ? ` <span class="tiny">Anthropic · 구독</span>` : ""}</div>`;
+  }
+
+  // 메시지 묶음 → HTML (도구 줄은 접어서)
+  function renderMsgs(list, opts = {}) {
     const parts = [];
     let group = [];
     const flush = () => {
       if (!group.length) return;
       const key = group[0].id;
-      const errs = group.filter(g => g.meta?.error).length;
-      parts.push(`<details class="chtools" data-g="${key}"${openGroups.has(key) ? " open" : ""}><summary>도구 ${group.length}번 사용${errs ? ` · 안 된 것 ${errs}` : ""} — ${esc(group[group.length - 1].body.slice(0, 90))}</summary>`
-        + `<ol>${group.map(g => `<li class="${g.meta?.error ? "bad" : ""}">${esc(g.body)}</li>`).join("")}</ol></details>`);
+      const errs = group.filter(g => g.meta?.error).length, wrote = group.filter(g => g.meta?.write).length;
+      parts.push(`<details class="chtools" data-g="${key}"${openGroups.has(key) ? " open" : ""}><summary>도구 ${group.length}번 사용${wrote ? ` · 저장 ${wrote}` : ""}${errs ? ` · 안 된 것 ${errs}` : ""} — ${esc(group[group.length - 1].body.slice(0, 90))}</summary>`
+        + `<ol>${group.map(g => `<li class="${g.meta?.error ? "bad" : g.meta?.write ? "wr" : ""}">${esc(g.body)}</li>`).join("")}</ol></details>`);
       group = [];
     };
-    for (const m of msgs) {
+    for (const m of list) {
       if (m.role === "tool") { group.push(m); continue; }
       flush();
-      if (m.role === "user") parts.push(`<div class="chmsg me"><div class="bub">${esc(m.body)}</div>${m.meta?.to_cowork ? `<span class="tiny">Cowork 에 맡김</span>` : ""}</div>`);
-      else if (m.role === "assistant") {
+      if (m.role === "assistant") {
         if (!m.body && !m.meta?.streaming) continue;
-        parts.push(`<div class="chmsg ai"><div class="md">${mdc(m)}${m.meta?.streaming ? `<span class="caret">▍</span>` : ""}${m.meta?.cut ? ` <span class="tiny">(끊김)</span>` : ""}</div></div>`);
-      } else if (m.role === "cowork") {
+        parts.push(`<div class="chmsg ai${opts.col ? " col" : ""}"><div class="md">${mdc(m)}${m.meta?.streaming ? `<span class="caret">▍</span>` : ""}${m.meta?.cut ? ` <span class="tiny">(끊김)</span>` : ""}</div></div>`);
+      } else if (m.role === "error") parts.push(`<div class="chmsg err"><b>안 됐습니다</b><div class="md">${mdc(m)}</div></div>`);
+      else if (m.role === "cowork") {
         const src = m.meta?.sources || [];
         parts.push(`<div class="chmsg cw"><div class="cwhead"><span class="badge ok">Cowork 답</span> <span class="tiny">우편함 #${m.meta?.mailbox ?? ""} · ${esc(m.created_at.slice(5, 16))}</span></div>`
           + `<div class="md">${mdc(m)}</div>`
           + (src.length ? `<details class="dzsrc"><summary class="tiny">자료 ${src.length}개</summary><ol>${src.map(r => `<li>${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title || r.url)}</a>` : esc(r.title)}${r.date ? ` <span class="tiny">${esc(r.date)}</span>` : ""}</li>`).join("")}</ol></details>` : "")
           + `</div>`);
-      } else if (m.role === "error") parts.push(`<div class="chmsg err"><b>안 됐습니다</b><div class="md">${mdc(m)}</div></div>`);
-      else parts.push(`<div class="chmsg sys"><div class="md">${mdc(m)}</div></div>`);
+      } else parts.push(`<div class="chmsg sys"><div class="md">${mdc(m)}</div></div>`);
     }
     flush();
-    if (busy && !msgs.some(m => m.meta?.streaming)) parts.push(`<div class="chmsg ai thinking"><span class="dots"><i></i><i></i><i></i></span> <span class="tiny">생각하는 중</span></div>`);
-    $("ch-log").innerHTML = parts.join("") || EXAMPLES;
+    return parts.join("");
+  }
+
+  function thinking() { return `<div class="chmsg ai thinking"><span class="dots"><i></i><i></i><i></i></span> <span class="tiny">생각하는 중</span></div>`; }
+
+  function columns(turn, rs, by) {
+    const picked = picks[turn];
+    const done = rs.filter(r => r.state === "끝").length;
+    return `<div class="chcols" style="--n:${rs.length}">${rs.map(r => {
+      const list = by[r.id] || [];
+      const live = r.state === "도는 중";
+      const isPick = picked === r.id;
+      const streaming = list.some(m => m.meta?.streaming);
+      return `<div class="chcol${isPick ? " picked" : ""}" style="--h:${hueOf(runKey(r))}">
+        <div class="chcolhead">${whoHead(r)}${isPick ? `<span class="badge ok">고른 답</span>` : ""}</div>
+        <div class="chcolbody">${renderMsgs(list, { col: true })}${live && !streaming ? thinking() : ""}${!live && !list.some(m => m.role === "assistant" && m.body) && !list.some(m => m.role === "error") ? `<p class="tiny">답이 없습니다.</p>` : ""}</div>
+        <div class="chcolfoot"><span class="tiny">${runFoot(r)}</span>
+          ${live ? `<button type="button" class="mini danger" data-stoprun="${r.id}">멈춤</button>`
+                 : r.state === "끝" && done > 1 ? `<button type="button" class="mini${isPick ? " on" : ""}" data-pick="${r.id}" data-turn="${turn}" title="${isPick ? "다시 누르면 고른 것을 지웁니다" : "같은 질문의 답 중 이 답이 가장 낫다고 표시 — 모델 관리에서 모델마다 몇 번 골랐는지 보입니다"}">${isPick ? "✓ 이 답이 낫다" : "이 답이 낫다"}</button>` : ""}
+        </div></div>`;
+    }).join("")}</div>`;
+  }
+
+  function draw(force) {
+    if (!thread) return;
+    $("ch-title").textContent = thread.title;
+    const cowork = mailbox.filter(b => b.state === "대기" || b.state === "처리 중");
+    $("ch-sub").innerHTML = [`#${thread.id}`,
+      cowork.length ? `Cowork 우편함 ${cowork.map(b => `#${b.id} ${esc(b.state)} <a data-mcancel="${b.id}" title="취소">×</a>`).join(", ")}` : ""].filter(Boolean).join(" · ");
+    for (const id of ["ch-rename", "ch-archive", "ch-delete"]) $(id).hidden = false;
+    $("ch-archive").textContent = thread.archived ? "보관 풀기" : "보관";
+    if (document.activeElement !== $("ch-model")) $("ch-model").value = thread.model || "";
+    const b = busy();
+    $("ch-stop").hidden = !b;
+    $("ch-send").disabled = b;
+    $("ch-send").textContent = b ? "답하는 중…" : "보내기";
+    const allRuns = [...runs.values()];
+    const live = allRuns.filter(r => active.includes(r.id));
+    if (b) $("ch-run").textContent = `답하는 중 · ${live.map(r => `${r.label || labelOf(runKey(r))} ${secs(r)}초`).join(", ")}`;
+    else {
+      const last = allRuns.length ? allRuns[allRuns.length - 1] : null;
+      const lastTurn = last?.turn_id;
+      const group = lastTurn ? allRuns.filter(r => r.turn_id === lastTurn) : last ? [last] : [];
+      const cost = group.reduce((a, r) => a + (isClaudeRun(r) ? 0 : Number(r.result?.cost_usd || 0)), 0);
+      $("ch-run").innerHTML = group.length ? `지난 답 · ${group.map(r => `${esc(r.label || labelOf(runKey(r)))} ${r.result?.duration_s ?? "?"}초${r.state !== "끝" ? `(${esc(r.state)})` : ""}`).join(", ")}${cost ? ` · $${cost.toFixed(4)}` : ""}` : "";
+    }
+
+    const s = msgs.map(m => `${m.id}:${m.body.length}:${m.meta?.streaming ? 1 : 0}`).join(",") + "|" + approvals.map(a => a.id).join(",") + "|" + b
+      + "|" + allRuns.map(r => `${r.id}${r.state}${r.result?.steps ?? ""}`).join(",") + "|" + JSON.stringify(picks) + "|" + (b ? Math.floor(Date.now() / 5000) : 0);
+    if (s === sig && !force) return;
+    sig = s;
+    const stick = force || nearBottom();
+    const byTurn = {};
+    for (const r of allRuns) if (r.turn_id) (byTurn[r.turn_id] ??= []).push(r);
+    const mixed = allRuns.some(r => !isClaudeRun(r)) || (thread.participants || []).some(k => k !== CLAUDE);
+    const out = [];
+    let multi = null, lin = [], linRun = null;
+    const flushLin = () => {
+      if (!lin.length) return;
+      out.push(renderMsgs(lin));
+      lin = [];
+    };
+    const endRun = () => {   // 한 모델 답이 끝나면 아래에 작은 요약
+      if (linRun && mixed) { const r = runs.get(linRun); if (r && r.state !== "도는 중") { flushLin(); out.push(`<div class="chfoot tiny">${runFoot(r)}</div>`); } }
+      linRun = null;
+    };
+    const closeMulti = () => { if (multi) { out[multi.idx] = columns(multi.turn, multi.rs, multi.by); multi = null; } };
+    for (const m of msgs) {
+      if (m.role === "user") {
+        flushLin(); endRun(); closeMulti();
+        const asked = (m.meta?.models || []);
+        out.push(`<div class="chmsg me"><div class="bub">${esc(m.body)}</div>${m.meta?.to_cowork ? `<span class="tiny">Cowork 에 맡김</span>`
+          : asked.length > 1 ? `<span class="tiny">→ ${asked.map(k => esc(labelOf(k))).join(", ")}</span>` : ""}</div>`);
+        const rs = byTurn[m.id] || [];
+        if (rs.length > 1) { multi = { turn: m.id, rs, by: {}, idx: out.length }; out.push(""); }
+        continue;
+      }
+      if (multi && m.run_id && multi.rs.some(r => r.id === m.run_id)) { (multi.by[m.run_id] ??= []).push(m); continue; }
+      if (m.run_id && m.run_id !== linRun && (m.role === "assistant" || m.role === "tool")) {
+        flushLin(); endRun();
+        linRun = m.run_id;
+        if (mixed) out.push(whoHead(runs.get(m.run_id) || { engine: "claude" }));
+      }
+      lin.push(m);
+    }
+    flushLin(); endRun(); closeMulti();
+    const liveSingle = live.filter(r => !(byTurn[r.turn_id]?.length > 1));
+    for (const r of liveSingle) if (!msgs.some(m => m.run_id === r.id && m.meta?.streaming)) { if (mixed && !msgs.some(m => m.run_id === r.id)) out.push(whoHead(r)); out.push(thinking()); }
+    $("ch-log").innerHTML = out.join("") || EXAMPLES;
     if (stick) $("ch-log").scrollTop = $("ch-log").scrollHeight;
     drawApprovals();
   }
@@ -246,7 +416,7 @@
       </div>`).join("");
   }
 
-  // ---------------------------------------------------------------- 보내기 · 멈추기 · 허락
+  // ---------------------------------------------------------------- 보내기 · 멈추기 · 허락 · 고르기
   async function send() {
     const text = $("ch-input").value.trim();
     if (!text) return;
@@ -254,9 +424,10 @@
     try {
       if (!cur) { const t = await api("/threads", { method: "POST", body: { model: $("ch-model").value || null } }); cur = t.id; try { localStorage.setItem(LAST_KEY, String(cur)); } catch (e) { /* 무시 */ } }
       const toCowork = $("ch-cowork").checked;
-      await api(`/threads/${cur}/send`, { method: "POST", body: { text, model: $("ch-model").value, to_cowork: toCowork } });
+      const r = await api(`/threads/${cur}/send`, { method: "POST", body: { text, model: $("ch-model").value, models: selected, to_cowork: toCowork } });
       $("ch-input").value = "";
       $("ch-cowork").checked = false;
+      if (r?.errors && Object.keys(r.errors).length) $("ch-err").textContent = Object.values(r.errors).join(" / ");
       await poll(true);
       loadThreads();
     } catch (e) { $("ch-err").textContent = e.message; }
@@ -270,6 +441,82 @@
     drawApprovals();
     poll();
     loadThreads();
+  }
+
+  async function pickRun(turn, rid) {
+    const unpick = picks[turn] === rid;
+    try { await api(`/turns/${turn}/pick`, { method: "POST", body: { run_id: unpick ? null : rid } }); } catch (e) { $("ch-err").textContent = e.message; return; }
+    if (unpick) delete picks[turn]; else picks[turn] = rid;
+    sig = ""; draw(false);
+  }
+
+  // ---------------------------------------------------------------- 모델 관리
+  const money = (v, d = 2) => v == null ? "?" : `$${Number(v).toFixed(d)}`;
+
+  function drawMgr() {
+    if (!ov) return;
+    const u = ov.usage || { total_usd: 0, limit_usd: 10, by_model: [] };
+    const keys = ov.providers || [];
+    const has = keys.some(p => p.has_key);
+    $("ch-mgr-sum").textContent = has ? `이번 달 ${money(u.total_usd)} / 한도 ${money(u.limit_usd)} · 내 모델 ${(ov.models || []).filter(m => m.enabled).length}개`
+      : "OpenRouter 키를 넣으면 다른 회사 모델을 쓸 수 있습니다";
+    $("ch-mgr-keys").innerHTML = keys.map(p => {
+      const k = p.key_info || {};
+      const bal = k.error ? `<span class="warn">${esc(k.error)}</span>`
+        : p.has_key ? [k.limit != null ? `키 한도 ${money(k.limit)} 중 남은 것 ${money(k.limit_remaining)}${k.limit_reset ? ` (${esc(k.limit_reset)}마다 새로)` : ""}` : "키 한도 없음",
+                       k.usage != null ? `지금까지 ${money(k.usage, 3)}` : "", k.usage_monthly != null ? `이번 달 ${money(k.usage_monthly, 3)}` : ""].filter(Boolean).join(" · ") : "";
+      return `<div class="row"><b>${esc(p.label)}</b> ${p.has_key ? `<span class="badge ok">키 있음</span>` : `<span class="badge s-후보">키 없음</span>`}
+        <span class="tiny">${p.has_key ? bal : `.env 에 <code>${esc(p.key_env)}=…</code> 를 넣고 서버를 다시 켜세요 — 방법: C:\\orchestra\\config\\OpenRouter_설정방법.txt`}</span></div>`;
+    }).join("");
+    const pct = Math.min(100, (u.total_usd / (u.limit_usd || 1)) * 100);
+    $("ch-mgr-usage").innerHTML = `<div class="chusage"><span class="tiny">${esc(u.month)} 다른 모델 비용 ${money(u.total_usd, 4)} / 한도 ${money(u.limit_usd)}
+        <span title="한도에 닿으면 새 답을 시작하지 않습니다. .env ORCHESTRA_AI_MONTHLY_USD 로 바꿈">ⓘ</span></span>
+        <span class="ubar"><i style="width:${pct.toFixed(1)}%"></i></span></div>`
+      + (u.by_model?.length ? `<div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>모델</th><th>답</th><th>토큰(읽기→쓰기)</th><th>비용</th></tr></thead><tbody>
+        ${u.by_model.map(b => `<tr><td>${esc(labelOf(b.model))}</td><td>${b.runs}</td><td>${(b.tokens_in / 1000).toFixed(1)}k → ${(b.tokens_out / 1000).toFixed(1)}k</td><td>${money(b.cost_usd, 4)}</td></tr>`).join("")}</tbody></table></div>` : "")
+      + (ov.picks?.length ? `<p class="tiny">여럿에게 물었을 때 고른 답: ${ov.picks.map(p => `${esc(p.engine === "claude" ? "Claude" : labelOf(p.model))} ${p.picked}/${p.answered}`).join(" · ")}</p>` : "");
+    const mine = ov.models || [];
+    $("ch-mgr-mine").innerHTML = mine.length ? `<div class="tscroll"><table class="ftable chmine" data-nofold><thead><tr><th>켜기</th><th>이름</th><th>회사</th><th>100만 토큰당</th><th>한 번에 읽는 양</th><th></th></tr></thead><tbody>
+      ${mine.map(m => `<tr data-k="${esc(m.key)}"><td><input type="checkbox" data-on ${m.enabled ? "checked" : ""} aria-label="${esc(m.label)} 켜기"></td>
+        <td><span class="mdot" style="--h:${hueOf(m.key)}"></span><b>${esc(m.label)}</b> <a href="#" data-rename class="tiny">이름</a><br><span class="tiny">${esc(m.model_id)}</span></td>
+        <td>${esc(m.company || "")}</td><td>${money(m.price_in)} / ${money(m.price_out)}</td><td>${m.context_length ? `${Math.round(m.context_length / 1000)}k` : "?"}</td>
+        <td><button type="button" class="mini danger" data-del>빼기</button></td></tr>`).join("")}</tbody></table></div>`
+      : `<p class="tiny">${has ? "아래 '모델 찾기'에서 넣으세요." : "키를 넣고 서버를 다시 켜면 대표 회사(OpenAI·Google·xAI·DeepSeek 등)의 최신 모델이 하나씩 저절로 들어옵니다."}</p>`;
+  }
+
+  async function loadCatalog(refresh = false) {
+    const q = $("ch-cat-q").value.trim(), co = $("ch-cat-co").value;
+    $("ch-cat").innerHTML = `<p class="tiny">${refresh ? "OpenRouter 에서 받는 중…" : "찾는 중…"}</p>`;
+    let d;
+    try { d = await api(`/models/catalog?q=${encodeURIComponent(q)}&company=${encodeURIComponent(co)}&limit=80${refresh ? "&refresh=true" : ""}`); }
+    catch (e) { $("ch-cat").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    const sel = $("ch-cat-co");
+    if (sel.options.length <= 1 && d.vendors?.length) sel.innerHTML = `<option value="">모든 회사</option>` + d.vendors.map(v => `<option value="${esc(v.vendor)}">${esc(v.company || v.vendor)}</option>`).join("");
+    if (co) sel.value = co;
+    const when = d.fetched_at ? new Date(d.fetched_at * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : null;
+    $("ch-cat").innerHTML = (d.error ? `<p class="error">${esc(d.error)}</p>` : "")
+      + (d.models.length ? `<p class="tiny">${d.total}개 중 ${d.models.length}개 (최근 나온 순)${when ? ` · 목록 받은 때 ${esc(when)}` : ""}</p>
+      <div class="tscroll chcat"><table class="ftable" data-nofold><thead><tr><th>모델</th><th>회사</th><th>100만 토큰당</th><th>읽는 양</th><th>나온 날</th><th></th></tr></thead><tbody>
+      ${d.models.map(m => `<tr><td><b>${esc(m.name)}</b><br><span class="tiny" title="${esc(m.description || "")}">${esc(m.model_id)}</span></td><td>${esc(m.company || "")}</td>
+        <td>${money(m.price_in)} / ${money(m.price_out)}</td><td>${m.context_length ? `${Math.round(m.context_length / 1000)}k` : "?"}</td>
+        <td class="tiny">${m.created ? new Date(m.created * 1000).toISOString().slice(0, 10) : ""}</td>
+        <td>${m.mine ? `<span class="tiny">넣음</span>` : `<button type="button" class="mini" data-add="${esc(m.key)}">넣기</button>`}</td></tr>`).join("")}</tbody></table></div>`
+      : `<p class="tiny">${d.fetched_at ? "맞는 모델이 없습니다." : "아직 목록이 없습니다 — 서버가 인터넷에 닿으면 [목록 새로 받기]."}</p>`);
+  }
+
+  async function loadWrites() {
+    try {
+      const rows = await api("/ai-writes?limit=30");
+      $("ch-writes").innerHTML = rows.length ? `<ol class="chwrites">${rows.map(r => `<li class="${r.ok ? "" : "bad"}"><span class="mdot" style="--h:${hueOf("x:" + String(r.who).slice(3))}"></span>
+          <b>${esc(r.label)}</b> · ${esc(r.tool)} ${r.ok ? "" : "<span class='warn'>(안 됨)</span>"} <span class="tiny">${esc((r.created_at || "").slice(5, 16))}${r.thread_id ? ` · 대화 #${r.thread_id}` : ""}</span>
+          <div class="tiny">${esc((r.result || "").slice(0, 160))}</div></li>`).join("")}</ol>` : `<p class="tiny">아직 없습니다.</p>`;
+    } catch (e) { $("ch-writes").innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+  }
+
+  async function openMgr() {
+    const d = $("ch-mgr");
+    d.open = true;
+    d.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   // ---------------------------------------------------------------- 업데이트 적용
@@ -297,6 +544,7 @@
   // ---------------------------------------------------------------- 연결
   function init() {
     inited = true;
+    try { const s = JSON.parse(localStorage.getItem(PICK_KEY) || "null"); if (s?.selected?.length) { selected = s.selected; mode = s.mode === "many" ? "many" : "one"; } } catch (e) { /* 무시 */ }
     $("ch-new").addEventListener("click", async () => {
       $("ch-model").value = "";
       try { const t = await api("/threads", { method: "POST", body: {} }); await openThread(t.id); }
@@ -311,9 +559,56 @@
       if (!cur) return;
       try { await api(`/threads/${cur}`, { method: "PATCH", body: { model: $("ch-model").value } }); } catch (e) { $("ch-err").textContent = e.message; }
     });
+    for (const b of document.querySelectorAll(".chpick [data-mode]")) b.addEventListener("click", () => {
+      mode = b.dataset.mode;
+      if (mode === "one") selected = selected.slice(0, 1);
+      remember(); drawPicker();
+    });
+    $("ch-models").addEventListener("click", (e) => {
+      if (e.target.closest("[data-openmgr]")) { e.preventDefault(); openMgr(); return; }
+      const c = e.target.closest("[data-k]"); if (c && !c.disabled) choose(c.dataset.k);
+    });
+    $("ch-mgr-open").addEventListener("click", openMgr);
+    $("ch-mgr").addEventListener("toggle", () => { if ($("ch-mgr").open) { loadModels(); loadCatalog(); loadWrites(); } });
+    $("ch-cat-go").addEventListener("click", () => loadCatalog());
+    $("ch-cat-q").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); loadCatalog(); } });
+    $("ch-cat-co").addEventListener("change", () => loadCatalog());
+    $("ch-cat-refresh").addEventListener("click", () => loadCatalog(true));
+    $("ch-cat").addEventListener("click", async (e) => {
+      const a = e.target.closest("[data-add]"); if (!a) return;
+      a.disabled = true;
+      try { await api("/models", { method: "POST", body: { key: a.dataset.add } }); a.outerHTML = `<span class="tiny">넣음</span>`; await loadModels(); window.loadWhoNames?.(); }
+      catch (err) { a.disabled = false; $("ch-err").textContent = err.message; }
+    });
+    $("ch-mgr-mine").addEventListener("click", async (e) => {
+      const tr = e.target.closest("tr[data-k]"); if (!tr) return;
+      const k = tr.dataset.k;
+      try {
+        if (e.target.closest("[data-del]")) { await api(`/models/${enc(k)}`, { method: "DELETE" }); }
+        else if (e.target.closest("[data-rename]")) {
+          e.preventDefault();
+          const m = (ov?.models || []).find(x => x.key === k);
+          const t = prompt("화면에 보일 이름", m?.label || "");
+          if (!t || !t.trim()) return;
+          await api(`/models/${enc(k)}`, { method: "PATCH", body: { label: t.trim().slice(0, 60) } });
+        } else return;
+        await loadModels(); window.loadWhoNames?.();
+      } catch (err) { $("ch-err").textContent = err.message; }
+    });
+    $("ch-mgr-mine").addEventListener("change", async (e) => {
+      const cb = e.target.closest("[data-on]"); if (!cb) return;
+      const k = cb.closest("tr").dataset.k;
+      try { await api(`/models/${enc(k)}`, { method: "PATCH", body: { enabled: cb.checked } }); await loadModels(); }
+      catch (err) { $("ch-err").textContent = err.message; }
+    });
     $("ch-approvals").addEventListener("click", (e) => {
       const y = e.target.closest("[data-allow]"); if (y) decide(+y.dataset.allow, true);
       const n = e.target.closest("[data-deny]"); if (n) decide(+n.dataset.deny, false);
+    });
+    $("ch-log").addEventListener("click", async (e) => {
+      const p = e.target.closest("[data-pick]"); if (p) { pickRun(+p.dataset.turn, +p.dataset.pick); return; }
+      const s = e.target.closest("[data-stoprun]");
+      if (s) { try { await api(`/runs/${s.dataset.stoprun}/stop`, { method: "POST" }); } catch (err) { $("ch-err").textContent = err.message; } poll(); }
     });
     $("ch-log").addEventListener("toggle", (e) => {
       const d = e.target; if (!d.matches?.("details[data-g]")) return;
@@ -338,6 +633,7 @@
       catch (e) { $("ch-err").textContent = e.message; }
     });
     $("ch-apply-go").addEventListener("click", applyUpdate);
+    drawPicker();
   }
 
   document.addEventListener("tabshown", async (e) => {
@@ -345,6 +641,7 @@
     if (!shown) { clearTimeout(timer); return; }
     if (!inited) init();
     loadStatus();
+    loadModels();   // 잔액 확인이 느릴 수 있어 기다리지 않음
     await loadThreads();
     if (!cur) {
       let last = null;

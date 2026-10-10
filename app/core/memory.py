@@ -1,6 +1,7 @@
 """기억 저장소 읽기/쓰기 함수."""
 from typing import Optional
 
+from app.core import authors
 from app.core.db import get_conn
 
 
@@ -12,6 +13,8 @@ def check_note_rules(who: str, kind: str, body: str) -> None:
     """모든 쓰기 경로(API, MCP, 모듈)가 거치는 규칙 검사."""
     if not body or not body.strip():
         raise NoteRuleError("body는 비어 있을 수 없습니다.")
+    if not authors.valid(who):
+        raise NoteRuleError(f"who 는 byeong·claude·meta 또는 다른 모델 이름표(ai:회사/모델)여야 합니다: {who}")
     if kind == "결정" and who != "byeong":
         raise NoteRuleError("kind='결정'은 사용자(byeong)만 기록할 수 있습니다.")
     if who == "meta" and kind != "수집":
@@ -87,9 +90,13 @@ def search_notes(
     """조건에 맞는 note를 최신순으로. keyword는 body와 basis에서 찾는다. limit=None 이면 전부."""
     where, params = [], []
     for col, val in (("stage", stage), ("who", who), ("kind", kind)):
-        if val is not None:
-            where.append(f"{col} = ?")
-            params.append(val)
+        if val is None:
+            continue
+        if col == "who" and val in ("ai", "ai:"):   # 다른 회사 모델 전부 (v19 이름표 'ai:회사/모델')
+            where.append("who LIKE 'ai:%'")
+            continue
+        where.append(f"{col} = ?")
+        params.append(val)
     if keyword:
         escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         where.append("(body LIKE ? ESCAPE '\\' OR basis LIKE ? ESCAPE '\\')")

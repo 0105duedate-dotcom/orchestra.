@@ -2,7 +2,6 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
-  const WHO = { byeong: "병철", claude: "Claude", meta: "Meta" };
   const TOPICS = ["영화", "철학", "음악", "책"];
   const TOPIC_VAR = { "영화": "--clay", "철학": "--indigo", "음악": "--gold", "책": "--pine" };
   const CY = "https://cdn.jsdelivr.net/npm/cytoscape@3.30.2/dist/cytoscape.min.js";
@@ -70,7 +69,7 @@
     $("ti-detail").innerHTML = `
       <div class="thead">
         <input type="text" id="th-name" value="${esc(t.name)}" class="thname">
-        <span class="tiny">${t.members.length}개 · ${kindsLine(t.topics)} · 만든 이 ${esc(WHO[t.created_by] ?? t.created_by)}</span>
+        <span class="tiny">${t.members.length}개 · ${kindsLine(t.topics)} · 만든 이 ${esc(whoLabel(t.created_by))}</span>
       </div>
       <textarea id="th-desc" placeholder="이 주제가 무엇을 묻는지 (예: 되풀이가 사람을 무너뜨리기도, 다시 세우기도 하는가)">${esc(t.description ?? "")}</textarea>
       <div class="row">
@@ -151,7 +150,7 @@
         <div class="row">
           <span class="badge s-${esc(c.status)}">${esc(c.status)}</span>
           <h3 class="sctitle">${esc(c.title)}</h3>
-          <span class="tiny">#${c.id} · ${esc(WHO[c.created_by] ?? c.created_by)} · ${esc(c.created_at.slice(5, 16))}</span>
+          <span class="tiny">#${c.id} · ${esc(whoLabel(c.created_by))} · ${esc(c.created_at.slice(5, 16))}</span>
         </div>
         <div class="chips">${c.themes.map(t => `<span class="chip th" data-theme-id="${t.id}">${esc(t.name)}</span>`).join("")}
           <span class="tiny">${kindsLine(c.topics)}</span></div>

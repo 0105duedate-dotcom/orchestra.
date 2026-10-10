@@ -1,0 +1,47 @@
+{
+  "_설명": [
+    "대화창에서 쓸 다른 회사 모델의 '통로'. 지금은 OpenRouter 하나(키 하나로 여러 회사 모델).",
+    "통로를 더하려면 providers 에 한 칸을 더한다: base_url(OpenAI 호환 /chat/completions 주소), key_env(.env 의 키 이름), label.",
+    "  예) 회사 키를 따로 쓰고 싶으면 아래 _예시_ 칸의 이름에서 '_예시_' 를 지우고 .env 에 그 키를 넣은 뒤 서버를 다시 켠다.",
+    "키 값은 절대 여기 적지 않는다 — .env 에만.",
+    "body.provider.data_collection = deny : 받은 글을 저장·학습에 쓰는 제공사로는 보내지 않음 (OpenRouter 설정). 모델이 안 되면 allow 로.",
+    "body.provider.require_parameters = true : 도구 부르기를 실제로 지원하는 제공사로만 보냄.",
+    "featured : 키가 처음 생겼을 때 '내 모델'에 저절로 넣을 회사(그 회사의 도구 지원 최신 모델 하나씩). Claude 는 구독 엔진으로 쓰므로 뺌(원하면 모델 찾기에서 넣기).",
+    "max_tokens : 한 번에 쓸 수 있는 답의 최대 길이(토큰). 잔액이 적을 때 너무 크면 OpenRouter 가 미리 거절하므로 적당히."
+  ],
+  "providers": {
+    "openrouter": {
+      "label": "OpenRouter",
+      "base_url": "https://openrouter.ai/api/v1",
+      "key_env": "OPENROUTER_API_KEY",
+      "catalog": "/models",
+      "key_info": "/key",
+      "headers": {"HTTP-Referer": "http://127.0.0.1:8000/", "X-Title": "orchestra"},
+      "body": {"provider": {"data_collection": "deny", "require_parameters": true}, "usage": {"include": true}},
+      "max_tokens": 8000
+    },
+    "_예시_openai": {
+      "label": "OpenAI (직접)",
+      "base_url": "https://api.openai.com/v1",
+      "key_env": "OPENAI_API_KEY",
+      "vendor": "openai",
+      "body": {"stream_options": {"include_usage": true}}
+    },
+    "_예시_xai": {
+      "label": "xAI (직접)",
+      "base_url": "https://api.x.ai/v1",
+      "key_env": "XAI_API_KEY",
+      "vendor": "x-ai",
+      "body": {"stream_options": {"include_usage": true}}
+    },
+    "_예시_deepseek": {
+      "label": "DeepSeek (직접)",
+      "base_url": "https://api.deepseek.com/v1",
+      "key_env": "DEEPSEEK_API_KEY",
+      "vendor": "deepseek",
+      "body": {"stream_options": {"include_usage": true}}
+    }
+  },
+  "featured": ["openai", "google", "x-ai", "deepseek", "qwen", "moonshotai", "z-ai", "mistralai", "meta-llama"],
+  "monthly_limit_usd_default": 10
+}

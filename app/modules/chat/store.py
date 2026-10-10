@@ -1,4 +1,4 @@
-"""대화창 저장 (스키마 v17): 대화·메시지·한 번의 답(run)·허락 기다림·Cowork 우편함."""
+"""대화창 저장 (스키마 v17, v19): 대화·메시지·한 번의 답(run — v19 부터 모델마다 하나, 한 말에 여럿이 동시에)·허락 기다림·Cowork 우편함·고른 답."""
 import json
 from typing import Optional
 
@@ -49,7 +49,12 @@ def get_thread(tid: int) -> dict:
     r = _q("SELECT * FROM chat_threads WHERE id = ?", (tid,))
     if not r:
         raise ChatError(f"대화 #{tid} 가 없습니다.")
-    return r[0]
+    t = r[0]
+    try:   # 고른 모델 (아직 안 골랐으면 None — 보내기는 Claude 로)
+        t["participants"] = json.loads(t.get("participants") or "null") or None
+    except ValueError:
+        t["participants"] = None
+    return t
 
 
 def create_thread(title: Optional[str] = None, model: Optional[str] = None) -> dict:
@@ -60,7 +65,9 @@ def create_thread(title: Optional[str] = None, model: Optional[str] = None) -> d
 def update_thread(tid: int, **f) -> dict:
     get_thread(tid)
     sets, vals = [], []
-    for k in ("title", "session_id", "model", "archived"):
+    if isinstance(f.get("participants"), list):
+        f["participants"] = json.dumps(f["participants"], ensure_ascii=False)
+    for k in ("title", "session_id", "model", "archived", "participants"):
         if k in f and f[k] is not None:
             sets.append(f"{k} = ?")
             vals.append(f[k])
@@ -115,8 +122,54 @@ def active_run(tid: int) -> Optional[dict]:
     return r[0] if r else None
 
 
-def start_run(tid: int) -> int:
-    return _x("INSERT INTO chat_runs (thread_id) VALUES (?)", (tid,))
+def active_runs(tid: int) -> list[dict]:
+    return _q("SELECT * FROM chat_runs WHERE thread_id = ? AND state = '도는 중' ORDER BY id", (tid,))
+
+
+def start_run(tid: int, engine: str = "claude", model: Optional[str] = None, turn_id: Optional[int] = None) -> int:
+    return _x("INSERT INTO chat_runs (thread_id, engine, model, turn_id) VALUES (?, ?, ?, ?)", (tid, engine, model, turn_id))
+
+
+def runs(tid: int, after_turn: int = 0) -> list[dict]:
+    rows = _q("SELECT * FROM chat_runs WHERE thread_id = ? AND COALESCE(turn_id, 0) >= ? ORDER BY id", (tid, after_turn))
+    for r in rows:
+        r["result"] = _j(r["result"])
+    return rows
+
+
+def set_run_meta(run_id: int, result: dict) -> None:
+    """도는 중에도 비용·단계를 화면에 보이게 result 를 갱신."""
+    _x("UPDATE chat_runs SET result = ? WHERE id = ?", (json.dumps(result, ensure_ascii=False, default=str), run_id))
+
+
+# ---------------------------------------------------------------- 고른 답 (여럿에게 물었을 때)
+
+def pick(turn_id: int, run_id: Optional[int]) -> dict:
+    t = _q("SELECT id, thread_id FROM chat_messages WHERE id = ? AND role = 'user'", (turn_id,))
+    if not t:
+        raise ChatError("그런 질문이 없습니다.")
+    if run_id is None:
+        _x("DELETE FROM chat_picks WHERE turn_id = ?", (turn_id,))
+        return {"turn_id": turn_id, "run_id": None}
+    r = _q("SELECT id, model, engine FROM chat_runs WHERE id = ? AND turn_id = ?", (run_id, turn_id))
+    if not r:
+        raise ChatError("그 질문에 대한 답이 아닙니다.")
+    _x("INSERT INTO chat_picks (turn_id, run_id, model) VALUES (?, ?, ?) ON CONFLICT(turn_id) DO UPDATE SET run_id = excluded.run_id, "
+       "model = excluded.model, created_at = datetime('now', 'localtime')", (turn_id, run_id, r[0]["model"] or r[0]["engine"]))
+    return {"turn_id": turn_id, "run_id": run_id}
+
+
+def picks(tid: int) -> dict:
+    return {r["turn_id"]: r["run_id"] for r in _q("SELECT p.turn_id, p.run_id FROM chat_picks p JOIN chat_messages m ON m.id = p.turn_id "
+                                                  "WHERE m.thread_id = ?", (tid,))}
+
+
+def pick_stats() -> list[dict]:
+    """모델마다: 여럿에게 물은 질문에 참여한 수 · 병철이 고른 수."""
+    rows = _q("""SELECT r.engine, r.model, COUNT(*) AS answered,
+                 SUM(CASE WHEN p.run_id = r.id THEN 1 ELSE 0 END) AS picked
+                 FROM chat_runs r JOIN chat_picks p ON p.turn_id = r.turn_id GROUP BY r.engine, r.model ORDER BY picked DESC""")
+    return rows
 
 
 def finish_run(run_id: int, state: str, error: Optional[str] = None, result: Optional[dict] = None) -> None:

@@ -11,7 +11,7 @@
 import json
 from typing import Optional
 
-from app.core import memory
+from app.core import authors, memory
 from app.core.db import GRADE_VALUES, INSURABILITY_CRITERIA, PROBLEM_STATUS, WHO_VALUES, get_conn
 
 STAGE = "문제정의"
@@ -93,7 +93,7 @@ def add_candidate(
     title = _clean(title)
     if not title:
         raise ProblemRuleError("title 은 비어 있을 수 없습니다.")
-    if created_by not in WHO_VALUES or created_by == "meta":
+    if not authors.valid(created_by) or created_by == "meta":
         raise ProblemRuleError("문제 후보는 byeong 또는 claude 만 올릴 수 있습니다.")
     links = [s.strip() for s in (sources or []) if s and s.strip()]
     conn = get_conn()

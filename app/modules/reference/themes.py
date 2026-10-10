@@ -19,7 +19,7 @@
 from collections import Counter
 from typing import Optional
 
-from app.core import memory
+from app.core import authors, memory
 from app.core.db import WHO_VALUES, get_conn
 from app.modules.reference import store
 
@@ -63,7 +63,7 @@ def ensure_theme(name: str, created_by: str, description: Optional[str] = None,
         raise store.ReferenceRuleError("주제 이름이 비어 있습니다.")
     if len(name) > 40:
         raise store.ReferenceRuleError("주제 이름은 40자 이하로 짧게 (설명은 description 에).")
-    if created_by not in WHO_VALUES:
+    if not authors.valid(created_by):
         raise store.ReferenceRuleError("created_by 가 올바르지 않습니다.")
     conn = get_conn()
     try:

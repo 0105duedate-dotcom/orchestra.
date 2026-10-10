@@ -19,7 +19,7 @@ BACKUP_DIR = DB_PATH.parent / "backups"
 WHO_VALUES = ("byeong", "claude", "meta")
 KIND_VALUES = ("질문", "제안", "결정", "반박", "메모", "결론", "수집")
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 # 문제 정의 모듈(5단계)
 PROBLEM_STATUS = ("후보", "보류", "채택", "기각")
@@ -872,11 +872,95 @@ CREATE TABLE IF NOT EXISTS jd_rules (
                     n += 1
 
 
+
+WHO_CHECK_RE = re.compile(r"CHECK \((\w+) IN \(('byeong', 'claude', 'meta'|'claude', 'byeong')\)\)")
+
+
+def _loosen_who_checks(conn: sqlite3.Connection) -> list[str]:
+    """who·created_by·author CHECK 에 'ai:…'(다른 회사 모델 이름표)를 더한다.
+    SQLite 는 CHECK 를 고칠 수 없지만, CHECK 를 '넓히는' 것은 저장된 자료를 건드리지 않으므로 SQLite 문서의
+    writable_schema 방법(스키마 글만 바꾸고 schema_version 을 올림)으로 한다 — 테이블을 다시 만들지 않아 id·참조·색인이 그대로."""
+    changes = []
+    for name, sql in conn.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql IS NOT NULL").fetchall():
+        new = WHO_CHECK_RE.sub(lambda m: f"CHECK ({m.group(1)} IN ({m.group(2)}) OR {m.group(1)} GLOB 'ai:*')", sql)
+        if new != sql:
+            changes.append((name, new))
+    if not changes:
+        return []
+    conn.execute("PRAGMA writable_schema = ON")
+    try:
+        for name, new in changes:
+            conn.execute("UPDATE sqlite_master SET sql = ? WHERE type = 'table' AND name = ?", (new, name))
+        v = conn.execute("PRAGMA schema_version").fetchone()[0]
+        conn.execute(f"PRAGMA schema_version = {v + 1}")
+    finally:
+        conn.execute("PRAGMA writable_schema = OFF")
+    return [n for n, _ in changes]
+
+
+def _migrate_to_19(conn: sqlite3.Connection) -> None:
+    """v19: 여러 회사 모델과 대화 (병철 요청 2026-10-10).
+    - 이름표: who·created_by 에 'ai:<회사>/<모델>' 허용 (app/core/authors.py)
+    - chat_runs: engine(claude/openrouter…)·model·turn_id(이 답을 부른 병철 말) — 한 말에 여러 모델이 동시에 답함
+    - chat_threads.participants: 이 대화에서 고른 모델들 (JSON)
+    - ai_models: 병철이 고른 다른 회사 모델 목록 (이름·회사·가격·켜짐)
+    - ai_writes: 다른 모델이 도구로 DB 에 쓴 기록 (누가·무엇을·결과) — 감사용
+    - chat_picks: 여럿에게 물었을 때 병철이 '이 답이 낫다'고 고른 것
+    """
+    _loosen_who_checks(conn)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(chat_runs)")}
+    if "engine" not in cols:
+        conn.execute("ALTER TABLE chat_runs ADD COLUMN engine TEXT NOT NULL DEFAULT 'claude'")
+    if "model" not in cols:
+        conn.execute("ALTER TABLE chat_runs ADD COLUMN model TEXT")
+    if "turn_id" not in cols:
+        conn.execute("ALTER TABLE chat_runs ADD COLUMN turn_id INTEGER")
+    if "participants" not in {r[1] for r in conn.execute("PRAGMA table_info(chat_threads)")}:
+        conn.execute("ALTER TABLE chat_threads ADD COLUMN participants TEXT")
+    ddl = """
+CREATE INDEX IF NOT EXISTS chat_runs_thread ON chat_runs(thread_id, id);
+CREATE TABLE IF NOT EXISTS ai_models (
+    key            TEXT PRIMARY KEY,                 -- openrouter:openai/gpt-6.1-sol
+    provider       TEXT NOT NULL,                    -- config/ai_providers.json 의 이름
+    model_id       TEXT NOT NULL,                    -- openai/gpt-6.1-sol
+    label          TEXT,
+    company        TEXT,
+    enabled        INTEGER NOT NULL DEFAULT 1,
+    sort           INTEGER NOT NULL DEFAULT 100,
+    context_length INTEGER,
+    price_in       REAL,                             -- 달러 / 100만 토큰
+    price_out      REAL,
+    tools          INTEGER NOT NULL DEFAULT 1,       -- 도구 부르기(DB 읽기·쓰기)를 지원하나
+    note           TEXT,
+    added_at       TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE TABLE IF NOT EXISTS ai_writes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id   INTEGER REFERENCES chat_threads(id) ON DELETE SET NULL,
+    run_id      INTEGER REFERENCES chat_runs(id) ON DELETE SET NULL,
+    who         TEXT NOT NULL,
+    tool        TEXT NOT NULL,
+    args        TEXT,
+    result      TEXT,
+    ok          INTEGER NOT NULL DEFAULT 1,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE INDEX IF NOT EXISTS ai_writes_who ON ai_writes(who, id);
+CREATE TABLE IF NOT EXISTS chat_picks (
+    turn_id     INTEGER PRIMARY KEY REFERENCES chat_messages(id) ON DELETE CASCADE,
+    run_id      INTEGER REFERENCES chat_runs(id) ON DELETE CASCADE,
+    model       TEXT,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+)"""
+    for stmt in ddl.split(";\n"):
+        if stmt.strip():
+            conn.execute(stmt)
+
 MIGRATIONS = {2: _migrate_to_2, 3: _migrate_to_3, 4: _migrate_to_4, 5: _migrate_to_5, 6: _migrate_to_6,
               7: _migrate_to_7, 8: _migrate_to_8, 9: _migrate_to_9, 10: _migrate_to_10, 11: _migrate_to_11,
               12: _migrate_to_12, 13: _migrate_to_13, 14: _migrate_to_14,
               15: _migrate_to_15, 16: _migrate_to_16, 17: _migrate_to_17,
-              18: _migrate_to_18}
+              18: _migrate_to_18, 19: _migrate_to_19}
 
 
 def _backup(db_path: Path, from_version: int) -> Path:
