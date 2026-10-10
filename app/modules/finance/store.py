@@ -825,6 +825,110 @@ def graph(center: Optional[str] = None, hops: int = 1, kinds: Optional[list[str]
     }
 
 
+FOCUS_MAX_CENTERS = 6
+ROLE_SIDE = {"공급사": "left", "고객": "right", "경쟁사": "bottom", "제휴": "top", "합작": "top", "투자한 곳": "top", "투자자": "top"}
+
+
+def _pair_strength(p: dict, centers: set) -> tuple[bool, int]:
+    """두 회사 묶음이 '유의미'한가 + 순서 점수. 유의미 = 병철이 채택했거나, 공시 문서가 근거이거나, 고른 회사끼리의 관계.
+    점수: 채택 4 · 공시 3 · 여러 겹 2 · 관심 기업 1 · '왜' 있음 1 · 관계 줄 수."""
+    both = p["a"] in centers and p["b"] in centers
+    strong = both or p["status"] == "채택" or p["confidence"] == "공시"
+    score = (4 * (p["status"] == "채택") + 3 * (p["confidence"] == "공시") + 2 * p["mixed"] + p["watched"]
+             + any(f.get("why") for f in p["facets"]) + len(p["facets"]) + 10 * both)
+    return strong, score
+
+
+def focus_graph(centers: list[str], strong_only: bool = True, per_center: int = 12, scope: str = "all") -> dict:
+    """④ 기업 관계 — 고른 회사(들)만 가운데 두고 '유의미한' 관계만 (v22, 병철 요청 2026-10-11).
+    전체 관계도는 너무 빽빽해서 뒤로 숨기고, 화면 큰 칸에 회사를 끌어 놓으면 그 회사 중심으로 펼친다.
+    - 고른 회사와 직접 이어진 관계만(이웃끼리의 선은 그리지 않음). 고른 회사끼리의 관계는 늘 보임
+    - strong_only: 채택 또는 공시 근거만 (나머지는 숨기고 개수만). 회사마다 점수 순으로 per_center 곳까지
+    - 이웃마다 중심에서 본 역할(공급사·고객·경쟁사·제휴·투자) → 화면이 공급사는 왼쪽, 고객은 오른쪽, 경쟁사는 아래, 제휴·투자는 위에 놓음
+    - scope 기본 all: 한 회사를 깊게 볼 때는 TSMC·삼성전자 같은 범위 밖 회사도 중요하다"""
+    cs = []
+    for c in centers:
+        c = norm_ticker(c)
+        if c and c not in cs:
+            cs.append(c)
+    cs = cs[:FOCUS_MAX_CENTERS]
+    if not cs:
+        raise FinanceError("가운데 둘 회사를 하나 이상 골라 주세요.")
+    cset = set(cs)
+    uni = universe()
+    edges = [e for e in _q("SELECT * FROM fin_edges") if e["status"] != "기각" and (e["src"] in cset or e["dst"] in cset)]
+    edges, hidden_scope = _scope_filter(edges, scope, None, uni)
+    pairs = relation_pairs(_decorate(edges))
+    keep, hidden, capped = {}, {c: 0 for c in cs}, {c: 0 for c in cs}
+    for c in cs:
+        mine = []
+        for p in pairs:
+            if c not in (p["a"], p["b"]):
+                continue
+            strong, score = _pair_strength(p, cset)
+            if strong_only and not strong:
+                hidden[c] += 1
+                continue
+            mine.append((score, p))
+        mine.sort(key=lambda x: (-x[0], x[1]["a_name"] + x[1]["b_name"]))
+        for k, (score, p) in enumerate(mine):
+            other = p["b"] if p["a"] == c else p["a"]
+            if k >= per_center and other not in cset:
+                capped[c] += 1
+                continue
+            keep[p["key"]] = (score, p)
+    names = company_names()
+    watch = {r["ticker"] for r in _q("SELECT ticker FROM fin_companies")}
+    links, roles = [], {}
+    for score, p in sorted(keep.values(), key=lambda x: -x[0]):
+        p = dict(p)
+        p["strength"] = score
+        p["roles"] = {}
+        for c in cs:
+            if c in (p["a"], p["b"]):
+                other = p["b"] if p["a"] == c else p["a"]
+                rl = list(dict.fromkeys(ROLE_OF[(f["kind"], f["src"] == c)] for f in p["facets"]))
+                rl.sort(key=lambda r: list(ROLE_SIDE).index(r))
+                p["roles"][c] = rl
+                roles.setdefault(other, {})[c] = rl
+        links.append(p)
+    nodes = list(cs) + sorted({t for p in links for t in (p["a"], p["b"])} - cset)
+    deg = {}
+    for p in links:
+        for t in (p["a"], p["b"]):
+            deg[t] = deg.get(t, 0) + 1
+    return {
+        "centers": cs,
+        "nodes": [{"id": t, "name": names.get(t, t), "center": t in cset, "watched": t in watch,
+                   "sector": (uni.get(t) or {}).get("sector_ko"), "in_scope": (t in uni) if uni else None,
+                   "degree": deg.get(t, 0),
+                   "roles": roles.get(t, {}),   # {중심: [역할…]} — 이웃이 각 중심에게 무엇인가
+                   "side": {c: ROLE_SIDE.get((rl or ["제휴"])[0], "top") for c, rl in roles.get(t, {}).items()}}
+                  for t in nodes],
+        "links": links,
+        "hidden_weak": hidden, "hidden_cap": capped, "per_center": per_center, "hidden_scope": hidden_scope, "strong_only": strong_only,
+        "shared": sorted(t for t, r in roles.items() if len(r) > 1 and t not in cset),   # 고른 회사 둘 이상과 얽힌 회사
+    }
+
+
+def focus_pool(limit: int = 400) -> dict:
+    """끌어 놓을 회사 목록: 관계가 있는 회사(유의미한 관계 수 순) + 관심 기업 + 심층 분석 회사."""
+    uni = universe()
+    names = company_names()
+    watch = [r["ticker"] for r in _q("SELECT ticker FROM fin_companies ORDER BY ticker")]
+    dz = dossier_tickers()
+    cnt, strong = {}, {}
+    for e in _q("SELECT src, dst, status, confidence FROM fin_edges WHERE status != '기각'"):
+        for t in (e["src"], e["dst"]):
+            cnt[t] = cnt.get(t, 0) + 1
+            strong[t] = strong.get(t, 0) + (e["status"] == "채택" or e["confidence"] == "공시")
+    allt = set(cnt) | set(watch) | dz
+    rows = [{"ticker": t, "name": names.get(t, t), "edges": cnt.get(t, 0), "strong": strong.get(t, 0),
+             "watched": t in watch, "dossier": t in dz, "sector": (uni.get(t) or {}).get("sector_ko")} for t in allt]
+    rows.sort(key=lambda r: (not r["dossier"], not r["watched"], -r["strong"], -r["edges"], r["name"]))
+    return {"companies": rows[:limit], "total": len(rows)}
+
+
 def sectors() -> list[str]:
     """관계도 섹터 거르기 목록 (한국어)."""
     return sorted({r["sector_ko"] for r in universe().values() if r["sector_ko"]})
@@ -900,8 +1004,26 @@ def relation_pairs(edges: list[dict], center: Optional[str] = None) -> list[dict
 
 def relation_explanations(center: Optional[str] = None, only_mixed: bool = False, include_rejected: bool = False,
                           scope: str = "in", sector: Optional[str] = None) -> dict:
-    """화면 맨 아래 '관계 설명': 두 회사씩 묶어, 왜 공급하고 왜 경쟁·제휴하는지."""
-    center = norm_ticker(center) if center else None
+    """화면 맨 아래 '관계 설명': 두 회사씩 묶어, 왜 공급하고 왜 경쟁·제휴하는지.
+    center 에 쉼표로 여러 회사(v22 집중 도식)를 주면 그 회사들 중 하나라도 낀 관계."""
+    many = [norm_ticker(c) for c in (center or "").split(",") if c.strip()]
+    if len(many) > 1:
+        seen, edges = set(), []
+        for c in many:
+            for e in list_edges(ticker=c):
+                if e["id"] not in seen:
+                    seen.add(e["id"])
+                    edges.append(e)
+        if not include_rejected:
+            edges = [e for e in edges if e["status"] != "기각"]
+        edges, _ = _scope_filter(edges, scope, sector, universe())
+        pairs = relation_pairs(edges, None)
+        if only_mixed:
+            pairs = [p for p in pairs if p["mixed"]]
+        return {"center": ",".join(many), "pairs": pairs, "total": len(pairs),
+                "mixed": sum(1 for p in pairs if p["mixed"]),
+                "missing_why": sum(1 for p in pairs for f in p["facets"] if not f.get("why"))}
+    center = many[0] if many else None
     edges = list_edges(ticker=center) if center else list_edges()
     if not include_rejected:
         edges = [e for e in edges if e["status"] != "기각"]

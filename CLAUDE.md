@@ -52,7 +52,8 @@
       환율 /api/v1/exchange-rate midRate(없으면 FRED DEXKOUS), 1시간 보관(fin_settings usdkrw). 계좌 번호는 끝 4자리만(****1234).
       fin_portfolio_days(day=한국 날짜 하나에 한 줄, source toss/manual, summary·items JSON) → 계좌 수익률 추이. 30분 넘었으면 화면을 열 때 새로, 3시간마다 scheduler 도.
       계좌 조회가 막히면(401·403 권한, 키 없음) 화면 '보유 종목 직접 적기'(fin_settings portfolio_manual: 티커·수량·평균단가·통화) → 최근 종가로 평가.
-      히트맵: 넓이 = 평가금액(원화 환산), 색 = 총 수익률(±40% 에서 가장 짙음)/오늘(±4%), squarified treemap 을 JS 로 직접. 칸·표 줄을 누르면 그 종목 캔들
+      히트맵: 넓이 = 평가금액(원화 환산), 색 = FINVIZ 색(v22 병철 요청: 오름 초록·내림 빨강, 7단계 #f63538 #bf4045 #8b444e #414554 #35764e #2f9e4f #30cc5a 를 RGB 보간,
+      총 수익률 ±30%·오늘 ±3% 에서 끝 색, 칸 글자 흰색). 카드·표의 숫자는 그대로 한국식(오름 빨강). squarified treemap 을 JS 로 직접. 칸·표 줄을 누르면 그 종목 캔들
       계좌 정보는 MCP 로 내보내지 않음(다른 회사 모델도 MCP 를 씀)
     - 상관계수 실험실: 종목 모음(내 계좌 ★·관심 기업·직접 넣은 종목 fin_settings corr_extra) ↔ 바구니(최대 20, 브라우저 localStorage corr:basket)를 HTML 드래그로.
       바구니 칩/표 머리 위에 놓으면 서로 바꿈(모음에서 오면 그 자리 종목을 밀어냄), 밖으로 끌어내면 빠짐, 누르기만 해도 넣고 빼기. 저장한 바구니 fin_settings corr_baskets
@@ -60,6 +61,12 @@
       비중별(같은 비중·내 계좌 비중·직접·최소 분산) 바구니 변동성·종목 변동성 평균·분산 비율·위험 기여도(wᵢ(Σw)ᵢ/wᵀΣw).
       최소 분산 = 공매도 없이 한 종목 최대 cap 아래 wᵀΣw 최소(FISTA 투영 경사 하강 + 상한 있는 단체 투영). '추천 아님' 문구 고정(portfolio.NOT_ADVICE)
       correlation_pair: 굴러가는 20/60/120일 상관 + 처음=100 가격. 국내·미국 섞이면 시차 때문에 상관이 낮게 나온다고 표시
+      공유 지수 빼고 보기(v22, 병철 요청 2026-10-11 '지수가 오르면 다 같이 오르니 그 몫을 빼야 유의미'): adjust = raw | excess(r − 지수) | beta(r − α − β·지수, 기본).
+      지수(portfolio.shared_benchmark, bench=auto): 미국 종목이 모두 나스닥 100(fin_universe.indexes NDX100) → QQQ, 아니면 SPY(밖 종목이 있어도 가장 넓은 시장),
+      국내 → 069500(KODEX 200, 코스피 200 대신), 섞이면 종목마다 자기 나라 지수. 모두 같은 GICS 섹터면 섹터 ETF 힌트(GICS_ETF). bench 에 ETF 티커를 주면 모두 그것.
+      ETF 일봉도 ensure_ohlc(토스). 상관 행렬만 조정 수익률, 비중·바구니 변동성은 늘 원래 수익률. 결과에 matrix_raw·avg_corr_raw·beta·r2(%)·idio_vol(고유 변동성)·
+      pairs_market(지수를 빼자 상관이 가장 많이 준 짝 = 시장 탓). pair 는 bench='A지수,B지수'로 표와 같은 기준, beta 모드 누적 그래프는 r − β·m(α 남김, 상관은 같음).
+      화면 [원래 수익률|지수 빼기|베타 보정] + 기준 지수 고르기(GET /corr/bench), 칸에 '원래 0.xx' 작게. localStorage corr:adjust·corr:bench. MCP price_correlation 에 adjust·bench
     - API /index-candles · /candles · /portfolio(refresh=auto|now|no) · PUT /portfolio/manual · /corr · /corr/pair · /corr/pool · POST·DELETE /corr/extra · PUT /corr/baskets.
       scheduler: part indices = 지수 종가 + 지수 캔들 + 계좌(portfolio.refresh_market), candles = 캔들·계좌만(하루 한 번 all 뒤에도)
   - 6a: 변환(yoy 등) → ADF 단위근(-2.86) → 교차상관 ±12개월 → 네 관문 판정 → 그랜저(참고용). 6c 혁신 강도는 '대리지표일 뿐' 경고 고정
@@ -92,6 +99,12 @@
     그래프: 두 회사 = 선 하나(여러 겹은 굵은 검은 선 '공급+경쟁', 양쪽 흐름이면 양쪽 화살표, 투자는 마름모, 추정은 점선). 선을 누르면 작은 카드(요약·관계마다 왜),
     좁은 화면은 그래프 아래에 펼침. 카드의 링크 → 맨 아래 '관계 설명'(data-fold edge-explain, 여러 겹 먼저, 모두 펼치기·접기, 8쌍 넘으면 fold.js 로 접힘)
     중심을 고르고 1단계면 중심과 직접 이어진 선만 그림(별 모양), 2단계부터 이웃끼리도
+    고른 회사만 펼쳐 보기(v22, 병철 요청 2026-10-11, 화면 static/fin_graph.js): 전체 관계도는 <details id=e-fullwrap> 에 접어 둠(열 때만 그림).
+    왼쪽 회사 모음(GET /graph/pool = store.focus_pool: 심층 분석 → 관심 기업 → 유의미한 관계 많은 순)을 오른쪽 큰 칸에 끌어 놓으면(누르기도 됨, 최대 6, localStorage graph:centers)
+    GET /graph/focus(store.focus_graph, scope 기본 all): 고른 회사와 직접 이어진 관계만, 유의미 = 채택 또는 공시 근거 또는 고른 회사끼리(약한 관계도 켜면 후보·추정까지),
+    점수(채택4·공시3·여러 겹2·관심1·왜1·줄 수) 순 회사마다 per_center(12)곳. 이웃마다 중심에서 본 역할 → side: 공급사 left · 고객 right · 경쟁사 bottom · 제휴·합작·투자 top.
+    한 회사 = 역할 자리 preset 을 가운데 한 점에서 펼치는 애니메이션 + 자리 이름, 여러 회사 = 가로 한 줄 + 둘 이상과 얽힌 회사는 그 사이 세로줄(shared).
+    회사를 누르면 그 회사도 펼침, 선 = 관계 카드, 아래 역할별 목록. 맨 아래 '관계 설명'도 고른 회사들을 따름(relations-explain center 쉼표 여러 개). finUI.showGraph = 여기에 펼침
   - 기업 심층 분석(v16, dossier.py, 화면 static/fin_dossier.js '⑤ 기업 심층 분석'): 병철 요청 2026-09. 병철이 채팅에서 '○○ 심층 분석해줘'라고 할 때만
     (Claude 가 스스로 고르지 않음), 미국 공시 기업만(10-Q 분기 숫자 없으면 거절). 시간이 걸려도 철저히.
     fin_dossiers(ticker, status 분석 중/멈춤, note=요청 때 관심사, peers=동종 회사 JSON) · fin_dossier_versions(판: n, trigger 요청/실적/다시,
@@ -126,6 +139,8 @@
   패널 머리줄(첫 .row)은 처음 HTML 에 있어야 함(나중에 채우면 [접기]가 안 붙음 — 지수 캔들은 f-candle-head 에 insertAdjacentHTML).
   줄이 8개 넘는 표·목록(.views, #notes 등 fold.js LISTS)은 7줄만 보이고 [나머지 N줄 보기]. 표에 data-nofold 면 제외. MutationObserver 로 알아서 붙음
 - dashboard: app/modules/dashboard/router.py (/api/dashboard, 읽기만) + static/dashboard.js. 첫 화면
+  - v22(병철 요청 2026-10-11): 모듈 카드(접기 dash-cards) + 그 아래 AI 대화창(chat.js, 'AI 대화' 탭은 없앰 — #chat 주소는 대시보드 대화창으로).
+    입력 칸은 Claude 화면처럼 맨 아래 둥근 상자(sticky, 쓰는 만큼 늘어남). 최근 기억 저장소 칸·기억 카드는 뺌 — 기억 저장소는 바닥에서 돌아가고, 머리 메뉴 오른쪽 '기억 저장소' 탭에서 봄
 - reference: 인스타 인기 게시물을 '디자인'과 '내용' 두 겹으로 저장하고, 디자인끼리 모으고, 다른 주제끼리 내용을 이어 새 게시물로 재조립한다
   - 주제: 영화 · 철학 · 음악 · 책 (db.REF_TOPICS). Meta가 3일마다 주제별 인기순 10개(총 40개)를 JSON 으로 준다
   - 코드: app/modules/reference/ — collect.py(JSON·엑셀 수집), store.py(저장·검색·무작위 조합), links.py(디자인 모음·내용 연결·연결 조합),
@@ -180,7 +195,7 @@
   - MCP: add_problem_candidate(항상 '후보') / set_insurability / list_problems. 결정 도구는 MCP에 만들지 않는다
 - insurance: 보험 상품개발 실무 단계별 학습, 요율 산출 실습
 
-- chat: 오케스트라 안의 Claude 대화창(v17, 병철 요청 2026-09-26) — 화면 static/chat.js 'AI 대화' 탭(v19 부터 여러 회사 모델, 아래 'AI 대화'), 코드 app/modules/chat/
+- chat: 오케스트라 안의 Claude 대화창(v17, 병철 요청 2026-09-26) — 화면 static/chat.js, v22 부터 대시보드 아래 대화창(v19 부터 여러 회사 모델, 아래 'AI 대화'), 코드 app/modules/chat/
   - 엔진(engine.py): 노트북의 Claude Code 를 Agent SDK(claude-agent-sdk, requirements.txt — 윈도우 휠에 claude.exe 가 들어 있음)로 부름.
     인증 기본 = 병철의 Claude 구독 로그인(%USERPROFILE%\.claude\.credentials.json 또는 .env CLAUDE_CODE_OAUTH_TOKEN). 구독 모드에선 ANTHROPIC_API_KEY 를
     빈 값으로 넘겨 API 요금이 나가지 않게 함. .env ORCHESTRA_CHAT_AUTH=api 면 ANTHROPIC_API_KEY(종량제). 로그인: tools\claude_login.bat

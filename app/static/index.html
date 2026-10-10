@@ -20,24 +20,101 @@
     </div>
   </div>
   <nav id="tabs" role="tablist">
-    <a href="#dashboard" data-tab="dashboard" role="tab"><span class="n">00</span>대시보드</a>
+    <a href="#dashboard" data-tab="dashboard" role="tab"><span class="n">00</span>대시보드<span class="cbadge" id="chat-badge" hidden></span></a>
     <a href="#finance" data-tab="finance" role="tab"><span class="n">01</span>금융</a>
     <a href="#reference" data-tab="reference" role="tab"><span class="n">02</span>레퍼런스</a>
     <a href="#problem" data-tab="problem" role="tab"><span class="n">03</span>문제 정의</a>
     <a href="#insurance" data-tab="insurance" role="tab"><span class="n">04</span>보험</a>
-    <a href="#memory" data-tab="memory" role="tab">기억 저장소</a>
-    <a href="#chat" data-tab="chat" role="tab" class="chattab">AI 대화<span class="cbadge" id="chat-badge" hidden></span></a>
+    <a href="#memory" data-tab="memory" role="tab" class="memtab">기억 저장소</a>
   </nav>
 </header>
 
 <main>
   <section class="tab" id="tab-dashboard" hidden>
     <h2>오늘의 상태<small id="d-when"></small></h2>
-    <p class="sub">모듈마다 지금 무엇이 쌓였고 무엇을 결정해야 하는지. 카드를 누르면 그 메뉴로 갑니다.</p>
-    <div id="d-cards" class="dcards"></div>
-    <div class="panel" data-fold="dash-notes">
-      <div class="row"><b class="ptitle">최근 기억 저장소</b><a href="#memory" class="tiny">전체 보기 →</a></div>
-      <div id="d-notes"></div>
+    <div class="panel dcardpanel" data-fold="dash-cards">
+      <div class="row"><b class="ptitle">모듈마다 쌓인 것과 결정할 것</b><span class="tiny">카드를 누르면 그 메뉴로</span></div>
+      <div id="d-cards" class="dcards"></div>
+    </div>
+    <div class="dashchat" id="dash-chat">
+      <p class="sub chsub">AI 대화 — <b>한 모델</b> 또는 <b>여럿 함께</b>(최대 4). 모든 모델이 orchestra 자료를 도구로 읽고, 후보·메모·판단을 <b>자기 이름표</b>로 저장합니다(결정은 병철만).
+        코드 수정은 Claude 만, <b>[허락]</b>을 눌러야 실행. 오래 걸리는 조사는 <b>Cowork 우편함</b>으로.</p>
+      <div class="chatgrid">
+        <aside class="panel chatside">
+          <div class="row"><b class="ptitle">대화</b><button type="button" class="mini" id="ch-new" style="margin-left:auto">+ 새 대화</button></div>
+          <div id="ch-threads" class="chthreads"></div>
+          <label class="tiny"><input type="checkbox" id="ch-archived"> 보관한 대화도</label>
+          <div id="ch-status" class="tiny chstatus"></div>
+        </aside>
+        <div class="chatmain">
+          <div class="panel chathead">
+            <div class="row">
+              <b class="ptitle" id="ch-title">대화를 고르거나 새로 시작하세요</b>
+              <span class="tiny" id="ch-sub"></span>
+              <span style="margin-left:auto" class="row">
+                <button type="button" class="mini" id="ch-rename" hidden>이름 바꾸기</button>
+                <button type="button" class="mini" id="ch-archive" hidden>보관</button>
+                <button type="button" class="mini danger" id="ch-delete" hidden>지우기</button>
+              </span>
+            </div>
+          </div>
+          <div id="ch-log" class="chlog" aria-live="polite"></div>
+          <div id="ch-approvals"></div>
+          <div class="chcompose">
+            <textarea id="ch-input" rows="2" placeholder="무엇이든 물어보세요 — 예) 엔비디아 재고일수가 왜 늘었는지 숫자로 설명해줘 (Ctrl+Enter 보내기)"></textarea>
+            <div class="row">
+              <label class="field" id="ch-model-wrap">Claude <select id="ch-model"><option value="">기본</option><option value="sonnet">Sonnet</option><option value="opus">Opus</option><option value="haiku">Haiku</option></select></label>
+              <label class="field" title="바로 답하지 않고 Cowork 정기 작업에 맡깁니다 (한 시간 안에 답, Bigdata.com 같은 커넥터 사용)"><input type="checkbox" id="ch-cowork"> Cowork 에 맡기기</label>
+              <span class="tiny" id="ch-run"></span>
+              <span style="margin-left:auto" class="row">
+                <button type="button" class="mini danger" id="ch-stop" hidden>멈추기</button>
+                <button type="button" class="send" id="ch-send">보내기</button>
+              </span>
+            </div>
+            <div class="chpick">
+              <div class="row">
+                <span class="seg" role="group" aria-label="답하는 방식">
+                  <button type="button" data-mode="one" aria-pressed="true" title="고른 모델 하나와 이야기합니다">한 모델</button>
+                  <button type="button" data-mode="many" aria-pressed="false" title="같은 질문에 여러 모델이 나란히 답합니다 (최대 4)">여럿 함께</button>
+                </span>
+                <span class="tiny" id="ch-pickhint"></span>
+                <button type="button" class="mini" id="ch-mgr-open" style="margin-left:auto">모델 관리</button>
+              </div>
+              <div id="ch-models" class="chmodels" role="group" aria-label="답할 모델"></div>
+            </div>
+            <div id="ch-err" class="error"></div>
+          </div>
+          <details class="panel chmgr" id="ch-mgr">
+            <summary><b>모델 관리</b> <span class="tiny" id="ch-mgr-sum">키·비용·내 모델·모델 찾기</span></summary>
+            <div id="ch-mgr-keys" class="chmgrkeys"></div>
+            <div id="ch-mgr-usage"></div>
+            <h4 class="chh">내 모델 <span class="tiny">대화창에 칩으로 보이는 모델. 끄면 칩에서 빠집니다.</span></h4>
+            <div id="ch-mgr-mine"></div>
+            <h4 class="chh">모델 찾기 <span class="tiny">OpenRouter 가 파는 모델 중 도구 부르기(orchestra 자료 읽고 쓰기)를 지원하는 것만</span></h4>
+            <div class="row">
+              <input type="search" id="ch-cat-q" placeholder="이름으로 찾기 (예: gpt, gemini, grok, deepseek, qwen)" style="flex:1;min-width:180px">
+              <select id="ch-cat-co"><option value="">모든 회사</option></select>
+              <button type="button" class="mini" id="ch-cat-go">찾기</button>
+              <button type="button" class="mini" id="ch-cat-refresh" title="OpenRouter 에서 모델 목록을 지금 다시 받습니다 (보통 하루 한 번 저절로)">목록 새로 받기</button>
+            </div>
+            <div id="ch-cat"></div>
+            <p class="tiny">가격은 <b>100만 토큰당 달러</b>(읽는 쪽 / 쓰는 쪽). 토큰 = 모델이 글을 자르는 조각, 한국어 한 글자 ≈ 1~2 토큰.
+              도구를 부를 때마다 앞 내용을 다시 읽으므로 한 번 답에 수천~수만 토큰을 씁니다.</p>
+            <h4 class="chh">다른 모델이 쓴 것 <span class="tiny">도구로 orchestra 에 저장한 기록 (최근 30)</span></h4>
+            <div id="ch-writes"></div>
+          </details>
+          <details class="panel chapply" id="ch-apply">
+            <summary><b>업데이트 적용</b> <span class="tiny">대화에서 고친 코드를 커밋하고 서버를 다시 켭니다</span></summary>
+            <div class="row">
+              <input type="text" id="ch-apply-title" placeholder="커밋 제목 (비우면 대화 이름)" style="flex:1;min-width:200px">
+              <label class="field" title="app/ 의 파이썬(특히 mcp_server.py)을 고쳤으면 켜세요 — Cowork 쪽 도구도 새 코드를 읽습니다"><input type="checkbox" id="ch-apply-app"> Claude 데스크톱 앱도 다시 켜기</label>
+              <button type="button" class="send" id="ch-apply-go">적용</button>
+            </div>
+            <p class="tiny">화면 파일(static)만 고쳤으면 적용 없이 새로고침(F5)만 해도 됩니다. 서버가 다시 켜지는 10~40초 동안 이 화면이 잠시 끊깁니다.</p>
+            <div id="ch-apply-out" class="tiny"></div>
+          </details>
+        </div>
+      </div>
     </div>
   </section>
   <section class="tab" id="tab-finance" hidden>
@@ -106,8 +183,17 @@
           <label class="field">기간 <select id="c-period"><option value="3m">3개월</option><option value="6m">6개월</option><option value="1y" selected>1년</option><option value="3y">3년</option></select></label>
           <label class="field">비중 <select id="c-wmode"><option value="equal">같은 비중</option><option value="account">내 계좌 비중</option><option value="minvar">최소 분산 (계산)</option><option value="custom">직접 정하기</option></select></label>
           <label class="field" title="최소 분산 비중을 구할 때 한 종목에 몰리지 않게">한 종목 최대 <select id="c-cap"><option value="1">제한 없음</option><option value="0.5">50%</option><option value="0.35" selected>35%</option><option value="0.25">25%</option><option value="0.15">15%</option></select></label>
-          <span class="tiny" id="c-info"></span>
         </div>
+        <div class="row cadj">
+          <span class="seg" id="c-adjust" role="group" aria-label="상관을 무엇으로 잴까">
+            <button type="button" data-adj="raw" aria-pressed="false" title="하루 수익률 그대로">원래 수익률</button>
+            <button type="button" data-adj="excess" aria-pressed="false" title="종목 수익률 − 지수 수익률">지수 빼기</button>
+            <button type="button" data-adj="beta" aria-pressed="true" title="종목 수익률 − β × 지수 수익률 (지수와 함께 움직이는 몫을 정확히 뺌)">베타 보정</button>
+          </span>
+          <label class="field">기준 지수 <select id="c-bench"><option value="auto">자동 — 종목들이 함께 든 지수</option></select></label>
+          <span class="tiny" id="c-benchinfo"></span>
+        </div>
+        <p class="tiny" id="c-info" style="margin:4px 0 0"></p>
         <p class="tiny" style="margin:4px 0 8px">왼쪽 종목을 <b>오른쪽 바구니로 끌어 놓으세요</b>. 바구니 안 종목 위에 놓으면 <b>서로 바뀌고</b>, 바구니 밖으로 끌어내면 빠집니다. 표의 종목 이름 칸에도 끌어 놓을 수 있습니다(누르기만 해도 넣고 빼기).</p>
         <div class="corrwrap">
           <div class="cpool" id="c-pool" aria-label="종목 모음"></div>
@@ -145,6 +231,12 @@
             <li><b>위험 기여도</b> — 바구니 전체 흔들림 가운데 그 종목 몫(합 100%). 비중은 10% 인데 위험 기여가 25% 라면, 그 종목이 비중보다 훨씬 많이 흔들고 있다는 뜻입니다.</li>
             <li><b>최소 분산 (계산)</b> — 공매도 없이(비중 0% 이상), 한 종목 최대 비중 아래에서 과거 자료로 계산했을 때 바구니 변동성이 가장 작아지는 비중입니다. 수익률은 보지 않고 흔들림만 봅니다. 과거 상관은 앞으로 바뀔 수 있고, 특히 급락장에서는 대부분 종목의 상관이 함께 1 쪽으로 올라갑니다.</li>
             <li><b>굴러가는 상관</b> — 표의 칸을 누르면, 최근 60거래일씩 창을 옮겨 가며 잰 상관이 시간에 따라 어떻게 바뀌었는지 보입니다. 한 숫자(기간 전체)만 믿지 말고 안정적인지 확인하세요.</li>
+            <li><b>공유 지수 빼고 보기</b> — 지수가 오르는 날은 거의 모든 종목이 함께 오르므로, 원래 수익률끼리의 상관에는 '시장이 같이 움직인 몫'이 크게 섞여 있습니다.
+              그래서 종목들이 함께 들어 있는 지수(모두 나스닥 100 이면 나스닥 100, 아니면 S&amp;P 500, 국내는 코스피 200 — 지수를 따라가는 ETF 로 대신)의 몫을 빼고 <b>남은 움직임끼리</b> 상관을 잽니다.
+              <br><b>지수 빼기</b> = 종목 수익률 − 지수 수익률. 간단하지만, 지수가 1% 오를 때 1.5% 오르는 종목은 0.5% 가 지수 몫으로 남습니다.
+              <br><b>베타(β) 보정</b> = 종목 수익률 − β × 지수 수익률. β 는 '지수가 1% 움직일 때 이 종목이 평균 몇 % 움직이나'를 과거 자료로 잰 값(최소제곱 직선의 기울기)입니다. 지수 몫을 종목마다 크기에 맞게 빼므로 더 정확합니다.
+              <br><b>지수 설명 몫(R²)</b> = 하루 움직임 가운데 지수로 설명되는 비율. 70% 면 그 종목의 하루 등락 대부분이 시장 때문입니다. <b>고유 변동성</b> = 지수 몫을 뺀 나머지의 흔들림.
+              <br>원래 0.7 이던 상관이 지수를 빼고 0.1 이 되면 '둘이 닮은 게 아니라 둘 다 시장을 탄 것', 빼고도 0.6 이 남으면 '같은 업종·같은 재료로 묶인 진짜 짝'입니다. 비중·바구니 변동성은 실제로 흔들리는 크기라 늘 원래 수익률로 계산합니다.</li>
             <li><b>국내·미국 섞기</b> — 두 나라가 모두 장을 연 날만 씁니다. 한국 장이 미국보다 먼저 닫혀서, 같은 날짜끼리 비교하면 국내·미국 사이 상관은 실제보다 낮게 나옵니다.</li>
           </ol>
         </details>
@@ -232,8 +324,36 @@
     </div>
 
     <div id="fv-graph" class="fview" hidden>
-      <div class="panel">
+      <div class="panel" data-fold="focus-graph">
         <div class="row">
+          <b class="ptitle">기업 관계 — 고른 회사만 펼쳐 보기</b><span class="tiny" id="fg-info"></span>
+          <span style="margin-left:auto" class="row">
+            <label class="field" title="끄면 병철이 채택했거나 공시 문서가 근거인 관계만"><input type="checkbox" id="fg-weak"> 약한 관계(후보·추정)도</label>
+            <label class="field">회사마다 <select id="fg-per"><option>6</option><option>8</option><option selected>12</option><option>20</option></select>곳까지</label>
+            <button type="button" class="mini" id="fg-clear">비우기</button>
+          </span>
+        </div>
+        <p class="tiny" style="margin:4px 0 8px">왼쪽 회사를 <b>오른쪽 큰 칸으로 끌어 놓으면</b> 그 회사와 얽힌 관계가 펼쳐집니다(누르기만 해도 됨). 기본은 <b>유의미한 관계만</b> — 병철이 채택했거나 공시(10-K 등)가 근거인 것.
+          <b>공급사는 왼쪽, 고객은 오른쪽</b>(물건이 왼쪽 → 가운데 → 오른쪽으로 흐름), <b>경쟁사는 아래</b>, <b>제휴·투자는 위</b>. 두 곳 이상 끌어 놓으면 서로 얽힌 회사가 가운데로 모입니다.
+          펼쳐진 회사를 누르면 그 회사도 펼치고, 선을 누르면 왜 그런 관계인지 나옵니다.</p>
+        <div class="fgwrap">
+          <div class="fgpool" id="fg-poolbox" aria-label="회사 모음">
+            <input type="search" id="fg-q" placeholder="회사 찾기 (이름·티커)">
+            <div id="fg-pool"></div>
+          </div>
+          <div class="fgstage" id="fg-stage" aria-label="관계 도식 — 회사를 여기로 끌어 놓으세요">
+            <div id="fg-centers" class="fgcenters"></div>
+            <div class="fggraphwrap"><div id="fg-graph" class="fggraph"></div><div id="fg-pop" class="epop" hidden></div>
+              <div id="fg-empty" class="fgempty"><b>여기로 회사를 끌어 놓으세요</b><span>왼쪽 목록에서 하나를 끌어 오면 그 회사의 공급사·고객·경쟁사·제휴가 펼쳐집니다</span></div></div>
+          </div>
+        </div>
+        <div id="fg-roles" class="fgroles"></div>
+        <p class="tiny legend">선 색: <span class="k-공급">공급</span> <span class="k-경쟁">경쟁</span> <span class="k-파트너">제휴</span> <span class="k-투자">투자</span> · 여러 겹이면 <b>굵은 검은 선</b> ·
+          화살표 = 물건이 흐르는 쪽 · ◆ = 지분 투자 · 실선 = 공시 · 점선 = 추정 · 흐린 선 = 아직 후보 · 회사 테두리 색 = 가운데 회사에게 무엇인가(공급사·고객·경쟁사·제휴)</p>
+      </div>
+      <details class="panel" id="e-fullwrap">
+        <summary class="row"><b class="ptitle">전체 관계도</b><span class="tiny">뒤에 접어 둠 — S&amp;P 500·나스닥 100 전체를 한꺼번에 (빽빽함)</span></summary>
+        <div class="row" style="margin-top:8px">
           <label class="field">중심 <select id="e-center"><option value="">전체</option></select></label>
           <label class="field">거리 <select id="e-hops"><option value="1">1단계</option><option value="2">2단계</option></select></label>
           <label class="field">범위 <select id="e-scope"><option value="in">S&amp;P 500·나스닥 100 끼리</option><option value="all">범위 밖 회사도 (TSMC·삼성전자 등)</option></select></label>
@@ -248,7 +368,7 @@
           화살표는 물건이 흐르는 쪽(마이크론 → 엔비디아 = HBM 을 공급) · ◆ = 지분 투자 · 화살표 없는 선 = 경쟁·제휴 ·
           색: <span class="k-공급">공급</span> <span class="k-경쟁">경쟁</span> <span class="k-파트너">제휴</span> <span class="k-투자">투자</span> ·
           실선 = 공시 문서 · 점선 = 추정(기사·통화) · 흐린 선 = 아직 후보</p>
-      </div>
+      </details>
       <div class="panel" data-fold="edge-review">
         <div class="row"><b class="ptitle">확인할 관계 검토 — 두 회사마다 7칸</b><span class="tiny" id="e-rev-info"></span></div>
         <p class="tiny" style="margin:4px 0 8px">Claude 가 두 회사 사이에 있을 수 있는 관계 <b>7칸</b>(공급 양쪽 방향 · 경쟁 · 제휴 · 합작 · 투자 양쪽 방향)을 모두 판단하고,
@@ -287,7 +407,7 @@
         <div class="row"><b class="ptitle" id="e-x-title">관계 설명 — 왜 공급하고, 왜 경쟁하나</b><span class="tiny" id="e-x-info"></span>
           <span style="margin-left:auto" class="xtools"><label class="field"><input type="checkbox" id="e-x-mixed"> 여러 겹인 관계만</label>
             <button type="button" class="mini" id="e-x-open">모두 펼치기</button><button type="button" class="mini" id="e-x-close">모두 접기</button></span></div>
-        <p class="tiny" style="margin:4px 0 6px">두 회사씩 한 줄로 묶었습니다. 줄을 누르면 펼쳐져 관계마다 <b>왜</b>와 근거가 나옵니다. 같은 두 회사가 <b>고객이면서 경쟁사</b>인 경우가 많아서, 여러 겹인 관계를 맨 위에 둡니다. 위에서 중심 회사를 고르면 그 회사와 얽힌 곳만 보입니다.</p>
+        <p class="tiny" style="margin:4px 0 6px">두 회사씩 한 줄로 묶었습니다. 줄을 누르면 펼쳐져 관계마다 <b>왜</b>와 근거가 나옵니다. 같은 두 회사가 <b>고객이면서 경쟁사</b>인 경우가 많아서, 여러 겹인 관계를 맨 위에 둡니다. 위 큰 칸에 회사를 끌어 놓으면 그 회사(들)와 얽힌 곳만 보입니다.</p>
         <div id="e-x" class="foldlist"></div>
       </div>
     </div>
@@ -582,88 +702,6 @@
     <div class="panel empty"><b>준비 중</b>8단계 · 4개월차부터</div>
   </section>
 
-  <section class="tab" id="tab-chat" hidden>
-    <h2>AI 대화<small>Claude 구독 엔진 + OpenRouter 로 여러 회사 모델</small></h2>
-    <p class="sub">답할 모델을 고릅니다 — <b>한 모델</b>과 이야기하거나, <b>여럿 함께</b>(최대 4) 같은 질문에 나란히 답하게 해 비교합니다.
-      모든 모델이 orchestra 자료(기억 저장소·금융·레퍼런스·판단 사슬)를 도구로 읽고, 후보·메모·판단을 <b>자기 이름표</b>를 달고 저장합니다(결정은 병철만).
-      코드 수정은 Claude 만 하며 <b>[허락]</b>을 눌러야 실행됩니다. 오래 걸리는 조사는 <b>Cowork 우편함</b>으로 넘어가 한 시간 안에 답이 달립니다.</p>
-    <div class="chatgrid">
-      <aside class="panel chatside">
-        <div class="row"><b class="ptitle">대화</b><button type="button" class="mini" id="ch-new" style="margin-left:auto">+ 새 대화</button></div>
-        <div id="ch-threads" class="chthreads"></div>
-        <label class="tiny"><input type="checkbox" id="ch-archived"> 보관한 대화도</label>
-        <div id="ch-status" class="tiny chstatus"></div>
-      </aside>
-      <div class="chatmain">
-        <div class="panel chathead">
-          <div class="row">
-            <b class="ptitle" id="ch-title">대화를 고르거나 새로 시작하세요</b>
-            <span class="tiny" id="ch-sub"></span>
-            <span style="margin-left:auto" class="row">
-              <button type="button" class="mini" id="ch-rename" hidden>이름 바꾸기</button>
-              <button type="button" class="mini" id="ch-archive" hidden>보관</button>
-              <button type="button" class="mini danger" id="ch-delete" hidden>지우기</button>
-            </span>
-          </div>
-        </div>
-        <div id="ch-log" class="chlog" aria-live="polite"></div>
-        <div id="ch-approvals"></div>
-        <div class="panel chcompose">
-          <div class="chpick">
-            <div class="row">
-              <span class="seg" role="group" aria-label="답하는 방식">
-                <button type="button" data-mode="one" aria-pressed="true" title="고른 모델 하나와 이야기합니다">한 모델</button>
-                <button type="button" data-mode="many" aria-pressed="false" title="같은 질문에 여러 모델이 나란히 답합니다 (최대 4)">여럿 함께</button>
-              </span>
-              <span class="tiny" id="ch-pickhint"></span>
-              <button type="button" class="mini" id="ch-mgr-open" style="margin-left:auto">모델 관리</button>
-            </div>
-            <div id="ch-models" class="chmodels" role="group" aria-label="답할 모델"></div>
-          </div>
-          <textarea id="ch-input" rows="3" placeholder="무엇이든 물어보세요. 예) 엔비디아 재고일수가 왜 늘었는지 숫자로 설명해줘 / 금융 탭 ⑤에 PBR 칸을 추가해줘 (Ctrl+Enter 보내기)"></textarea>
-          <div class="row">
-            <label class="field" id="ch-model-wrap">Claude <select id="ch-model"><option value="">기본</option><option value="sonnet">Sonnet</option><option value="opus">Opus</option><option value="haiku">Haiku</option></select></label>
-            <label class="field" title="바로 답하지 않고 Cowork 정기 작업에 맡깁니다 (한 시간 안에 답, Bigdata.com 같은 커넥터 사용)"><input type="checkbox" id="ch-cowork"> Cowork 에 맡기기</label>
-            <span class="tiny" id="ch-run"></span>
-            <span style="margin-left:auto" class="row">
-              <button type="button" class="mini danger" id="ch-stop" hidden>멈추기</button>
-              <button type="button" class="send" id="ch-send">보내기</button>
-            </span>
-          </div>
-          <div id="ch-err" class="error"></div>
-        </div>
-        <details class="panel chmgr" id="ch-mgr">
-          <summary><b>모델 관리</b> <span class="tiny" id="ch-mgr-sum">키·비용·내 모델·모델 찾기</span></summary>
-          <div id="ch-mgr-keys" class="chmgrkeys"></div>
-          <div id="ch-mgr-usage"></div>
-          <h4 class="chh">내 모델 <span class="tiny">대화창에 칩으로 보이는 모델. 끄면 칩에서 빠집니다.</span></h4>
-          <div id="ch-mgr-mine"></div>
-          <h4 class="chh">모델 찾기 <span class="tiny">OpenRouter 가 파는 모델 중 도구 부르기(orchestra 자료 읽고 쓰기)를 지원하는 것만</span></h4>
-          <div class="row">
-            <input type="search" id="ch-cat-q" placeholder="이름으로 찾기 (예: gpt, gemini, grok, deepseek, qwen)" style="flex:1;min-width:180px">
-            <select id="ch-cat-co"><option value="">모든 회사</option></select>
-            <button type="button" class="mini" id="ch-cat-go">찾기</button>
-            <button type="button" class="mini" id="ch-cat-refresh" title="OpenRouter 에서 모델 목록을 지금 다시 받습니다 (보통 하루 한 번 저절로)">목록 새로 받기</button>
-          </div>
-          <div id="ch-cat"></div>
-          <p class="tiny">가격은 <b>100만 토큰당 달러</b>(읽는 쪽 / 쓰는 쪽). 토큰 = 모델이 글을 자르는 조각, 한국어 한 글자 ≈ 1~2 토큰.
-            도구를 부를 때마다 앞 내용을 다시 읽으므로 한 번 답에 수천~수만 토큰을 씁니다.</p>
-          <h4 class="chh">다른 모델이 쓴 것 <span class="tiny">도구로 orchestra 에 저장한 기록 (최근 30)</span></h4>
-          <div id="ch-writes"></div>
-        </details>
-        <details class="panel chapply" id="ch-apply">
-          <summary><b>업데이트 적용</b> <span class="tiny">대화에서 고친 코드를 커밋하고 서버를 다시 켭니다</span></summary>
-          <div class="row">
-            <input type="text" id="ch-apply-title" placeholder="커밋 제목 (비우면 대화 이름)" style="flex:1;min-width:200px">
-            <label class="field" title="app/ 의 파이썬(특히 mcp_server.py)을 고쳤으면 켜세요 — Cowork 쪽 도구도 새 코드를 읽습니다"><input type="checkbox" id="ch-apply-app"> Claude 데스크톱 앱도 다시 켜기</label>
-            <button type="button" class="send" id="ch-apply-go">적용</button>
-          </div>
-          <p class="tiny">화면 파일(static)만 고쳤으면 적용 없이 새로고침(F5)만 해도 됩니다. 서버가 다시 켜지는 10~40초 동안 이 화면이 잠시 끊깁니다.</p>
-          <div id="ch-apply-out" class="tiny"></div>
-        </details>
-      </div>
-    </div>
-  </section>
 
   <section class="tab" id="tab-memory" hidden>
     <h2>기억 저장소<small>모든 메뉴의 바닥</small></h2>
@@ -716,6 +754,7 @@
 <script src="/static/finance.js"></script>
 <script src="/static/fin_dossier.js"></script>
 <script src="/static/fin_portfolio.js"></script>
+<script src="/static/fin_graph.js"></script>
 <script src="/static/chat.js"></script>
 <script src="/static/dashboard.js"></script>
 </body>

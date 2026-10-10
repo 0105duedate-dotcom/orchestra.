@@ -1,8 +1,8 @@
-// 대시보드 탭: 모듈별 요약 카드 + 최근 기억 저장소. 카드를 누르면 그 탭으로.
+// 대시보드 탭: 모듈별 요약 카드(누르면 그 탭으로) + 아래 AI 대화창(chat.js, v22).
+// 기억 저장소는 모든 모듈 밑에서 돌아가는 바닥이라 대시보드에 늘어놓지 않고, 머리 메뉴의 '기억 저장소' 탭에서 본다.
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
-  const when = (s) => (s && s.length >= 16 ? s.slice(5, 16) : s ?? "");
 
   function card(tab, num, title, big, bigLabel, lines, alert) {
     return `<a class="dcard${alert ? " alert" : ""}" href="#${tab}">
@@ -50,28 +50,13 @@
     ], s["후보"] ? `결정할 후보 <b>${s["후보"]}</b>건` : "");
   }
 
-  function memCard(m) {
-    return card("memory", "··", "기억 저장소", m.total, "건", [
-      `최근 7일 Claude·Meta 의 제안·질문 ${m.week_proposals}건`,
-    ], "");
-  }
-
   async function load() {
     let d;
     try { d = await (await fetch("/api/dashboard")).json(); }
     catch (e) { $("d-cards").innerHTML = `<div class="panel empty"><b>불러오지 못했습니다</b>${esc(e.message)}</div>`; return; }
     $("d-when").textContent = new Date().toLocaleString("ko-KR", { month: "long", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit" });
     $("d-cards").innerHTML = finCard(d.finance) + refCard(d.reference) + probCard(d.problem)
-      + card("insurance", "04", "보험", "–", "", ["8단계 · 4개월차부터"], "") + memCard(d.memory);
-    $("d-notes").innerHTML = d.memory.recent.map(n => `
-      <a class="dnote" href="#memory">
-        <span class="who ${esc(whoClass(n.who))}"></span>
-        <span class="name ${esc(whoClass(n.who))}">${esc(whoLabel(n.who))}</span>
-        <span class="kind">${esc(n.kind)}</span>
-        ${n.stage ? `<span class="ref">${esc(n.stage)}</span>` : ""}
-        <span class="body">${esc(n.body)}</span>
-        <span class="when">#${n.id} · ${esc(when(n.created_at))}</span>
-      </a>`).join("") || `<p class="tiny">아직 기록이 없습니다.</p>`;
+      + card("insurance", "04", "보험", "–", "", ["8단계 · 4개월차부터"], "");
   }
 
   document.addEventListener("tabshown", (e) => { if (e.detail === "dashboard") load(); });

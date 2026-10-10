@@ -1,4 +1,4 @@
-// 'AI 대화' 탭 (v17 Claude 대화 → v19 여러 회사 모델): 대화 목록 · 모델 고르기(한 모델 / 여럿 함께) · 메시지(1초마다 새로 받음) ·
+// AI 대화 (v17 Claude 대화 → v19 여러 회사 모델 → v22 대시보드 아래 대화창, Claude 화면처럼 입력 칸이 맨 아래): 대화 목록 · 모델 고르기(한 모델 / 여럿 함께) · 메시지(1초마다 새로 받음) ·
 // 여럿에게 물으면 모델마다 칸을 나란히 · '이 답이 낫다' · 허락 카드 · Cowork 우편함 · 모델 관리(키·비용·내 모델·모델 찾기) · 업데이트 적용.
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -189,7 +189,7 @@
     await poll(true);
     fromThread(thread);
     loadThreads();
-    $("ch-input").focus();
+    $("ch-input").focus({ preventScroll: true });
   }
 
   function afterId() {
@@ -425,7 +425,7 @@
       if (!cur) { const t = await api("/threads", { method: "POST", body: { model: $("ch-model").value || null } }); cur = t.id; try { localStorage.setItem(LAST_KEY, String(cur)); } catch (e) { /* 무시 */ } }
       const toCowork = $("ch-cowork").checked;
       const r = await api(`/threads/${cur}/send`, { method: "POST", body: { text, model: $("ch-model").value, models: selected, to_cowork: toCowork } });
-      $("ch-input").value = "";
+      $("ch-input").value = ""; $("ch-input").style.height = "";
       $("ch-cowork").checked = false;
       if (r?.errors && Object.keys(r.errors).length) $("ch-err").textContent = Object.values(r.errors).join(" / ");
       await poll(true);
@@ -554,6 +554,8 @@
     $("ch-archived").addEventListener("change", loadThreads);
     $("ch-send").addEventListener("click", send);
     $("ch-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
+    const grow = () => { const t = $("ch-input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight + 2, 260) + "px"; };
+    $("ch-input").addEventListener("input", grow);   // 쓰는 만큼 늘어남 (Claude 입력 칸처럼, 최대 260px)
     $("ch-stop").addEventListener("click", async () => { try { await api(`/threads/${cur}/stop`, { method: "POST" }); } catch (e) { $("ch-err").textContent = e.message; } poll(); });
     $("ch-model").addEventListener("change", async () => {
       if (!cur) return;
@@ -637,7 +639,7 @@
   }
 
   document.addEventListener("tabshown", async (e) => {
-    shown = e.detail === "chat";
+    shown = e.detail === "dashboard";   // v22: AI 대화는 대시보드 아래 대화창 (따로 탭 없음)
     if (!shown) { clearTimeout(timer); return; }
     if (!inited) init();
     loadStatus();

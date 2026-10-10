@@ -1,6 +1,6 @@
 // 금융 탭 맨 위 '지수 캔들'과 ① 내 포트폴리오 · 상관 (v20, 병철 요청 2026-10-10).
 // - 캔들: Chart.js 막대 두 겹(가는 막대 = 고가~저가 꼬리, 굵은 막대 = 시가~종가 몸통) + 이동평균 선 6개 + 거래량. 플러그인 없이 Chart.js 만.
-// - 히트맵: 넓이 = 평가금액(원화 환산), 색 = 수익률(한국식 오름 빨강·내림 파랑). 직사각형 나누기(squarified treemap)는 직접 계산.
+// - 히트맵: 넓이 = 평가금액(원화 환산), 색 = 수익률 — FINVIZ 색(오름 초록·내림 빨강, 0 은 짙은 회색, v22 병철 요청). 직사각형 나누기(squarified treemap)는 직접 계산.
 // - 상관 실험실: 종목 칩을 끌어서(HTML 드래그 앤 드롭) 바구니에 넣고 빼고 서로 바꾸면 바로 다시 계산.
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -189,7 +189,9 @@
 
   // ================================================================ ① 내 계좌
   let pf = null, metric = store.get("pf:metric", "pl_rate"), pfBox = null;
-  const SCALE = { pl_rate: 40, day_rate: 4 };   // 색이 가장 짙어지는 수익률 (%)
+  const SCALE = { pl_rate: 30, day_rate: 3 };   // 색이 가장 짙어지는 수익률 (%) — 오늘은 FINVIZ 와 같은 ±3%
+  // FINVIZ 지도 색 7단계 (−3 · −2 · −1 · 0 · +1 · +2 · +3 칸). 그 사이는 RGB 를 선형으로 섞는다.
+  const FINVIZ = ["#f63538", "#bf4045", "#8b444e", "#414554", "#35764e", "#2f9e4f", "#30cc5a"].map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
 
   async function loadPortfolio(refresh = "auto") {
     $("pf-err").textContent = "";
@@ -209,7 +211,7 @@
     if (!cur || !cur.items?.length) {
       $("pf-src").textContent = d.toss_ready ? "토스증권 계좌" : "토스증권 키 없음";
       $("pf-cards").innerHTML = `<div class="panel empty"><b>보유 종목이 없습니다</b>${d.toss_ready ? "토스증권 계좌에 보유 종목이 없거나 아직 받지 못했습니다. [지금 받기]를 눌러 보세요." : "아래 '보유 종목 직접 적기'에 적어 주세요."}</div>`;
-      $("pf-heat").innerHTML = ""; $("pf-table").innerHTML = ""; $("pf-legend").textContent = ""; $("pf-histbox").hidden = true;
+      $("pf-heat").innerHTML = ""; $("pf-heat").hidden = true; $("pf-table").innerHTML = ""; $("pf-legend").textContent = ""; $("pf-histbox").hidden = true;
       return;
     }
     const s = cur.summary;
@@ -220,9 +222,10 @@
       + card("계좌 수익률", sgn(s.pl_rate), `${s.pl_krw > 0 ? "+" : ""}${won(s.pl_krw)}${s.pl_rate_after_cost != null ? ` · 세금·수수료 빼면 ${sgn(s.pl_rate_after_cost)}` : ""}`, updn(s.pl_rate))
       + card("오늘", sgn(s.day_rate), `${s.day_pl_krw > 0 ? "+" : ""}${won(s.day_pl_krw)}`, updn(s.day_rate))
       + card("종목 · 환율", `${s.n}종목`, s.fx ? `1달러 = ${num(s.fx, 1)}원 (${esc(s.fx_source ?? "")})` : "환율 없음 — 달러 종목은 넓이에서 빠짐");
+    $("pf-heat").hidden = false;
     drawHeat(cur.items);
     $("pf-legend").innerHTML = `넓이 = 평가금액(원화 환산) · 색 = ${metric === "pl_rate" ? "총 수익률(매입 대비)" : "오늘 수익률(전날 종가 대비)"} — `
-      + `<span class="hmscale"><i style="background:${hmColor(-SCALE[metric], metric)}"></i>−${SCALE[metric]}%<i style="background:${hmColor(0, metric)}"></i>0<i style="background:${hmColor(SCALE[metric], metric)}"></i>+${SCALE[metric]}% 이상</span> · 칸을 누르면 아래에 그 종목 캔들`
+      + `<span class="hmscale fvscale">${[-3, -2, -1, 0, 1, 2, 3].map(k => `<i style="background:${hmColor(k / 3 * SCALE[metric], metric)}">${k ? (k > 0 ? "+" : "−") + Math.abs(k / 3 * SCALE[metric]) + "%" : "0"}</i>`).join("")}</span> (FINVIZ 색) · 칸을 누르면 아래에 그 종목 캔들`
       + (s.errors?.length ? ` · <span class="error">${esc(s.errors.join(" / "))}</span>` : "");
     $("pf-table").innerHTML = `<thead><tr><th>종목</th><th class="num">수량</th><th class="num">평균 단가</th><th class="num">현재가</th><th class="num">평가(원)</th><th class="num">비중</th><th class="num">수익률</th><th class="num">오늘</th></tr></thead><tbody>`
       + cur.items.map(it => `<tr class="click" data-sym="${esc(it.symbol)}" data-name="${esc(it.name)}">
@@ -234,9 +237,10 @@
   }
 
   function hmColor(r, m) {
-    if (r == null) return "var(--sunk)";
-    const t = Math.min(Math.abs(r) / SCALE[m], 1);
-    return t < 0.02 ? "var(--sunk)" : `color-mix(in srgb, var(${r > 0 ? "--up" : "--down"}) ${Math.round(18 + 72 * t)}%, var(--sunk))`;
+    if (r == null) return "#414554";
+    const x = Math.max(-1, Math.min(1, r / SCALE[m])) * 3 + 3;   // 0 ~ 6 (FINVIZ 칸 위치)
+    const i = Math.min(Math.floor(x), 5), f = x - i, a = FINVIZ[i], b = FINVIZ[i + 1];
+    return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * f)).join(",")})`;
   }
 
   // 정사각형에 가깝게 나누기 (Bruls·Huizing·van Wijk 2000 의 squarified treemap)
@@ -267,8 +271,8 @@
     box.style.height = `${H}px`;
     const rects = squarify(list.map(it => it.value_krw), W, H);
     box.innerHTML = list.map((it, i) => {
-      const r = rects[i], v = it[metric], t = Math.min(Math.abs(v ?? 0) / SCALE[metric], 1), big = r.w > 90 && r.h > 54, mid = r.w > 46 && r.h > 30;
-      return `<button type="button" class="hm${t > 0.55 ? " dark" : ""}" data-sym="${esc(it.symbol)}" data-name="${esc(it.name)}"
+      const r = rects[i], v = it[metric], big = r.w > 90 && r.h > 54, mid = r.w > 46 && r.h > 30;
+      return `<button type="button" class="hm fv" data-sym="${esc(it.symbol)}" data-name="${esc(it.name)}"
         style="left:${r.x / W * 100}%;top:${r.y / H * 100}%;width:${r.w / W * 100}%;height:${r.h / H * 100}%;background:${hmColor(v, metric)}"
         title="${esc(`${it.name} (${it.symbol}) · 비중 ${it.weight ?? "–"}% · 총 수익률 ${sgn(it.pl_rate)} · 오늘 ${sgn(it.day_rate)} · 평가 ${won(it.value_krw)}`)}">
         ${mid ? `<span class="hmn">${esc(big ? it.name : it.symbol)}</span><span class="hmr">${sgn(v)}</span>${big ? `<span class="hmw">${it.weight?.toFixed(1)}% · ${esc(it.symbol)}</span>` : ""}` : ""}
@@ -315,7 +319,9 @@
     basket: store.get("corr:basket", null), pool: null, res: null,
     period: store.get("corr:period", "1y"), wmode: store.get("corr:wmode", "equal"), cap: store.get("corr:cap", "0.35"),
     custom: store.get("corr:custom", {}), seq: 0, timer: null, pair: null,
+    adjust: store.get("corr:adjust", "beta"), bench: store.get("corr:bench", "auto"), benchList: null,   // v22 공유 지수 빼고 보기
   };
+  const ADJ_SHORT = { raw: "원래 수익률", excess: "지수를 뺀 수익률", beta: "β 만큼 지수를 뺀 수익률" };
   const nameOf = (s) => lab.pool?.names?.[s] ?? s;
 
   async function loadPool() {
@@ -419,7 +425,7 @@
     }
     const seq = ++lab.seq;
     $("c-info").textContent = "계산 중… (처음 보는 종목은 일봉을 받느라 몇 초 걸립니다)";
-    const q = new URLSearchParams({ symbols: syms.join(","), period: lab.period, cap: lab.cap });
+    const q = new URLSearchParams({ symbols: syms.join(","), period: lab.period, cap: lab.cap, adjust: lab.adjust, bench: lab.bench });
     if (lab.wmode === "custom") q.set("weights", syms.map(s => `${s}:${lab.custom[s] ?? 1}`).join(","));
     let r;
     try { r = await api(`/corr?${q}`); }
@@ -439,7 +445,15 @@
   function drawCorr() {
     const r = lab.res; if (!r) return;
     const S = r.symbols, N = r.names, n = S.length;
-    $("c-info").textContent = `${r.start} ~ ${r.end} · 함께 거래된 ${r.n_days}일의 일간 수익률 · 평균 상관 ${r.avg_corr ?? "–"}`
+    const adj = r.adjust !== "raw";
+    for (const b of document.querySelectorAll("#c-adjust button")) b.setAttribute("aria-pressed", b.dataset.adj === r.adjust);
+    $("c-bench").disabled = !adj;
+    const bret = Object.entries(r.bench.ret).map(([b, v]) => `${esc(r.bench.names[b])} ${sgn(v, 1)}`).join(" · ");
+    $("c-benchinfo").innerHTML = adj
+      ? `<b>${esc(r.bench.label)}</b> — ${esc(r.bench.reason)} · 같은 기간 지수 ${bret}`
+        + (r.bench.sector_hint && lab.bench === "auto" ? ` · 모두 ${esc(r.bench.sector_hint.sector)} 섹터 — <a class="click" data-bench="${esc(r.bench.sector_hint.symbol)}">섹터(${esc(r.bench.sector_hint.symbol)})까지 빼 보기</a>` : "")
+      : `지수를 빼지 않은 그대로 — 시장이 같이 움직인 몫이 섞여 있음 (위 '베타 보정'을 누르면 빼고 봄)`;
+    $("c-info").textContent = `${r.start} ~ ${r.end} · 함께 거래된 ${r.n_days}일의 ${ADJ_SHORT[r.adjust]} · 평균 상관 ${r.avg_corr ?? "–"}${adj && r.avg_corr_raw != null ? ` (원래 ${r.avg_corr_raw})` : ""}`
       + (r.dropped.length ? ` · 자료가 없어 뺀 종목: ${r.dropped.join(", ")}` : "")
       + (r.mixed_markets ? " · 국내·미국이 섞임(두 나라가 모두 연 날만, 시차 때문에 상관이 낮게 나옴)" : "");
     if (Object.keys(r.errors ?? {}).length) $("c-err").textContent = Object.values(r.errors).join(" / ");
@@ -447,7 +461,8 @@
     const body = S.map((s, i) => `<tr><th class="cmr" data-slot="${lab.basket.indexOf(s)}"><span draggable="true" data-dsym="${esc(s)}" data-from="basket"><b>${esc(N[i])}</b>${N[i] !== s ? ` <span class="tiny">${esc(s)}</span>` : ""}</span></th>`
       + S.map((t, j) => {
         const v = r.matrix[i][j];
-        return i === j ? `<td class="cself">1</td>` : `<td class="cv${Math.abs(v) >= 0.6 ? " dark" : ""}" data-i="${i}" data-j="${j}" style="background:${corrBg(v)}" title="${esc(`${N[i]} × ${N[j]} 상관 ${v} — 누르면 시간에 따른 변화`)}">${v == null ? "–" : v.toFixed(2)}</td>`;
+        const w = adj ? r.matrix_raw[i][j] : null;
+        return i === j ? `<td class="cself">1</td>` : `<td class="cv${Math.abs(v) >= 0.6 ? " dark" : ""}" data-i="${i}" data-j="${j}" style="background:${corrBg(v)}" title="${esc(`${N[i]} × ${N[j]} 상관 ${v}${adj ? ` (지수를 빼기 전 ${w})` : ""} — 누르면 시간에 따른 변화`)}">${v == null ? "–" : v.toFixed(2)}${adj && w != null ? `<small class="craw">원래 ${w.toFixed(2)}</small>` : ""}</td>`;
       }).join("") + `<td class="num tiny">${r.avg_corr_each[i]?.toFixed(2) ?? "–"}</td></tr>`).join("");
     $("c-matrix").innerHTML = head + "<tbody>" + body + "</tbody>";
     $("c-scale").innerHTML = `<span class="hmscale"><i style="background:${corrBg(-1)}"></i>−1 반대로<i style="background:${corrBg(0)}"></i>0 서로 무관<i style="background:${corrBg(1)}"></i>+1 같이</span> · 칸을 누르면 아래에 두 종목의 상관이 시간에 따라 어떻게 바뀌었는지`;
@@ -458,15 +473,23 @@
     $("c-sets").innerHTML = `<thead><tr><th>비중</th><th class="num">바구니 변동성</th><th class="num">종목 변동성 평균</th><th class="num">분산 비율</th></tr></thead><tbody>`
       + order.map(k => `<tr class="click${k === sel ? " on" : ""}" data-wmode="${k}"><td>${esc(sets[k].label)}${k === "account" && sets.account.held.length < n ? ` <span class="tiny">(계좌에 없는 종목은 0%)</span>` : ""}</td>
           <td class="num"><b>${sets[k].vol.toFixed(1)}%</b></td><td class="num">${sets[k].avg_vol.toFixed(1)}%</td><td class="num">${sets[k].div_ratio?.toFixed(2) ?? "–"}</td></tr>`).join("") + "</tbody>";
-    const pr = (lst) => lst.map(p => `${esc(nameOf(p.a))} × ${esc(nameOf(p.b))} <b>${p.r.toFixed(2)}</b>`).join(" · ");
-    $("c-pairs").innerHTML = `<div><b>가장 따로 움직이는 짝</b> (섞으면 위험이 많이 줄어듦)<br>${pr(r.pairs_low)}</div><div style="margin-top:6px"><b>가장 닮은 짝</b> (둘 다 들고 있으면 사실상 한 종목에 몰린 것과 비슷)<br>${pr(r.pairs_high)}</div>`;
+    const pr = (lst) => lst.map(p => `${esc(nameOf(p.a))} × ${esc(nameOf(p.b))} <b>${p.r.toFixed(2)}</b>${adj && p.raw != null ? ` <span class="tiny">(원래 ${p.raw.toFixed(2)})</span>` : ""}`).join(" · ");
+    $("c-pairs").innerHTML = adj
+      ? `<div><b>지수를 빼도 남는 짝</b> (같은 업종·같은 재료로 묶인 진짜 짝)<br>${pr(r.pairs_high)}</div>`
+        + `<div style="margin-top:6px"><b>시장 탓이던 짝</b> (지수를 빼자 상관이 가장 많이 줄어듦 — 둘이 닮은 게 아니라 둘 다 시장을 탄 것)<br>${pr(r.pairs_market)}</div>`
+        + `<div style="margin-top:6px"><b>지수를 빼면 따로 노는 짝</b><br>${pr(r.pairs_low)}</div>`
+      : `<div><b>가장 따로 움직이는 짝</b> (섞으면 위험이 많이 줄어듦)<br>${pr(r.pairs_low)}</div><div style="margin-top:6px"><b>가장 닮은 짝</b> (둘 다 들고 있으면 사실상 한 종목에 몰린 것과 비슷)<br>${pr(r.pairs_high)}</div>`;
     const W = sets[sel];
-    $("c-stocks").innerHTML = `<thead><tr><th>종목</th><th class="num">연 변동성</th><th class="num">${esc(r.period_label)} 수익률</th><th class="num">다른 종목과 평균 상관</th><th class="num">비중 (${esc(W.label)})</th><th class="num">위험 기여</th></tr></thead><tbody>`
-      + S.map((s, i) => `<tr><td><b>${esc(N[i])}</b> <span class="tiny">${esc(s)}</span></td><td class="num">${r.vol[i].toFixed(1)}%</td>
-          <td class="num ${updn(r.ret[i])}">${sgn(r.ret[i], 1)}</td><td class="num">${r.avg_corr_each[i]?.toFixed(2) ?? "–"}</td>
+    $("c-stocks").innerHTML = `<thead><tr><th>종목</th><th class="num">연 변동성</th><th class="num">${esc(r.period_label)} 수익률</th>`
+      + `<th class="num" title="지수가 1% 움직일 때 이 종목이 평균 몇 % 움직였나">β</th><th class="num" title="하루 움직임 가운데 지수로 설명되는 몫 (R²)">지수 설명 몫</th><th class="num" title="지수 몫을 뺀 나머지의 연 변동성">고유 변동성</th>`
+      + `<th class="num">다른 종목과 평균 상관</th><th class="num">비중 (${esc(W.label)})</th><th class="num">위험 기여</th></tr></thead><tbody>`
+      + S.map((s, i) => `<tr><td><b>${esc(N[i])}</b> <span class="tiny">${esc(s)}</span>${r.bench.used.length > 1 ? ` <span class="tiny">vs ${esc(r.bench.per[i])}</span>` : ""}</td><td class="num">${r.vol[i].toFixed(1)}%</td>
+          <td class="num ${updn(r.ret[i])}">${sgn(r.ret[i], 1)}</td>
+          <td class="num">${r.beta[i].toFixed(2)}</td><td class="num"><span class="rcbar" style="--w:${Math.max(0, Math.min(r.r2[i], 100))}%"></span>${r.r2[i].toFixed(0)}%</td><td class="num">${r.idio_vol[i].toFixed(1)}%</td>
+          <td class="num">${r.avg_corr_each[i]?.toFixed(2) ?? "–"}</td>
           <td class="num">${sel === "custom" ? `<input type="number" class="cw" data-cw="${esc(s)}" min="0" step="1" value="${lab.custom[s] ?? 1}" style="width:64px" title="비율(합이 100 이 아니어도 됨)"> → ` : ""}${W.w[i].toFixed(1)}%</td>
           <td class="num">${W.rc[i] == null ? "–" : `<span class="rcbar" style="--w:${Math.max(0, Math.min(W.rc[i], 100))}%"></span>${W.rc[i].toFixed(1)}%`}</td></tr>`).join("") + "</tbody>";
-    $("c-advice").textContent = `비중·최소 분산은 ${r.not_advice}`;
+    $("c-advice").textContent = `${adj ? "상관 표는 지수를 뺀 값, 비중·바구니 변동성은 원래 수익률 기준. " : ""}비중·최소 분산은 ${r.not_advice}`;
   }
 
   async function openPair(a, b) {
@@ -474,10 +497,15 @@
     $("c-pairbox").hidden = false;
     $("c-pairtitle").textContent = `${nameOf(a)} × ${nameOf(b)} — 불러오는 중…`;
     let d;
-    try { d = await api(`/corr/pair?${new URLSearchParams({ a, b, period: lab.period, window: $("c-window").value })}`); }
+    // 상관 표와 같은 기준 지수 (자동이면 바구니 전체로 고른 지수를 종목마다 그대로)
+    const R = lab.res, ia = R?.symbols.indexOf(a) ?? -1, ib = R?.symbols.indexOf(b) ?? -1;
+    const pb = R && ia >= 0 && ib >= 0 ? `${R.bench.per[ia]},${R.bench.per[ib]}` : lab.bench;
+    try { d = await api(`/corr/pair?${new URLSearchParams({ a, b, period: lab.period, window: $("c-window").value, adjust: lab.adjust, bench: pb })}`); }
     catch (e) { $("c-pairtitle").textContent = e.message; return; }
     await waitChart().catch(() => {});
-    $("c-pairtitle").textContent = `${d.name_a} × ${d.name_b} · ${d.period_label} 전체 상관 ${d.corr?.toFixed(2) ?? "–"}`;
+    const adj = d.adjust !== "raw";
+    $("c-pairtitle").textContent = `${d.name_a} × ${d.name_b} · ${d.period_label} 상관 ${d.corr?.toFixed(2) ?? "–"}`
+      + (adj ? ` (${d.adjust_label}, 원래 ${d.corr_raw?.toFixed(2) ?? "–"}) · β ${d.beta_a} / ${d.beta_b} · 기준 ${d.bench_label}` : "");
     mkChart("c-roll", $("c-roll"), {
       type: "line",
       data: { labels: d.roll_dates, datasets: [{ label: `굴러가는 ${d.window}거래일 상관`, data: d.roll, borderColor: css("--clay"), pointRadius: 0, borderWidth: 1.4 },
@@ -486,13 +514,19 @@
         scales: { x: { ticks: { maxTicksLimit: 6, maxRotation: 0 } }, y: { min: -1, max: 1 } },
         plugins: { legend: { labels: { boxWidth: 12, filter: (it) => it.text !== "0" } } } },
     });
+    const ds = adj ? [
+        { label: `${d.name_a} — 지수 몫을 뺀 누적 (처음 = 100)`, data: d.a_adj, borderColor: css("--indigo"), pointRadius: 0, borderWidth: 1.4 },
+        { label: `${d.name_b} — 지수 몫을 뺀 누적`, data: d.b_adj, borderColor: css("--gold"), pointRadius: 0, borderWidth: 1.4 },
+        { label: "100", data: d.dates.map(() => 100), borderColor: css("--line"), pointRadius: 0, borderWidth: 1, borderDash: [4, 3] }]
+      : [
+        { label: `${d.name_a} (처음 = 100)`, data: d.a_norm, borderColor: css("--indigo"), pointRadius: 0, borderWidth: 1.4 },
+        { label: `${d.name_b} (처음 = 100)`, data: d.b_norm, borderColor: css("--gold"), pointRadius: 0, borderWidth: 1.4 },
+        ...(d.bench_norm ? [{ label: `지수 ${d.bench_label.split(" (")[0]}`, data: d.bench_norm, borderColor: css("--muted"), pointRadius: 0, borderWidth: 1.2, borderDash: [5, 3] }] : [])];
     mkChart("c-norm", $("c-norm"), {
       type: "line",
-      data: { labels: d.dates, datasets: [
-        { label: `${d.name_a} (처음 = 100)`, data: d.a_norm, borderColor: css("--indigo"), pointRadius: 0, borderWidth: 1.4 },
-        { label: `${d.name_b} (처음 = 100)`, data: d.b_norm, borderColor: css("--gold"), pointRadius: 0, borderWidth: 1.4 }] },
+      data: { labels: d.dates, datasets: ds },
       options: { animation: false, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
-        scales: { x: { ticks: { maxTicksLimit: 6, maxRotation: 0 } } }, plugins: { legend: { labels: { boxWidth: 12 } } } },
+        scales: { x: { ticks: { maxTicksLimit: 6, maxRotation: 0 } } }, plugins: { legend: { labels: { boxWidth: 12, filter: (it) => it.text !== "100" } } } },
     });
   }
 
@@ -517,6 +551,23 @@
     $("c-wmode").addEventListener("change", () => { lab.wmode = $("c-wmode").value; store.set("corr:wmode", lab.wmode); compute(); });
     $("c-cap").addEventListener("change", () => { lab.cap = $("c-cap").value; store.set("corr:cap", lab.cap); compute(); });
     $("c-window").addEventListener("change", () => { if (lab.pair) openPair(lab.pair.a, lab.pair.b); });
+    // v22 공유 지수 빼고 보기: 보는 방식(원래·지수 빼기·베타 보정) + 기준 지수
+    const setBench = (v) => { lab.bench = v; store.set("corr:bench", v); if (![...$("c-bench").options].some(o => o.value === v)) $("c-bench").insertAdjacentHTML("beforeend", `<option value="${esc(v)}">${esc(v)}</option>`); $("c-bench").value = v; compute(); };
+    $("c-adjust").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-adj]"); if (!b) return;
+      lab.adjust = b.dataset.adj; store.set("corr:adjust", lab.adjust);
+      for (const x of document.querySelectorAll("#c-adjust button")) x.setAttribute("aria-pressed", x === b);
+      compute();
+    });
+    $("c-bench").addEventListener("change", () => setBench($("c-bench").value));
+    $("c-benchinfo").addEventListener("click", (e) => { const a = e.target.closest("[data-bench]"); if (a) setBench(a.dataset.bench); });
+    for (const x of document.querySelectorAll("#c-adjust button")) x.setAttribute("aria-pressed", x.dataset.adj === lab.adjust);
+    api("/corr/bench").then((bl) => {
+      lab.benchList = bl;
+      $("c-bench").innerHTML = `<option value="auto">${esc(bl.auto)}</option>` + bl.list.map(o => `<option value="${esc(o.symbol)}">${esc(o.label)}</option>`).join("");
+      if (lab.bench !== "auto" && !bl.list.some(o => o.symbol === lab.bench)) $("c-bench").insertAdjacentHTML("beforeend", `<option value="${esc(lab.bench)}">${esc(lab.bench)}</option>`);
+      $("c-bench").value = lab.bench;
+    }).catch(() => {});
     $("c-pairclose").addEventListener("click", () => { $("c-pairbox").hidden = true; lab.pair = null; });
     $("c-held").addEventListener("click", () => { if (lab.pool?.held.length) { lab.basket = lab.pool.held.slice(0, 20); drawBasket(); } });
     $("c-clear").addEventListener("click", () => { lab.basket = []; drawBasket(); });

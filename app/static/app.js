@@ -28,7 +28,10 @@
   function show() {
     const links = [...document.querySelectorAll("#tabs a")];
     const names = links.map(a => a.dataset.tab);
-    const name = names.includes(location.hash.slice(1)) ? location.hash.slice(1) : DEFAULT_TAB;
+    const h = location.hash.slice(1);
+    // v22: 'AI 대화' 탭은 대시보드 아래 대화창으로 들어감 — 예전 주소(#chat)는 대시보드의 대화창으로
+    if (h === "chat") { history.replaceState(null, "", "#dashboard"); setTimeout(() => document.getElementById("dash-chat")?.scrollIntoView({ block: "start" }), 120); }
+    const name = names.includes(h) ? h : DEFAULT_TAB;
     for (const a of links) a.setAttribute("aria-selected", a.dataset.tab === name);
     for (const s of document.querySelectorAll("section.tab")) s.hidden = s.id !== `tab-${name}`;
     document.dispatchEvent(new CustomEvent("tabshown", { detail: name }));

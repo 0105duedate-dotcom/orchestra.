@@ -227,6 +227,18 @@ def graph(center: Optional[str] = None, hops: int = Query(1, ge=1, le=3), kinds:
                        scope=scope, sector=sector or None, max_nodes=max_nodes)
 
 
+@router.get("/graph/focus")
+def graph_focus(centers: str, strong: bool = True, per_center: int = Query(12, ge=3, le=40), scope: Literal["in", "all"] = "all"):
+    """④ 기업 관계 집중 도식(v22): 고른 회사(쉼표로, 최대 6)와 직접 얽힌 유의미한 관계만, 역할(공급사·고객·경쟁사·제휴)과 함께."""
+    return _guard(store.focus_graph, [c for c in centers.split(",") if c.strip()], strong, per_center, scope)
+
+
+@router.get("/graph/pool")
+def graph_pool():
+    """집중 도식에 끌어 놓을 회사 목록 (심층 분석 → 관심 기업 → 유의미한 관계가 많은 순)."""
+    return store.focus_pool()
+
+
 @router.get("/edge-sectors")
 def edge_sectors():
     """관계도 섹터 거르기 목록 + 범위 안 조사 진행률."""
@@ -320,8 +332,9 @@ def portfolio_manual(m: ManualIn):
 
 @router.get("/corr")
 def corr(symbols: str, period: Literal["3m", "6m", "1y", "3y"] = "1y", cap: float = Query(1.0, ge=0.05, le=1.0),
-         weights: Optional[str] = None):
-    """종목 간 상관계수 (일간 수익률). symbols = 쉼표로, weights = '티커:비중,…'(선택)."""
+         weights: Optional[str] = None, adjust: Literal["raw", "excess", "beta"] = "raw", bench: str = "auto"):
+    """종목 간 상관계수 (일간 수익률). symbols = 쉼표로, weights = '티커:비중,…'(선택).
+    adjust(v22) = raw 원래 / excess 지수 빼기 / beta 베타 보정, bench = auto(공유 지수 자동) 또는 ETF 티커."""
     syms = [s for s in symbols.split(",") if s.strip()]
     w = None
     if weights:
@@ -330,12 +343,19 @@ def corr(symbols: str, period: Literal["3m", "6m", "1y", "3y"] = "1y", cap: floa
             if ":" in part:
                 k, v = part.split(":", 1)
                 w[k.strip().upper()] = v
-    return _guard(portfolio.correlation, syms, period, w, cap)
+    return _guard(portfolio.correlation, syms, period, w, cap, adjust, bench)
 
 
 @router.get("/corr/pair")
-def corr_pair(a: str, b: str, period: Literal["3m", "6m", "1y", "3y"] = "1y", window: int = Query(60, ge=20, le=250)):
-    return _guard(portfolio.correlation_pair, a, b, period, window)
+def corr_pair(a: str, b: str, period: Literal["3m", "6m", "1y", "3y"] = "1y", window: int = Query(60, ge=20, le=250),
+              adjust: Literal["raw", "excess", "beta"] = "raw", bench: str = "auto"):
+    return _guard(portfolio.correlation_pair, a, b, period, window, adjust, bench)
+
+
+@router.get("/corr/bench")
+def corr_bench():
+    """상관 실험실 '기준 지수' 고르기 목록 (v22)."""
+    return portfolio.bench_choices()
 
 
 @router.get("/corr/pool")

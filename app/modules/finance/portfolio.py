@@ -8,6 +8,8 @@
    계좌 조회가 막히면(권한·키 없음) 화면에서 보유 종목을 직접 적고, 현재가는 일봉 종가로 계산한다.
 3. 상관계수 실험실: 고른 종목들의 '일간 수익률'끼리 상관계수 행렬, 변동성, 포트폴리오 변동성, 위험 기여도, 최소 분산 비중.
    가격끼리가 아니라 수익률끼리 보는 이유: 가격은 둘 다 오르기만 해도 상관이 1 에 가깝게 나온다(가짜 상관).
+   v22(병철 요청 2026-10-11): '공유 지수 빼고 보기' — 지수가 오르면 다 같이 오르므로, 그 몫을 빼고 남은 움직임끼리의 상관.
+   지수 빼기(r − 지수) 와 베타 보정(r − α − β·지수, 시장 모형의 잔차) 두 가지. 지수는 종목들이 함께 들어 있는 지수를 자동으로 고름.
 
 규칙: 사라·팔라는 판단은 쓰지 않는다. 최소 분산 비중은 '과거 자료로 계산한 결과'일 뿐 추천이 아니다(화면에 고정 문구).
 계좌 정보는 이 노트북 DB 에만 둔다 — MCP 도구로 내보내지 않는다(다른 회사 모델이 읽지 않게).
@@ -578,11 +580,116 @@ def _port_stats(w: list[float], cov: list[list[float]], vol: list[float]) -> dic
     }
 
 
-def correlation(symbols: list[str], period: str = "1y", weights: Optional[dict] = None, cap: float = 1.0) -> dict:
+# ---- 공유 지수 빼고 보기 (v22) ----
+# 지수 자체 일봉은 무료로 받을 곳이 없어 지수를 따라가는 ETF 로 대신한다(맨 위 지수 캔들과 같은 방식).
+BENCH = {
+    "SPY": "S&P 500", "QQQ": "나스닥 100", "ONEQ": "나스닥 종합", "DIA": "다우", "IWM": "러셀 2000",
+    "069500": "코스피 200", "SOXX": "필라델피아 반도체",
+}
+BENCH_NOTE = {"SPY": "SPY ETF", "QQQ": "QQQ ETF", "ONEQ": "ONEQ ETF", "DIA": "DIA ETF", "IWM": "IWM ETF",
+              "069500": "KODEX 200 ETF", "SOXX": "SOXX ETF"}
+GICS_ETF = {"Information Technology": "XLK", "Communication Services": "XLC", "Consumer Discretionary": "XLY",
+            "Consumer Staples": "XLP", "Energy": "XLE", "Financials": "XLF", "Health Care": "XLV",
+            "Industrials": "XLI", "Materials": "XLB", "Real Estate": "XLRE", "Utilities": "XLU"}
+KR_BENCH = "069500"
+ADJ_LABEL = {"raw": "원래 수익률", "excess": "지수 빼기 (r − 지수)", "beta": "베타 보정 (r − β×지수)"}
+
+
+def bench_choices() -> dict:
+    """화면 '기준 지수' 고르기 목록: 시장 지수 ETF + 섹터 ETF(config finance.json sectors)."""
+    sectors = (collect.config().get("sectors") or {})
+    out = [{"symbol": k, "label": f"{v} ({BENCH_NOTE[k]})"} for k, v in BENCH.items()]
+    out += [{"symbol": k, "label": f"{v} 섹터 ({k})"} for k, v in sectors.items() if k not in BENCH]
+    return {"auto": "자동 — 종목들이 함께 들어 있는 지수", "list": out, "modes": ADJ_LABEL}
+
+
+def _bench_label(sym: str) -> str:
+    if sym in BENCH:
+        return f"{BENCH[sym]} ({BENCH_NOTE[sym]}로 대신)"
+    sec = (collect.config().get("sectors") or {}).get(sym)
+    return f"{sec} 섹터 ({sym})" if sec else sym
+
+
+def shared_benchmark(symbols: list[str], choice: str = "auto") -> dict:
+    """종목마다 뺄 지수를 정한다. choice = 'auto' 또는 ETF 티커(모든 종목에 같은 것).
+    auto: 미국 종목이 모두 나스닥 100 에 있으면 QQQ, 아니면 S&P 500(SPY — 모두 S&P 500 에 없어도 가장 넓은 미국 시장으로),
+          국내 종목은 코스피 200(KODEX 200, 069500). 국내·미국이 섞이면 종목마다 자기 나라 지수."""
+    from app.modules.finance.store import norm_ticker, universe
+    choice = (choice or "auto").strip().upper()
+    if choice != "AUTO":
+        sym = clean_symbol(choice)
+        return {"per": {s: sym for s in symbols}, "used": [sym], "auto": False,
+                "label": _bench_label(sym), "reason": "직접 고른 지수", "sector_hint": None}
+    uni = universe()
+    us = [s for s in symbols if not collect.is_kr_symbol(s)]
+    kr = [s for s in symbols if collect.is_kr_symbol(s)]
+    idx = {s: set(((uni.get(norm_ticker(s)) or {}).get("indexes") or "").split(",")) for s in us}
+    if us and all("NDX100" in idx[s] for s in us):
+        us_b, why = "QQQ", "모든 미국 종목이 나스닥 100 에 들어 있음"
+    elif us and all("S&P500" in idx[s] for s in us):
+        us_b, why = "SPY", "모든 미국 종목이 S&P 500 에 들어 있음"
+    else:
+        out = [s for s in us if not (idx[s] & {"S&P500", "NDX100"})]
+        us_b = "SPY"
+        why = ("모두가 함께 든 지수가 없어 가장 넓은 S&P 500 으로" if not out
+               else f"{', '.join(out[:4])}{' 등' if len(out) > 4 else ''}은 S&P 500·나스닥 100 밖 — 가장 넓은 S&P 500 으로")
+        if not uni:
+            why = "지수 편입 목록을 아직 못 받아 S&P 500 으로"
+    per = {s: us_b for s in us} | {s: KR_BENCH for s in kr}
+    used = list(dict.fromkeys(per[s] for s in symbols))
+    if us and kr:
+        label = f"미국 종목은 {_bench_label(us_b)}, 국내 종목은 {_bench_label(KR_BENCH)}"
+        why = f"국내·미국이 섞여 종목마다 자기 나라 지수 — 미국: {why}"
+    elif kr:
+        label, why = _bench_label(KR_BENCH), "국내 종목 — 코스피 200"
+    else:
+        label = _bench_label(us_b)
+    secs = {(uni.get(norm_ticker(s)) or {}).get("sector") for s in us}
+    hint = None
+    if us and not kr and len(secs) == 1 and None not in secs and GICS_ETF.get(next(iter(secs))):
+        etf = GICS_ETF[next(iter(secs))]
+        from app.modules.finance.store import SECTOR_KO
+        hint = {"symbol": etf, "sector": SECTOR_KO.get(next(iter(secs)), next(iter(secs)))}
+    return {"per": per, "used": used, "auto": True, "label": label, "reason": why, "sector_hint": hint}
+
+
+def _mean(x: list[float]) -> float:
+    return sum(x) / len(x)
+
+
+def market_model(r: list[float], m: list[float]) -> dict:
+    """한 종목 수익률 r 을 지수 수익률 m 으로 설명하는 직선 r = α + β·m + e (최소제곱).
+    β = 지수가 1% 움직일 때 이 종목이 평균적으로 움직이는 % · R² = 하루 움직임 중 지수로 설명되는 몫."""
+    mr, mm = _mean(r), _mean(m)
+    vm = sum((x - mm) ** 2 for x in m)
+    cv = sum((a - mr) * (b - mm) for a, b in zip(r, m))
+    vr = sum((x - mr) ** 2 for x in r)
+    beta = cv / vm if vm else 0.0
+    alpha = mr - beta * mm
+    r2 = cv * cv / (vm * vr) if vm and vr else 0.0
+    return {"beta": beta, "alpha": alpha, "r2": r2}
+
+
+def adjust_returns(r: list[float], m: list[float], mode: str) -> tuple[list[float], dict]:
+    """mode: raw = 그대로 / excess = r − m (지수만큼 빼기) / beta = r − α − β·m (지수와 함께 움직이는 몫을 정확히 빼기)."""
+    mm = market_model(r, m)
+    if mode == "excess":
+        return [a - b for a, b in zip(r, m)], mm
+    if mode == "beta":
+        return [a - mm["alpha"] - mm["beta"] * b for a, b in zip(r, m)], mm
+    return list(r), mm
+
+
+def correlation(symbols: list[str], period: str = "1y", weights: Optional[dict] = None, cap: float = 1.0,
+                adjust: str = "raw", bench: str = "auto") -> dict:
     """고른 종목들의 일간 로그 수익률 상관계수 행렬 + 변동성 + 비중별 포트폴리오 위험.
-    모든 종목이 함께 거래된 날만 쓴다(국내·미국이 섞이면 두 나라가 모두 연 날)."""
+    모든 종목이 함께 거래된 날만 쓴다(국내·미국이 섞이면 두 나라가 모두 연 날).
+    adjust(v22): raw | excess | beta — 상관 행렬만 '공유 지수를 뺀 수익률'로 계산한다. 비중별 위험(변동성)은 실제로 흔들리는
+    크기이므로 늘 원래 수익률로. 지수 기준이면 원래 상관(matrix_raw)·종목별 β·R²·고유 변동성도 함께."""
     if period not in PERIOD_DAYS:
         raise FinanceError(f"period 는 {list(PERIOD_DAYS)} 중 하나")
+    if adjust not in ADJ_LABEL:
+        raise FinanceError(f"adjust 는 {list(ADJ_LABEL)} 중 하나")
     syms = []
     for s in symbols:
         s = clean_symbol(s)
@@ -601,13 +708,30 @@ def correlation(symbols: list[str], period: str = "1y", weights: Optional[dict] 
     use = [s for s in syms if s not in dropped]
     if len(use) < 2:
         raise FinanceError("일봉을 받은 종목이 둘이 안 됩니다 — " + "; ".join(errors.values()))
-    common = set.intersection(*(set(got[s][0]) for s in use))
+    bm = shared_benchmark(use, bench)
+    bclose = {}
+    for b in bm["used"]:
+        c, e = _closes(b, years)
+        if len(c) < 30:
+            raise FinanceError(f"기준 지수 {_bench_label(b)} 일봉을 받지 못했습니다" + (f" — {e}" if e else ""))
+        bclose[b] = c
+    common = set.intersection(*(set(got[s][0]) for s in use), *(set(c) for c in bclose.values()))
     dates = sorted(common)[-(days + 1):]
     if len(dates) < 21:
         raise FinanceError("함께 거래된 날이 20일이 안 됩니다 (상장한 지 얼마 안 된 종목이 있나요?)")
-    rets = [[math.log(got[s][0][dates[t]] / got[s][0][dates[t - 1]]) for t in range(1, len(dates))] for s in use]
+
+    def lr(c):
+        return [math.log(c[dates[t]] / c[dates[t - 1]]) for t in range(1, len(dates))]
+    rets = [lr(got[s][0]) for s in use]
+    bret = {b: lr(c) for b, c in bclose.items()}
     cov = _cov(rets)
-    corr = _corr_from_cov(cov)
+    corr_raw = _corr_from_cov(cov)
+    adj, mms = [], []
+    for s, r in zip(use, rets):
+        e, mm = adjust_returns(r, bret[bm["per"][s]], adjust)
+        adj.append(e)
+        mms.append(mm)
+    corr = corr_raw if adjust == "raw" else _corr_from_cov(_cov(adj))
     vol = [round(math.sqrt(cov[i][i] * 252) * 100, 2) for i in range(len(use))]
     ret = [round((got[s][0][dates[-1]] / got[s][0][dates[0]] - 1) * 100, 2) for s in use]
     n = len(use)
@@ -627,13 +751,30 @@ def correlation(symbols: list[str], period: str = "1y", weights: Optional[dict] 
     sets["minvar"] = {"label": "최소 분산 (계산)" + (f" · 한 종목 최대 {round(cap * 100)}%" if cap < 1 else ""),
                       **_port_stats(min_variance(cov, cap), cov, vol)}
     names = _names(use)
+    bench_ret = {b: round((bclose[b][dates[-1]] / bclose[b][dates[0]] - 1) * 100, 2) for b in bm["used"]}
+    idio = [round(math.sqrt(max(_cov([e])[0][0], 0) * 252) * 100, 2) for e in
+            ([[a - mm["alpha"] - mm["beta"] * b for a, b in zip(r, bret[bm["per"][s]])] for s, r, mm in zip(use, rets, mms)])]
+    raw_offs = [corr_raw[i][j] for i in range(n) for j in range(i + 1, n) if corr_raw[i][j] is not None]
     return {
+        "adjust": adjust, "adjust_label": ADJ_LABEL[adjust],
+        "bench": {**{k: bm[k] for k in ("used", "auto", "label", "reason", "sector_hint")},
+                  "per": [bm["per"][s] for s in use], "ret": bench_ret,
+                  "names": {b: _bench_label(b) for b in bm["used"]}},
+        "beta": [round(mm["beta"], 2) for mm in mms], "r2": [round(mm["r2"] * 100, 1) for mm in mms],   # R² 는 %
+        "idio_vol": idio,
+        "matrix_raw": corr_raw if adjust != "raw" else None,
+        "avg_corr_raw": round(sum(raw_offs) / len(raw_offs), 3) if raw_offs else None,
         "symbols": use, "names": [names.get(s, s) for s in use], "period": period, "period_label": PERIOD_LABEL[period],
         "n_days": len(dates) - 1, "start": dates[0], "end": dates[-1],
         "matrix": corr, "vol": vol, "ret": ret, "avg_corr_each": avg_corr_each,
         "avg_corr": round(sum(offs) / len(offs), 3) if offs else None,
-        "pairs_low": [{"a": a, "b": b, "r": r} for r, a, b in pairs[:3]],
-        "pairs_high": [{"a": a, "b": b, "r": r} for r, a, b in pairs[::-1][:3]],
+        "pairs_low": [{"a": a, "b": b, "r": r, "raw": corr_raw[use.index(a)][use.index(b)]} for r, a, b in pairs[:3]],
+        "pairs_high": [{"a": a, "b": b, "r": r, "raw": corr_raw[use.index(a)][use.index(b)]} for r, a, b in pairs[::-1][:3]],
+        # 지수를 빼자 상관이 가장 많이 줄어든 짝 = 같이 움직인 게 대부분 '시장 탓'이던 짝
+        "pairs_market": ([{"a": use[i], "b": use[j], "raw": corr_raw[i][j], "r": corr[i][j]}
+                          for _, i, j in sorted(((corr_raw[i][j] - corr[i][j]), i, j) for i in range(n) for j in range(i + 1, n)
+                                                if corr[i][j] is not None and corr_raw[i][j] is not None)[::-1][:3]]
+                         if adjust != "raw" else []),
         "sets": sets, "errors": errors, "dropped": dropped,
         "mixed_markets": len({collect.is_kr_symbol(s) for s in use}) > 1,
         "not_advice": NOT_ADVICE,
@@ -651,20 +792,50 @@ def _account_weights(symbols: list[str]) -> Optional[dict]:
     return {"w": [x / sum(w) for x in w], "held": [s for s in symbols if val.get(s)]}
 
 
-def correlation_pair(a: str, b: str, period: str = "1y", window: int = 60) -> dict:
-    """두 종목: 기간 전체 상관 + 굴러가는(rolling) window 일 상관 + 같은 출발점(100)으로 맞춘 가격."""
+def correlation_pair(a: str, b: str, period: str = "1y", window: int = 60, adjust: str = "raw", bench: str = "auto") -> dict:
+    """두 종목: 기간 전체 상관 + 굴러가는(rolling) window 일 상관 + 같은 출발점(100)으로 맞춘 가격.
+    adjust(v22) 가 지수 기준이면 굴러가는 상관도 지수를 뺀 수익률로, 가격 대신 '지수를 뺀 누적'(처음 = 100)을 그린다.
+    β 는 보여 주는 기간 전체로 한 번 잰 값."""
     a, b = clean_symbol(a), clean_symbol(b)
     if period not in PERIOD_DAYS:
         raise FinanceError(f"period 는 {list(PERIOD_DAYS)} 중 하나")
+    if adjust not in ADJ_LABEL:
+        raise FinanceError(f"adjust 는 {list(ADJ_LABEL)} 중 하나")
     window = min(max(int(window), 20), 250)
     days = PERIOD_DAYS[period]
-    ca, ea = _closes(a, days / 252 + window / 252 + 0.2)
-    cb, eb = _closes(b, days / 252 + window / 252 + 0.2)
-    dates = sorted(set(ca) & set(cb))
+    yrs = days / 252 + window / 252 + 0.2
+    ca, ea = _closes(a, yrs)
+    cb, eb = _closes(b, yrs)
+    if "," in (bench or ""):   # 'A의 지수,B의 지수' — 상관 표(바구니 전체로 고른 지수)와 같은 기준을 쓰려고 화면이 넘김
+        ba, bb = [clean_symbol(x) for x in bench.split(",")[:2]]
+        bm = {"per": {a: ba, b: bb}, "used": list(dict.fromkeys([ba, bb])),
+              "label": _bench_label(ba) if ba == bb else f"{_bench_label(ba)} / {_bench_label(bb)}"}
+    else:
+        bm = shared_benchmark([a, b], bench)
+    bclose = {}
+    for x in bm["used"]:
+        c, e = _closes(x, yrs)
+        if len(c) < 30:
+            raise FinanceError(f"기준 지수 {_bench_label(x)} 일봉을 받지 못했습니다" + (f" — {e}" if e else ""))
+        bclose[x] = c
+    dates = sorted(set(ca) & set(cb) & set.intersection(*(set(c) for c in bclose.values())))
     if len(dates) < window + 2:
-        raise FinanceError("두 종목이 함께 거래된 날이 모자랍니다: " + " ".join(filter(None, [ea, eb])))
-    ra = [math.log(ca[dates[t]] / ca[dates[t - 1]]) for t in range(1, len(dates))]
-    rb = [math.log(cb[dates[t]] / cb[dates[t - 1]]) for t in range(1, len(dates))]
+        raise FinanceError("두 종목(과 기준 지수)이 함께 거래된 날이 모자랍니다: " + " ".join(filter(None, [ea, eb])))
+
+    def lr(c):
+        return [math.log(c[dates[t]] / c[dates[t - 1]]) for t in range(1, len(dates))]
+    ra, rb = lr(ca), lr(cb)
+    ma, mb = lr(bclose[bm["per"][a]]), lr(bclose[bm["per"][b]])
+    n_show = min(days, len(ra))
+    # β 는 보여 주는 기간으로 재고, 그 β 로 전체(굴러가는 창 앞쪽 포함)를 고친다
+    mma = market_model(ra[-n_show:], ma[-n_show:])
+    mmb = market_model(rb[-n_show:], mb[-n_show:])
+    raw_a, raw_b = ra, rb
+    if adjust == "excess":
+        ra, rb = [x - y for x, y in zip(ra, ma)], [x - y for x, y in zip(rb, mb)]
+    elif adjust == "beta":   # α(평균 초과분)는 남겨 둔다 — 상관은 같고, 누적 그래프가 '지수 몫을 뺀 뒤 얼마나 앞섰나'를 보여 줌
+        ra = [x - mma["beta"] * y for x, y in zip(ra, ma)]
+        rb = [x - mmb["beta"] * y for x, y in zip(rb, mb)]
 
     def pearson(x, y):
         mx, my = sum(x) / len(x), sum(y) / len(y)
@@ -679,11 +850,27 @@ def correlation_pair(a: str, b: str, period: str = "1y", window: int = 60) -> di
     full = pearson(ra[-(len(shown) - 1):], rb[-(len(shown) - 1):])
     base_a, base_b = ca[shown[0]], cb[shown[0]]
     names = _names([a, b])
+    k = len(shown) - 1
+
+    def cum(rets):   # 처음 = 100 에서 (지수 뺀) 로그 수익률을 쌓아 간 값
+        out, v = [100.0], 0.0
+        for x in rets[-k:]:
+            v += x
+            out.append(round(100 * math.exp(v), 2))
+        return out
+    raw_full = pearson(raw_a[-k:], raw_b[-k:])
+    b0 = bm["per"][a]
     return {"a": a, "b": b, "name_a": names.get(a, a), "name_b": names.get(b, b), "window": window,
             "period_label": PERIOD_LABEL[period], "corr": round(full, 4) if full is not None else None,
+            "corr_raw": round(raw_full, 4) if raw_full is not None else None,
+            "adjust": adjust, "adjust_label": ADJ_LABEL[adjust], "bench_label": bm["label"],
+            "beta_a": round(mma["beta"], 2), "beta_b": round(mmb["beta"], 2),
+            "r2_a": round(mma["r2"] * 100, 1), "r2_b": round(mmb["r2"] * 100, 1),
             "roll_dates": roll_dates, "roll": [round(x, 4) if x is not None else None for x in roll[-show:]],
             "dates": shown, "a_norm": [round(ca[d] / base_a * 100, 2) for d in shown],
-            "b_norm": [round(cb[d] / base_b * 100, 2) for d in shown]}
+            "b_norm": [round(cb[d] / base_b * 100, 2) for d in shown],
+            "bench_norm": [round(bclose[b0][d] / bclose[b0][shown[0]] * 100, 2) for d in shown] if len(bm["used"]) == 1 else None,
+            "a_adj": cum(ra) if adjust != "raw" else None, "b_adj": cum(rb) if adjust != "raw" else None}
 
 
 def pool() -> dict:

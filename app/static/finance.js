@@ -431,7 +431,7 @@
     $("e-center").innerHTML = `<option value="">전체</option>` + ids.map(t => `<option value="${esc(t)}">${esc(nm[t] && nm[t] !== t ? `${nm[t]} (${t})` : t)}</option>`).join("");
     $("e-center").value = ids.includes(cur) ? cur : "";
     lastLinks = g.links || [];
-    drawGraph(g);
+    if ($("e-fullwrap").open) drawGraph(g);   // v22: 전체 관계도는 접어 둔 칸을 열었을 때만 그림 (평소엔 위 '고른 회사만' 도식)
     drawCandidates(all.filter(e => e.status === "후보"), all);
     window.judgmentUI?.mount($("e-review"), "금융", { compact: true, types: ["관계"],
       onCount: (n) => { $("e-rev-info").textContent = n ? `${n}쌍이 확인을 기다림` : ""; } });
@@ -454,13 +454,15 @@
           ${f.source_url ? ` <a href="${esc(f.source_url)}" target="_blank" rel="noopener">근거 문서 ↗</a>` : ""}</div>` : ""}</li>`;
 
   async function loadExplain() {
-    const center = $("e-center").value;
-    const q = new URLSearchParams({ only_mixed: $("e-x-mixed").checked, scope: $("e-scope").value });
+    // v22: 위 집중 도식에 끌어 놓은 회사들(fin_graph.js)을 따른다. 아무것도 없으면 전체 관계도의 중심
+    const fc = window.finGraph?.centers() || [];
+    const center = fc.length ? fc.join(",") : $("e-center").value;
+    const q = new URLSearchParams({ only_mixed: $("e-x-mixed").checked, scope: fc.length ? "all" : $("e-scope").value });
     if (center) q.set("center", center);
-    if ($("e-sector").value) q.set("sector", $("e-sector").value);
+    if (!fc.length && $("e-sector").value) q.set("sector", $("e-sector").value);
     let d;
     try { d = await api(`/relations-explain?${q}`); } catch (e) { $("e-x").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
-    const cname = center ? ($("e-center").selectedOptions[0]?.textContent || center) : "";
+    const cname = fc.length ? fc.map(t => window.finGraph.nameOf(t)).join(" · ") : center ? ($("e-center").selectedOptions[0]?.textContent || center) : "";
     $("e-x-title").textContent = center ? `관계 설명 — ${cname} 와 얽힌 회사들` : "관계 설명 — 왜 공급하고, 왜 경쟁하나";
     $("e-x-info").textContent = `${d.total}쌍 · 여러 겹 ${d.mixed}쌍` + (d.missing_why ? ` · '왜'가 빈 관계 ${d.missing_why}개` : "");
     $("e-x").innerHTML = d.pairs.length ? d.pairs.map(p => `
@@ -655,7 +657,7 @@
       if (view === "portfolio") document.dispatchEvent(new CustomEvent("finportfolio", { detail: { all } }));   // fin_portfolio.js (v20)
       if (view === "sector") await loadSector();
       if (view === "company") await initCompany();
-      if (view === "graph") { await loadScript("cytoscape").catch(() => {}); await loadGraph(); }
+      if (view === "graph") { await loadScript("cytoscape").catch(() => {}); document.dispatchEvent(new CustomEvent("fingraph")); await loadGraph(); }   // fin_graph.js (v22)
       if (view === "dossier") document.dispatchEvent(new CustomEvent("findossier"));   // fin_dossier.js
       if (view === "judgment") window.judgmentUI?.mount($("fv-judgment"), "금융");   // judgment.js (v18)
     } catch (e) { console.error(e); }
@@ -696,6 +698,7 @@
       if (b) { await api(`/guidance/${b.dataset.gdel}`, { method: "DELETE" }); loadCompany(); }
     });
     for (const id of ["e-center", "e-hops", "e-cand", "e-scope", "e-sector"]) $(id).addEventListener("change", loadGraph);
+    $("e-fullwrap").addEventListener("toggle", () => { if ($("e-fullwrap").open) loadGraph(); else if (cy) { cy.destroy(); cy = null; } });
     $("e-kinds").addEventListener("click", (e) => {
       const b = e.target.closest("button"); if (!b) return;
       b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"); loadGraph();
@@ -743,14 +746,14 @@
     api: (p, o) => api(p, o),
     css: (n) => css(n),
     chart: (k, id, cfg) => chart(k, id, cfg),
-    showGraph: (center) => {
-      $("e-scope").value = "all"; $("e-hops").value = "1";
-      const sel = $("e-center");
-      if (![...sel.options].some(o => o.value === center)) sel.add(new Option(center, center));
-      sel.value = center;
-      setView("graph");   // loadGraph 가 고른 중심을 그대로 쓴다
-      setTimeout(() => $("e-graph").scrollIntoView({ behavior: "smooth", block: "center" }), 300);
+    showGraph: (center) => {   // v22: 위 집중 도식에 그 회사 하나만 펼침
+      window.finGraph?.set([center]);
+      setView("graph");
+      setTimeout(() => $("fg-stage").scrollIntoView({ behavior: "smooth", block: "center" }), 300);
     },
+    // fin_graph.js(집중 도식, v22)가 같은 모양·색·카드를 쓰도록
+    rel: { KIND_COLOR, ROLE_CLASS, facetHtml: (f, full) => facetHtml(f, full), kindBadge: (k) => kindBadge(k), linkLabel: (p) => linkLabel(p),
+           openExplain: (k) => openExplain(k), loadExplain: () => loadExplain() },
   };
 
   // 관계 검토를 확정하면 그래프·후보 목록도 새로

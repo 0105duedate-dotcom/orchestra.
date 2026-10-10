@@ -918,3 +918,64 @@ table.ftable tr.on td { background: var(--sunk); font-weight: 700; }
 .badge.es-새로 { color: var(--gold); border-color: var(--gold); }
 .esruns { padding-left: 18px; margin: 4px 0; font-size: 12.5px; line-height: 1.7; }
 .esruns li.bad { color: var(--clay); }
+
+/* ---- 대시보드 + AI 대화창 (v22, 병철 요청 2026-10-11): AI 대화 탭을 대시보드 아래로, Claude 화면처럼 입력 칸이 맨 아래 */
+nav a.memtab { margin-left: auto; }
+.dcardpanel .dcards { margin: 8px 0 0; }
+.dashchat { margin-top: 18px; }
+.dashchat .chsub { margin-bottom: 10px; }
+.dashchat .chlog { height: calc(100vh - var(--header-h) - 290px); min-height: 380px; border: none; background: transparent; padding: 8px 6px 14px; }
+.chcompose { position: sticky; bottom: 10px; z-index: 6; background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+             padding: 10px 12px 8px; margin-bottom: 12px; box-shadow: 0 4px 18px color-mix(in srgb, var(--ink) 9%, transparent); }
+.chcompose:focus-within { border-color: var(--pine); }
+.chcompose textarea { width: 100%; min-height: 50px; max-height: 260px; resize: none; border: none; background: transparent;
+                      font-size: 15px; line-height: 1.6; padding: 4px 4px 6px; }
+.chcompose textarea:focus-visible { outline: none; }
+.chcompose .send { border-radius: 10px; }
+.chcompose .chpick { margin: 6px 0 0; padding-top: 6px; border-top: 1px dashed var(--line); }
+@media (max-width: 820px) {
+  nav a.memtab { margin-left: 0; }
+  .dashchat .chlog { height: 60vh; }
+  .chcompose { bottom: 6px; }
+}
+/* 히트맵 FINVIZ 색 (v22): 칸은 늘 흰 글자, 0 근처는 짙은 회색 #414554 */
+.hm.fv { color: #fff; border-color: #262931; text-shadow: 0 1px 1px rgba(0,0,0,.35); }
+.heatmap { background: #262931; }
+.hmscale.fvscale { gap: 0; }
+.hmscale.fvscale i { width: auto; height: auto; min-width: 34px; margin: 0; border: none; border-radius: 0; padding: 0 4px; font-style: normal;
+                     font-size: 10.5px; color: #fff; text-align: center; line-height: 16px; }
+.hmscale.fvscale i:first-child { border-radius: 2px 0 0 2px; } .hmscale.fvscale i:last-child { border-radius: 0 2px 2px 0; }
+/* 상관 실험실 — 공유 지수 빼고 보기 (v22) */
+.cadj { margin-top: 6px; gap: 10px; }
+.cadj .seg button[aria-pressed=true] { background: var(--ink); color: var(--paper); }
+#c-bench:disabled { opacity: .5; }
+.corrmx td.cv small.craw { display: block; font-size: 9.5px; line-height: 1.1; opacity: .72; font-weight: 400; white-space: nowrap; }
+/* 금융 ④ 기업 관계 — 고른 회사만 펼쳐 보기 (v22) */
+.fgwrap { display: grid; grid-template-columns: 240px 1fr; gap: 12px; align-items: stretch; }
+.fgpool { max-height: 72vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; padding: 8px; background: var(--paper); }
+.fgpool input[type=search] { width: 100%; margin-bottom: 4px; }
+.fgpool.over { outline: 2px dashed var(--clay); outline-offset: -3px; }
+.fgstage { position: relative; display: flex; flex-direction: column; gap: 6px; border: 2px dashed var(--line); border-radius: 10px;
+           background: var(--paper); padding: 8px; min-height: 72vh; transition: border-color .15s, background-color .15s; }
+.fgstage.dropready { border-color: var(--pine); }
+.fgstage.over { border-style: solid; border-color: var(--pine); background: color-mix(in srgb, var(--pine) 7%, var(--paper)); }
+.fggraphwrap { position: relative; flex: 1; min-height: 64vh; }
+.fggraph { position: absolute; inset: 0; }
+.fgempty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+           color: var(--muted); pointer-events: none; text-align: center; padding: 20px; font-size: 13px; }
+.fgempty b { font-family: var(--serif); font-size: 19px; color: var(--ink); }
+.fgcenters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 30px; }
+.dchip.fgcenter { background: var(--ink); color: var(--paper); border-color: var(--gold); }
+.dchip.fgcenter .tiny { color: inherit; opacity: .75; }
+.dchip.fgcenter .cx { color: var(--paper); }
+.fgchip .fgn { margin-left: 5px; font-size: 10px; font-weight: 600; background: var(--sunk); color: var(--ink); border-radius: 8px; padding: 0 5px; }
+.fgchip.weak { opacity: .65; }
+.fgroles { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; margin: 10px 0 4px; }
+.fgrolebox { border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; font-size: 12.5px; background: var(--paper); }
+.fgrole { margin-top: 4px; line-height: 1.75; }
+@media (max-width: 820px) {
+  .fgwrap { grid-template-columns: 1fr; }
+  .fgpool { max-height: 200px; }
+  .fgstage { min-height: 60vh; }
+  .fggraphwrap { min-height: 52vh; }
+}

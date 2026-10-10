@@ -881,10 +881,13 @@ def price_correlation(
     symbols: Annotated[list[str], Field(min_length=2, max_length=20, description="종목 2~20개 (미국 티커 또는 국내 6자리 코드)")],
     period: Annotated[Literal["3m", "6m", "1y", "3y"], Field(description="기간")] = "1y",
     cap: Annotated[float, Field(ge=0.05, le=1.0, description="최소 분산 비중을 구할 때 한 종목 최대 비중 (1 = 제한 없음)")] = 1.0,
+    adjust: Annotated[Literal["raw", "excess", "beta"], Field(description="raw=원래 수익률, excess=지수 수익률을 뺀 것, beta=베타 보정 잔차(지수와 함께 움직이는 몫을 정확히 뺌)")] = "raw",
+    bench: Annotated[str, Field(description="뺄 지수: auto(종목들이 함께 든 지수 — 나스닥 100 QQQ / S&P 500 SPY / 국내 069500) 또는 ETF 티커(XLK·SOXX 등)")] = "auto",
 ) -> dict:
     """종목 간 일간 수익률 상관계수 행렬, 연 변동성, 같은 비중·최소 분산(계산) 포트폴리오의 변동성·위험 기여도.
+    adjust 가 지수 기준이면 matrix 는 공유 지수를 뺀 상관, matrix_raw 는 원래 상관, beta·r2(%)·idio_vol(고유 변동성 %) 도 함께.
     과거 자료 계산일 뿐 사라·팔라는 판단이 아니다 — 답할 때도 추천으로 쓰지 말 것. 병철의 계좌 비중은 여기서 돌려주지 않는다."""
-    r = _fin(fin_pf.correlation, symbols, period, None, cap)
+    r = _fin(fin_pf.correlation, symbols, period, None, cap, adjust, bench)
     r["sets"].pop("account", None)   # 계좌 정보는 MCP 로 내보내지 않음 (다른 회사 모델도 이 도구를 씀)
     return r
 
