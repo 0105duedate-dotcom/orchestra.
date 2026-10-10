@@ -91,8 +91,14 @@
       $(`${p}-title`).textContent = st.title || st.symbol;
       $(`${p}-info`).textContent = "불러오는 중… (처음 보는 종목·월봉은 과거 일봉을 받느라 10~40초 걸릴 수 있습니다)";
       let d;
-      try { d = await api(`/candles?${new URLSearchParams({ symbol: st.symbol, tf: st.tf, n: st.n ?? N_DEFAULT[st.tf] })}`); }
-      catch (e) { $(`${p}-info`).innerHTML = `<span class="error">${esc(e.message)}</span>`; return; }
+      const q = { tf: st.tf, n: st.n ?? N_DEFAULT[st.tf] };
+      // 'M:아이디' = 시장 지표(지수·원자재·환율·금리, v23 fin_markets.js) — 출처를 서버가 골라 줌
+      const url = st.symbol.startsWith("M:") ? `/markets/candles?${new URLSearchParams({ id: st.symbol.slice(2), ...q })}`
+        : `/candles?${new URLSearchParams({ symbol: st.symbol, ...q })}`;
+      const my = st.seq = (st.seq ?? 0) + 1;   // 그사이 다른 것을 고르면 늦게 온 답은 버림
+      try { d = await api(url); }
+      catch (e) { if (my === st.seq) $(`${p}-info`).innerHTML = `<span class="error">${esc(e.message)}</span>`; return; }
+      if (my !== st.seq) return;
       st.data = d;
       await waitChart().catch(() => {});
       draw();
@@ -101,19 +107,35 @@
       const d = st.data; if (!d) return;
       const title = opt.picker && d.index ? d.index.name : (st.title || d.name || d.symbol);
       $(`${p}-title`).textContent = title;
-      const last = d.bars.at(-1), prev = d.bars.at(-2);
-      $(`${p}-sub`).innerHTML = last ? `${esc(d.symbol)} · ${esc(d.tf_label)} · 마지막 ${esc(last.end ?? last.t)} 종가 <b>${num(last.c)}</b>`
-        + (prev ? ` <span class="${updn(last.c - prev.c)}">${sgn((last.c / prev.c - 1) * 100)}</span>` : "") : "";
-      if (opt.picker && d.index) for (const b of document.querySelectorAll(`#${p}-pick button`)) b.setAttribute("aria-pressed", b.dataset.sym === d.symbol);
+      const last = d.bars.at(-1), prev = d.bars.at(-2), dg = d.rate ? 3 : 2;
+      const chg = !prev ? "" : d.rate ? `${last.c - prev.c > 0 ? "+" : ""}${((last.c - prev.c) * 100).toFixed(0)}bp` : sgn((last.c / prev.c - 1) * 100);
+      $(`${p}-sub`).innerHTML = last ? `${esc(d.market ? d.source : d.symbol)} · ${esc(d.tf_label)} · 마지막 ${esc(last.end ?? last.t)} ${d.line ? "값" : "종가"} <b>${num(last.c, dg)}${d.unit === "%" || d.unit === "%p" ? "%" : ""}</b>`
+        + (prev ? ` <span class="${updn(last.c - prev.c)}">${chg}</span>` : "") : "";
+      if (opt.picker) for (const b of document.querySelectorAll(`#${p}-pick button`)) b.setAttribute("aria-pressed", !!d.index && b.dataset.sym === d.symbol);
       const up = css("--up") || "#c0392b", dn = css("--down") || "#2d5da1";
       const B = d.bars, col = B.map(b => b.c >= b.o ? up : dn);
       const alpha = (c) => c.startsWith("#") && c.length === 7 ? c + "55" : c;
+      const maSets = MA.map(k => ({ type: "line", label: `MA${k}`, ma: k, data: d.ma[String(k)], borderColor: css(MA_COLOR[k]), backgroundColor: css(MA_COLOR[k]),
+          borderWidth: k >= 120 ? 1.6 : 1.1, pointRadius: 0, pointHoverRadius: 0, spanGaps: false, hidden: !st.on.includes(k), yAxisID: "y", order: 1 }));
+      if (d.line) {   // 종가만 있는 출처(FRED 환율·금리·유가): 캔들 대신 선 + 이동평균
+        mkChart(p, $(`${p}-chart`), {
+          data: { labels: B.map(b => b.t), datasets: [
+            { type: "line", label: d.name, data: B.map(b => b.c), borderColor: css("--clay"), backgroundColor: css("--clay"), borderWidth: 2, pointRadius: 0, pointHoverRadius: 2, yAxisID: "y", order: 2 },
+            ...maSets] },
+          options: { animation: false, responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
+            scales: { x: { ticks: { maxTicksLimit: 8, autoSkip: true, maxRotation: 0 }, grid: { display: false } },
+              y: { position: "right", grace: "3%", beginAtZero: false } },
+            plugins: { legend: { labels: { boxWidth: 14, boxHeight: 2 } },
+              tooltip: { filter: (it) => it.raw != null, callbacks: { label: (c) => `${c.dataset.label} ${num(c.raw, dg)}` } } } },
+        });
+        drawInfo(d);
+        return;
+      }
       const ds = [
         { type: "bar", label: "_body", data: B.map(b => b.o === b.c ? [b.o * 0.9997, b.c * 1.0003] : [Math.min(b.o, b.c), Math.max(b.o, b.c)]),
           backgroundColor: col, grouped: false, barPercentage: 0.78, categoryPercentage: 0.92, yAxisID: "y", order: 2 },
         { type: "bar", label: "_wick", data: B.map(b => [b.l, b.h]), backgroundColor: col, grouped: false, barThickness: 1, yAxisID: "y", order: 3 },
-        ...MA.map(k => ({ type: "line", label: `MA${k}`, ma: k, data: d.ma[String(k)], borderColor: css(MA_COLOR[k]), backgroundColor: css(MA_COLOR[k]),
-          borderWidth: k >= 120 ? 1.6 : 1.1, pointRadius: 0, pointHoverRadius: 0, spanGaps: false, hidden: !st.on.includes(k), yAxisID: "y", order: 1 })),
+        ...maSets,
         { type: "bar", label: "_vol", data: B.map(b => b.v), backgroundColor: col.map(alpha), grouped: false, yAxisID: "yv", order: 4 },
       ];
       mkChart(p, $(`${p}-chart`), {
@@ -135,18 +157,22 @@
                   const b = B[c.dataIndex];
                   if (c.dataset.label === "_body") {
                     const pb = B[c.dataIndex - 1];
-                    return `시가 ${num(b.o)} · 고가 ${num(b.h)} · 저가 ${num(b.l)} · 종가 ${num(b.c)}${pb ? ` (${sgn((b.c / pb.c - 1) * 100)})` : ""}`;
+                    return `시가 ${num(b.o, dg)} · 고가 ${num(b.h, dg)} · 저가 ${num(b.l, dg)} · 종가 ${num(b.c, dg)}${pb ? ` (${sgn((b.c / pb.c - 1) * 100)})` : ""}`;
                   }
                   if (c.dataset.label === "_vol") return b.v == null ? "" : `거래량 ${Math.round(b.v).toLocaleString("ko-KR")}`;
-                  return `${c.dataset.label} ${num(c.raw)}`;
+                  return `${c.dataset.label} ${num(c.raw, dg)}`;
                 },
               },
             },
           },
         },
       });
+      drawInfo(d);
+    }
+    function drawInfo(d) {
       const notReady = MA.filter(k => !d.ma_ready[String(k)]);
       $(`${p}-info`).innerHTML = [
+        d.source_info ? `<b>${esc(d.source_info.note)}</b>` : "",
         d.index ? `<b>지수 자체가 아니라 ${esc(d.index.note)}</b>의 캔들입니다 — 미국 지수의 시가·고가·저가는 무료로 받을 곳이 없어서 같은 모양으로 움직이는 ETF 로 대신합니다(맨 위 숫자는 FRED 지수 종가).` : "",
         `${esc(d.adjusted)} · 출처 ${esc(d.source ?? "")} · ${esc(d.first ?? "")}부터 ${d.total.toLocaleString()}개 ${esc(d.tf_label)}`,
         `이동평균 = 최근 N개 ${esc(d.tf_label)} 종가의 평균 (MA20 = 일봉이면 약 한 달, 주봉이면 약 다섯 달)`,
@@ -175,7 +201,8 @@
     let list = [];
     try { list = (await api("/index-candles?n=5")).indices; } catch { /* 지수 목록이 없어도 SPY 로 */ }
     top.setPicker(list);
-    showIndex(store.get("candle:ix-symbol", "SPY"));
+    const last = store.get("candle:ix-symbol", "SPY");
+    if (String(last).startsWith("M:")) top.show(last); else showIndex(last);
   }
   function showIndex(sym) {
     if (!top || !sym) return;
@@ -184,6 +211,13 @@
   }
   window.finCandle = {
     showIndex: (s) => { initTop(); showIndex(s); $("f-candle").scrollIntoView({ behavior: "smooth", block: "nearest" }); },
+    // 시장 지표 칸(fin_markets.js)을 누르면 같은 큰 차트에 그 지표 (v23)
+    showMarket: async (id, name) => {
+      await initTop();
+      store.set("candle:ix-symbol", `M:${id}`);
+      top.show(`M:${id}`, name);
+      $("f-candle").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    },
     reload: () => { top?.reload(); },
   };
 

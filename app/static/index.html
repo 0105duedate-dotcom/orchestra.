@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Nanum+Myeongjo:wght@400;700&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/fin_markets.css">
 </head>
 <body>
 <header>
@@ -123,6 +124,11 @@
 
     <div class="ixbar" id="f-indices" aria-label="미국 주요 지수 종가"></div>
     <p class="tiny" id="f-indices-info" style="margin:-4px 0 12px"></p>
+    <div class="panel" data-fold="markets">
+      <div class="row"><b class="ptitle">시장 지표</b><span class="seg pseg" id="mk-groups" role="group" aria-label="묶음"></span><span class="tiny" id="mk-info"></span></div>
+      <div class="mkbar" id="mk-tiles"></div>
+      <p class="tiny" id="mk-note" style="margin:4px 0 0"></p>
+    </div>
     <div class="panel" data-fold="ix-candle">
       <div class="row" id="f-candle-head"></div>
       <div id="f-candle"></div>
@@ -754,6 +760,7 @@
 <script src="/static/finance.js"></script>
 <script src="/static/fin_dossier.js"></script>
 <script src="/static/fin_portfolio.js"></script>
+<script src="/static/fin_markets.js"></script>
 <script src="/static/fin_graph.js"></script>
 <script src="/static/chat.js"></script>
 <script src="/static/dashboard.js"></script>

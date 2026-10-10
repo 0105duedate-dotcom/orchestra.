@@ -1261,3 +1261,54 @@ def fetch_usdkrw() -> tuple[Optional[float], str]:
         return rows[-1][1], f"FRED DEXKOUS ({rows[-1][0]})"
     except Exception:
         return None, "환율 없음"
+
+
+# ---- 토스증권 시장 지표 일봉 (v23 markets.py) — /api/v1/market-indicators/{심볼}/candles ----
+# 2026-10 공식 문서: 받아 주는 심볼은 8개(KOSPI·KOSDAQ·KR_BOND_*). 그 밖은 400 unsupported-symbol.
+
+def probe_toss_indicator(symbol: str) -> tuple:
+    """이 심볼의 일봉을 토스가 주나? → (True, None) / (False, 이유) / (None, 이유 = 네트워크 등으로 판단 못 함)."""
+    sym = symbol.strip().upper()
+    try:
+        res = _toss_get(f"/api/v1/market-indicators/{urllib.parse.quote(sym)}/candles", {"interval": "1d", "count": 1})
+    except FinanceError as e:
+        if e.status in (400, 404):
+            return False, f"토스 응답 {e.status} (지원하지 않는 심볼)"
+        return None, str(e)
+    candles = (res.get("result") or {}).get("candles") or []
+    return (True, None) if candles else (False, "일봉이 비어 있음")
+
+
+def fetch_toss_indicator(symbol: str, start: str) -> list[tuple]:
+    """토스 시장 지표 일봉 [(날짜, 시가, 고가, 저가, 종가, 거래량)] (start 이후)."""
+    sym = symbol.strip().upper()
+    rows: dict[str, tuple] = {}
+    before = None
+    for _ in range(60):
+        params = {"interval": "1d", "count": 200}
+        if before:
+            params["before"] = before
+        res = (_toss_get(f"/api/v1/market-indicators/{urllib.parse.quote(sym)}/candles", params).get("result") or {})
+        candles = res.get("candles") or []
+        for c in candles:
+            day = str(c.get("timestamp", ""))[:10]
+            try:
+                o, h, l, cl = (float(c[k]) for k in ("openPrice", "highPrice", "lowPrice", "closePrice"))
+            except (KeyError, TypeError, ValueError):
+                continue
+            try:
+                v = float(c.get("volume")) if c.get("volume") not in (None, "") else None
+            except (TypeError, ValueError):
+                v = None
+            rows[day] = (day, o, max(h, o, cl), min(l, o, cl), cl, v)
+        before = res.get("nextBefore")
+        if not candles or not before or min(str(c.get("timestamp", ""))[:10] for c in candles) < start:
+            break
+        time.sleep(0.25)      # MARKET_INDICATOR_CHART 초당 5번
+    now = _kst_now()
+    if (now.hour, now.minute) < (15, 40):          # 국내 장(·채권) 마감 전이면 오늘 봉은 뺀다
+        rows.pop(now.strftime("%Y-%m-%d"), None)
+    out = sorted(v for d, v in rows.items() if d and d >= start)
+    if not out:
+        raise FinanceError(f"토스 시장 지표 {sym}: 일봉이 없습니다")
+    return out

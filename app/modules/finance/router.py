@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.core import memory
-from app.modules.finance import analysis, collect, dossier, portfolio, scheduler, store
+from app.modules.finance import analysis, collect, dossier, markets, portfolio, scheduler, store
 
 router = APIRouter(prefix="/api/finance", tags=["금융"])
 
@@ -35,7 +35,7 @@ def finance_meta():
 
 
 class RefreshIn(BaseModel):
-    part: Literal["all", "macro", "prices", "companies", "consensus", "indices", "candles"] = "all"
+    part: Literal["all", "macro", "prices", "companies", "consensus", "indices", "candles", "markets"] = "all"
 
 
 @router.post("/refresh", status_code=202)
@@ -392,3 +392,23 @@ class BasketsIn(BaseModel):
 @router.put("/corr/baskets")
 def corr_baskets(b: BasketsIn):
     return _guard(portfolio.save_baskets, [x.model_dump() for x in b.baskets])
+
+
+# ---- 시장 지표: 지수 · 원자재 · 환율 · 금리 (v23, markets.py)
+
+@router.get("/markets")
+def markets_overview(n: int = Query(40, ge=5, le=120)):
+    """맨 위 '시장 지표' 띠. 출처 = 토스 시장 지표 일봉 → ETF 일봉(대신) → FRED 일별 값."""
+    return markets.overview(n)
+
+
+@router.get("/markets/candles")
+def markets_candles(id: str, tf: Literal["d", "w", "m"] = "d", n: int = Query(250, ge=20, le=2000)):
+    return _guard(markets.candles, id, tf, n)
+
+
+@router.post("/markets/refresh", status_code=202)
+def markets_refresh(probe: bool = False):
+    """지금 새로 받기 (probe=true 면 토스 후보 심볼도 다시 물어봄). 뒤에서 돈다."""
+    threading.Thread(target=lambda: markets.refresh_all(probe), name="finance-markets-now", daemon=True).start()
+    return {"started": True}

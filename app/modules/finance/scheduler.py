@@ -11,7 +11,7 @@ import threading
 from datetime import datetime
 from typing import Optional
 
-from app.modules.finance import collect, portfolio, store
+from app.modules.finance import collect, markets, portfolio, store
 
 state = {"enabled": False, "running": None, "last_result": None, "last_error": None}
 _lock = threading.Lock()
@@ -20,8 +20,9 @@ _thread: Optional[threading.Thread] = None
 
 PARTS = {"all": collect.refresh_all, "macro": collect.refresh_macro,
          "prices": collect.refresh_prices, "companies": collect.refresh_companies,
-         "consensus": collect.refresh_consensus, "indices": portfolio.refresh_market,
-         "candles": portfolio.refresh_extras}   # indices = 지수 종가 + 지수 캔들(ETF 일봉) + 내 계좌 (v20)
+         "consensus": collect.refresh_consensus, "indices": markets.refresh_market_all,
+         "candles": portfolio.refresh_extras, "markets": markets.refresh_all}
+# indices = 지수 종가 + 지수 캔들(ETF 일봉) + 내 계좌 (v20) + 시장 지표(지수·원자재·환율·금리, v23)
 INDEX_EVERY_HOURS = 3
 
 

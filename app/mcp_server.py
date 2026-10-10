@@ -23,6 +23,7 @@ from app.core import authors, memory  # noqa: E402
 from app.core.db import init_db  # noqa: E402
 from app.modules.finance import collect as fin_collect  # noqa: E402
 from app.modules.finance import dossier as fin_dossier  # noqa: E402
+from app.modules.finance import markets as fin_mk  # noqa: E402
 from app.modules.finance import portfolio as fin_pf  # noqa: E402
 from app.modules.finance import scheduler as fin_scheduler  # noqa: E402
 from app.modules.finance import store as fin  # noqa: E402
@@ -889,6 +890,18 @@ def price_correlation(
     과거 자료 계산일 뿐 사라·팔라는 판단이 아니다 — 답할 때도 추천으로 쓰지 말 것. 병철의 계좌 비중은 여기서 돌려주지 않는다."""
     r = _fin(fin_pf.correlation, symbols, period, None, cap, adjust, bench)
     r["sets"].pop("account", None)   # 계좌 정보는 MCP 로 내보내지 않음 (다른 회사 모델도 이 도구를 씀)
+    return r
+
+
+@mcp.tool()
+def market_indicators(
+    group: Annotated[Optional[Literal["지수", "원자재", "환율", "금리"]], Field(description="묶음 (비우면 전부)")] = None,
+) -> dict:
+    """시장 지표(코스피·코스닥·미국 지수·금·원유·구리·원/달러·달러 지수·미국채 3개월~30년·장단기 금리차·국고채)의 최근 값과 전일 대비.
+    출처가 지표마다 다르다 — source.kind: toss_ind(토스 진짜 지표) / etf(따라가는 ETF 로 대신, 값의 크기가 지표와 다름) / fred(FRED 일별 값).
+    답할 때 etf 는 '○○ ETF 기준'이라고 밝힐 것. 자세한 봉은 price_candles 대신 이 id 로 화면에서."""
+    r = fin_mk.overview(5)
+    r["items"] = [{k: v for k, v in it.items() if k != "bars"} for it in r["items"] if not group or it["group"] == group]
     return r
 
 

@@ -1,0 +1,19 @@
+/* 금융 맨 위 '시장 지표' 띠 (v23, fin_markets.js) — style.css 와 따로 둠 */
+.mkbar { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 8px 0 4px; }
+.mk { text-align: left; background: var(--paper); border: 1px solid var(--line); border-radius: 4px; padding: 7px 9px; font: inherit; color: var(--ink); cursor: pointer; min-width: 0; }
+.mk:hover { border-color: var(--muted); }
+.mk.empty { cursor: default; opacity: .7; }
+.mk .ixn { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mkv { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.mk .ixc { font-size: 12px; }
+.mk .spark { width: 100%; height: 26px; display: block; margin: 3px 0 1px; }
+.mk .spark polyline { fill: none; stroke-width: 1.3; }
+.mk .spark polyline.ixup { stroke: var(--up); } .mk .spark polyline.ixdown { stroke: var(--down); }
+.mk .spark.candles line { stroke-width: .8; }
+.mk .spark.candles g.ixup line { stroke: var(--up); } .mk .spark.candles g.ixdown line { stroke: var(--down); }
+.mk .spark.candles g.ixup rect { fill: var(--up); } .mk .spark.candles g.ixdown rect { fill: var(--down); }
+.mkb { display: inline-block; font-size: 9.5px; line-height: 1.3; padding: 0 4px; border-radius: 2px; border: 1px solid var(--line); color: var(--muted); vertical-align: 1px; }
+.mkb.mk-toss { border-color: var(--pine); color: var(--pine); }
+.mkb.mk-etf { border-color: var(--gold); color: var(--gold); }
+.mkb.mk-fred { border-color: var(--indigo); color: var(--indigo); }
+@media (max-width: 720px) { .mkbar { grid-template-columns: repeat(2, minmax(0, 1fr)); } .mkv { font-size: 15px; } }

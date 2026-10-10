@@ -69,6 +69,14 @@
       화면 [원래 수익률|지수 빼기|베타 보정] + 기준 지수 고르기(GET /corr/bench), 칸에 '원래 0.xx' 작게. localStorage corr:adjust·corr:bench. MCP price_correlation 에 adjust·bench
     - API /index-candles · /candles · /portfolio(refresh=auto|now|no) · PUT /portfolio/manual · /corr · /corr/pair · /corr/pool · POST·DELETE /corr/extra · PUT /corr/baskets.
       scheduler: part indices = 지수 종가 + 지수 캔들 + 계좌(portfolio.refresh_market), candles = 캔들·계좌만(하루 한 번 all 뒤에도)
+  - 시장 지표 띠(v23, 병철 요청 2026-10-11, markets.py · 화면 static/fin_markets.js·fin_markets.css): 금융 탭 맨 위 '지수 · 원자재 · 환율 · 금리' 칸 → 누르면 아래 큰 차트(fin_portfolio CandleBox, 심볼 'M:아이디')
+    병철은 '토스증권 API 로 지수·원자재·환율·미국채 일봉을 받으면 된다'고 했으나, 2026-10 공식 문서상 토스 시장 지표 일봉(/api/v1/market-indicators/{심볼}/candles)은
+    8개 심볼(KOSPI·KOSDAQ·KR_BOND_* 국고채)뿐이고 해외 지수·원자재·미국채는 없음, 환율은 /exchange-rate 현재값만. 그래서 항목마다 출처를 앞에서부터:
+    toss_ind(토스 진짜 지표, 하루 한 번 후보 심볼 47개를 실제로 물어봄 — markets.toss_catalog, fin_settings toss_ind_catalog. 토스가 열면 자동 전환)
+    → etf(따라가는 ETF 토스 일봉, '대신' 표시 — GLD·SLV·USO·UNG·CPER·SPY·ONEQ·QQQ·DIA·IWM·SOXX) → fred(일별 값만 → 선 + 이동평균, 화면 line=true).
+    항목 MARKETS(config finance.json "markets" 로 바꿀 수 있음): 지수 9(코스피·코스닥·S&P·나스닥 종합·나스닥 100·다우·러셀·반도체·VIX) · 원자재 7 · 환율 4(원/달러 DEXKOUS·달러 지수 DTWEXBGS·엔·위안) ·
+    금리 7(미국채 3개월·2·10·30년 DGS*, 10년−2년 T10Y2Y, 국고채 3·10년 토스). 금리는 변화를 bp 로. 저장 fin_ohlc 키 'TI:심볼'·'FRED:아이디'·ETF 티커(공용), fin_settings 'ohlc:키'.
+    3시간마다 scheduler part indices(markets.refresh_market_all = 지수 종가·캔들·계좌 + 시장 지표). API GET /markets · /markets/candles?id&tf&n · POST /markets/refresh?probe. MCP market_indicators(읽기만)
   - 6a: 변환(yoy 등) → ADF 단위근(-2.86) → 교차상관 ±12개월 → 네 관문 판정 → 그랜저(참고용). 6c 혁신 강도는 '대리지표일 뿐' 경고 고정
     네 관문(2026-09 병철 요청으로 보수적으로): ① 자기상관 보정 — 유효 표본 수(Pyper·Peterman 1998) + t 분포 + 본페로니(25개 시차)
     ② 사전 백색화 — A 에 AR(1~4, AIC) 맞춰 A·B 둘 다 걸러낸 뒤 같은 방향·기준 넘음(시차 ±1 허용) ③ 앞·뒤 절반 같은 방향·절반 이상 크기 ④ |r|≥0.3
