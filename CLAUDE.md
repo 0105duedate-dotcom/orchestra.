@@ -143,6 +143,8 @@
     결정·가중치 도구는 MCP에 만들지 않는다
 - 명암: app.js 가 <html data-theme="dark|light"> 를 쓴다. 다른 요소에 data-theme 속성을 쓰지 말 것 — closest("[data-theme]") 가 <html> 까지 잡음
   (2026-09-26 '저장한 조합' 채택 이유 칸을 누르면 주제 색인으로 넘어가던 버그. 주제 칩은 data-theme-id)
+- 스크롤바(v21 보완, 병철 요청 2026-10-11): style.css 맨 위 --scroll-thumb(=muted 와 paper 사이)·--scroll-track·color-scheme(밝음/어두움)으로 모든 스크롤 막대를 화면 색에 맞춤.
+  표준 scrollbar-color/scrollbar-width: thin, 예전 브라우저만 ::-webkit-scrollbar. 새 스크롤 칸에 따로 색을 주지 말 것(nav 처럼 숨기는 것만 예외)
 - 접기(static/fold.js, 모든 탭): data-fold="이름" 패널은 머리줄 [접기]로 숨김(브라우저 localStorage 'fold:이름'에 기억).
   패널 머리줄(첫 .row)은 처음 HTML 에 있어야 함(나중에 채우면 [접기]가 안 붙음 — 지수 캔들은 f-candle-head 에 insertAdjacentHTML).
   줄이 8개 넘는 표·목록(.views, #notes 등 fold.js LISTS)은 7줄만 보이고 [나머지 N줄 보기]. 표에 data-nofold 면 제외. MutationObserver 로 알아서 붙음
@@ -255,11 +257,19 @@
   - 화면(static/chat.js): [한 모델|여럿 함께] + 모델 칩(회사 색), Claude 를 고르면 세부 모델 선택, 여럿이면 차례마다 칸을 나란히(좁은 화면은 세로) — 칸마다 도구·비용·[멈춤]·[이 답이 낫다].
     [모델 관리]: 키·잔액·이번 달 비용(모델별)·고른 횟수·내 모델(켜기·이름·빼기)·모델 찾기(회사·이름, 넣기)·다른 모델이 쓴 것. 전역 CSS 'header' 가 sticky 라 칸 머리는 div(.chcolhead)
   - 설정 안내 config/OpenRouter_설정방법.txt (가입·충전·키 한도·개인정보·.env). 시험: 가짜 OpenRouter SSE 서버로 끝에서 끝까지(스크래치패드 or/)
-  - 자동 고르기(v21 보완, 병철 요청 2026-10-11, autoroute.py): 칩 '자동'(키 auto) → 보낼 때 Jev 가 병철 말(+최근 대화 1,500자)을 읽고
-    level(0 기초~3 아주 어려움)·effort(0~3) score, code·tools noul → config ai_providers.json router 표: tiers [[0.75 free],[1.6 haiku],[2.4 sonnet],[9 opus]],
-    코드를 고쳐야 하면(code≥0.6) 최소 code_min(sonnet), effort → low/medium/high/max 를 Claude Agent SDK ClaudeAgentOptions.effort 로(설치된 SDK 에 없으면 뺌, engine.effort_supported).
-    free = 내 모델의 ':free'+도구 모델, 없으면 목록에서 하나 골라 내 모델에 넣음. Jev 를 못 부르면 대화의 Claude 기본으로(fallback). 결정은 병철 말 meta.route(화면 '.chroute' 한 줄).
-    participants 에 'auto' 가 남아 다음에도 자동. Claude 를 따로 함께 골랐으면 같은 Claude 는 한 번만. 대화의 Claude 기본 모델(thread.model)은 바꾸지 않음. GET /route-preview
+  - 자동 고르기(v21 보완, 병철 요청 2026-10-11, autoroute.py): 병철이 따로 고르지 않으면 '자동'(키 auto)이 기본(autoroute.default_keys —
+    models 도 participants 도 없으면 ['auto'], OpenRouter 키가 없으면 Claude). 칩으로 직접 고르면 그것이 '특별한 요청'(대화마다 participants 로 기억, Jev 안 부름).
+    화면은 브라우저에 기억한 예전 고르기를 쓰지 않음 — 새 대화·고른 적 없는 대화 = 자동.
+    보낼 때 Jev 가 병철 말(+최근 대화 1,500자)을 읽고 level·effort(score, 칸 설명 = 표의 jev 문장들) · code·tools(noul) ·
+    ask(choice: 글 안에서 'Opus 로 답해줘'처럼 모델을 콕 집었나, 확신 request_min 0.8 이상이면 그 모델 — 주제로만 말한 건 아님)
+    칸 표 = config ai_providers.json router.levels [{name, target, jev, below?}] — 칸을 늘리려면 한 줄 더(쉬운 칸부터 순서), 코드는 그대로(Jev 질문·화면 안내가 따라감).
+    지금 표: 기초 free · 보통 claude:haiku · 어려움 claude:sonnet · 아주 어려움 claude:opus. 점수는 반올림으로 칸(below 를 주면 그 문턱).
+    target: free(도구 쓰는 ':free' 모델 자동 — 내 모델 → 없으면 목록에서 골라 넣음) · 'openrouter:회사/모델:free' · claude · claude:haiku|sonnet|opus.
+    router.allow = 자동이 고를 수 있는 종류, 지금 ["free","claude"] = 무료 LLM + 구독 Claude 만(병철 결정). 유료 OpenRouter 모델 칸은 allow 에 "paid" 를 넣어야 쓰임.
+    고른 칸을 쓸 수 없으면 위 칸 → 없으면 아래 칸 → 그래도 없으면 Claude 기본. 코드를 고쳐야 하면(code≥0.6) Claude 만 → 최소 code_min(claude:sonnet).
+    efforts [{name low|medium|high|xhigh|max, jev}] → Claude Agent SDK ClaudeAgentOptions.effort(설치된 SDK 에 없으면 뺌, engine.effort_supported).
+    Jev 를 못 부르면 대화의 Claude 기본으로(fallback). 결정은 병철 말 meta.route(target·requested·why, 화면 '.chroute' 한 줄).
+    Claude 를 따로 함께 골랐으면 같은 Claude 는 한 번만. 대화의 Claude 기본 모델(thread.model)은 바꾸지 않음. GET /route-preview, GET /models 의 router(칸 표 요약)
   - 대표 모델 자동 채우기는 처음 한 번만(data/ai_seeded.json 'ai_models'·'essay_writers'). 병철이 하나라도 빼면 다시 채우지 않음
     (2026-10-11 버그: 전부 빼면 처음처럼 다시 들어옴). 다시 넣기는 [모델 관리] → [대표 모델 다시 넣기](POST /models-seed)
 

@@ -175,6 +175,11 @@ def models_overview():
     out["claude"] = {"key": M.CLAUDE_KEY, "label": "Claude", "company": "Anthropic", "sub_models": engine.MODELS, "who": "claude"}
     out["max_parallel"] = dispatch.MAX_PARALLEL
     out["picks"] = store.pick_stats()
+    from app.modules.chat import autoroute
+    try:
+        out["router"] = autoroute.summary()   # 자동 고르기 칸 표 (v21 보완)
+    except Exception as e:  # 설정이 깨져도 모델 목록은 보여 줌
+        out["router"] = {"default_auto": False, "usable": False, "levels": [], "efforts": [], "error": str(e)[:200]}
     return out
 
 

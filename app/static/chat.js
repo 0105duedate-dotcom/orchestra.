@@ -8,7 +8,7 @@
   let cur = null, msgs = [], byId = new Map(), approvals = [], thread = null, mailbox = [];
   let runs = new Map(), active = [], picks = {};
   let timer = null, busyPoll = false, inited = false, sig = "", openGroups = new Set(), delArm = null, shown = false;
-  let ov = null, mode = "one", selected = [CLAUDE], maxPar = 4;
+  let ov = null, mode = "one", selected = ["auto"], maxPar = 4;
   const mdCache = new Map();
   const EXAMPLES = `<div class="chempty"><p><b>이렇게 쓸 수 있어요</b></p><ul>
       <li>“기억 저장소에서 지난주 금융 노트만 요약해줘”</li>
@@ -100,7 +100,7 @@
     const keyOK = Object.fromEntries((ov?.providers || []).map(p => [p.name, p.has_key]));
     const out = [
       { key: AUTO, label: "자동", company: "Jev가 고름", ok: !!keyOK.openrouter,
-        title: keyOK.openrouter ? "Jev 가 부탁의 수준을 보고 고릅니다: 기초 → 무료 모델, 보통 → Claude Haiku, 어려움 → Sonnet, 아주 어려움 → Opus, 그리고 노력 정도(낮음~최대). 한 번에 0.01원 안쪽."
+        title: keyOK.openrouter ? `Jev 가 부탁마다 고릅니다 (기본): ${routeTable()}, 노력 정도(${(ov?.router?.efforts || []).map(e => e.label).join("·") || "낮음~최대"}). 글에 'Opus 로 답해줘'처럼 콕 집으면 그 모델로. 한 번에 0.01원 안쪽.`
           : "OpenRouter 키가 있어야 Jev 가 고를 수 있습니다" },
       { key: CLAUDE, label: "Claude", company: "Anthropic · 구독", ok: true, title: "노트북의 Claude Code 엔진 (구독). 코드 수정도 할 수 있습니다." }];
     for (const m of ov?.models || []) {
@@ -111,6 +111,9 @@
     }
     return out;
   }
+  // 자동 고르기 칸 표 (config ai_providers.json router.levels — 칸이 늘면 여기도 저절로)
+  const routeTable = () => (ov?.router?.levels || []).filter(l => l.allowed).map(l => `${l.name} → ${l.label}`).join(" · ") || "기초 → 무료 모델 · 보통 → Haiku · 어려움 → Sonnet · 아주 어려움 → Opus";
+  const defaultSel = () => (!ov || (ov.router?.default_auto !== false && ov.router?.usable !== false && (ov.providers || []).some(p => p.name === "openrouter" && p.has_key))) ? [AUTO] : [CLAUDE];
   const fmtP = (v) => v == null ? "?" : v < 1 ? v.toFixed(2) : v < 10 ? v.toFixed(1) : Math.round(v);
   const labelOf = (key) => key === AUTO ? "자동(Jev)" : key === CLAUDE ? "Claude" : (ov?.models || []).find(m => m.key === key)?.label || key.split("/").pop();
 
@@ -120,7 +123,7 @@
       const okKeys = new Set(list.filter(m => m.ok).map(m => m.key));
       selected = selected.filter(k => okKeys.has(k));
     }
-    if (!selected.length) selected = [CLAUDE];
+    if (!selected.length) selected = defaultSel();
     if (mode === "one" && selected.length > 1) selected = [selected[0]];
     for (const b of document.querySelectorAll(".chpick [data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
     $("ch-models").innerHTML = list.map(m => `<button type="button" class="mchip${selected.includes(m.key) ? " on" : ""}" data-k="${esc(m.key)}"
@@ -128,7 +131,7 @@
         <i class="dot"></i><span>${esc(m.label)}</span><small>${esc(m.company)}</small></button>`).join("")
       + (list.length === 1 ? `<span class="tiny chnokey">다른 회사 모델은 OpenRouter 키를 넣으면 여기 나타납니다 — <a href="#" data-openmgr>모델 관리</a></span>` : "");
     $("ch-model-wrap").hidden = !selected.includes(CLAUDE);
-    $("ch-pickhint").textContent = selected.includes(AUTO) ? "자동: Jev 가 부탁을 읽고 모델(무료·Haiku·Sonnet·Opus)과 노력 정도를 고릅니다"
+    $("ch-pickhint").textContent = selected.includes(AUTO) ? `자동(기본): Jev 가 부탁을 읽고 고릅니다 — ${routeTable()} · 노력 정도도. 칩을 직접 고르면 그 모델로`
       : mode === "many" ? `같은 질문에 ${selected.length}개 모델이 나란히 답합니다 (최대 ${maxPar})` : "고른 모델 하나가 답합니다";
   }
 
@@ -149,6 +152,7 @@
   function fromThread(t) {
     const p = (t?.participants || []).filter(Boolean);
     if (p.length) { selected = p; mode = p.length > 1 ? "many" : "one"; }
+    else { selected = defaultSel(); mode = "one"; }   // 따로 고른 적 없는 대화 = 자동(Jev)
     drawPicker();
   }
 
@@ -240,6 +244,7 @@
     $("ch-sub").textContent = "";
     for (const id of ["ch-rename", "ch-archive", "ch-delete", "ch-stop"]) $(id).hidden = true;
     $("ch-log").innerHTML = EXAMPLES;
+    selected = defaultSel(); mode = "one"; drawPicker();   // 새 대화 = 자동(Jev)
     $("ch-approvals").innerHTML = "";
     $("ch-run").textContent = "";
     $("ch-send").disabled = false;
@@ -556,7 +561,7 @@
   // ---------------------------------------------------------------- 연결
   function init() {
     inited = true;
-    try { const s = JSON.parse(localStorage.getItem(PICK_KEY) || "null"); if (s?.selected?.length) { selected = s.selected; mode = s.mode === "many" ? "many" : "one"; } } catch (e) { /* 무시 */ }
+    // v21 보완: 브라우저에 기억한 예전 고르기는 쓰지 않음 — 따로 고르지 않으면 늘 자동(Jev), 고른 모델은 대화마다 기억(participants)
     $("ch-new").addEventListener("click", async () => {
       $("ch-model").value = "";
       try { const t = await api("/threads", { method: "POST", body: {} }); await openThread(t.id); }

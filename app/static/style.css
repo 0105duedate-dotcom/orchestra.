@@ -25,6 +25,19 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+
+/* 스크롤바(휠·끌기로 움직이는 막대): 하얀 기본 막대 대신 화면 색으로 (v21 보완, 병철 요청 2026-10-11). 밝은·어두운 화면 모두 */
+:root { --scroll-thumb: color-mix(in srgb, var(--muted) 55%, var(--paper)); --scroll-hover: var(--pine); --scroll-track: var(--paper); color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) { color-scheme: dark; } }
+:root[data-theme=dark] { color-scheme: dark; }
+html { scrollbar-color: var(--scroll-thumb) var(--scroll-track); }
+* { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+@supports not (scrollbar-color: auto) {   /* 예전 크롬·사파리 */
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background-color: var(--scroll-hover); }
+}
 body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--sans);
        font-size: 14px; line-height: 1.6; -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font-family: var(--sans); color: var(--ink); }

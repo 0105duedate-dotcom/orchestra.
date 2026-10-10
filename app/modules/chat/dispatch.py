@@ -123,7 +123,10 @@ def send(tid: int, text: str, models: Optional[list[str]] = None, claude_model: 
     if not text:
         raise ChatError("보낼 말을 적어 주세요.")
     t = store.get_thread(tid)
-    keys = validate(models if models else (t.get("participants") or [M.CLAUDE_KEY]), claude_model)
+    if not models and not t.get("participants"):   # 병철이 따로 고르지 않음 → 자동(Jev), Jev 를 못 부르면 Claude
+        from app.modules.chat import autoroute
+        models = autoroute.default_keys()
+    keys = validate(models if models else t["participants"], claude_model)
     if store.active_runs(tid):
         raise ChatError("아직 답하는 중입니다. 끝나거나 멈춘 뒤 보내 주세요.")
     route = None

@@ -46,11 +46,25 @@
   "featured": ["openai", "google", "x-ai", "deepseek", "qwen", "moonshotai", "z-ai", "mistralai", "meta-llama"],
   "monthly_limit_usd_default": 10,
   "router": {
-    "_설명": "AI 대화의 '자동' 칩: Jev 가 부탁의 수준(0 기초~3 아주 어려움)과 생각 깊이(0~3)를 매기면 이 표로 모델과 노력 정도를 정한다. tiers = [이 값 미만이면, 이 모델]. free = 도구를 쓸 수 있는 무료 모델(free_model: auto 면 내 모델의 ':free' → 없으면 목록에서 하나). 코드를 고쳐야 하면 최소 code_min.",
+    "_설명": "AI 대화의 '자동'(병철이 따로 고르지 않으면 기본). Jev 가 부탁마다 levels 의 몇 번째 칸인지(jev 문장이 Jev 가 읽는 칸 설명), efforts 의 몇 번째 노력인지 매기고, 글 안에서 특정 모델을 콕 집었는지도 본다. 칸을 늘리려면 levels 에 한 줄 더 — 쉬운 칸부터 어려운 칸 순서. target: free(도구 쓰는 무료 모델 자동) · openrouter:회사/모델:free(특정 무료 모델) · claude:haiku · claude:sonnet · claude:opus. allow = 자동이 고를 수 있는 종류(지금 free·claude = 무료 LLM + 구독 Claude, 유료 OpenRouter 모델도 넣으려면 paid 추가). 코드를 고쳐야 하면 최소 code_min. below(선택) = 이 점수 미만이면 이 칸(없으면 반올림).",
     "jev_model": "typesafe/jev-1.13",
-    "tiers": [[0.75, "free"], [1.6, "haiku"], [2.4, "sonnet"], [9, "opus"]],
-    "efforts": ["low", "medium", "high", "max"],
-    "code_min": "sonnet",
-    "free_model": "auto"
+    "default_auto": true,
+    "allow": ["free", "claude"],
+    "levels": [
+      {"name": "기초", "target": "free", "jev": "Basic: a greeting, a quick fact, a short definition or a simple rewrite"},
+      {"name": "보통", "target": "claude:haiku", "jev": "Moderate: a multi-step explanation, looking up stored notes or data, tidying a short text"},
+      {"name": "어려움", "target": "claude:sonnet", "jev": "Hard: careful analysis, combining several sources, a judgment with reasons, a long piece of writing"},
+      {"name": "아주 어려움", "target": "claude:opus", "jev": "Very hard: changing program code, an in-depth company or research analysis, long multi-step reasoning"}
+    ],
+    "efforts": [
+      {"name": "low", "jev": "Low: answer directly"},
+      {"name": "medium", "jev": "Medium: think a little before answering"},
+      {"name": "high", "jev": "High: reason step by step and double-check"},
+      {"name": "max", "jev": "Maximum: deep, exhaustive reasoning with verification"}
+    ],
+    "code_min": "claude:sonnet",
+    "free_model": "auto",
+    "honor_requests": true,
+    "request_min": 0.8
   }
 }
