@@ -1312,3 +1312,20 @@ def fetch_toss_indicator(symbol: str, start: str) -> list[tuple]:
     if not out:
         raise FinanceError(f"토스 시장 지표 {sym}: 일봉이 없습니다")
     return out
+
+
+def fetch_toss_usdkrw_days(days: list[str]) -> list[tuple]:
+    """그날 한국 시각 16:00 의 토스 매매기준율(midRate) [(날짜, 값)] — FRED DEXKOUS 가 늦게(주 1번) 올라오는 며칠을 메꾼다.
+    실패한 날은 건너뜀."""
+    out = []
+    for d in days:
+        try:
+            r = (_toss_get("/api/v1/exchange-rate", {"baseCurrency": "USD", "quoteCurrency": "KRW",
+                                                     "dateTime": f"{d}T16:00:00+09:00"}).get("result") or {})
+            v = r.get("midRate") or r.get("rate")
+            if v:
+                out.append((d, float(v)))
+        except (FinanceError, TypeError, ValueError):
+            continue
+        time.sleep(0.35)      # MARKET_INFO 초당 3번
+    return out

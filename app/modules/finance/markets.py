@@ -81,7 +81,7 @@ ETF_NOTE = {
     "UNG": "천연가스 선물을 사는 UNG ETF (장기로는 가스 가격보다 크게 뒤처짐)", "CPER": "구리 선물을 사는 CPER ETF",
 }
 FRED_NOTE = {
-    "DEXKOUS": "FRED DEXKOUS — 뉴욕 정오 기준 원/달러 (하루 한 값, 하루 늦게 올라옴)",
+    "DEXKOUS": "FRED DEXKOUS — 뉴욕 정오 기준 원/달러 (하루 한 값, 주 1번 몰아서 올라와서 그 뒤 며칠은 토스 매매기준율 16:00 값으로 메꿈)",
     "DTWEXBGS": "FRED 무역 가중 달러 지수(넓은 범위) — 교역국 통화 대비 달러 가치",
     "DEXJPUS": "FRED 뉴욕 정오 기준 엔/달러", "DEXCHUS": "FRED 뉴욕 정오 기준 위안/달러",
     "DGS3MO": "FRED 미국채 3개월 만기 수익률", "DGS2": "FRED 미국채 2년 만기 수익률", "DGS10": "FRED 미국채 10년 만기 수익률",
@@ -208,6 +208,8 @@ def ensure(kind: str, sym: str, force: bool = False) -> dict:
                 got = [(d, v, v, v, v, None) for d, v in collect.fetch_fred_daily(sym, start)]
             collect.save_ohlc(key, got)
             rows = ohlc_rows(key)
+            if key == "FRED:DEXKOUS" and rows and collect.toss_ready():
+                rows = _fill_usdkrw(key, rows)
         except FinanceError as e:
             err = str(e)
         except Exception as e:
@@ -215,6 +217,28 @@ def ensure(kind: str, sym: str, force: bool = False) -> dict:
         _set_setting(f"ohlc:{key}", {"checked": _now(), "error": err,
                                      "from": want_from if (need_full and not err) else meta.get("from")})
         return {"rows": rows, "error": err}
+
+
+def _fill_usdkrw(key: str, rows: list) -> list:
+    """FRED 원/달러(DEXKOUS)는 주 1번 몰아서 올라와 최대 1주 늦다 → 그 뒤 평일은 토스 매매기준율(16:00)로 메꾼다.
+    다음에 FRED 가 그날 값을 올리면 그 값으로 덮인다."""
+    from app.modules.finance.portfolio import ohlc_rows
+    last = date.fromisoformat(rows[-1][0])
+    now = collect._kst_now()
+    end = now.date() if now.hour >= 16 else now.date() - timedelta(days=1)
+    days, d = [], last + timedelta(days=1)
+    while d <= end and len(days) < 15:
+        if d.weekday() < 5:
+            days.append(d.isoformat())
+        d += timedelta(days=1)
+    if not days:
+        return rows
+    got = collect.fetch_toss_usdkrw_days(days)
+    if got:
+        collect.save_ohlc(key, [(dd, v, v, v, v, None) for dd, v in got])
+        _set_setting("usdkrw_filled", {"days": [dd for dd, _ in got], "at": _now()})
+        return ohlc_rows(key)
+    return rows
 
 
 def _source_info(m: dict, kind: str, sym: str) -> dict:
