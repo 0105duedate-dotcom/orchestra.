@@ -258,7 +258,7 @@ _bg = {"running": False}
 
 
 def refresh_all(force: bool = False) -> dict:
-    """모든 항목을 새로 (서버가 3시간마다). 토스 후보 심볼도 하루 한 번 다시 물어본다."""
+    """모든 항목을 새로 (서버가 3시간마다). 토스 후보 심볼도 하루 한 번 다시 물어본다. force = 기다리지 않고 지금 모두."""
     cat = toss_catalog(force)
     done, errors = {}, []
     for m in items():
@@ -266,7 +266,7 @@ def refresh_all(force: bool = False) -> dict:
         if not ch:
             errors.append(f"{m['name']}: 쓸 수 있는 출처 없음")
             continue
-        r = ensure(*ch)
+        r = ensure(*ch, force=force)
         done[m["id"]] = len(r["rows"])
         if r["error"]:
             errors.append(f"{m['name']}({ch[1]}): {r['error']}")
