@@ -44,5 +44,13 @@
     }
   },
   "featured": ["openai", "google", "x-ai", "deepseek", "qwen", "moonshotai", "z-ai", "mistralai", "meta-llama"],
-  "monthly_limit_usd_default": 10
+  "monthly_limit_usd_default": 10,
+  "router": {
+    "_설명": "AI 대화의 '자동' 칩: Jev 가 부탁의 수준(0 기초~3 아주 어려움)과 생각 깊이(0~3)를 매기면 이 표로 모델과 노력 정도를 정한다. tiers = [이 값 미만이면, 이 모델]. free = 도구를 쓸 수 있는 무료 모델(free_model: auto 면 내 모델의 ':free' → 없으면 목록에서 하나). 코드를 고쳐야 하면 최소 code_min.",
+    "jev_model": "typesafe/jev-1.13",
+    "tiers": [[0.75, "free"], [1.6, "haiku"], [2.4, "sonnet"], [9, "opus"]],
+    "efforts": ["low", "medium", "high", "max"],
+    "code_min": "sonnet",
+    "free_model": "auto"
+  }
 }

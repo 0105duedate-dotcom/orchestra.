@@ -18,7 +18,9 @@
 
   // 회사마다 색 (hue) — 다크/라이트는 CSS 가 밝기를 바꿈
   const HUE = { anthropic: 225, openai: 160, google: 210, "x-ai": 0, deepseek: 235, qwen: 265, moonshotai: 30, "z-ai": 195, mistralai: 20, meta: 205, "meta-llama": 205 };
+  const AUTO = "auto";
   const hueOf = (key) => {
+    if (key === AUTO) return 42;
     if (key === CLAUDE) return HUE.anthropic;
     const v = (String(key).split(":")[1] || "").split("/")[0];
     if (v in HUE) return HUE[v];
@@ -95,8 +97,12 @@
 
   // ---------------------------------------------------------------- 모델 (칩 · 고르기)
   function modelList() {   // 칩으로 보일 모델: Claude + 켜 둔 내 모델
-    const out = [{ key: CLAUDE, label: "Claude", company: "Anthropic · 구독", ok: true, title: "노트북의 Claude Code 엔진 (구독). 코드 수정도 할 수 있습니다." }];
     const keyOK = Object.fromEntries((ov?.providers || []).map(p => [p.name, p.has_key]));
+    const out = [
+      { key: AUTO, label: "자동", company: "Jev가 고름", ok: !!keyOK.openrouter,
+        title: keyOK.openrouter ? "Jev 가 부탁의 수준을 보고 고릅니다: 기초 → 무료 모델, 보통 → Claude Haiku, 어려움 → Sonnet, 아주 어려움 → Opus, 그리고 노력 정도(낮음~최대). 한 번에 0.01원 안쪽."
+          : "OpenRouter 키가 있어야 Jev 가 고를 수 있습니다" },
+      { key: CLAUDE, label: "Claude", company: "Anthropic · 구독", ok: true, title: "노트북의 Claude Code 엔진 (구독). 코드 수정도 할 수 있습니다." }];
     for (const m of ov?.models || []) {
       if (!m.enabled) continue;
       const ok = !!keyOK[m.provider];
@@ -106,7 +112,7 @@
     return out;
   }
   const fmtP = (v) => v == null ? "?" : v < 1 ? v.toFixed(2) : v < 10 ? v.toFixed(1) : Math.round(v);
-  const labelOf = (key) => key === CLAUDE ? "Claude" : (ov?.models || []).find(m => m.key === key)?.label || key.split("/").pop();
+  const labelOf = (key) => key === AUTO ? "자동(Jev)" : key === CLAUDE ? "Claude" : (ov?.models || []).find(m => m.key === key)?.label || key.split("/").pop();
 
   function drawPicker() {
     const list = modelList();
@@ -122,7 +128,8 @@
         <i class="dot"></i><span>${esc(m.label)}</span><small>${esc(m.company)}</small></button>`).join("")
       + (list.length === 1 ? `<span class="tiny chnokey">다른 회사 모델은 OpenRouter 키를 넣으면 여기 나타납니다 — <a href="#" data-openmgr>모델 관리</a></span>` : "");
     $("ch-model-wrap").hidden = !selected.includes(CLAUDE);
-    $("ch-pickhint").textContent = mode === "many" ? `같은 질문에 ${selected.length}개 모델이 나란히 답합니다 (최대 ${maxPar})` : "고른 모델 하나가 답합니다";
+    $("ch-pickhint").textContent = selected.includes(AUTO) ? "자동: Jev 가 부탁을 읽고 모델(무료·Haiku·Sonnet·Opus)과 노력 정도를 고릅니다"
+      : mode === "many" ? `같은 질문에 ${selected.length}개 모델이 나란히 답합니다 (최대 ${maxPar})` : "고른 모델 하나가 답합니다";
   }
 
   function choose(key) {
@@ -370,8 +377,12 @@
       if (m.role === "user") {
         flushLin(); endRun(); closeMulti();
         const asked = (m.meta?.models || []);
+        const rt = m.meta?.route;
         out.push(`<div class="chmsg me"><div class="bub">${esc(m.body)}</div>${m.meta?.to_cowork ? `<span class="tiny">Cowork 에 맡김</span>`
-          : asked.length > 1 ? `<span class="tiny">→ ${asked.map(k => esc(labelOf(k))).join(", ")}</span>` : ""}</div>`);
+          : asked.length > 1 ? `<span class="tiny">→ ${asked.map(k => esc(labelOf(k))).join(", ")}</span>` : ""}`
+          + (rt ? `<div class="chroute${rt.fallback ? " warn" : ""}" title="${esc(rt.why || "")}">Jev: ${rt.level_label ? `${esc(rt.level_label)} → ` : ""}<b>${esc(rt.label || "")}</b>`
+            + `${rt.cost_usd ? ` · $${Number(rt.cost_usd).toFixed(5)}` : ""}${rt.note ? ` · ${esc(rt.note)}` : ""}<span class="tiny"> — ${esc(rt.why || "")}</span></div>` : "")
+          + `</div>`);
         const rs = byTurn[m.id] || [];
         if (rs.length > 1) { multi = { turn: m.id, rs, by: {}, idx: out.length }; out.push(""); }
         continue;
@@ -476,12 +487,13 @@
         ${u.by_model.map(b => `<tr><td>${esc(labelOf(b.model))}</td><td>${b.runs}</td><td>${(b.tokens_in / 1000).toFixed(1)}k → ${(b.tokens_out / 1000).toFixed(1)}k</td><td>${money(b.cost_usd, 4)}</td></tr>`).join("")}</tbody></table></div>` : "")
       + (ov.picks?.length ? `<p class="tiny">여럿에게 물었을 때 고른 답: ${ov.picks.map(p => `${esc(p.engine === "claude" ? "Claude" : labelOf(p.model))} ${p.picked}/${p.answered}`).join(" · ")}</p>` : "");
     const mine = ov.models || [];
-    $("ch-mgr-mine").innerHTML = mine.length ? `<div class="tscroll"><table class="ftable chmine" data-nofold><thead><tr><th>켜기</th><th>이름</th><th>회사</th><th>100만 토큰당</th><th>한 번에 읽는 양</th><th></th></tr></thead><tbody>
+    const seedBtn = has ? `<p class="tiny"><button type="button" class="mini" data-seed>대표 모델 다시 넣기</button> 회사마다 도구를 지원하는 최신 모델 하나씩 (모두 빼도 다시 저절로 들어오지 않습니다)</p>` : "";
+    $("ch-mgr-mine").innerHTML = seedBtn + (mine.length ? `<div class="tscroll"><table class="ftable chmine" data-nofold><thead><tr><th>켜기</th><th>이름</th><th>회사</th><th>100만 토큰당</th><th>한 번에 읽는 양</th><th></th></tr></thead><tbody>
       ${mine.map(m => `<tr data-k="${esc(m.key)}"><td><input type="checkbox" data-on ${m.enabled ? "checked" : ""} aria-label="${esc(m.label)} 켜기"></td>
         <td><span class="mdot" style="--h:${hueOf(m.key)}"></span><b>${esc(m.label)}</b> <a href="#" data-rename class="tiny">이름</a><br><span class="tiny">${esc(m.model_id)}</span></td>
         <td>${esc(m.company || "")}</td><td>${money(m.price_in)} / ${money(m.price_out)}</td><td>${m.context_length ? `${Math.round(m.context_length / 1000)}k` : "?"}</td>
         <td><button type="button" class="mini danger" data-del>빼기</button></td></tr>`).join("")}</tbody></table></div>`
-      : `<p class="tiny">${has ? "아래 '모델 찾기'에서 넣으세요." : "키를 넣고 서버를 다시 켜면 대표 회사(OpenAI·Google·xAI·DeepSeek 등)의 최신 모델이 하나씩 저절로 들어옵니다."}</p>`;
+      : `<p class="tiny">${has ? "아래 '모델 찾기'에서 넣거나 [대표 모델 다시 넣기]." : "키를 넣고 서버를 다시 켜면 대표 회사(OpenAI·Google·xAI·DeepSeek 등)의 최신 모델이 하나씩 저절로 들어옵니다."}</p>`);
   }
 
   async function loadCatalog(refresh = false) {
@@ -583,6 +595,10 @@
       catch (err) { a.disabled = false; $("ch-err").textContent = err.message; }
     });
     $("ch-mgr-mine").addEventListener("click", async (e) => {
+      if (e.target.closest("[data-seed]")) {
+        try { ov = await api("/models-seed", { method: "POST" }); drawPicker(); drawMgr(); window.loadWhoNames?.(); } catch (err) { $("ch-err").textContent = err.message; }
+        return;
+      }
       const tr = e.target.closest("tr[data-k]"); if (!tr) return;
       const k = tr.dataset.k;
       try {

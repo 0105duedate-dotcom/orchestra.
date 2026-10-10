@@ -203,6 +203,31 @@ def update_model(key: str, **f) -> dict:
 
 def delete_model(key: str) -> None:
     _x("DELETE FROM ai_models WHERE key = ?", (key,))
+    mark_seeded("ai_models")   # 병철이 손으로 뺐으면 다시 자동으로 채우지 않는다 (2026-10-11 버그: 전부 빼면 처음처럼 다시 들어옴)
+
+
+# ---------------------------------------------------------------- 처음 한 번만 자동으로 채우기 표시
+
+def _flags_path() -> Path:
+    return Path(DATA_DIR) / "ai_seeded.json"
+
+
+def seeded(name: str) -> bool:
+    try:
+        return bool(json.loads(_flags_path().read_text(encoding="utf-8")).get(name))
+    except (OSError, ValueError):
+        return False
+
+
+def mark_seeded(name: str, value: bool = True) -> None:
+    p = _flags_path()
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    d[name] = value
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
 
 
 def refresh_prices(prov: str = "openrouter") -> None:
@@ -214,10 +239,19 @@ def refresh_prices(prov: str = "openrouter") -> None:
                (m["price_in"], m["price_out"], m["context_length"], 1 if m["tools"] else 0, r["key"]))
 
 
-def seed_defaults(prov: str = "openrouter") -> list[str]:
-    """내 모델이 비어 있고 키가 있으면: 대표 회사마다 도구를 지원하는 가장 최근 모델 하나씩."""
-    if _q("SELECT 1 FROM ai_models LIMIT 1") or not P.has_key(prov):
+def seed_defaults(prov: str = "openrouter", force: bool = False) -> list[str]:
+    """처음 한 번만(키가 생겼고 내 모델이 비어 있을 때): 대표 회사마다 도구를 지원하는 가장 최근 모델 하나씩.
+    한 번 채웠거나 병철이 모델을 뺀 적이 있으면 다시 채우지 않는다 — 화면 [대표 모델 넣기](force)로만."""
+    if not P.has_key(prov):
         return []
+    if _q("SELECT 1 FROM ai_models LIMIT 1"):
+        if not seeded("ai_models"):
+            mark_seeded("ai_models")
+        if not force:
+            return []
+    elif seeded("ai_models") and not force:
+        return []
+    mark_seeded("ai_models")
     cat = catalog(prov).get("models", [])
     added = []
     for vendor in P.config().get("featured") or []:

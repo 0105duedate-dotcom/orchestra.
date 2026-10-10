@@ -104,12 +104,20 @@ def update_writer(key: str, enabled: Optional[bool] = None, label: Optional[str]
 
 def delete_writer(key: str) -> None:
     _x("DELETE FROM essay_writers WHERE key = ?", (key,))
+    M.mark_seeded("essay_writers")   # 손으로 뺐으면 다시 자동으로 채우지 않음
 
 
 def seed_writers() -> list[str]:
     """작가가 하나도 없고 키가 있으면: 회사마다 가장 최근 무료 모델 하나씩, auto_pick 개까지."""
-    if _q("SELECT 1 FROM essay_writers LIMIT 1") or not P.has_key(PROV):
+    if not P.has_key(PROV):
         return []
+    if _q("SELECT 1 FROM essay_writers LIMIT 1"):
+        if not M.seeded("essay_writers"):
+            M.mark_seeded("essay_writers")
+        return []
+    if M.seeded("essay_writers"):
+        return []
+    M.mark_seeded("essay_writers")
     picked, vendors = [], set()
     for m in free_catalog():
         if m["vendor"] in vendors or any(w in m["model_id"] for w in ("vision", "-vl", "guard", "embed", "audio", "image", "coder")):

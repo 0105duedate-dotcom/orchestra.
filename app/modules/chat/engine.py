@@ -284,10 +284,25 @@ def friendly_error(e: BaseException, stderr_tail: str = "") -> str:
 
 # ---------------------------------------------------------------- 보내기 · 멈추기
 
-def start_claude(tid: int, text: str, model: Optional[str], turn_id: Optional[int] = None) -> int:
-    """Claude 구독 엔진으로 한 번 답하기 시작 (병철 말은 이미 저장돼 있어야 함). v19: 여러 모델과 함께 부를 수 있음."""
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+
+def effort_supported() -> bool:
+    """설치된 claude-agent-sdk 가 effort(노력 정도)를 받는지 — 예전 판이면 그냥 빼고 부른다."""
+    try:
+        import dataclasses
+        from claude_agent_sdk import ClaudeAgentOptions
+        return any(f.name == "effort" for f in dataclasses.fields(ClaudeAgentOptions))
+    except Exception:   # noqa: BLE001
+        return False
+
+
+def start_claude(tid: int, text: str, model: Optional[str], turn_id: Optional[int] = None, effort: Optional[str] = None) -> int:
+    """Claude 구독 엔진으로 한 번 답하기 시작 (병철 말은 이미 저장돼 있어야 함). v19: 여러 모델과 함께 부를 수 있음.
+    v21: effort = 노력 정도(low·medium·high·max) — 자동 고르기(Jev)가 정해 줌."""
     run_id = store.start_run(tid, "claude", model or "", turn_id)
-    _RUNS[run_id] = {"loop": None, "client": None, "stopping": False, "tid": tid}
+    _RUNS[run_id] = {"loop": None, "client": None, "stopping": False, "tid": tid,
+                     "effort": effort if effort in EFFORTS else None}
     th = threading.Thread(target=_run_thread, args=(run_id, tid, text, model or None), daemon=True, name=f"chat-run-{run_id}")
     th.start()
     return run_id
@@ -401,7 +416,11 @@ async def _run(run_id: int, tid: int, text: str, model: Optional[str], retry_fre
         reason = a.get("reason")
         return PermissionResultDeny(message="병철이 거절했습니다." + (f" 이유: {reason}" if reason else ""))
 
+    extra = {}
+    if info.get("effort") and effort_supported():
+        extra["effort"] = info["effort"]
     opts = ClaudeAgentOptions(
+        **extra,
         cwd=str(ROOT),
         system_prompt={"type": "preset", "preset": "claude_code", "append": system_append(tid)},
         setting_sources=["project"],
@@ -500,7 +519,8 @@ async def _run(run_id: int, tid: int, text: str, model: Optional[str], retry_fre
         if result.session_id:
             store.update_thread(tid, session_id=result.session_id)
         res = {"duration_s": round((result.duration_ms or 0) / 1000, 1), "turns": result.num_turns, "cost_usd": result.total_cost_usd,
-               "is_error": result.is_error, "subtype": result.subtype, "model": info.get("model"), "auth": auth_mode()}
+               "is_error": result.is_error, "subtype": result.subtype, "model": info.get("model"), "auth": auth_mode(),
+               "effort": info.get("effort")}
         if result.is_error and not stopped:
             store.add_message(tid, "error", friendly_error(Exception(str(result.result or result.subtype or "오류")),
                                                           "\n".join(info["stderr"][-8:])), run_id)

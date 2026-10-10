@@ -247,6 +247,13 @@
   - 화면(static/chat.js): [한 모델|여럿 함께] + 모델 칩(회사 색), Claude 를 고르면 세부 모델 선택, 여럿이면 차례마다 칸을 나란히(좁은 화면은 세로) — 칸마다 도구·비용·[멈춤]·[이 답이 낫다].
     [모델 관리]: 키·잔액·이번 달 비용(모델별)·고른 횟수·내 모델(켜기·이름·빼기)·모델 찾기(회사·이름, 넣기)·다른 모델이 쓴 것. 전역 CSS 'header' 가 sticky 라 칸 머리는 div(.chcolhead)
   - 설정 안내 config/OpenRouter_설정방법.txt (가입·충전·키 한도·개인정보·.env). 시험: 가짜 OpenRouter SSE 서버로 끝에서 끝까지(스크래치패드 or/)
+  - 자동 고르기(v21 보완, 병철 요청 2026-10-11, autoroute.py): 칩 '자동'(키 auto) → 보낼 때 Jev 가 병철 말(+최근 대화 1,500자)을 읽고
+    level(0 기초~3 아주 어려움)·effort(0~3) score, code·tools noul → config ai_providers.json router 표: tiers [[0.75 free],[1.6 haiku],[2.4 sonnet],[9 opus]],
+    코드를 고쳐야 하면(code≥0.6) 최소 code_min(sonnet), effort → low/medium/high/max 를 Claude Agent SDK ClaudeAgentOptions.effort 로(설치된 SDK 에 없으면 뺌, engine.effort_supported).
+    free = 내 모델의 ':free'+도구 모델, 없으면 목록에서 하나 골라 내 모델에 넣음. Jev 를 못 부르면 대화의 Claude 기본으로(fallback). 결정은 병철 말 meta.route(화면 '.chroute' 한 줄).
+    participants 에 'auto' 가 남아 다음에도 자동. Claude 를 따로 함께 골랐으면 같은 Claude 는 한 번만. 대화의 Claude 기본 모델(thread.model)은 바꾸지 않음. GET /route-preview
+  - 대표 모델 자동 채우기는 처음 한 번만(data/ai_seeded.json 'ai_models'·'essay_writers'). 병철이 하나라도 빼면 다시 채우지 않음
+    (2026-10-11 버그: 전부 빼면 처음처럼 다시 들어옴). 다시 넣기는 [모델 관리] → [대표 모델 다시 넣기](POST /models-seed)
 
 - 영어 에세이 공장(v21, 병철 요청 2026-10-10): 예전엔 Claude 가 글 찾기·색인·초고를 다 했지만, 이제 모으기 → Jev 분류 → 조합 → 무료 모델 초고 → 병철이 고침 → 워드 저장.
   Claude 는 검토만(문체 장부 정리·작가별 고친 정도 점검·새 주제 제안). 화면: 레퍼런스 탭 '영어 에세이'(static/ref_essays.js)

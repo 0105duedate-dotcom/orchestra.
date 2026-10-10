@@ -215,6 +215,20 @@ def delete_model(key: str):
     return Response(status_code=204)
 
 
+@router.post("/models-seed")
+def models_seed():
+    """[대표 모델 다시 넣기] — 회사마다 도구를 지원하는 최신 모델 하나씩 (이미 있으면 켜기만)."""
+    _guard(M.seed_defaults, "openrouter", True)
+    return _guard(M.overview)
+
+
+@router.get("/route-preview")
+def route_preview(tid: int, text: str = Query(min_length=1, max_length=4000)):
+    """자동 고르기를 보내지 않고 미리 보기 (Jev 한 번)."""
+    from app.modules.chat import autoroute
+    return _guard(autoroute.decide, tid, text)
+
+
 @router.post("/models-refresh-prices")
 def refresh_prices(provider: str = "openrouter"):
     _guard(M.catalog, provider, True)

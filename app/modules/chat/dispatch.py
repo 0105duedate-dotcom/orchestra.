@@ -27,7 +27,9 @@ def _labels() -> dict:
 def run_label(run: dict, names: Optional[dict] = None) -> str:
     if (run.get("engine") or "claude") == "claude":
         sub = engine.MODELS.get(run.get("model") or "", "")
-        return "Claude" + (f" {sub}" if sub and sub != "기본" else "")
+        eff = (run.get("result") or {}).get("effort") if isinstance(run.get("result"), dict) else None
+        from app.modules.chat.autoroute import EFFORT_KO
+        return "Claude" + (f" {sub}" if sub and sub != "기본" else "") + (f" · 노력 {EFFORT_KO.get(eff, eff)}" if eff else "")
     names = names if names is not None else _labels()
     key = run.get("model") or ""
     try:
@@ -47,6 +49,8 @@ def validate(keys: list[str], claude_model: Optional[str]) -> list[str]:
     if len(out) > MAX_PARALLEL:
         raise ChatError(f"한 번에 {MAX_PARALLEL}개 모델까지 함께 물을 수 있습니다.")
     for k in out:
+        if k == "auto":   # v21 자동 고르기 — 보낼 때 Jev 가 실제 모델로 바꾼다
+            continue
         if k == M.CLAUDE_KEY:
             if claude_model is not None and claude_model not in engine.MODELS:
                 raise ChatError(f"Claude 모델은 {list(engine.MODELS)} 중 하나")
@@ -120,6 +124,18 @@ def send(tid: int, text: str, models: Optional[list[str]] = None, claude_model: 
         raise ChatError("보낼 말을 적어 주세요.")
     t = store.get_thread(tid)
     keys = validate(models if models else (t.get("participants") or [M.CLAUDE_KEY]), claude_model)
+    if store.active_runs(tid):
+        raise ChatError("아직 답하는 중입니다. 끝나거나 멈춘 뒤 보내 주세요.")
+    route = None
+    run_keys = list(keys)
+    if "auto" in keys:   # v21: Jev 가 부탁의 수준을 보고 모델·노력 정도를 고름
+        from app.modules.chat import autoroute
+        route = autoroute.decide(tid, text)
+        if route["key"] in keys:
+            route["note"] = "이미 고른 모델과 같아 한 번만 답함"
+            run_keys = [k for k in keys if k != "auto"]
+        else:
+            run_keys = [route["key"] if k == "auto" else k for k in keys]
     with engine._LOCK:
         if store.active_runs(tid):
             raise ChatError("아직 답하는 중입니다. 끝나거나 멈춘 뒤 보내 주세요.")
@@ -129,17 +145,25 @@ def send(tid: int, text: str, models: Optional[list[str]] = None, claude_model: 
         if t["title"] == "새 대화":
             upd["title"] = re.sub(r"\s+", " ", text)[:40]
         t = store.update_thread(tid, **upd)
-        to_claude = claude_text(tid, text) if M.CLAUDE_KEY in keys else None
-        turn = store.add_message(tid, "user", text, meta={"models": keys})
+        to_claude = claude_text(tid, text) if M.CLAUDE_KEY in run_keys else None
+        meta: dict = {"models": keys}
+        if route:
+            meta["route"] = route
+        turn = store.add_message(tid, "user", text, meta=meta)
         started: dict[str, int] = {}
         errors: dict[str, str] = {}
-        for k in keys:
+        by_route = bool(route and route["key"] == M.CLAUDE_KEY and M.CLAUDE_KEY not in keys)
+        for k in run_keys:
             try:
                 if k == M.CLAUDE_KEY:
-                    started[k] = engine.start_claude(tid, to_claude or text, t["model"] or None, turn)
+                    if by_route:
+                        started[k] = engine.start_claude(tid, to_claude or text, route.get("claude_model") or t["model"] or None, turn,
+                                                         effort=route.get("effort"))
+                    else:
+                        started[k] = engine.start_claude(tid, to_claude or text, t["model"] or None, turn)
                 else:
                     started[k] = ai_engine.start(tid, k, turn)
             except (ChatError, M.ModelError, P.ProviderError) as e:
                 errors[k] = str(e)
                 store.add_message(tid, "error", f"{k}: {e}", meta={"model": k})
-    return {"turn_id": turn, "runs": started, "errors": errors, "thread": store.get_thread(tid)}
+    return {"turn_id": turn, "runs": started, "errors": errors, "route": route, "thread": store.get_thread(tid)}
