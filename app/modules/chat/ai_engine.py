@@ -224,6 +224,21 @@ def _run_thread(run_id: int, tid: int, m: dict, turn_id: int) -> None:
             _RUNS.pop(run_id, None)
 
 
+def _switch(tid: int, turn_id: int, key: str, label: str, reason: str) -> None:
+    """막힌 모델 대신 Jev 가 다른 모델을 골라 같은 말에 다시 답하게 (v22, 병철 요청 2026-10-11)."""
+    from app.modules.chat import autoroute, dispatch
+    try:
+        nxt = autoroute.failover(tid, turn_id, key, label, reason)
+        if not nxt:
+            store.add_message(tid, "system", f"{label} 이(가) 막혔는데({reason}) 바꿔 물을 다른 모델이 없습니다 — 조금 뒤 다시 보내 주세요.")
+            return
+        store.add_message(tid, "system", f"{label} 이(가) 막혀({reason}) {nxt['label']} 로 바꿔 다시 묻습니다 — {nxt['why']}",
+                          meta={"failover": {"from": key, "to": nxt["key"], "reason": reason}})
+        dispatch.start_failover(tid, turn_id, nxt)
+    except Exception as ex:   # noqa: BLE001 — 바꾸기 실패도 화면에 남김
+        store.add_message(tid, "system", f"다른 모델로 바꾸지 못했습니다: {type(ex).__name__} {str(ex)[:200]}")
+
+
 def _estimate(m: dict, tin: int, tout: int) -> float:
     pi, po = m.get("price_in"), m.get("price_out")
     if pi is None and po is None:
@@ -290,8 +305,13 @@ def _run(run_id: int, tid: int, m: dict, turn_id: int) -> None:
                         msg += f" 대신 '{rep['label']}' 을(를) 내 모델에 넣었습니다 — 같은 질문을 다시 보내 보세요."
                 except Exception as ex:   # 끄기에 실패해도 답 실패 기록은 남김
                     msg += f" (자동으로 끄지 못함: {ex})"
+            sw = P.switch_reason(e.status, str(e)) if res["writes"] == 0 else None   # 이미 저장한 게 있으면 바꿔 묻지 않음(두 번 저장 방지)
+            if sw:
+                M.cool(mid, sw[1], sw[0])
             store.add_message(tid, "error", msg, run_id, meta={"model": key, "status": e.status})
             save("실패", f"{e.status or ''} {e}"[:800])
+            if sw and not info["stopping"]:
+                _switch(tid, turn_id, key, label, sw[0])
             return
         u = r.get("usage") or {}
         if not u:   # 멈춰서 끝 덩어리(usage)를 못 받으면 글자 수로 어림 (한국어 ≈ 2자/토큰, 지시문·도구 ≈ 3자/토큰)

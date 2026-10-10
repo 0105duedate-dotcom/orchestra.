@@ -84,10 +84,11 @@ def _last_claude_turn(tid: int, msgs: list[dict]) -> Optional[int]:
     return max(users) if users else None
 
 
-def claude_text(tid: int, text: str) -> str:
-    """Claude 에게 보낼 말: 지난 Claude 답 뒤에 오간 다른 모델·Cowork 답(참고) + 병철 말."""
+def claude_text(tid: int, text: str, upto: Optional[int] = None) -> str:
+    """Claude 에게 보낼 말: 지난 Claude 답 뒤에 오간 다른 모델·Cowork 답(참고) + 병철 말.
+    upto: 병철 말이 이미 저장돼 있을 때(다른 모델이 막혀 Claude 로 바꿔 물을 때) 그 말 앞까지만 참고로."""
     t = store.get_thread(tid)
-    msgs = store.messages(tid, 0, limit=5000)
+    msgs = [m for m in store.messages(tid, 0, limit=5000) if upto is None or m["id"] < upto]
     since = _last_claude_turn(tid, msgs) if t.get("session_id") else None
     runs = {r["id"]: r for r in store.runs(tid)}
     names = _labels()
@@ -170,3 +171,12 @@ def send(tid: int, text: str, models: Optional[list[str]] = None, claude_model: 
                 errors[k] = str(e)
                 store.add_message(tid, "error", f"{k}: {e}", meta={"model": k})
     return {"turn_id": turn, "runs": started, "errors": errors, "route": route, "thread": store.get_thread(tid)}
+
+
+def start_failover(tid: int, turn_id: int, nxt: dict) -> int:
+    """막힌 모델 대신 Jev 가 고른 모델로 같은 병철 말에 다시 답하게 한다 (v22)."""
+    if nxt["key"] == M.CLAUDE_KEY:
+        body = next((m["body"] for m in store.messages(tid, 0, limit=5000) if m["id"] == turn_id), "")
+        return engine.start_claude(tid, claude_text(tid, body, upto=turn_id), nxt.get("claude_model") or None, turn_id,
+                                   effort=nxt.get("effort"))
+    return ai_engine.start(tid, nxt["key"], turn_id)

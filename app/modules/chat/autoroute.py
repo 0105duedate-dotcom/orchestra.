@@ -210,11 +210,14 @@ def _free_model(c: dict, want: str = "free") -> Optional[str]:
     pref = c.get("free_model") or "auto"
     if pref != "auto":
         return pref if pref.endswith(":free") else None
-    mine = [m for m in M.my_models() if m["model_id"].endswith(":free") and m.get("tools") and m.get("enabled")]
+    mine = [m for m in M.my_models() if m["model_id"].endswith(":free") and m.get("tools") and m.get("enabled")
+            and not M.cooling(m["model_id"])]
     if mine:
         return mine[0]["key"]
     try:
-        cat = [m for m in M.catalog("openrouter").get("models", []) if m["model_id"].endswith(":free") and m["tools"]]
+        blocked = M.app_only()
+        cat = [m for m in M.catalog("openrouter").get("models", []) if m["model_id"].endswith(":free") and m["tools"]
+               and m["model_id"] not in blocked and not M.cooling(m["model_id"])]
     except P.ProviderError:
         return None
     cat.sort(key=lambda m: (-(m.get("context_length") or 0), -(m.get("created") or 0)))
@@ -250,7 +253,7 @@ def _resolve(target: str, c: dict) -> Optional[tuple[str, Optional[str], str]]:
             prov, _ = M.split_key(key)
         except (M.ModelError, P.ProviderError):
             return None
-    if not (P.has_key(prov) and m.get("enabled")):
+    if not (P.has_key(prov) and m.get("enabled")) or M.cooling(M.split_key(key)[1]):
         return None
     lab = m["label"]
     if k == "free" and "free" not in lab.lower() and "무료" not in lab:
@@ -333,3 +336,96 @@ def decide(tid: int, text: str) -> dict:
     else:
         out.update(key=key, claude_model=None, effort=None, label=label, why=" · ".join(why + ["무료 모델로"]))
     return out
+
+
+# ---------------------------------------------------------------- 막히면 다른 모델로 (v22, 병철 요청 2026-10-11)
+MAX_SWITCH = 3          # 한 차례(병철 말 하나)에 바꿔 묻는 최대 횟수
+FREE_CANDIDATES = 5     # Jev 에게 보여 줄 무료 후보 수
+_BAD_WORDS = ("guard", "safety", "embed", "audio", "image", "lyria", "omni", "content-safety", "typesafe/", "router")
+
+
+def _free_candidates(exclude: set[str], c: dict) -> list[dict]:
+    """다른 무료 도구 모델 후보: 내 모델(켜진 것) 먼저, 모자라면 목록에서. 막힌·쉬는·앱 전용·이번 차례에 쓴 모델은 뺀다."""
+    if "free" not in c["allow"]:
+        return []
+    blocked = M.app_only()
+    out, seen = [], set(exclude)
+    for m in M.my_models():
+        if (m["key"] not in seen and m.get("tools") and not any(w in m["model_id"] for w in _BAD_WORDS) and (m.get("price_in") or 0) == 0 and (m.get("price_out") or 0) == 0
+                and m["model_id"] not in blocked and not M.cooling(m["model_id"]) and P.has_key(M.split_key(m["key"])[0])):
+            out.append({"key": m["key"], "label": m["label"], "ctx": m.get("context_length"), "company": m.get("company"), "mine": True})
+            seen.add(m["key"])
+    try:
+        cat = M.catalog("openrouter").get("models", [])
+    except P.ProviderError:
+        cat = []
+    cat = sorted(cat, key=lambda m: -(m.get("created") or 0))
+    for m in cat:
+        if len(out) >= FREE_CANDIDATES:
+            break
+        if (m["key"] in seen or not m["tools"] or (m.get("price_in") or 0) or (m.get("price_out") or 0) or m["model_id"] == "openrouter/free"
+                or m["model_id"] in blocked or M.cooling(m["model_id"]) or (m.get("context_length") or 0) < 32000
+                or any(w in m["model_id"] for w in _BAD_WORDS)):
+            continue
+        out.append({"key": m["key"], "label": m["name"], "ctx": m.get("context_length"), "company": m.get("company"), "mine": False})
+        seen.add(m["key"])
+    return out[:FREE_CANDIDATES]
+
+
+def failover(tid: int, turn_id: int, failed_key: str, failed_label: str, reason: str) -> Optional[dict]:
+    """한 모델이 막혔을 때(요청 몰림·제공사 바쁨·앱 전용 등) Jev 가 남은 후보 중 하나를 고른다.
+    후보 = 다른 무료 도구 모델(최대 5) + 이번 차례에 아직 안 쓴 구독 Claude(허용될 때). Jev 를 못 부르면 첫 무료 후보 → Claude.
+    → {"key", "claude_model", "effort", "label", "why"} 또는 None(바꿀 곳이 없거나 이미 MAX_SWITCH 번 바꿈)."""
+    c = cfg()
+    runs = [r for r in store.runs(tid) if r.get("turn_id") == turn_id]
+    if sum(1 for r in runs if r.get("state") == "실패") > MAX_SWITCH:
+        return None
+    used = {r.get("model") or "" for r in runs if (r.get("engine") or "claude") != "claude"} | {failed_key}
+    claude_used = any((r.get("engine") or "claude") == "claude" for r in runs)
+    msgs = [m for m in store.messages(tid, 0, limit=5000) if m["id"] == turn_id]
+    text = msgs[0]["body"] if msgs else ""
+    route = ((msgs[0].get("meta") or {}).get("route") or {}) if msgs else {}
+    cands = _free_candidates(used, c)
+    opts: dict[str, dict] = {f"f{i}": x for i, x in enumerate(cands)}
+    if "claude" in c["allow"] and not claude_used:
+        sub = claude_sub(route.get("target") or "") if kind_of(route.get("target") or "") == "claude" else "haiku"
+        opts["claude"] = {"key": M.CLAUDE_KEY, "claude_model": sub, "label": f"Claude {CLAUDE_KO.get(sub, sub)}", "effort": route.get("effort")}
+    if not opts:
+        return None
+    pick, why = None, ""
+    if len(opts) > 1 and usable():
+        desc = {}
+        for k, x in opts.items():
+            if k == "claude":
+                desc[k] = (f"{x['label']} — the user's paid subscription model: strongest and can edit code, but slower and uses the user's quota. "
+                           "Choose it for hard, long or code-changing requests, or when no free model fits.")
+            else:
+                desc[k] = (f"{x['label']} ({x.get('company') or ''}) — free model, context {round((x.get('ctx') or 0) / 1000)}k tokens"
+                           + (", already in the user's model list" if x.get("mine") else "") + ". Good enough for simple and moderate requests.")
+        try:
+            res = jev.decide({"request": text[:4000], "failed_model": f"{failed_label} ({reason})",
+                              "level": route.get("level_label") or ""},
+                             {"pick": jev.choice("The first AI model was blocked. Which remaining model should answer this request instead? "
+                                                 "Prefer a free model when it can handle the request well.", desc)},
+                             model=c.get("jev_model"))
+            p, pr = jev.picked(res["answers"].get("pick"))
+            if p in opts:
+                pick, why = p, f"Jev 가 고름({round((pr or 0) * 100)}%)"
+        except (jev.JevError, P.ProviderError) as e:
+            why = f"Jev 를 못 불러 순서대로 ({str(e)[:80]})"
+    if pick is None:
+        pick = next(iter(opts))
+        why = why or ("후보가 하나라 그것으로" if len(opts) == 1 else "Jev 를 쓸 수 없어 목록 순서대로")
+    x = opts[pick]
+    if pick != "claude":
+        try:
+            m = M.get_model(x["key"])
+            if not m.get("enabled"):
+                M.update_model(x["key"], enabled=1)
+        except M.ModelError:
+            try:
+                M.add_model(x["key"])
+            except (M.ModelError, P.ProviderError):
+                return None
+        return {"key": x["key"], "claude_model": None, "effort": None, "label": x["label"], "why": why}
+    return {"key": M.CLAUDE_KEY, "claude_model": x["claude_model"] or "", "effort": x.get("effort"), "label": x["label"], "why": why}

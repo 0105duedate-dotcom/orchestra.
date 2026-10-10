@@ -93,6 +93,22 @@ def is_app_only(message: str) -> bool:
     return "agentic harness" in low or ("only available on" in low and "openrouter.ai/apps" in low) or "이 무료 모델은 openrouter 가 정해 둔" in low
 
 
+def switch_reason(status: Optional[int], message: str) -> Optional[tuple[str, float]]:
+    """다른 모델로 바꿔 다시 물을 만한 오류면 (이유, 그 모델을 쉬게 할 초). 키·잔액·월 한도·대화가 너무 김 은 바꿔도 같으므로 None."""
+    low = (message or "").lower()
+    if is_app_only(message):
+        return "앱 전용 모델", 10 ** 9
+    if status == 429 or "rate limit" in low or "너무 잦아" in low or "하루 사용 횟수" in low or "per-day" in low:
+        return "요청이 몰려 막힘", (6 * 3600 if ("per-day" in low or "하루" in low) else 15 * 60)
+    if status in (500, 502, 503, 504) or "overloaded" in low or "unavailable" in low or "바쁘거나" in low:
+        return "제공사가 바쁨", 5 * 60
+    if status == 404 or "no endpoints" in low or "찾을 수 없습니다" in low or "서비스하는 곳이 지금 없습니다" in low:
+        return "서비스하는 곳이 없음", 3600
+    if status == 403 and ("moderation" in low or "flagged" in low or "거절" in low):
+        return "제공사가 거절", 30 * 60
+    return None
+
+
 def friendly(status: Optional[int], message: str, label: str = "OpenRouter") -> str:
     low = (message or "").lower()
     if is_app_only(message):

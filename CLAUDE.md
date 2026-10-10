@@ -260,6 +260,12 @@
     (403 'only available on agentic harnesses'). 다른 앱 행세(머리말 위조)는 하지 않는다 — providers.is_app_only → APP_ONLY_MSG,
     models.block_app_only: data/ai_seeded.json 'app_only' 에 적고 내 모델에서 끔, 켜진 OpenRouter 모델이 없으면 다른 회사의 최신 무료 도구 모델 하나를 대신 넣음.
     heal_app_only(overview 때)가 예전 실패 기록도 정리. 모델 찾기에 '앱 전용 — 못 씀', add_model 거절, 영어 에세이 작가도 같은 오류면 끄고 free_catalog 에서 뺌
+  - 막히면 다른 모델로(v22, 병철 요청 2026-10-11): 다른 회사 모델이 답하다 providers.switch_reason 에 걸리면(429 요청 몰림·하루 한도, 5xx 바쁨, 404 서비스 없음,
+    403 거절, 앱 전용) 그 모델을 models.cool 로 쉬게 하고(15분·하루 한도 6시간·바쁨 5분·없음 1시간, 서버 메모리) ai_engine._switch →
+    autoroute.failover: 후보 = 다른 무료 도구 모델(내 모델 먼저, 목록에서 채워 최대 5, 쉬는·앱 전용·이번 차례에 쓴 것·typesafe 제외) + 이번 차례에 안 쓴 구독 Claude
+    (자동이 고른 칸이 Claude 면 그 세부 모델, 아니면 Haiku). Jev choice 로 하나 고름(못 부르면 목록 순서) → dispatch.start_failover 가 같은 병철 말에 다시 답.
+    한 차례 최대 MAX_SWITCH(3)번, 이미 도구로 저장(writes)한 뒤 실패면 바꾸지 않음(두 번 저장 방지). 대화에 system 줄 '○○ 이 막혀 ○○ 로 바꿔 다시 묻습니다'.
+    자동 고르기(_free_model·_resolve)도 쉬는 모델·앱 전용 모델을 건너뜀
   - 설정 안내 config/OpenRouter_설정방법.txt (가입·충전·키 한도·개인정보·.env). 시험: 가짜 OpenRouter SSE 서버로 끝에서 끝까지(스크래치패드 or/)
   - 자동 고르기(v21 보완, 병철 요청 2026-10-11, autoroute.py): 병철이 따로 고르지 않으면 '자동'(키 auto)이 기본(autoroute.default_keys —
     models 도 participants 도 없으면 ['auto'], OpenRouter 키가 없으면 Claude). 칩으로 직접 고르면 그것이 '특별한 요청'(대화마다 participants 로 기억, Jev 안 부름).

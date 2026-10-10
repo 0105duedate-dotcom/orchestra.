@@ -233,6 +233,24 @@ def mark_seeded(name: str, value: bool = True) -> None:
     p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
 
 
+# ---------------------------------------------------------------- 잠시 막힌 모델 쉬게 하기 (v22, 429·제공사 바쁨 등)
+_COOL: dict[str, tuple[float, str]] = {}   # 모델 id → (풀리는 때 monotonic, 이유). 서버를 다시 켜면 비워짐
+
+
+def cool(model_id: str, seconds: float, why: str) -> None:
+    _COOL[model_id] = (time.monotonic() + seconds, why)
+
+
+def cooling(model_id: str) -> Optional[str]:
+    v = _COOL.get(model_id)
+    if not v:
+        return None
+    if v[0] <= time.monotonic():
+        _COOL.pop(model_id, None)
+        return None
+    return v[1]
+
+
 # ---------------------------------------------------------------- 특정 앱에서만 쓰게 막힌 모델 (v22, 2026-10-11 Inkling Small 무료 판)
 
 def app_only() -> set[str]:
