@@ -2,7 +2,7 @@
 개인용 로컬 웹사이트. Python 64비트 + FastAPI + SQLite. 5개월간 모듈을 하나씩 추가한다.
 
 ## 모듈
-- finance: 거시 선행·후행 관계, 섹터 상대강도(거시×혁신), 해외상장사 분기 실적 궤적, 기업 관계 그래프, 미국 주요 지수, 기업 심층 분석 (스키마 v7, v9~v16)
+- finance: 미국 주요 지수(+캔들), 내 포트폴리오·종목 간 상관, 섹터 상대강도(거시×혁신), 해외상장사 분기 실적 궤적, 기업 관계 그래프, 기업 심층 분석, 거시 선행·후행(서버·MCP 만) (스키마 v7, v9~v16, v20)
   - 코드: app/modules/finance/ — collect.py(FRED·토스증권·Alpha Vantage·Stooq·SEC 받기), analysis.py(통계, 표준 라이브러리만), store.py(조회·가이던스·가중치·관계·견해), scheduler.py(하루 한 번 + 지수 3시간마다), router.py
   - 출처(.env, 설정법 config/금융_API_설정방법.txt): FRED_API_KEY 있으면 FRED 공식 API(없으면 키 없는 CSV — 2026-09 막힘 확인).
     가격은 TOSS_CLIENT_ID·TOSS_CLIENT_SECRET(토스증권 Open API 일봉→월말 종가, 처음 15년·이후 1년) → ALPHAVANTAGE_API_KEY → Stooq(막힘) 순
@@ -37,8 +37,31 @@
     러셀 2000 = IWM ETF 종가로 대신(FRED 2019년에 러셀 뺌, 토스 Open API 는 코스피·코스닥만, AV INDEX_DATA 는 유료) — 화면·MCP 에 '대신' 표시 필수.
     collect.refresh_indices: 최근 약 14개월 일별 → fin_daily, 하루 한 번 월별 계열(fin_series kind=macro, '(월평균)'/'(IWM 월말)')도 만들어 거시 선행·후행에 들어감.
     미국 동부 16:15 전이면 오늘 줄은 버림(장중 값 방지). 서버가 3시간마다(scheduler INDEX_EVERY_HOURS) 확인, fin_settings indices_at.
-    store.index_quotes: 종가·전일 대비·1개월(21거래일 전)·올해(지난해 마지막 종가 대비)·60거래일 선. 화면 금융 탭 맨 위 네 칸(한국식: 오름 빨강·내림 파랑), 누르면 거시 A 로.
+    store.index_quotes: 종가·전일 대비·1개월(21거래일 전)·올해(지난해 마지막 종가 대비)·60거래일 선. 화면 금융 탭 맨 위 네 칸(한국식: 오름 빨강·내림 파랑) — v20 부터 칸 안은 작은 캔들(ETF 일봉 40개), 누르면 바로 아래 '지수 캔들'이 그 지수로.
     config finance.json "indices" 로 목록 바꿀 수 있음. API GET /indices, 새로 받기 part=indices
+  - ① 내 포트폴리오 · 상관 + 맨 위 지수 캔들(v20, 병철 요청 2026-10-10, portfolio.py · 화면 static/fin_portfolio.js). ① 거시 선행·후행 화면은 이때 뺐다
+    (병철: '거시경제 대시보드 제거' — /macro/* API·MCP macro_lead_lag 는 그대로, 지운 화면은 커밋 f94341a 의 index.html·finance.js 에 있음)
+    - fin_ohlc(symbol, date, 시가·고가·저가·종가·거래량): 토스증권 /api/v1/candles adjusted=true(미국은 5% 넘는 분할 등만 고침), 200개씩 과거로.
+      portfolio.ensure_ohlc(symbol, years): 처음은 years 해까지, 그다음은 3시간마다 최근 것만(fin_settings 'ohlc:티커' = checked·from·error). 미국 16:15(동부)·국내 15:40 전 오늘 봉은 버림
+      토스 키 없으면 Alpha Vantage(최근 100일)·Stooq. 없는 종목은 '토스증권에 없는 종목'
+    - 캔들: 지수 자체의 시가·고가·저가는 무료 출처가 없음(FRED 종가만·토스 미국 지수 없음·AV 지수 유료) → 지수를 따라가는 ETF 로 '대신'
+      (collect.INDEX_DEFAULT candle: 나스닥 종합 ONEQ·S&P 500 SPY·다우 DIA·러셀 IWM, 화면에 '지수 자체가 아니라 ○○ ETF' 고정 문구, 맨 위 숫자는 FRED 지수 종가 그대로).
+      portfolio.candles(symbol, tf d/w/m, n): 주봉 = ISO 주(월~금), 월봉 = 달. 이동평균 5·10·20·60·120·200 = 그 봉 종가의 단순 평균, 전체 기간으로 계산한 뒤 자름.
+      받는 해 TF_YEARS d 3·w 10·m 25. 지수 ETF 는 25년치(처음 1~2분, index_candles 가 비면 뒤에서 받기 시작). Chart.js 막대 두 겹(꼬리=고가~저가, 몸통=시가~종가)+선+거래량, 플러그인 없음
+    - 내 계좌: 토스증권 Open API GET /api/v1/accounts → /api/v1/holdings(머리말 X-Tossinvest-Account=accountSeq) — 읽기만, 주문 API 는 절대 부르지 않음.
+      환율 /api/v1/exchange-rate midRate(없으면 FRED DEXKOUS), 1시간 보관(fin_settings usdkrw). 계좌 번호는 끝 4자리만(****1234).
+      fin_portfolio_days(day=한국 날짜 하나에 한 줄, source toss/manual, summary·items JSON) → 계좌 수익률 추이. 30분 넘었으면 화면을 열 때 새로, 3시간마다 scheduler 도.
+      계좌 조회가 막히면(401·403 권한, 키 없음) 화면 '보유 종목 직접 적기'(fin_settings portfolio_manual: 티커·수량·평균단가·통화) → 최근 종가로 평가.
+      히트맵: 넓이 = 평가금액(원화 환산), 색 = 총 수익률(±40% 에서 가장 짙음)/오늘(±4%), squarified treemap 을 JS 로 직접. 칸·표 줄을 누르면 그 종목 캔들
+      계좌 정보는 MCP 로 내보내지 않음(다른 회사 모델도 MCP 를 씀)
+    - 상관계수 실험실: 종목 모음(내 계좌 ★·관심 기업·직접 넣은 종목 fin_settings corr_extra) ↔ 바구니(최대 20, 브라우저 localStorage corr:basket)를 HTML 드래그로.
+      바구니 칩/표 머리 위에 놓으면 서로 바꿈(모음에서 오면 그 자리 종목을 밀어냄), 밖으로 끌어내면 빠짐, 누르기만 해도 넣고 빼기. 저장한 바구니 fin_settings corr_baskets
+      portfolio.correlation: 모든 종목이 함께 거래된 날만, 일간 로그 수익률의 표본 공분산 → 상관 행렬·연 변동성(×√252)·기간 수익률·평균 상관·가장 닮은/따로 노는 짝.
+      비중별(같은 비중·내 계좌 비중·직접·최소 분산) 바구니 변동성·종목 변동성 평균·분산 비율·위험 기여도(wᵢ(Σw)ᵢ/wᵀΣw).
+      최소 분산 = 공매도 없이 한 종목 최대 cap 아래 wᵀΣw 최소(FISTA 투영 경사 하강 + 상한 있는 단체 투영). '추천 아님' 문구 고정(portfolio.NOT_ADVICE)
+      correlation_pair: 굴러가는 20/60/120일 상관 + 처음=100 가격. 국내·미국 섞이면 시차 때문에 상관이 낮게 나온다고 표시
+    - API /index-candles · /candles · /portfolio(refresh=auto|now|no) · PUT /portfolio/manual · /corr · /corr/pair · /corr/pool · POST·DELETE /corr/extra · PUT /corr/baskets.
+      scheduler: part indices = 지수 종가 + 지수 캔들 + 계좌(portfolio.refresh_market), candles = 캔들·계좌만(하루 한 번 all 뒤에도)
   - 6a: 변환(yoy 등) → ADF 단위근(-2.86) → 교차상관 ±12개월 → 네 관문 판정 → 그랜저(참고용). 6c 혁신 강도는 '대리지표일 뿐' 경고 고정
     네 관문(2026-09 병철 요청으로 보수적으로): ① 자기상관 보정 — 유효 표본 수(Pyper·Peterman 1998) + t 분포 + 본페로니(25개 시차)
     ② 사전 백색화 — A 에 AR(1~4, AIC) 맞춰 A·B 둘 다 걸러낸 뒤 같은 방향·기준 넘음(시차 ±1 허용) ③ 앞·뒤 절반 같은 방향·절반 이상 크기 ④ |r|≥0.3
@@ -94,11 +117,13 @@
   - 혁신 가중치 변경도 화면에서만, 근거 필수 → byeong 결정 note
   - MCP: finance_status, refresh_finance, list_finance_series, macro_lead_lag(_table), company_quarters, company_reports, verify_company, add_finance_company,
     add_guidance, sector_strength, add_edge_candidate(항상 후보, why 필수), update_edge_candidate, set_pair_summary, company_relations, list_edges,
-    edge_research_plan, log_edge_research, add_market_view, list_market_views, us_index_quotes, 심층 분석 9개(위).
+    edge_research_plan, log_edge_research, add_market_view, list_market_views, us_index_quotes, 심층 분석 9개(위),
+    price_candles·price_correlation(v20, 읽기만 — 계좌 비중은 빼고 돌려줌).
     결정·가중치 도구는 MCP에 만들지 않는다
 - 명암: app.js 가 <html data-theme="dark|light"> 를 쓴다. 다른 요소에 data-theme 속성을 쓰지 말 것 — closest("[data-theme]") 가 <html> 까지 잡음
   (2026-09-26 '저장한 조합' 채택 이유 칸을 누르면 주제 색인으로 넘어가던 버그. 주제 칩은 data-theme-id)
 - 접기(static/fold.js, 모든 탭): data-fold="이름" 패널은 머리줄 [접기]로 숨김(브라우저 localStorage 'fold:이름'에 기억).
+  패널 머리줄(첫 .row)은 처음 HTML 에 있어야 함(나중에 채우면 [접기]가 안 붙음 — 지수 캔들은 f-candle-head 에 insertAdjacentHTML).
   줄이 8개 넘는 표·목록(.views, #notes 등 fold.js LISTS)은 7줄만 보이고 [나머지 N줄 보기]. 표에 data-nofold 면 제외. MutationObserver 로 알아서 붙음
 - dashboard: app/modules/dashboard/router.py (/api/dashboard, 읽기만) + static/dashboard.js. 첫 화면
 - reference: 인스타 인기 게시물을 '디자인'과 '내용' 두 겹으로 저장하고, 디자인끼리 모으고, 다른 주제끼리 내용을 이어 새 게시물로 재조립한다

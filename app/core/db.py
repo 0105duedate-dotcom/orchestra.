@@ -19,7 +19,7 @@ BACKUP_DIR = DB_PATH.parent / "backups"
 WHO_VALUES = ("byeong", "claude", "meta")
 KIND_VALUES = ("질문", "제안", "결정", "반박", "메모", "결론", "수집")
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 
 # 문제 정의 모듈(5단계)
 PROBLEM_STATUS = ("후보", "보류", "채택", "기각")
@@ -956,11 +956,39 @@ CREATE TABLE IF NOT EXISTS chat_picks (
         if stmt.strip():
             conn.execute(stmt)
 
+def _migrate_to_20(conn: sqlite3.Connection) -> None:
+    """v20: 지수·종목 캔들과 내 계좌 (병철 요청 2026-10-10).
+    - fin_ohlc: 일봉 시가·고가·저가·종가·거래량 (토스증권 수정주가). 지수 캔들(ETF 로 대신)·종목 캔들·상관계수 계산에 씀
+    - fin_portfolio_days: 내 계좌 보유 종목을 하루 한 줄로 (토스증권 보유 종목 API 또는 직접 입력). 계좌 수익률 추이용
+    """
+    ddl = """
+CREATE TABLE IF NOT EXISTS fin_ohlc (
+    symbol      TEXT NOT NULL,              -- 티커(미국) 또는 6자리 종목코드(국내)
+    date        TEXT NOT NULL,              -- 거래일 YYYY-MM-DD
+    open        REAL NOT NULL,
+    high        REAL NOT NULL,
+    low         REAL NOT NULL,
+    close       REAL NOT NULL,
+    volume      REAL,
+    PRIMARY KEY (symbol, date)
+);
+CREATE TABLE IF NOT EXISTS fin_portfolio_days (
+    day         TEXT PRIMARY KEY,           -- YYYY-MM-DD (한국 날짜) — 하루 마지막으로 받은 것만 남김
+    taken_at    TEXT NOT NULL,
+    source      TEXT NOT NULL,              -- toss | manual
+    summary     TEXT NOT NULL,              -- JSON: 원금·평가·손익·수익률·오늘 손익 (원화 환산)
+    items       TEXT NOT NULL               -- JSON: 종목마다 수량·평균가·현재가·평가·손익률·오늘 손익률
+)"""
+    for stmt in ddl.split(";\n"):
+        if stmt.strip():
+            conn.execute(stmt)
+
+
 MIGRATIONS = {2: _migrate_to_2, 3: _migrate_to_3, 4: _migrate_to_4, 5: _migrate_to_5, 6: _migrate_to_6,
               7: _migrate_to_7, 8: _migrate_to_8, 9: _migrate_to_9, 10: _migrate_to_10, 11: _migrate_to_11,
               12: _migrate_to_12, 13: _migrate_to_13, 14: _migrate_to_14,
               15: _migrate_to_15, 16: _migrate_to_16, 17: _migrate_to_17,
-              18: _migrate_to_18, 19: _migrate_to_19}
+              18: _migrate_to_18, 19: _migrate_to_19, 20: _migrate_to_20}
 
 
 def _backup(db_path: Path, from_version: int) -> Path:

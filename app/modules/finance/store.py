@@ -523,6 +523,8 @@ KNOWN_NAMES = {
     "ASX": "ASE", "QCOM": "퀄컴", "AAPL": "애플", "ORCL": "오라클", "ASML": "ASML", "ARM": "Arm",
     "ANET": "아리스타", "CSCO": "시스코", "DELL": "델", "SMCI": "슈퍼마이크로", "HPE": "HPE",
     "CRWV": "코어위브", "2454.TW": "미디어텍", "285A.T": "키옥시아", "LITE": "루멘텀", "QBTS": "D-Wave",
+    "PLTR": "팔란티어", "SPY": "S&P 500 ETF", "QQQ": "나스닥 100 ETF", "ONEQ": "나스닥 종합 ETF", "DIA": "다우 ETF",
+    "IWM": "러셀 2000 ETF", "005930": "삼성전자", "000660": "SK하이닉스",
 }
 ROLE_OF = {  # 중심 회사에서 본 상대의 역할: (kind, 중심이 src 인가) → 이름
     ("공급", True): "고객", ("공급", False): "공급사", ("투자", True): "투자한 곳", ("투자", False): "투자자",

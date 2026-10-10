@@ -1,0 +1,607 @@
+// 금융 탭 맨 위 '지수 캔들'과 ① 내 포트폴리오 · 상관 (v20, 병철 요청 2026-10-10).
+// - 캔들: Chart.js 막대 두 겹(가는 막대 = 고가~저가 꼬리, 굵은 막대 = 시가~종가 몸통) + 이동평균 선 6개 + 거래량. 플러그인 없이 Chart.js 만.
+// - 히트맵: 넓이 = 평가금액(원화 환산), 색 = 수익률(한국식 오름 빨강·내림 파랑). 직사각형 나누기(squarified treemap)는 직접 계산.
+// - 상관 실험실: 종목 칩을 끌어서(HTML 드래그 앤 드롭) 바구니에 넣고 빼고 서로 바꾸면 바로 다시 계산.
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
+  const api = (p, o) => window.finUI.api(p, o);
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 저장 안 돼도 화면은 그대로 */ } },
+  };
+  const MA = [5, 10, 20, 60, 120, 200];
+  const MA_COLOR = { 5: "--ma5", 10: "--ma10", 20: "--ma20", 60: "--ma60", 120: "--ma120", 200: "--ma200" };
+  const N_DEFAULT = { d: 120, w: 120, m: 120 };
+  const charts = {};
+
+  function waitChart() {
+    if (window.Chart) return Promise.resolve();
+    return new Promise((ok, fail) => {
+      let t = 0;
+      const iv = setInterval(() => {
+        if (window.Chart) { clearInterval(iv); ok(); }
+        else if ((t += 200) > 12000) { clearInterval(iv); window.finUI.loadScript("Chart").then(ok, fail); }
+      }, 200);
+    });
+  }
+  function mkChart(key, canvas, cfg) {
+    charts[key]?.destroy();
+    if (!canvas || !window.Chart) return null;
+    Chart.defaults.color = css("--muted");
+    Chart.defaults.borderColor = css("--line");
+    Chart.defaults.font.family = css("--sans") || "sans-serif";
+    Chart.defaults.font.size = 11;
+    charts[key] = new Chart(canvas, cfg);
+    return charts[key];
+  }
+  const num = (v, d = 2) => v == null ? "–" : Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+  const won = (v) => v == null ? "–" : `${Math.round(v).toLocaleString("ko-KR")}원`;
+  const sgn = (v, d = 2) => v == null ? "–" : `${v > 0 ? "+" : ""}${Number(v).toFixed(d)}%`;
+  const updn = (v) => v == null ? "" : v > 0 ? "ixup" : v < 0 ? "ixdown" : "";
+  const money = (v, cur) => v == null ? "–" : cur === "KRW" ? won(v) : `$${num(v)}`;
+
+  // ================================================================ 캔들 상자 (맨 위 지수 · 종목)
+  function CandleBox(root, opt) {
+    const p = opt.prefix;
+    const saved = store.get(`candle:${p}`, {});
+    const st = { symbol: opt.symbol, title: opt.title ?? "", tf: saved.tf ?? "d", n: saved.n ?? null, on: saved.on ?? MA.slice(), data: null };
+    const headHTML = `
+        <b class="ptitle" id="${p}-title"></b><span class="tiny" id="${p}-sub"></span>
+        <span class="row" style="margin-left:auto">
+          ${opt.picker ? `<span class="seg pseg" id="${p}-pick" role="group" aria-label="지수 고르기"></span>` : ""}
+          <span class="seg pseg" id="${p}-tf" role="group" aria-label="봉 단위">
+            <button type="button" data-tf="d">일봉</button><button type="button" data-tf="w">주봉</button><button type="button" data-tf="m">월봉</button>
+          </span>
+          <label class="field">봉 <select id="${p}-n"><option>60</option><option>120</option><option>250</option><option>500</option><option value="1000">1000</option></select></label>
+          ${opt.closable ? `<button type="button" class="mini" id="${p}-close">닫기</button>` : ""}
+        </span>`;
+    // 머리줄은 패널의 첫 줄(.row)에 넣는다 — fold.js 가 그 줄에 [접기]를 붙이므로 innerHTML 로 덮지 않고 앞에 끼움
+    if (opt.head) opt.head.insertAdjacentHTML("afterbegin", headHTML);
+    root.innerHTML = (opt.head ? "" : `<div class="row">${headHTML}</div>`) + `
+      <div class="row matog" id="${p}-ma" aria-label="이동평균선 켜고 끄기">
+        <span class="tiny">이동평균</span>
+        ${MA.map(k => `<label class="matag"><input type="checkbox" data-ma="${k}"><i style="--c:var(${MA_COLOR[k]})"></i>${k}</label>`).join("")}
+      </div>
+      <div class="chartbox candlebox"><canvas id="${p}-chart"></canvas></div>
+      <p class="tiny" id="${p}-info"></p>`;
+    const sync = () => {
+      for (const b of document.querySelectorAll(`#${p}-tf button`)) b.setAttribute("aria-pressed", b.dataset.tf === st.tf);
+      $(`${p}-n`).value = String(st.n ?? N_DEFAULT[st.tf]);
+      for (const c of document.querySelectorAll(`#${p}-ma input`)) c.checked = st.on.includes(+c.dataset.ma);
+      store.set(`candle:${p}`, { tf: st.tf, n: st.n, on: st.on });
+    };
+    $(`${p}-tf`).addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-tf]"); if (!b || b.dataset.tf === st.tf) return;
+      st.tf = b.dataset.tf; st.n = null; sync(); load();
+    });
+    $(`${p}-n`).addEventListener("change", () => { st.n = +$(`${p}-n`).value; sync(); load(); });
+    $(`${p}-ma`).addEventListener("change", (e) => {
+      const k = +e.target.dataset.ma; if (!k) return;
+      st.on = e.target.checked ? [...new Set([...st.on, k])] : st.on.filter(x => x !== k);
+      sync();
+      const ch = charts[p];
+      if (ch) { for (const ds of ch.data.datasets) if (ds.ma) ds.hidden = !st.on.includes(ds.ma); ch.update("none"); }
+    });
+    if (opt.closable) $(`${p}-close`).addEventListener("click", () => opt.onClose?.());
+
+    async function load() {
+      if (!st.symbol) { $(`${p}-info`).textContent = "아직 고른 종목이 없습니다."; return; }
+      $(`${p}-title`).textContent = st.title || st.symbol;
+      $(`${p}-info`).textContent = "불러오는 중… (처음 보는 종목·월봉은 과거 일봉을 받느라 10~40초 걸릴 수 있습니다)";
+      let d;
+      try { d = await api(`/candles?${new URLSearchParams({ symbol: st.symbol, tf: st.tf, n: st.n ?? N_DEFAULT[st.tf] })}`); }
+      catch (e) { $(`${p}-info`).innerHTML = `<span class="error">${esc(e.message)}</span>`; return; }
+      st.data = d;
+      await waitChart().catch(() => {});
+      draw();
+    }
+    function draw() {
+      const d = st.data; if (!d) return;
+      const title = opt.picker && d.index ? d.index.name : (st.title || d.name || d.symbol);
+      $(`${p}-title`).textContent = title;
+      const last = d.bars.at(-1), prev = d.bars.at(-2);
+      $(`${p}-sub`).innerHTML = last ? `${esc(d.symbol)} · ${esc(d.tf_label)} · 마지막 ${esc(last.end ?? last.t)} 종가 <b>${num(last.c)}</b>`
+        + (prev ? ` <span class="${updn(last.c - prev.c)}">${sgn((last.c / prev.c - 1) * 100)}</span>` : "") : "";
+      if (opt.picker && d.index) for (const b of document.querySelectorAll(`#${p}-pick button`)) b.setAttribute("aria-pressed", b.dataset.sym === d.symbol);
+      const up = css("--up") || "#c0392b", dn = css("--down") || "#2d5da1";
+      const B = d.bars, col = B.map(b => b.c >= b.o ? up : dn);
+      const alpha = (c) => c.startsWith("#") && c.length === 7 ? c + "55" : c;
+      const ds = [
+        { type: "bar", label: "_body", data: B.map(b => b.o === b.c ? [b.o * 0.9997, b.c * 1.0003] : [Math.min(b.o, b.c), Math.max(b.o, b.c)]),
+          backgroundColor: col, grouped: false, barPercentage: 0.78, categoryPercentage: 0.92, yAxisID: "y", order: 2 },
+        { type: "bar", label: "_wick", data: B.map(b => [b.l, b.h]), backgroundColor: col, grouped: false, barThickness: 1, yAxisID: "y", order: 3 },
+        ...MA.map(k => ({ type: "line", label: `MA${k}`, ma: k, data: d.ma[String(k)], borderColor: css(MA_COLOR[k]), backgroundColor: css(MA_COLOR[k]),
+          borderWidth: k >= 120 ? 1.6 : 1.1, pointRadius: 0, pointHoverRadius: 0, spanGaps: false, hidden: !st.on.includes(k), yAxisID: "y", order: 1 })),
+        { type: "bar", label: "_vol", data: B.map(b => b.v), backgroundColor: col.map(alpha), grouped: false, yAxisID: "yv", order: 4 },
+      ];
+      mkChart(p, $(`${p}-chart`), {
+        data: { labels: B.map(b => b.t), datasets: ds },
+        options: {
+          animation: false, responsive: true, maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          scales: {
+            x: { ticks: { maxTicksLimit: 8, autoSkip: true, maxRotation: 0 }, grid: { display: false } },
+            y: { position: "right", stack: "pv", stackWeight: 4, grace: "2%", beginAtZero: false },
+            yv: { position: "right", stack: "pv", stackWeight: 1, offset: true, beginAtZero: true, ticks: { display: false }, grid: { display: false } },
+          },
+          plugins: {
+            legend: { labels: { boxWidth: 14, boxHeight: 2, filter: (it) => !it.text.startsWith("_") } },
+            tooltip: {
+              filter: (it) => it.dataset.label !== "_wick" && it.raw != null,
+              callbacks: {
+                label: (c) => {
+                  const b = B[c.dataIndex];
+                  if (c.dataset.label === "_body") {
+                    const pb = B[c.dataIndex - 1];
+                    return `시가 ${num(b.o)} · 고가 ${num(b.h)} · 저가 ${num(b.l)} · 종가 ${num(b.c)}${pb ? ` (${sgn((b.c / pb.c - 1) * 100)})` : ""}`;
+                  }
+                  if (c.dataset.label === "_vol") return b.v == null ? "" : `거래량 ${Math.round(b.v).toLocaleString("ko-KR")}`;
+                  return `${c.dataset.label} ${num(c.raw)}`;
+                },
+              },
+            },
+          },
+        },
+      });
+      const notReady = MA.filter(k => !d.ma_ready[String(k)]);
+      $(`${p}-info`).innerHTML = [
+        d.index ? `<b>지수 자체가 아니라 ${esc(d.index.note)}</b>의 캔들입니다 — 미국 지수의 시가·고가·저가는 무료로 받을 곳이 없어서 같은 모양으로 움직이는 ETF 로 대신합니다(맨 위 숫자는 FRED 지수 종가).` : "",
+        `${esc(d.adjusted)} · 출처 ${esc(d.source ?? "")} · ${esc(d.first ?? "")}부터 ${d.total.toLocaleString()}개 ${esc(d.tf_label)}`,
+        `이동평균 = 최근 N개 ${esc(d.tf_label)} 종가의 평균 (MA20 = 일봉이면 약 한 달, 주봉이면 약 다섯 달)`,
+        notReady.length ? `봉이 모자라 아직 못 그리는 선: ${notReady.map(k => "MA" + k).join(", ")}` : "",
+        d.error ? `<span class="error">새로 받기 실패(있는 값으로 그림): ${esc(d.error)}</span>` : "",
+      ].filter(Boolean).join(" · ");
+    }
+    sync();
+    return {
+      show(symbol, title) { st.symbol = symbol; st.title = title ?? ""; load(); },
+      reload: load, redraw: draw, state: st,
+      setPicker(list) {
+        const el = $(`${p}-pick`); if (!el) return;
+        el.innerHTML = list.filter(x => x.symbol).map(x => `<button type="button" data-sym="${esc(x.symbol)}" title="${esc(x.note ?? "")}">${esc(x.name)}</button>`).join("");
+        el.onclick = (e) => { const b = e.target.closest("button[data-sym]"); if (b) { opt.onPick?.(b.dataset.sym); } };
+      },
+    };
+  }
+
+  // ---- 맨 위 지수 캔들
+  let top = null, topReady = false;
+  async function initTop() {
+    if (topReady) return;
+    topReady = true;
+    top = CandleBox($("f-candle"), { prefix: "ixc", head: $("f-candle-head"), picker: true, onPick: (s) => showIndex(s) });
+    let list = [];
+    try { list = (await api("/index-candles?n=5")).indices; } catch { /* 지수 목록이 없어도 SPY 로 */ }
+    top.setPicker(list);
+    showIndex(store.get("candle:ix-symbol", "SPY"));
+  }
+  function showIndex(sym) {
+    if (!top || !sym) return;
+    store.set("candle:ix-symbol", sym);
+    top.show(sym);
+  }
+  window.finCandle = {
+    showIndex: (s) => { initTop(); showIndex(s); $("f-candle").scrollIntoView({ behavior: "smooth", block: "nearest" }); },
+    reload: () => { top?.reload(); },
+  };
+
+  // ================================================================ ① 내 계좌
+  let pf = null, metric = store.get("pf:metric", "pl_rate"), pfBox = null;
+  const SCALE = { pl_rate: 40, day_rate: 4 };   // 색이 가장 짙어지는 수익률 (%)
+
+  async function loadPortfolio(refresh = "auto") {
+    $("pf-err").textContent = "";
+    $("pf-src").textContent = refresh === "now" ? "토스증권에서 받는 중…" : "불러오는 중…";
+    try { pf = await api(`/portfolio?refresh=${refresh}`); }
+    catch (e) { $("pf-err").textContent = e.message; $("pf-src").textContent = ""; return; }
+    drawPortfolio();
+  }
+
+  function drawPortfolio() {
+    const d = pf; if (!d) return;
+    const cur = d.current;
+    for (const b of document.querySelectorAll("#pf-metric button")) b.setAttribute("aria-pressed", b.dataset.m === metric);
+    $("pf-err").innerHTML = d.error ? `${esc(d.error)}${cur?.source === "manual" ? " — 아래는 직접 적은 보유 종목입니다." : ""}` : "";
+    $("pf-manual").value = (d.manual ?? []).map(m => `${m.symbol} ${m.qty} ${m.avg}${m.currency && m.currency !== (/^\d/.test(m.symbol) ? "KRW" : "USD") ? " " + m.currency : ""}`).join("\n");
+    if (!d.toss_ready && !(d.manual ?? []).length) $("pf-manualbox").open = true;
+    if (!cur || !cur.items?.length) {
+      $("pf-src").textContent = d.toss_ready ? "토스증권 계좌" : "토스증권 키 없음";
+      $("pf-cards").innerHTML = `<div class="panel empty"><b>보유 종목이 없습니다</b>${d.toss_ready ? "토스증권 계좌에 보유 종목이 없거나 아직 받지 못했습니다. [지금 받기]를 눌러 보세요." : "아래 '보유 종목 직접 적기'에 적어 주세요."}</div>`;
+      $("pf-heat").innerHTML = ""; $("pf-table").innerHTML = ""; $("pf-legend").textContent = ""; $("pf-histbox").hidden = true;
+      return;
+    }
+    const s = cur.summary;
+    $("pf-src").textContent = `${s.source_label ?? ""}${s.accounts?.length ? " " + s.accounts.join(", ") : ""} · ${cur.taken_at?.slice(5, 16) ?? ""} 기준 · 30분마다 새로`;
+    const card = (lbl, big, sub, cls = "") => `<div class="pfcard"><div class="tiny">${lbl}</div><div class="pfbig ${cls}">${big}</div><div class="tiny">${sub}</div></div>`;
+    $("pf-cards").innerHTML =
+      card("평가금액", won(s.value_krw), `매입 ${won(s.cost_krw)}`)
+      + card("계좌 수익률", sgn(s.pl_rate), `${s.pl_krw > 0 ? "+" : ""}${won(s.pl_krw)}${s.pl_rate_after_cost != null ? ` · 세금·수수료 빼면 ${sgn(s.pl_rate_after_cost)}` : ""}`, updn(s.pl_rate))
+      + card("오늘", sgn(s.day_rate), `${s.day_pl_krw > 0 ? "+" : ""}${won(s.day_pl_krw)}`, updn(s.day_rate))
+      + card("종목 · 환율", `${s.n}종목`, s.fx ? `1달러 = ${num(s.fx, 1)}원 (${esc(s.fx_source ?? "")})` : "환율 없음 — 달러 종목은 넓이에서 빠짐");
+    drawHeat(cur.items);
+    $("pf-legend").innerHTML = `넓이 = 평가금액(원화 환산) · 색 = ${metric === "pl_rate" ? "총 수익률(매입 대비)" : "오늘 수익률(전날 종가 대비)"} — `
+      + `<span class="hmscale"><i style="background:${hmColor(-SCALE[metric], metric)}"></i>−${SCALE[metric]}%<i style="background:${hmColor(0, metric)}"></i>0<i style="background:${hmColor(SCALE[metric], metric)}"></i>+${SCALE[metric]}% 이상</span> · 칸을 누르면 아래에 그 종목 캔들`
+      + (s.errors?.length ? ` · <span class="error">${esc(s.errors.join(" / "))}</span>` : "");
+    $("pf-table").innerHTML = `<thead><tr><th>종목</th><th class="num">수량</th><th class="num">평균 단가</th><th class="num">현재가</th><th class="num">평가(원)</th><th class="num">비중</th><th class="num">수익률</th><th class="num">오늘</th></tr></thead><tbody>`
+      + cur.items.map(it => `<tr class="click" data-sym="${esc(it.symbol)}" data-name="${esc(it.name)}">
+          <td><b>${esc(it.name)}</b> <span class="tiny">${esc(it.symbol)}</span></td><td class="num">${num(it.qty, it.qty % 1 ? 4 : 0)}</td>
+          <td class="num">${money(it.avg, it.currency)}</td><td class="num">${money(it.last, it.currency)}</td><td class="num">${won(it.value_krw)}</td>
+          <td class="num">${it.weight == null ? "–" : it.weight.toFixed(1) + "%"}</td>
+          <td class="num ${updn(it.pl_rate)}">${sgn(it.pl_rate)}</td><td class="num ${updn(it.day_rate)}">${sgn(it.day_rate)}</td></tr>`).join("") + "</tbody>";
+    drawHistory(d.history ?? []);
+  }
+
+  function hmColor(r, m) {
+    if (r == null) return "var(--sunk)";
+    const t = Math.min(Math.abs(r) / SCALE[m], 1);
+    return t < 0.02 ? "var(--sunk)" : `color-mix(in srgb, var(${r > 0 ? "--up" : "--down"}) ${Math.round(18 + 72 * t)}%, var(--sunk))`;
+  }
+
+  // 정사각형에 가깝게 나누기 (Bruls·Huizing·van Wijk 2000 의 squarified treemap)
+  function squarify(vals, W, H) {
+    const total = vals.reduce((a, v) => a + v, 0) || 1;
+    const areas = vals.map(v => v / total * W * H);
+    const rects = [];
+    let x = 0, y = 0, w = W, h = H, row = [], start = 0;
+    const worst = (r, side) => { const s = r.reduce((a, b) => a + b, 0), mx = Math.max(...r), mn = Math.min(...r); return Math.max(side * side * mx / (s * s), (s * s) / (side * side * mn)); };
+    const lay = (r, i0) => {
+      const s = r.reduce((a, b) => a + b, 0);
+      if (w >= h) { const cw = s / h; let yy = y; r.forEach((a, k) => { rects[i0 + k] = { x, y: yy, w: cw, h: a / cw }; yy += a / cw; }); x += cw; w -= cw; }
+      else { const rh = s / w; let xx = x; r.forEach((a, k) => { rects[i0 + k] = { x: xx, y, w: a / rh, h: rh }; xx += a / rh; }); y += rh; h -= rh; }
+    };
+    areas.forEach((a, i) => {
+      const side = Math.min(w, h);
+      if (!row.length || worst([...row, a], side) <= worst(row, side)) row.push(a);
+      else { lay(row, start); start = i; row = [a]; }
+    });
+    if (row.length) lay(row, start);
+    return rects;
+  }
+
+  function drawHeat(items) {
+    const box = $("pf-heat");
+    const list = items.filter(it => (it.value_krw ?? 0) > 0);
+    const W = box.clientWidth || 800, H = Math.max(240, Math.min(420, W * 0.42));
+    box.style.height = `${H}px`;
+    const rects = squarify(list.map(it => it.value_krw), W, H);
+    box.innerHTML = list.map((it, i) => {
+      const r = rects[i], v = it[metric], t = Math.min(Math.abs(v ?? 0) / SCALE[metric], 1), big = r.w > 90 && r.h > 54, mid = r.w > 46 && r.h > 30;
+      return `<button type="button" class="hm${t > 0.55 ? " dark" : ""}" data-sym="${esc(it.symbol)}" data-name="${esc(it.name)}"
+        style="left:${r.x / W * 100}%;top:${r.y / H * 100}%;width:${r.w / W * 100}%;height:${r.h / H * 100}%;background:${hmColor(v, metric)}"
+        title="${esc(`${it.name} (${it.symbol}) · 비중 ${it.weight ?? "–"}% · 총 수익률 ${sgn(it.pl_rate)} · 오늘 ${sgn(it.day_rate)} · 평가 ${won(it.value_krw)}`)}">
+        ${mid ? `<span class="hmn">${esc(big ? it.name : it.symbol)}</span><span class="hmr">${sgn(v)}</span>${big ? `<span class="hmw">${it.weight?.toFixed(1)}% · ${esc(it.symbol)}</span>` : ""}` : ""}
+      </button>`;
+    }).join("");
+  }
+
+  function drawHistory(h) {
+    const pts = h.filter(x => x.pl_rate != null);
+    $("pf-histbox").hidden = pts.length < 2;
+    if (pts.length < 2) return;
+    mkChart("pf-hist", $("pf-hist"), {
+      type: "line",
+      data: { labels: pts.map(x => x.day.slice(5)), datasets: [{ label: "계좌 수익률 %", data: pts.map(x => x.pl_rate), borderColor: css("--pine"), pointRadius: 2, borderWidth: 1.5, tension: 0 }] },
+      options: { animation: false, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { ticks: { callback: (v) => v + "%" } } } },
+    });
+  }
+
+  function openStock(sym, name) {
+    $("pf-candlepanel").hidden = false;
+    if (!pfBox) pfBox = CandleBox($("pf-candle"), { prefix: "pfc", head: $("pf-candle-head"), closable: true, onClose: () => { $("pf-candlepanel").hidden = true; } });
+    pfBox.show(sym, `${name || sym}`);
+    setTimeout(() => $("pf-candlepanel").scrollIntoView({ behavior: "smooth", block: "nearest" }), 50);
+  }
+
+  async function saveManual() {
+    $("pf-manual-err").textContent = "";
+    const rows = [];
+    for (const line of $("pf-manual").value.split(/\n/)) {
+      const t = line.trim().split(/[\s,]+/).filter(Boolean);
+      if (!t.length) continue;
+      if (t.length < 3) { $("pf-manual-err").textContent = `'${line.trim()}' — 티커 수량 평균단가 세 칸이 필요합니다`; return; }
+      rows.push({ symbol: t[0].toUpperCase(), qty: +t[1].replace(/,/g, ""), avg: +t[2].replace(/,/g, ""), ...(t[3] ? { currency: t[3].toUpperCase() } : {}) });
+    }
+    if (rows.some(r => !(r.qty > 0) || !(r.avg > 0))) { $("pf-manual-err").textContent = "수량과 평균 단가는 0 보다 큰 숫자여야 합니다"; return; }
+    try { await api("/portfolio/manual", { method: "PUT", body: { rows } }); }
+    catch (e) { $("pf-manual-err").textContent = e.message; return; }
+    await loadPortfolio("no");
+    loadPool();
+  }
+
+  // ================================================================ ① 상관계수 실험실
+  const lab = {
+    basket: store.get("corr:basket", null), pool: null, res: null,
+    period: store.get("corr:period", "1y"), wmode: store.get("corr:wmode", "equal"), cap: store.get("corr:cap", "0.35"),
+    custom: store.get("corr:custom", {}), seq: 0, timer: null, pair: null,
+  };
+  const nameOf = (s) => lab.pool?.names?.[s] ?? s;
+
+  async function loadPool() {
+    try { lab.pool = await api("/corr/pool"); } catch (e) { $("c-err").textContent = e.message; return; }
+    if (!Array.isArray(lab.basket) || !lab.basket.length) {
+      lab.basket = (lab.pool.held.length >= 2 ? lab.pool.held : [...lab.pool.held, ...lab.pool.tracked]).slice(0, 6);
+    }
+    drawPool(); drawBasket();
+  }
+
+  function chip(sym, from, extra = "") {
+    const inB = lab.basket.includes(sym);
+    return `<span class="dchip${inB && from === "pool" ? " in" : ""}" draggable="true" data-dsym="${esc(sym)}" data-from="${from}" tabindex="0"
+      title="${esc(nameOf(sym))} (${esc(sym)}) — 끌어서 바구니로${from === "pool" ? " · 누르면 넣고 빼기" : ""}">${from === "basket" ? `<b class="cidx"></b>` : ""}${esc(nameOf(sym) === sym ? sym : nameOf(sym))}<span class="tiny"> ${nameOf(sym) === sym ? "" : esc(sym)}</span>${extra}</span>`;
+  }
+
+  function drawPool() {
+    const P = lab.pool; if (!P) return;
+    const grp = (title, list, from = "pool", x = false) => list.length ? `<div class="cgrp"><div class="tiny">${title}</div><div class="cchips">${list.map(s => chip(s, from, x ? `<button type="button" class="cx" data-xdel="${esc(s)}" title="모음에서 빼기">×</button>` : "")).join("")}</div></div>` : "";
+    $("c-pool").innerHTML = `<div class="row"><b class="tiny">종목 모음</b><span class="tiny">← 바구니에서 끌어내면 빠짐</span></div>`
+      + grp("★ 내 계좌", P.held) + grp("관심 기업 (③)", P.tracked) + grp("직접 넣은 종목", P.extra, "pool", true)
+      + `<form class="row" id="c-addform" style="margin-top:6px"><input type="text" id="c-add" placeholder="티커 넣기 (예: PLTR, AAPL, 005930)" style="width:200px" maxlength="12"><button type="submit" class="mini">넣기</button><span class="error" id="c-adderr"></span></form>`
+      + (P.baskets.length ? `<div class="cgrp"><div class="tiny">저장한 바구니 — 누르면 불러오기</div><div class="cchips">${P.baskets.map((b, i) => `<span class="bchip" data-bload="${i}" title="${esc(b.symbols.join(", "))}">${esc(b.name)} <span class="tiny">${b.symbols.length}</span><button type="button" class="cx" data-bdel="${i}" title="지우기">×</button></span>`).join("")}</div></div>` : "")
+      + `<form class="row" id="c-saveform" hidden style="margin-top:6px"><input type="text" id="c-savename" placeholder="바구니 이름 (예: AI 반도체 + 방어주)" maxlength="40" style="width:220px"><button type="submit" class="mini">저장</button><button type="button" class="mini" id="c-savecancel">그만</button></form>`;
+  }
+
+  function drawBasket() {
+    $("c-chips").innerHTML = lab.basket.length ? lab.basket.map((s, i) => `<span class="slot" data-slot="${i}">${chip(s, "basket", `<button type="button" class="cx" data-bx="${i}" title="바구니에서 빼기">×</button>`)}</span>`).join("")
+      : `<span class="tiny cempty">여기로 종목을 끌어 놓으세요 (둘 이상)</span>`;
+    $("c-count").textContent = `${lab.basket.length}개 (최대 20)`;
+    for (const el of document.querySelectorAll("#c-chips .cidx")) el.textContent = (+el.closest(".slot").dataset.slot + 1);
+    for (const el of document.querySelectorAll("#c-pool .dchip")) el.classList.toggle("in", lab.basket.includes(el.dataset.dsym));
+    store.set("corr:basket", lab.basket);
+    schedule();
+  }
+
+  function schedule() { clearTimeout(lab.timer); lab.timer = setTimeout(compute, 250); }
+
+  // 끌어 놓기: from(어디서) → 어디에 놓았나
+  function dropTo(info, target) {
+    const b = lab.basket.slice();
+    const at = b.indexOf(info.sym);
+    if (target.kind === "slot") {
+      const j = target.idx; if (j < 0 || j >= b.length) return;
+      if (at >= 0) { [b[at], b[j]] = [b[j], b[at]]; }        // 바구니 안끼리(또는 이미 든 종목) → 서로 자리 바꾸기
+      else b[j] = info.sym;                                  // 모음에서 → 그 자리 종목과 바꾸기(원래 종목은 빠짐)
+    } else if (target.kind === "basket") {
+      if (at >= 0) { b.splice(at, 1); b.push(info.sym); }   // 맨 뒤로
+      else if (b.length < 20) b.push(info.sym);
+      else { $("c-err").textContent = "바구니는 20개까지입니다"; return; }
+    } else if (target.kind === "pool") {
+      if (at >= 0) b.splice(at, 1);
+    }
+    lab.basket = b;
+    drawBasket();
+  }
+
+  function targetOf(el) {
+    const slot = el.closest("[data-slot]");
+    if (slot) return { kind: "slot", idx: +slot.dataset.slot };
+    if (el.closest("#c-basket")) return { kind: "basket" };
+    if (el.closest("#c-pool")) return { kind: "pool" };
+    return null;
+  }
+
+  function bindDnD() {
+    const root = $("fv-portfolio");
+    root.addEventListener("dragstart", (e) => {
+      const c = e.target.closest?.("[data-dsym]"); if (!c) return;
+      e.dataTransfer.setData("text/plain", JSON.stringify({ sym: c.dataset.dsym, from: c.dataset.from }));
+      e.dataTransfer.effectAllowed = "move";
+      c.classList.add("dragging");
+      root.classList.add("dragging-on");
+    });
+    root.addEventListener("dragend", (e) => {
+      e.target.closest?.("[data-dsym]")?.classList.remove("dragging");
+      root.classList.remove("dragging-on");
+      for (const x of root.querySelectorAll(".over")) x.classList.remove("over");
+    });
+    root.addEventListener("dragover", (e) => {
+      const t = targetOf(e.target); if (!t) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = "move";
+      for (const x of root.querySelectorAll(".over")) x.classList.remove("over");
+      (e.target.closest("[data-slot]") ?? e.target.closest("#c-basket, #c-pool"))?.classList.add("over");
+    });
+    root.addEventListener("drop", (e) => {
+      const t = targetOf(e.target); if (!t) return;
+      e.preventDefault();
+      for (const x of root.querySelectorAll(".over")) x.classList.remove("over");
+      let info; try { info = JSON.parse(e.dataTransfer.getData("text/plain")); } catch { return; }
+      if (info?.sym) dropTo(info, t);
+    });
+  }
+
+  async function compute() {
+    const syms = lab.basket;
+    $("c-err").textContent = "";
+    if (syms.length < 2) {
+      $("c-matrix").innerHTML = ""; $("c-sets").innerHTML = ""; $("c-stocks").innerHTML = ""; $("c-pairs").innerHTML = ""; $("c-scale").textContent = "";
+      $("c-info").textContent = "바구니에 종목을 둘 이상 넣어 주세요"; return;
+    }
+    const seq = ++lab.seq;
+    $("c-info").textContent = "계산 중… (처음 보는 종목은 일봉을 받느라 몇 초 걸립니다)";
+    const q = new URLSearchParams({ symbols: syms.join(","), period: lab.period, cap: lab.cap });
+    if (lab.wmode === "custom") q.set("weights", syms.map(s => `${s}:${lab.custom[s] ?? 1}`).join(","));
+    let r;
+    try { r = await api(`/corr?${q}`); }
+    catch (e) { if (seq === lab.seq) { $("c-err").textContent = e.message; $("c-info").textContent = ""; } return; }
+    if (seq !== lab.seq) return;   // 그사이 바구니가 또 바뀜
+    lab.res = r;
+    drawCorr();
+    if (lab.pair) openPair(lab.pair.a, lab.pair.b);
+  }
+
+  function corrBg(v) {
+    if (v == null) return "transparent";
+    const t = Math.min(Math.abs(v), 1);
+    return `color-mix(in srgb, var(${v >= 0 ? "--corrhi" : "--corrlo"}) ${Math.round(6 + 74 * t)}%, var(--card))`;
+  }
+
+  function drawCorr() {
+    const r = lab.res; if (!r) return;
+    const S = r.symbols, N = r.names, n = S.length;
+    $("c-info").textContent = `${r.start} ~ ${r.end} · 함께 거래된 ${r.n_days}일의 일간 수익률 · 평균 상관 ${r.avg_corr ?? "–"}`
+      + (r.dropped.length ? ` · 자료가 없어 뺀 종목: ${r.dropped.join(", ")}` : "")
+      + (r.mixed_markets ? " · 국내·미국이 섞임(두 나라가 모두 연 날만, 시차 때문에 상관이 낮게 나옴)" : "");
+    if (Object.keys(r.errors ?? {}).length) $("c-err").textContent = Object.values(r.errors).join(" / ");
+    const head = `<thead><tr><th></th>${S.map((s, i) => `<th class="cmh" data-slot="${lab.basket.indexOf(s)}"><span draggable="true" data-dsym="${esc(s)}" data-from="basket" title="${esc(N[i])} — 끌어서 다른 종목과 바꾸기">${esc(s)}</span></th>`).join("")}<th class="num">평균</th></tr></thead>`;
+    const body = S.map((s, i) => `<tr><th class="cmr" data-slot="${lab.basket.indexOf(s)}"><span draggable="true" data-dsym="${esc(s)}" data-from="basket"><b>${esc(N[i])}</b>${N[i] !== s ? ` <span class="tiny">${esc(s)}</span>` : ""}</span></th>`
+      + S.map((t, j) => {
+        const v = r.matrix[i][j];
+        return i === j ? `<td class="cself">1</td>` : `<td class="cv${Math.abs(v) >= 0.6 ? " dark" : ""}" data-i="${i}" data-j="${j}" style="background:${corrBg(v)}" title="${esc(`${N[i]} × ${N[j]} 상관 ${v} — 누르면 시간에 따른 변화`)}">${v == null ? "–" : v.toFixed(2)}</td>`;
+      }).join("") + `<td class="num tiny">${r.avg_corr_each[i]?.toFixed(2) ?? "–"}</td></tr>`).join("");
+    $("c-matrix").innerHTML = head + "<tbody>" + body + "</tbody>";
+    $("c-scale").innerHTML = `<span class="hmscale"><i style="background:${corrBg(-1)}"></i>−1 반대로<i style="background:${corrBg(0)}"></i>0 서로 무관<i style="background:${corrBg(1)}"></i>+1 같이</span> · 칸을 누르면 아래에 두 종목의 상관이 시간에 따라 어떻게 바뀌었는지`;
+
+    const sets = r.sets, order = ["equal", "account", "custom", "minvar"].filter(k => sets[k]);
+    if (lab.wmode === "account" && !sets.account) $("c-err").textContent = (($("c-err").textContent ? $("c-err").textContent + " / " : "") + "바구니에 내 계좌 종목이 없어 '내 계좌 비중'을 계산할 수 없습니다 — 같은 비중으로 보여 줍니다");
+    const sel = sets[lab.wmode] ? lab.wmode : "equal";
+    $("c-sets").innerHTML = `<thead><tr><th>비중</th><th class="num">바구니 변동성</th><th class="num">종목 변동성 평균</th><th class="num">분산 비율</th></tr></thead><tbody>`
+      + order.map(k => `<tr class="click${k === sel ? " on" : ""}" data-wmode="${k}"><td>${esc(sets[k].label)}${k === "account" && sets.account.held.length < n ? ` <span class="tiny">(계좌에 없는 종목은 0%)</span>` : ""}</td>
+          <td class="num"><b>${sets[k].vol.toFixed(1)}%</b></td><td class="num">${sets[k].avg_vol.toFixed(1)}%</td><td class="num">${sets[k].div_ratio?.toFixed(2) ?? "–"}</td></tr>`).join("") + "</tbody>";
+    const pr = (lst) => lst.map(p => `${esc(nameOf(p.a))} × ${esc(nameOf(p.b))} <b>${p.r.toFixed(2)}</b>`).join(" · ");
+    $("c-pairs").innerHTML = `<div><b>가장 따로 움직이는 짝</b> (섞으면 위험이 많이 줄어듦)<br>${pr(r.pairs_low)}</div><div style="margin-top:6px"><b>가장 닮은 짝</b> (둘 다 들고 있으면 사실상 한 종목에 몰린 것과 비슷)<br>${pr(r.pairs_high)}</div>`;
+    const W = sets[sel];
+    $("c-stocks").innerHTML = `<thead><tr><th>종목</th><th class="num">연 변동성</th><th class="num">${esc(r.period_label)} 수익률</th><th class="num">다른 종목과 평균 상관</th><th class="num">비중 (${esc(W.label)})</th><th class="num">위험 기여</th></tr></thead><tbody>`
+      + S.map((s, i) => `<tr><td><b>${esc(N[i])}</b> <span class="tiny">${esc(s)}</span></td><td class="num">${r.vol[i].toFixed(1)}%</td>
+          <td class="num ${updn(r.ret[i])}">${sgn(r.ret[i], 1)}</td><td class="num">${r.avg_corr_each[i]?.toFixed(2) ?? "–"}</td>
+          <td class="num">${sel === "custom" ? `<input type="number" class="cw" data-cw="${esc(s)}" min="0" step="1" value="${lab.custom[s] ?? 1}" style="width:64px" title="비율(합이 100 이 아니어도 됨)"> → ` : ""}${W.w[i].toFixed(1)}%</td>
+          <td class="num">${W.rc[i] == null ? "–" : `<span class="rcbar" style="--w:${Math.max(0, Math.min(W.rc[i], 100))}%"></span>${W.rc[i].toFixed(1)}%`}</td></tr>`).join("") + "</tbody>";
+    $("c-advice").textContent = `비중·최소 분산은 ${r.not_advice}`;
+  }
+
+  async function openPair(a, b) {
+    lab.pair = { a, b };
+    $("c-pairbox").hidden = false;
+    $("c-pairtitle").textContent = `${nameOf(a)} × ${nameOf(b)} — 불러오는 중…`;
+    let d;
+    try { d = await api(`/corr/pair?${new URLSearchParams({ a, b, period: lab.period, window: $("c-window").value })}`); }
+    catch (e) { $("c-pairtitle").textContent = e.message; return; }
+    await waitChart().catch(() => {});
+    $("c-pairtitle").textContent = `${d.name_a} × ${d.name_b} · ${d.period_label} 전체 상관 ${d.corr?.toFixed(2) ?? "–"}`;
+    mkChart("c-roll", $("c-roll"), {
+      type: "line",
+      data: { labels: d.roll_dates, datasets: [{ label: `굴러가는 ${d.window}거래일 상관`, data: d.roll, borderColor: css("--clay"), pointRadius: 0, borderWidth: 1.4 },
+        { label: "0", data: d.roll_dates.map(() => 0), borderColor: css("--line"), pointRadius: 0, borderWidth: 1, borderDash: [4, 3] }] },
+      options: { animation: false, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
+        scales: { x: { ticks: { maxTicksLimit: 6, maxRotation: 0 } }, y: { min: -1, max: 1 } },
+        plugins: { legend: { labels: { boxWidth: 12, filter: (it) => it.text !== "0" } } } },
+    });
+    mkChart("c-norm", $("c-norm"), {
+      type: "line",
+      data: { labels: d.dates, datasets: [
+        { label: `${d.name_a} (처음 = 100)`, data: d.a_norm, borderColor: css("--indigo"), pointRadius: 0, borderWidth: 1.4 },
+        { label: `${d.name_b} (처음 = 100)`, data: d.b_norm, borderColor: css("--gold"), pointRadius: 0, borderWidth: 1.4 }] },
+      options: { animation: false, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
+        scales: { x: { ticks: { maxTicksLimit: 6, maxRotation: 0 } } }, plugins: { legend: { labels: { boxWidth: 12 } } } },
+    });
+  }
+
+  async function saveBasket(name) {
+    const P = lab.pool; if (!P || lab.basket.length < 2) return;
+    const list = P.baskets.filter(b => b.name !== name);
+    list.unshift({ name, symbols: lab.basket.slice(), weights: lab.wmode === "custom" ? Object.fromEntries(lab.basket.map(s => [s, +(lab.custom[s] ?? 1)])) : null });
+    try { P.baskets = await api("/corr/baskets", { method: "PUT", body: { baskets: list } }); }
+    catch (e) { $("c-err").textContent = e.message; return; }
+    drawPool();
+  }
+  async function deleteBasket(i) {
+    const P = lab.pool; const list = P.baskets.filter((_, k) => k !== i);
+    try { P.baskets = await api("/corr/baskets", { method: "PUT", body: { baskets: list } }); } catch (e) { $("c-err").textContent = e.message; return; }
+    drawPool();
+  }
+
+  function bindLab() {
+    bindDnD();
+    $("c-period").value = lab.period; $("c-wmode").value = lab.wmode; $("c-cap").value = lab.cap;
+    $("c-period").addEventListener("change", () => { lab.period = $("c-period").value; store.set("corr:period", lab.period); compute(); });
+    $("c-wmode").addEventListener("change", () => { lab.wmode = $("c-wmode").value; store.set("corr:wmode", lab.wmode); compute(); });
+    $("c-cap").addEventListener("change", () => { lab.cap = $("c-cap").value; store.set("corr:cap", lab.cap); compute(); });
+    $("c-window").addEventListener("change", () => { if (lab.pair) openPair(lab.pair.a, lab.pair.b); });
+    $("c-pairclose").addEventListener("click", () => { $("c-pairbox").hidden = true; lab.pair = null; });
+    $("c-held").addEventListener("click", () => { if (lab.pool?.held.length) { lab.basket = lab.pool.held.slice(0, 20); drawBasket(); } });
+    $("c-clear").addEventListener("click", () => { lab.basket = []; drawBasket(); });
+    $("c-save").addEventListener("click", () => {
+      const f = $("c-saveform"); if (!f) return;
+      f.hidden = false; $("c-savename").focus(); f.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+    $("c-sets").addEventListener("click", (e) => {
+      const tr = e.target.closest("tr[data-wmode]"); if (!tr) return;
+      lab.wmode = tr.dataset.wmode; $("c-wmode").value = lab.wmode; store.set("corr:wmode", lab.wmode); drawCorr();
+    });
+    $("c-stocks").addEventListener("change", (e) => {
+      const s = e.target.dataset?.cw; if (!s) return;
+      lab.custom[s] = Math.max(0, +e.target.value || 0); store.set("corr:custom", lab.custom); compute();
+    });
+    $("c-matrix").addEventListener("click", (e) => {
+      const td = e.target.closest("td[data-i]"); if (!td || !lab.res) return;
+      openPair(lab.res.symbols[+td.dataset.i], lab.res.symbols[+td.dataset.j]);
+      setTimeout(() => $("c-pairbox").scrollIntoView({ behavior: "smooth", block: "nearest" }), 80);
+    });
+    const root = $("fv-portfolio");
+    root.addEventListener("click", async (e) => {
+      const bx = e.target.closest("[data-bx]");
+      if (bx) { lab.basket.splice(+bx.dataset.bx, 1); drawBasket(); return; }
+      const xd = e.target.closest("[data-xdel]");
+      if (xd) { e.stopPropagation(); await api(`/corr/extra/${encodeURIComponent(xd.dataset.xdel)}`, { method: "DELETE" }).catch(() => {}); lab.basket = lab.basket.filter(s => s !== xd.dataset.xdel); await loadPool(); return; }
+      const bd = e.target.closest("[data-bdel]");
+      if (bd) { e.stopPropagation(); deleteBasket(+bd.dataset.bdel); return; }
+      const bl = e.target.closest("[data-bload]");
+      if (bl) {
+        const b = lab.pool.baskets[+bl.dataset.bload]; lab.basket = b.symbols.slice();
+        if (b.weights) { lab.custom = { ...lab.custom, ...b.weights }; lab.wmode = "custom"; $("c-wmode").value = "custom"; store.set("corr:custom", lab.custom); }
+        drawBasket(); return;
+      }
+      if (e.target.id === "c-savecancel") { $("c-saveform").hidden = true; return; }
+      const pc = e.target.closest("#c-pool [data-dsym]");
+      if (pc) {
+        const s = pc.dataset.dsym;
+        lab.basket = lab.basket.includes(s) ? lab.basket.filter(x => x !== s) : (lab.basket.length < 20 ? [...lab.basket, s] : lab.basket);
+        drawBasket(); return;
+      }
+      const hm = e.target.closest("#pf-heat [data-sym], #pf-table tr[data-sym]");
+      if (hm) openStock(hm.dataset.sym, hm.dataset.name);
+    });
+    root.addEventListener("keydown", (e) => {   // 키보드: 칩에서 Enter = 누르기
+      if (e.key === "Enter" && e.target.matches?.("[data-dsym]")) e.target.click();
+    });
+    root.addEventListener("submit", async (e) => {
+      if (e.target.id === "c-addform") {
+        e.preventDefault();
+        const v = $("c-add").value.trim().toUpperCase(); if (!v) return;
+        $("c-adderr").textContent = "받는 중…";
+        try { await api("/corr/extra", { method: "POST", body: { symbol: v } }); }
+        catch (err) { $("c-adderr").textContent = err.message; return; }
+        if (!lab.basket.includes(v) && lab.basket.length < 20) lab.basket.push(v);
+        await loadPool();
+      } else if (e.target.id === "c-saveform") {
+        e.preventDefault();
+        const name = $("c-savename").value.trim(); if (!name) return;
+        await saveBasket(name);
+      }
+    });
+    $("pf-metric").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-m]"); if (!b) return;
+      metric = b.dataset.m; store.set("pf:metric", metric); drawPortfolio();
+    });
+    $("pf-refresh").addEventListener("click", () => loadPortfolio("now"));
+    $("pf-manual-save").addEventListener("click", saveManual);
+    if (window.ResizeObserver) {
+      let w = 0;
+      new ResizeObserver(() => { const nw = $("pf-heat").clientWidth; if (Math.abs(nw - w) > 8 && pf?.current?.items) { w = nw; drawHeat(pf.current.items); } }).observe($("pf-heat"));
+    }
+  }
+
+  // ================================================================ 이어 붙이기
+  let bound = false;
+  async function showPortfolio() {
+    if (!bound) { bound = true; bindLab(); await loadPortfolio("auto"); await loadPool(); return; }
+    drawPortfolio(); drawCorr();
+  }
+  document.addEventListener("finportfolio", () => { showPortfolio().catch(e => { $("pf-err").textContent = e.message; }); });
+  document.addEventListener("tabshown", (e) => { if (e.detail === "finance") initTop(); });
+  // 명암을 바꾸면 차트·히트맵 색도 다시
+  document.addEventListener("click", (e) => {
+    if (e.target.id !== "theme") return;
+    setTimeout(() => { top?.redraw(); pfBox?.redraw(); if (bound) { drawPortfolio(); drawCorr(); } }, 60);
+  });
+})();

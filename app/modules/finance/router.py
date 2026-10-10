@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.core import memory
-from app.modules.finance import analysis, collect, dossier, scheduler, store
+from app.modules.finance import analysis, collect, dossier, portfolio, scheduler, store
 
 router = APIRouter(prefix="/api/finance", tags=["금융"])
 
@@ -35,7 +35,7 @@ def finance_meta():
 
 
 class RefreshIn(BaseModel):
-    part: Literal["all", "macro", "prices", "companies", "consensus", "indices"] = "all"
+    part: Literal["all", "macro", "prices", "companies", "consensus", "indices", "candles"] = "all"
 
 
 @router.post("/refresh", status_code=202)
@@ -279,3 +279,96 @@ def dossier_patch(ticker: str, body: DossierPatch):
 def dossier_delete(ticker: str):
     dossier.delete_dossier(ticker)
     return Response(status_code=204)
+
+
+# ---- ① 내 포트폴리오 · 상관 + 지수 캔들 (v20, portfolio.py)
+
+@router.get("/index-candles")
+def index_candles(n: int = Query(40, ge=5, le=120)):
+    """맨 위 지수 칸의 작은 캔들 (지수를 따라가는 ETF 일봉으로 대신)."""
+    return portfolio.index_candles(n)
+
+
+@router.get("/candles")
+def candles(symbol: str, tf: Literal["d", "w", "m"] = "d", n: int = Query(250, ge=20, le=2000)):
+    """캔들(일·주·월봉) + 이동평균 5·10·20·60·120·200. 처음 보는 종목은 받는 데 몇 초~1분."""
+    return _guard(portfolio.candles, symbol, tf, n)
+
+
+@router.get("/portfolio")
+def portfolio_get(refresh: Literal["auto", "now", "no"] = "auto"):
+    """내 계좌: 토스증권 보유 종목(읽기만, 30분 넘었으면 새로) 또는 직접 적은 보유 종목."""
+    return _guard(portfolio.portfolio, refresh)
+
+
+class ManualRow(BaseModel):
+    symbol: str = Field(min_length=1, max_length=12)
+    qty: float = Field(gt=0)
+    avg: float = Field(gt=0)
+    currency: Optional[Literal["KRW", "USD"]] = None
+    name: Optional[str] = Field(None, max_length=60)
+
+
+class ManualIn(BaseModel):
+    rows: list[ManualRow] = Field(default_factory=list, max_length=60)
+
+
+@router.put("/portfolio/manual")
+def portfolio_manual(m: ManualIn):
+    return _guard(portfolio.set_manual, [r.model_dump() for r in m.rows])
+
+
+@router.get("/corr")
+def corr(symbols: str, period: Literal["3m", "6m", "1y", "3y"] = "1y", cap: float = Query(1.0, ge=0.05, le=1.0),
+         weights: Optional[str] = None):
+    """종목 간 상관계수 (일간 수익률). symbols = 쉼표로, weights = '티커:비중,…'(선택)."""
+    syms = [s for s in symbols.split(",") if s.strip()]
+    w = None
+    if weights:
+        w = {}
+        for part in weights.split(","):
+            if ":" in part:
+                k, v = part.split(":", 1)
+                w[k.strip().upper()] = v
+    return _guard(portfolio.correlation, syms, period, w, cap)
+
+
+@router.get("/corr/pair")
+def corr_pair(a: str, b: str, period: Literal["3m", "6m", "1y", "3y"] = "1y", window: int = Query(60, ge=20, le=250)):
+    return _guard(portfolio.correlation_pair, a, b, period, window)
+
+
+@router.get("/corr/pool")
+def corr_pool():
+    return portfolio.pool()
+
+
+class SymbolIn(BaseModel):
+    symbol: str = Field(min_length=1, max_length=12)
+
+
+@router.post("/corr/extra", status_code=201)
+def corr_extra(s: SymbolIn):
+    """실험실 종목 모음에 종목 넣기 (일봉을 받아 보고 있으면 넣음)."""
+    return _guard(portfolio.add_extra, s.symbol)
+
+
+@router.delete("/corr/extra/{symbol}")
+def corr_extra_delete(symbol: str):
+    return portfolio.remove_extra(symbol)
+
+
+class BasketIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    symbols: list[str] = Field(min_length=2, max_length=20)
+    weights: Optional[dict[str, float]] = None
+    saved_at: Optional[str] = None
+
+
+class BasketsIn(BaseModel):
+    baskets: list[BasketIn] = Field(default_factory=list, max_length=30)
+
+
+@router.put("/corr/baskets")
+def corr_baskets(b: BasketsIn):
+    return _guard(portfolio.save_baskets, [x.model_dump() for x in b.baskets])

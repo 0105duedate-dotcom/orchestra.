@@ -15,7 +15,9 @@
   2. 발급된 client_id 와 client_secret 을 .env 에 적기
        TOSS_CLIENT_ID=여기에client_id
        TOSS_CLIENT_SECRET=여기에client_secret
-  3. orchestra 는 시세 조회(일봉 /api/v1/candles)만 씁니다. 주문·계좌 기능은 쓰지 않습니다.
+  3. orchestra 는 시세 조회(일봉 /api/v1/candles)·환율과, 2026-10 부터 내 계좌 '보유 종목 조회'(/api/v1/accounts·/api/v1/holdings, 읽기만)를 씁니다.
+     주문 기능은 절대 쓰지 않습니다. 계좌 조회가 막히면(권한) WTS 설정 > Open API 에서 계좌·자산 조회가 켜져 있는지 확인하고,
+     그동안은 금융 탭 ① '보유 종목 직접 적기'를 쓰면 됩니다. 계좌 정보는 노트북 DB(data\orchestra.db)에만 남고 화면엔 계좌 번호 끝 4자리만 보입니다.
      처음 한 번은 종목마다 15년치를 200일씩 넘겨 받아서 1~3분 걸리고, 그다음부터는 최근 1년만 다시 받습니다.
   문서: https://developers.tossinvest.com/docs (규격 https://openapi.tossinvest.com/openapi-docs/latest/openapi.json)
   주의: client_secret 은 비밀번호와 같습니다. 새어 나갔다고 생각되면 WTS 에서 바로 다시 발급(재발급)하세요.

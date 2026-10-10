@@ -825,3 +825,79 @@ pre.add { background: color-mix(in srgb, var(--pine) 12%, transparent); border: 
   .jdr.claude, .jdr.byeong { margin-left: 0; margin-right: 0; }
   .jdslots td.wrap { min-width: 180px; }
 }
+
+/* ── 금융 ① 내 포트폴리오 · 상관 + 지수 캔들 (v20) ── */
+:root { --up: #c0392b; --down: #2d5da1; --corrhi: #b5523f; --corrlo: #3b6fb0;
+        --ma5: #c9a227; --ma10: #2e8b57; --ma20: #8e44ad; --ma60: #3b5b8c; --ma120: #d35400; --ma200: #1e2724; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme=light]) { --up: #ff7a6b; --down: #7fb0ff; --corrhi: #d9806d; --corrlo: #6f9fe0;
+    --ma5: #e6c35c; --ma10: #5fc08a; --ma20: #c08ae0; --ma60: #8fb0e6; --ma120: #f0954d; --ma200: #e3e7e1; }
+}
+:root[data-theme=dark] { --up: #ff7a6b; --down: #7fb0ff; --corrhi: #d9806d; --corrlo: #6f9fe0;
+  --ma5: #e6c35c; --ma10: #5fc08a; --ma20: #c08ae0; --ma60: #8fb0e6; --ma120: #f0954d; --ma200: #e3e7e1; }
+.pseg button[aria-pressed=true] { background: var(--ink); color: var(--paper); }
+.ix .spark.candles line { stroke-width: 0.8; }
+.ix .spark.candles g.ixup line { stroke: var(--up); } .ix .spark.candles g.ixdown line { stroke: var(--down); }
+.ix .spark.candles g.ixup rect { fill: var(--up); } .ix .spark.candles g.ixdown rect { fill: var(--down); }
+.ix .spark.candles { height: 32px; }
+.chartbox.candlebox { height: 420px; }
+@media (max-width: 720px) { .chartbox.candlebox { height: 320px; } }
+.matog { gap: 8px; margin: 6px 0 0; }
+.matag { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: var(--muted); cursor: pointer; }
+.matag i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; background: var(--c); }
+.matag input { margin: 0; }
+
+.pfcards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+.pfcards .panel.empty { grid-column: 1 / -1; margin: 0; }
+.pfcard { background: var(--paper); border: 1px solid var(--line); border-radius: 4px; padding: 8px 11px; min-width: 0; }
+.pfbig { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pfbig.ixup, td.ixup, span.ixup { color: var(--up); } .pfbig.ixdown, td.ixdown, span.ixdown { color: var(--down); }
+@media (max-width: 720px) { .pfcards { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pfbig { font-size: 16px; } }
+.heatmap { position: relative; width: 100%; height: 300px; margin: 4px 0 6px; border-radius: 4px; overflow: hidden; background: var(--sunk); }
+.hm { position: absolute; box-sizing: border-box; border: 1px solid var(--card); border-radius: 2px; padding: 4px 6px; text-align: left;
+      display: flex; flex-direction: column; justify-content: center; gap: 1px; overflow: hidden; cursor: pointer; font: inherit; color: var(--ink); }
+.hm:hover { outline: 2px solid var(--ink); outline-offset: -2px; z-index: 1; }
+.hm.dark { color: #fff; }
+.hm .hmn { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hm .hmr { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.hm .hmw { font-size: 10.5px; opacity: .85; }
+.hmscale { display: inline-flex; align-items: center; gap: 4px; }
+.hmscale i { display: inline-block; width: 16px; height: 10px; border-radius: 2px; border: 1px solid var(--line); margin-left: 4px; }
+
+.corrwrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; margin-bottom: 10px; }
+@media (max-width: 720px) { .corrwrap { grid-template-columns: 1fr; } }
+.cpool, .cbasket { border: 1px dashed var(--line); border-radius: 4px; padding: 8px 10px; min-height: 120px; background: var(--paper); }
+.cbasket { border-style: solid; border-color: var(--pine); }
+.cpool.over, .cbasket.over { background: var(--sunk); }
+.cgrp { margin-top: 6px; }
+.cchips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; }
+.dchip { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 14px;
+         background: var(--card); cursor: grab; user-select: none; white-space: nowrap; }
+.dchip:hover { border-color: var(--pine); }
+.dchip.in { opacity: .45; border-style: dashed; }
+.dchip.dragging { opacity: .35; }
+.dchip .cidx { font-size: 10px; color: var(--muted); margin-right: 2px; }
+.slot { display: inline-flex; border-radius: 16px; }
+.slot.over { outline: 2px solid var(--gold); outline-offset: 1px; }
+.slot .dchip { border-color: var(--pine); }
+.cx { border: none; background: none; color: var(--muted); cursor: pointer; padding: 0 0 0 3px; font-size: 13px; line-height: 1; }
+.cx:hover { color: var(--clay); }
+.bchip { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; padding: 3px 8px; border: 1px solid var(--gold); color: var(--gold); border-radius: 3px; cursor: pointer; }
+.cempty { padding: 18px 4px; }
+.dragging-on .cbasket { box-shadow: 0 0 0 3px color-mix(in srgb, var(--pine) 25%, transparent); }
+table.corrmx { border-collapse: separate; border-spacing: 2px; font-size: 12px; margin-top: 4px; }
+table.corrmx th { font-weight: 500; color: var(--muted); font-size: 11px; padding: 3px 6px; white-space: nowrap; text-align: center; }
+table.corrmx th.cmr { text-align: left; color: var(--ink); }
+table.corrmx th [draggable] { cursor: grab; display: inline-block; padding: 1px 4px; border-radius: 3px; }
+table.corrmx th.over [draggable] { outline: 2px solid var(--gold); }
+table.corrmx td { min-width: 52px; height: 30px; text-align: center; font-variant-numeric: tabular-nums; border-radius: 2px; }
+table.corrmx td.cv { cursor: pointer; }
+table.corrmx td.cv:hover { outline: 2px solid var(--ink); outline-offset: -2px; }
+table.corrmx td.cv.dark { color: #fff; font-weight: 700; }
+table.corrmx td.cself { color: var(--muted); background: var(--sunk); }
+.cstats { margin-top: 10px; align-items: start; }
+table.ftable tr.on td { background: var(--sunk); font-weight: 700; }
+.rcbar { display: inline-block; width: 48px; height: 6px; margin-right: 6px; vertical-align: middle; border-radius: 3px;
+         background: linear-gradient(90deg, var(--clay) var(--w), var(--sunk) var(--w)); }
+.cbad { color: var(--corrhi); font-weight: 700; } .cgood { color: var(--corrlo); font-weight: 700; }
+.cstats > div, .corrwrap > div { min-width: 0; }

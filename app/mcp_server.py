@@ -23,6 +23,7 @@ from app.core import authors, memory  # noqa: E402
 from app.core.db import init_db  # noqa: E402
 from app.modules.finance import collect as fin_collect  # noqa: E402
 from app.modules.finance import dossier as fin_dossier  # noqa: E402
+from app.modules.finance import portfolio as fin_pf  # noqa: E402
 from app.modules.finance import scheduler as fin_scheduler  # noqa: E402
 from app.modules.finance import store as fin  # noqa: E402
 from app.modules.chat import store as chat  # noqa: E402
@@ -816,7 +817,7 @@ def finance_status() -> dict:
 
 @mcp.tool()
 def refresh_finance(
-    part: Annotated[Literal["all", "macro", "prices", "companies", "consensus", "indices"], Field(description="all=전부, macro=FRED 거시, prices=섹터 ETF 가격, companies=SEC 분기 실적, consensus=Alpha Vantage 앞으로의 추정치(하루 예산 안에서), indices=미국 주요 지수 종가")] = "all",
+    part: Annotated[Literal["all", "macro", "prices", "companies", "consensus", "indices", "candles"], Field(description="all=전부, macro=FRED 거시, prices=섹터 ETF 가격, companies=SEC 분기 실적, consensus=Alpha Vantage 앞으로의 추정치(하루 예산 안에서), indices=미국 주요 지수 종가 + 지수 캔들 + 계좌, candles=지수 캔들(ETF 일봉)만")] = "all",
 ) -> dict:
     """공개 데이터(FRED·Stooq·SEC)에서 지금 새로 받는다. 서버가 하루 한 번 알아서 받으므로 급할 때만. 1~2분 걸릴 수 있다."""
     return _fin(fin_scheduler.run, part)
@@ -828,6 +829,32 @@ def us_index_quotes() -> dict:
     r = fin.index_quotes()
     for i in r["indices"]:
         i.pop("spark", None)
+    return r
+
+
+@mcp.tool()
+def price_candles(
+    symbol: Annotated[str, Field(description="미국 티커(예: SPY, PLTR) 또는 국내 6자리 코드(예: 005930). 지수 캔들은 ONEQ·SPY·DIA·IWM 으로 대신")],
+    tf: Annotated[Literal["d", "w", "m"], Field(description="d=일봉, w=주봉, m=월봉")] = "d",
+    n: Annotated[int, Field(ge=5, le=400, description="최근 몇 봉")] = 30,
+) -> dict:
+    """한 종목의 최근 캔들(시가·고가·저가·종가)과 종가 이동평균 5·10·20·60·120·200 (토스증권 수정주가). 읽기만."""
+    r = _fin(fin_pf.candles, symbol, tf, n)
+    for b in r["bars"]:
+        b.pop("end", None)
+    return r
+
+
+@mcp.tool()
+def price_correlation(
+    symbols: Annotated[list[str], Field(min_length=2, max_length=20, description="종목 2~20개 (미국 티커 또는 국내 6자리 코드)")],
+    period: Annotated[Literal["3m", "6m", "1y", "3y"], Field(description="기간")] = "1y",
+    cap: Annotated[float, Field(ge=0.05, le=1.0, description="최소 분산 비중을 구할 때 한 종목 최대 비중 (1 = 제한 없음)")] = 1.0,
+) -> dict:
+    """종목 간 일간 수익률 상관계수 행렬, 연 변동성, 같은 비중·최소 분산(계산) 포트폴리오의 변동성·위험 기여도.
+    과거 자료 계산일 뿐 사라·팔라는 판단이 아니다 — 답할 때도 추천으로 쓰지 말 것. 병철의 계좌 비중은 여기서 돌려주지 않는다."""
+    r = _fin(fin_pf.correlation, symbols, period, None, cap)
+    r["sets"].pop("account", None)   # 계좌 정보는 MCP 로 내보내지 않음 (다른 회사 모델도 이 도구를 씀)
     return r
 
 

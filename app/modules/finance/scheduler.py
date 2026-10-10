@@ -2,7 +2,8 @@
 
 서버가 켜져 있으면 30분마다 확인해서, 새벽 4시가 지났는데 오늘 아직 안 받았으면 한 번 받는다
 (노트북이 새벽에 꺼져 있었으면 켜진 뒤 첫 확인 때). 미국 주요 지수 종가는 3시간마다 따로 확인한다
-(미국 장이 끝나고 FRED·토스에 종가가 올라오는 시각이 날마다 조금씩 달라서). 끄기: .env ORCHESTRA_FIN_AUTO=0
+(미국 장이 끝나고 FRED·토스에 종가가 올라오는 시각이 날마다 조금씩 달라서) — 이때 지수 캔들(ETF 일봉)과
+내 계좌(토스증권 보유 종목)도 함께 새로 받는다(v20). 끄기: .env ORCHESTRA_FIN_AUTO=0
 화면의 [새로 받기]도 같은 run() 을 뒤에서 돌린다 (한 번에 하나만).
 """
 import os
@@ -10,7 +11,7 @@ import threading
 from datetime import datetime
 from typing import Optional
 
-from app.modules.finance import collect, store
+from app.modules.finance import collect, portfolio, store
 
 state = {"enabled": False, "running": None, "last_result": None, "last_error": None}
 _lock = threading.Lock()
@@ -19,7 +20,8 @@ _thread: Optional[threading.Thread] = None
 
 PARTS = {"all": collect.refresh_all, "macro": collect.refresh_macro,
          "prices": collect.refresh_prices, "companies": collect.refresh_companies,
-         "consensus": collect.refresh_consensus, "indices": collect.refresh_indices}
+         "consensus": collect.refresh_consensus, "indices": portfolio.refresh_market,
+         "candles": portfolio.refresh_extras}   # indices = 지수 종가 + 지수 캔들(ETF 일봉) + 내 계좌 (v20)
 INDEX_EVERY_HOURS = 3
 
 
@@ -96,6 +98,7 @@ def _loop() -> None:
         try:
             if _due() and not state["running"]:
                 run("all")
+                run("candles")
             elif _indices_due() and not state["running"]:
                 run("indices")
         except Exception as e:

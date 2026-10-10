@@ -742,12 +742,20 @@ def refresh_prices() -> dict:
 # ETF(IWM) 종가로 대신한다 — 화면에 '(IWM 으로 대신)'을 꼭 붙인다.
 
 INDEX_DEFAULT = [
-    {"id": "NASDAQCOM", "name": "나스닥 종합", "source": "fred"},
-    {"id": "SP500", "name": "S&P 500", "source": "fred"},
-    {"id": "DJIA", "name": "다우 존스 산업평균", "source": "fred"},
-    {"id": "RUSSELL2000", "name": "러셀 2000", "source": "etf", "symbol": "IWM",
+    {"id": "NASDAQCOM", "name": "나스닥 종합", "source": "fred", "candle": "ONEQ"},
+    {"id": "SP500", "name": "S&P 500", "source": "fred", "candle": "SPY"},
+    {"id": "DJIA", "name": "다우 존스 산업평균", "source": "fred", "candle": "DIA"},
+    {"id": "RUSSELL2000", "name": "러셀 2000", "source": "etf", "symbol": "IWM", "candle": "IWM",
      "proxy": "IWM ETF 종가로 대신 (FRED 가 2019년에 러셀 지수를 뺐고, 토스증권 Open API 는 미국 지수를 주지 않음)"},
 ]
+# 캔들(시가·고가·저가·종가)은 지수 자체로는 무료로 받을 곳이 없다 — FRED 는 종가만, 토스증권 Open API 는 미국 지수가 없음,
+# Alpha Vantage INDEX_DATA 는 유료. 그래서 지수를 그대로 따라가는 ETF 의 일봉으로 '대신' 그린다(모양은 같고 값의 크기만 다름).
+CANDLE_PROXY_NOTE = {
+    "ONEQ": "나스닥 종합지수를 따라가는 ETF(피델리티 ONEQ)",
+    "SPY": "S&P 500 을 따라가는 ETF(SPY, 값은 지수의 약 1/10)",
+    "DIA": "다우 지수를 따라가는 ETF(DIA, 값은 지수의 약 1/100)",
+    "IWM": "러셀 2000 을 따라가는 ETF(IWM)",
+}
 
 
 def index_list() -> list[dict]:
@@ -1103,3 +1111,153 @@ def refresh_all() -> dict:
     finally:
         conn.close()
     return out
+
+
+# ---- 일봉 시가·고가·저가·종가 (캔들·이동평균·상관계수용, v20 fin_ohlc) ----
+
+def is_kr_symbol(symbol: str) -> bool:
+    """국내 종목코드(6자리, 숫자 또는 영문·숫자)."""
+    s = (symbol or "").strip().upper()
+    return len(s) == 6 and s[0].isdigit()
+
+
+def _kst_now() -> datetime:
+    from datetime import timezone
+    return datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=9)
+
+
+def _drop_unfinished(rows: dict, symbol: str) -> None:
+    """아직 장이 끝나지 않은 오늘 봉은 뺀다 (캔들·이동평균은 종가 기준)."""
+    if is_kr_symbol(symbol):
+        now = _kst_now()
+        if (now.hour, now.minute) < (15, 40):
+            rows.pop(now.strftime("%Y-%m-%d"), None)
+    else:
+        et = _us_eastern_now()
+        if (et.hour, et.minute) < (16, 15):
+            rows.pop(et.strftime("%Y-%m-%d"), None)
+
+
+def fetch_ohlc(symbol: str, start: str) -> list[tuple]:
+    """일봉 [(YYYY-MM-DD, 시가, 고가, 저가, 종가, 거래량)] (start 이후, 날짜순).
+    토스증권: 수정주가(adjusted=true — 미국은 5% 넘게 차이 나는 분할 등만 고침), 한 번에 200개씩 과거로.
+    키가 없으면 Alpha Vantage(최근 100거래일만) → Stooq."""
+    sym = symbol.strip().upper()
+    src = price_source()
+    rows: dict[str, tuple] = {}
+
+    def put(day, o, h, l, c, v):
+        try:
+            o, h, l, c = float(o), float(h), float(l), float(c)
+        except (TypeError, ValueError):
+            return
+        if min(o, h, l, c) <= 0:
+            return
+        try:
+            v = float(v) if v not in (None, "") else None
+        except (TypeError, ValueError):
+            v = None
+        rows[day] = (day, o, max(h, o, c), min(l, o, c), c, v)
+
+    if src == "toss":
+        before = None
+        for _ in range(60):     # 60 × 200거래일 ≈ 47년 (그보다 오래되면 멈춤)
+            params = {"symbol": sym, "interval": "1d", "count": 200, "adjusted": "true"}
+            if before:
+                params["before"] = before
+            try:
+                res = (_toss_get("/api/v1/candles", params).get("result") or {})
+            except FinanceError as e:
+                if e.status in (400, 404) and not rows:
+                    raise FinanceError(f"{sym}: 토스증권에 없는 종목입니다 (미국은 티커 예: PLTR, 국내는 6자리 예: 005930)", e.status) from None
+                raise
+            candles = res.get("candles") or []
+            for c in candles:
+                put(str(c.get("timestamp", ""))[:10], c.get("openPrice"), c.get("highPrice"),
+                    c.get("lowPrice"), c.get("closePrice"), c.get("volume"))
+            before = res.get("nextBefore")
+            if not candles or not before or min(str(c.get("timestamp", ""))[:10] for c in candles) < start:
+                break
+            time.sleep(0.2)
+    elif src == "alphavantage":
+        d = json.loads(av_get("TIME_SERIES_DAILY", sym, outputsize="compact"))
+        for day, r in (d.get("Time Series (Daily)") or {}).items():
+            put(day, r.get("1. open"), r.get("2. high"), r.get("3. low"), r.get("4. close"), r.get("5. volume"))
+    else:
+        url = f"{_base('FIN_STOOQ_BASE', 'https://stooq.com')}/q/d/l/?s={sym.lower()}.us&i=d"
+        for r in csv.DictReader(io.StringIO(_get(url).decode("utf-8-sig", errors="replace"))):
+            put(r.get("Date", ""), r.get("Open"), r.get("High"), r.get("Low"), r.get("Close"), r.get("Volume"))
+    _drop_unfinished(rows, sym)
+    out = sorted(v for d, v in rows.items() if d and d >= start)
+    if not out:
+        raise FinanceError(f"{sym}: 일봉이 없습니다 (종목 코드 확인 — 미국은 티커, 국내는 6자리 코드)")
+    return out
+
+
+def save_ohlc(symbol: str, rows: list[tuple]) -> int:
+    conn = get_conn()
+    try:
+        with conn:
+            conn.executemany(
+                "INSERT INTO fin_ohlc (symbol, date, open, high, low, close, volume) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(symbol, date) DO UPDATE SET open = excluded.open, high = excluded.high, low = excluded.low, "
+                "close = excluded.close, volume = excluded.volume",
+                [(symbol.upper(), *r) for r in rows])
+    finally:
+        conn.close()
+    return len(rows)
+
+
+# ---- 내 계좌 (토스증권 Open API 계좌·보유 종목 — 읽기만. 주문 API 는 절대 부르지 않는다) ----
+
+def toss_ready() -> bool:
+    return bool(_env("TOSS_CLIENT_ID") and _env("TOSS_CLIENT_SECRET"))
+
+
+def _toss_get_account(path: str, account_seq, params: Optional[dict] = None) -> dict:
+    """계좌가 필요한 조회 (X-Tossinvest-Account 머리말)."""
+    url = f"{_toss_base()}{path}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
+    for attempt in range(4):
+        hdr = {"Authorization": f"Bearer {_toss_token(attempt == 1)}", "Accept": "application/json"}
+        if account_seq is not None:
+            hdr["X-Tossinvest-Account"] = str(account_seq)
+        try:
+            return json.loads(_get(url, headers=hdr))
+        except FinanceError as e:
+            if e.status == 429:
+                time.sleep(2)
+                continue
+            if e.status == 401 and attempt == 0:   # 토큰 만료(또는 다른 프로세스가 새 토큰을 받음) → 새로 받아 한 번 더
+                continue
+            if e.status in (401, 403):
+                raise FinanceError(f"토스증권 계좌 조회가 막혔습니다({e.status}) — WTS 설정 > Open API 에서 계좌(자산) 조회 권한이 "
+                                   "켜져 있는지 확인해 주세요. 그동안은 화면에서 보유 종목을 직접 적을 수 있습니다.", e.status) from None
+            raise
+    raise FinanceError(f"토스증권 {path}: 호출 한도에 계속 걸립니다. 잠시 뒤 다시 받아 주세요.")
+
+
+def fetch_toss_accounts() -> list[dict]:
+    """[{accountSeq, accountNo, accountType}] — 지금은 BROKERAGE(국내·해외 주식 통합)만 나온다."""
+    return list(_toss_get_account("/api/v1/accounts", None).get("result") or [])
+
+
+def fetch_toss_holdings(account_seq) -> dict:
+    """보유 종목 + 계좌 요약 (HoldingsOverview). 국내·미국 주식만 (해외 옵션·채권 제외)."""
+    return _toss_get_account("/api/v1/holdings", account_seq).get("result") or {}
+
+
+def fetch_usdkrw() -> tuple[Optional[float], str]:
+    """1달러 = ? 원. 토스 매매기준율(midRate) → FRED DEXKOUS(전날 종가) 순."""
+    if toss_ready():
+        try:
+            r = (_toss_get("/api/v1/exchange-rate", {"baseCurrency": "USD", "quoteCurrency": "KRW"}).get("result") or {})
+            v = r.get("midRate") or r.get("rate")
+            if v:
+                return float(v), "토스증권 매매기준율"
+        except (FinanceError, TypeError, ValueError):
+            pass
+    try:
+        rows = fetch_fred_daily("DEXKOUS", (date.today() - timedelta(days=20)).isoformat())
+        return rows[-1][1], f"FRED DEXKOUS ({rows[-1][0]})"
+    except Exception:
+        return None, "환율 없음"

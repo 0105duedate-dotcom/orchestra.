@@ -1,4 +1,4 @@
-// 금융 탭 (6단계): ① 거시 선행·후행 ② 섹터 상대강도 ③ 분기 실적 궤적 ④ 기업 관계 그래프 (⑤ 심층 분석은 fin_dossier.js).
+// 금융 탭 (6단계): ② 섹터 상대강도 ③ 분기 실적 궤적 ④ 기업 관계 그래프 (① 내 포트폴리오·상관과 맨 위 지수 캔들은 fin_portfolio.js, ⑤ 심층 분석은 fin_dossier.js).
 // 차트는 Chart.js, 그래프는 cytoscape.js (둘 다 CDN, 금융 탭을 처음 열 때만 불러옴).
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -10,7 +10,7 @@
   const KIND_COLOR = { "공급": "--indigo", "경쟁": "--clay", "파트너": "--gold", "합작": "--muted", "투자": "--pine" };
   const ROLE_CLASS = { "고객": "r-cust", "공급사": "r-supp", "경쟁사": "r-comp", "제휴": "r-part", "합작": "r-part", "투자한 곳": "r-inv", "투자자": "r-inv" };
 
-  let meta = null, started = false, view = "macro", poll = null;
+  let meta = null, started = false, view = "portfolio", poll = null;
   const charts = {};
   let cy = null;
 
@@ -95,22 +95,40 @@
     const up = vals[vals.length - 1] >= vals[0];
     return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}" class="${up ? "ixup" : "ixdown"}"/></svg>`;
   }
+  // 작은 캔들 (최근 40거래일, 지수를 따라가는 ETF 일봉) — 한국식: 오름(종가 ≥ 시가) 빨강 · 내림 파랑
+  function miniCandles(bars) {
+    if (!bars || bars.length < 2) return "";
+    const w = 120, h = 30, lo = Math.min(...bars.map(b => b.l)), hi = Math.max(...bars.map(b => b.h)), span = hi - lo || 1;
+    const Y = (v) => (h - 1 - (v - lo) / span * (h - 2)).toFixed(1), step = w / bars.length, bw = Math.max(step * 0.62, 0.8);
+    return `<svg class="spark candles" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">` + bars.map((b, i) => {
+      const x = i * step + step / 2, up = b.c >= b.o, top = Y(Math.max(b.o, b.c)), bot = Y(Math.min(b.o, b.c));
+      return `<g class="${up ? "ixup" : "ixdown"}"><line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${Y(b.h)}" y2="${Y(b.l)}"/>`
+        + `<rect x="${(x - bw / 2).toFixed(1)}" y="${top}" width="${bw.toFixed(1)}" height="${Math.max(bot - top, 0.6).toFixed(1)}"/></g>`;
+    }).join("") + "</svg>";
+  }
   async function loadIndices() {
-    let d;
-    try { d = await api("/indices"); } catch (e) { $("f-indices-info").textContent = e.message; return; }
-    $("f-indices").innerHTML = d.indices.map(i => i.close == null
+    let d, c = { indices: [] };
+    try { [d, c] = await Promise.all([api("/indices"), api("/index-candles").catch(() => ({ indices: [] }))]); }
+    catch (e) { $("f-indices-info").textContent = e.message; return; }
+    const cmap = Object.fromEntries((c.indices ?? []).map(x => [x.id, x]));
+    $("f-indices").innerHTML = d.indices.map(i => {
+      const cx = cmap[i.id] ?? {};
+      return i.close == null
       ? `<div class="ix empty"><div class="ixn">${esc(i.name)}</div><div class="tiny">아직 없음 — [지금 새로 받기]</div></div>`
-      : `<button type="button" class="ix" data-series="${esc(i.id)}" title="누르면 거시 선행·후행에서 A 로">
+      : `<button type="button" class="ix" data-candle="${esc(cx.symbol ?? "")}" title="누르면 아래에 ${esc(i.name)} 캔들 (일·주·월봉, 이동평균)">
           <div class="ixn">${esc(i.name)}${i.proxy ? ` <span class="tiny">(${esc(i.symbol)} 로 대신)</span>` : ""}</div>
           <div class="ixv">${fmtNum(i.close)}</div>
           <div class="ixc ${pctCls(i.change_pct)}">${i.change == null ? "" : (i.change > 0 ? "+" : "") + fmtNum(i.change)} ${pctTxt(i.change_pct)}</div>
-          ${spark(i.spark)}
-          <div class="tiny">${esc(i.date.slice(5).replace("-", "/"))} 종가</div>
+          ${cx.bars?.length ? miniCandles(cx.bars) : spark(i.spark)}
+          <div class="tiny">${esc(i.date.slice(5).replace("-", "/"))} 종가${cx.symbol ? ` · 캔들 ${esc(cx.symbol)}` : ""}</div>
           <div class="tiny">1개월 <span class="${pctCls(i.month_pct)}">${pctTxt(i.month_pct)}</span> · 올해 <span class="${pctCls(i.ytd_pct)}">${pctTxt(i.ytd_pct)}</span></div>
-        </button>`).join("");
+        </button>`;
+    }).join("");
     const proxy = d.indices.find(i => i.proxy);
-    $("f-indices-info").textContent = `미국 장 마감 종가 · 받은 때 ${d.fetched_at ? d.fetched_at.slice(5, 16) : "아직"} (3시간마다 확인) · 작은 선은 최근 60거래일 (오르면 빨강, 내리면 파랑) · 출처 FRED`
+    $("f-indices-info").textContent = `숫자 = 미국 장 마감 지수 종가(FRED) · 작은 캔들 = 최근 40거래일, 지수를 따라가는 ETF 일봉으로 대신(지수 자체의 시가·고가·저가는 무료 출처가 없음) · 받은 때 ${d.fetched_at ? d.fetched_at.slice(5, 16) : "아직"} (3시간마다 확인)`
+      + (c.loading ? " · 캔들 처음 받는 중(1~2분)…" : "")
       + (proxy ? ` · ${proxy.name}: ${proxy.proxy}` : "") + (d.errors?.length ? ` · 오류: ${d.errors.join(" / ")}` : "");
+    if (c.loading) setTimeout(loadIndices, 20000);
   }
 
   async function loadStatus() {
@@ -129,7 +147,7 @@
     $("f-errors").innerHTML = errs.length
       ? `<details><summary class="error">받지 못한 것 ${errs.length}건</summary>${errs.map(e => `<div>${esc(e)}</div>`).join("")}</details>` : "";
     clearTimeout(poll);
-    if (run) poll = setTimeout(async () => { await loadStatus(); if (!(await api("/status")).auto?.running) { refreshView(true); loadIndices(); } }, 3000);
+    if (run) poll = setTimeout(async () => { await loadStatus(); if (!(await api("/status")).auto?.running) { refreshView(true); loadIndices(); window.finCandle?.reload(); } }, 3000);
     return s;
   }
 
@@ -139,180 +157,8 @@
     loadStatus();
   }
 
-  // ---------------------------------------------------------------- ① 거시
-  let macroSeries = [], lastPair = null;
-
-  async function initMacro() {
-    macroSeries = await api("/series?kind=macro");
-    const opts = macroSeries.map(s => `<option value="${esc(s.series_id)}">${esc(s.name)} (${esc(s.series_id)})</option>`).join("");
-    const a = $("m-a").value, b = $("m-b").value;
-    $("m-a").innerHTML = opts; $("m-b").innerHTML = opts;
-    $("m-a").value = a || (macroSeries.find(s => s.series_id === "PPIACO") ?? macroSeries[0])?.series_id || "";
-    $("m-b").value = b || (macroSeries.find(s => s.series_id === "CPIAUCSL") ?? macroSeries[1])?.series_id || "";
-    if (!macroSeries.length) {
-      $("m-reading").innerHTML = "아직 받은 거시 지표가 없습니다. 위의 <b>지금 새로 받기</b>를 눌러 주세요.";
-      loadViews("macro", "거시");
-      return;
-    }
-    await Promise.all([loadPair(), loadMatrix(), loadViews("macro", "거시")]);
-  }
-
-  async function loadPair() {
-    const a = $("m-a").value, b = $("m-b").value;
-    if (!a || !b) return;
-    if (a === b) { $("m-reading").textContent = "서로 다른 두 지표를 골라 주세요."; return; }
-    const q = new URLSearchParams({ a, b, mode: $("m-mode").value, mode_b: $("m-mode-b").value });
-    if ($("m-since").value) q.set("since", $("m-since").value);
-    try { lastPair = await api(`/macro/pair?${q}`); }
-    catch (e) { $("m-reading").textContent = e.message; return; }
-    const best = lastPair.xcorr.best;
-    const flipHint = best && best.significant && best.r < 0 && !$("m-flip").checked
-      ? `<br><span class="tiny fliphint">반대 방향으로 움직이는 쌍입니다 — <b>B 축 뒤집기</b>를 켜면 모양을 겹쳐 볼 수 있습니다.</span>` : "";
-    $("m-reading").innerHTML = `<b>A</b> ${esc(lastPair.a.name)} · <b>B</b> ${esc(lastPair.b.name)} (${esc(lastPair.mode_label)})<br>${esc(lastPair.reading)}${flipHint}`;
-    drawPair();
-    drawXcorr();
-    drawTests();
-  }
-
-  function shiftMonth(d, k) {
-    const y = +d.slice(0, 4), m = +d.slice(5, 7) - 1 + k;
-    const t = y * 12 + m;
-    return `${String(Math.floor(t / 12)).padStart(4, "0")}-${String((t % 12 + 12) % 12 + 1).padStart(2, "0")}-01`;
-  }
-
-  // 그래프 간격: 2010년 이전은 6개월 평균 한 점, 그 뒤는 달마다 한 점 (최근이 넓게 보이도록). 계산(상관·검정)은 월별 그대로.
-  const HALF_UNTIL = "2010-01-01";
-  function compressOld(points) {
-    const recent = [], acc = new Map();
-    for (const p of points) {
-      if (p.x >= HALF_UNTIL) { recent.push(p); continue; }
-      if (p.y == null) continue;
-      const k = p.x.slice(0, 5) + (+p.x.slice(5, 7) <= 6 ? "01-01" : "07-01");
-      if (!acc.has(k)) acc.set(k, []);
-      acc.get(k).push(p.y);
-    }
-    const old = [...acc].map(([x, ys]) => ({ x, y: +(ys.reduce((a, b) => a + b, 0) / ys.length).toFixed(4), half: true }));
-    return [...old, ...recent].sort((a, b) => (a.x < b.x ? -1 : 1));
-  }
-  const splitLine = {  // 2010년 경계에 점선과 안내 글씨
-    id: "splitLine",
-    afterDraw(c) {
-      const x = c.scales.x, i = x.getLabels().indexOf(HALF_UNTIL);
-      if (i <= 0) return;
-      const px = x.getPixelForValue(i), { top, bottom } = c.chartArea, g = c.ctx;
-      g.save(); g.strokeStyle = css("--muted"); g.setLineDash([3, 3]); g.beginPath(); g.moveTo(px, top); g.lineTo(px, bottom); g.stroke();
-      g.setLineDash([]); g.fillStyle = css("--muted"); g.font = "10px " + (css("--sans") || "sans-serif");
-      g.textAlign = "right"; g.fillText("← 6개월 평균", px - 4, top + 10); g.textAlign = "left"; g.fillText("월별 →", px + 4, top + 10);
-      g.restore();
-    },
-  };
-
-  function drawPair() {
-    if (!lastPair) return;
-    const lag = lastPair.chart.best_lag, align = $("m-align").checked && lag;
-    const dual = $("m-axis").value !== "norm", flip = $("m-flip").checked;
-    const A0 = dual ? lastPair.chart.a_raw : lastPair.chart.a, Bv = dual ? lastPair.chart.b_raw : lastPair.chart.b;
-    // 겹치기: B 를 lag 개월 앞으로 당겨 그리면 A 와 봉우리가 맞는다 (당긴 다음에 6개월로 묶는다)
-    const bpts = compressOld(Bv.map(([d, v]) => ({ x: align ? shiftMonth(d, -lag) : d, y: !dual && flip ? +(1 - v).toFixed(4) : v })));
-    const A = compressOld(A0.map(([d, v]) => ({ x: d, y: v }))).map(p => [p.x, p.y, p.half]);
-    const cA = css("--pine"), cB = css("--clay");
-    const zeroGrid = { color: (c) => c.tick.value === 0 ? css("--muted") : css("--line") };
-    const num = (v) => v == null ? "–" : Math.abs(v) >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 0 }) : (+v.toFixed(2)).toString();
-    const unitOf = (ds) => !dual ? "" : ds === 0 ? lastPair.a.axis : lastPair.b.axis;
-    chart("pair", "m-chart", {
-      type: "line",
-      plugins: [splitLine],
-      data: { datasets: [
-        { label: `A ${lastPair.a.name}`, data: A.map(([d, v, h]) => ({ x: d, y: v, half: h })), borderColor: cA, backgroundColor: cA, borderWidth: 1.5, pointRadius: 0, yAxisID: "y" },
-        { label: `B ${lastPair.b.name}${align ? ` (${lag > 0 ? lag + "개월 당김" : -lag + "개월 미룸"})` : ""}${flip ? " (축 뒤집음)" : ""}`,
-          data: bpts, borderColor: cB, backgroundColor: cB, borderWidth: 1.5, pointRadius: 0, yAxisID: dual ? "y2" : "y" },
-      ] },
-      options: {
-        responsive: true, maintainAspectRatio: false, animation: false, parsing: true,
-        interaction: { mode: "nearest", axis: "x", intersect: false },
-        scales: {
-          x: { type: "category", labels: [...new Set([...A.map(r => r[0]), ...bpts.map(p => p.x)])].sort(),
-               ticks: { callback(v) { const l = this.getLabelForValue(v); if (!l.endsWith("-01-01")) return "";
-                                      const y = +l.slice(0, 4); return l < HALF_UNTIL ? (y % 10 === 0 ? String(y) : "") : String(y); },
-                        autoSkip: false, maxRotation: 0 }, grid: { display: false } },
-          y: dual
-            ? { position: "left", title: { display: true, text: `A · ${lastPair.a.axis}`, color: cA }, ticks: { color: cA }, grid: zeroGrid }
-            : { min: 0, max: 1, title: { display: true, text: "0~1 로 눌러 담은 값" } },
-          ...(dual ? { y2: { position: "right", reverse: flip, title: { display: true, text: `B · ${lastPair.b.axis}${flip ? " (뒤집음)" : ""}`, color: cB },
-                             ticks: { color: cB }, grid: { drawOnChartArea: false } } } : {}),
-        },
-        plugins: { legend: { labels: { boxWidth: 10 } },
-                   tooltip: { callbacks: { title: (it) => { const r = it[0]?.raw; if (!r) return "";
-                                                              return r.half ? `${r.x.slice(0, 4)}년 ${r.x.slice(5, 7) === "01" ? "상반기" : "하반기"} 평균` : r.x.slice(0, 7); },
-                                           label: (c) => `${c.dataset.label}: ${num(c.raw.y)}${dual ? " " + unitOf(c.datasetIndex).split(" (")[0] : ""}` } } },
-      },
-    });
-  }
-
-  function drawXcorr() {
-    const rows = lastPair.xcorr.lags, best = lastPair.xcorr.best;
-    const thr = best ? best.threshold : 0;
-    chart("xcorr", "m-xcorr", {
-      type: "bar",
-      data: { labels: rows.map(r => (r.lag > 0 ? "+" : "") + r.lag),
-              datasets: [
-                { label: "상관 r", data: rows.map(r => r.r), backgroundColor: rows.map(r => r.significant ? css("--pine") : css("--line")) },
-                { label: "버릇 걷어낸 뒤 r", type: "line", data: rows.map(r => r.r_pw), borderColor: css("--clay"), backgroundColor: css("--clay"),
-                  showLine: false, pointRadius: 2.5, pointStyle: "rectRot" },
-                { type: "line", data: rows.map(() => thr), borderColor: css("--gold"), borderDash: [4, 3], pointRadius: 0, borderWidth: 1 },
-                { type: "line", data: rows.map(() => -thr), borderColor: css("--gold"), borderDash: [4, 3], pointRadius: 0, borderWidth: 1 },
-              ] },
-      options: { responsive: true, maintainAspectRatio: false, animation: false,
-                 scales: { y: { min: -1, max: 1 }, x: { title: { display: true, text: "시차(개월): + 면 A 가 먼저" } } },
-                 plugins: { legend: { display: false },
-                            tooltip: { callbacks: { label: (c) => {
-                              const r = rows[c.dataIndex];
-                              if (c.datasetIndex === 0) return `r=${r.r} (실제 ${r.n}개월 · 유효 표본 ${Math.round(r.n_eff)}개 · 기준 ±${r.threshold})`;
-                              if (c.datasetIndex === 1) return r.r_pw == null ? "버릇 걷어낸 뒤: 계산 못 함" : `버릇 걷어낸 뒤 r=${r.r_pw} (기준 ±${r.threshold_pw})`;
-                              return `기준선 ±${thr} (자기상관 보정)`; } } } } },
-    });
-  }
-
-  const VERDICT_CLASS = { "뚜렷함": "ok", "약함": "", "우연일 수 있음": "bad" };
-
-  function drawTests() {
-    const p = lastPair, adf = (x, who) => x
-      ? `<div><span class="badge ${x.stationary ? "ok" : "bad"}">${x.stationary ? "통과" : "미통과"}</span> ${who} 단위근 검정 t=${x.t} (기준 ${x.crit5})</div>`
-      : `<div>${who}: 자료가 짧아 검정 못 함</div>`;
-    const held = p.granger.held;
-    const gr = (g, txt) => !g ? `<div>${txt}: 계산 못 함</div>`
-      : held ? `<div><span class="badge">보류</span> ${txt} (p=${g.p})</div>`
-      : `<div><span class="badge ${g.helps ? "ok" : ""}">${g.helps ? "도움 됨" : "도움 안 됨"}</span> ${txt} (p=${g.p}, 기준 ${g.alpha ?? 0.01})</div>`;
-    const best = p.xcorr.best;
-    $("m-tests").innerHTML = `
-      ${adf(p.adf.a, "A")}${adf(p.adf.b, "B")}
-      ${best ? `<div class="gates"><div><span class="badge ${VERDICT_CLASS[best.verdict]}">${esc(best.verdict)}</span>
-          가장 강한 시차 ${best.lag > 0 ? "+" : ""}${best.lag}개월, r=${best.r} — 네 관문 중 ${best.passed}개 통과</div>
-        <ol>${best.gates.map(g => `<li><span class="badge ${g.ok ? "ok" : "bad"}">${g.ok ? "통과" : "못 넘음"}</span> <b>${esc(g.name)}</b> <span class="tiny">${esc(g.detail)}</span></li>`).join("")}</ol></div>` : ""}
-      ${gr(p.granger.a_to_b, "A 의 과거 → B 예측")}${gr(p.granger.b_to_a, "B 의 과거 → A 예측")}
-      <div class="tiny">${held ? esc(p.granger.held_reason) + ". " : ""}그랜저 검정은 참고용입니다. '먼저 움직인다'가 '원인이다'는 아닙니다.</div>
-      <details class="tiny"><summary>네 관문은 무엇인가</summary>
-        <p>① <b>자기상관 보정</b> — 거시 지표는 이번 달 값이 지난달과 거의 같아서, 30년치(360개월)라도 서로 다른 정보는 수십 개뿐입니다. 그만큼 표본 수를 줄여 잡고(유효 표본) 기준선을 다시 긋습니다.</p>
-        <p>② <b>버릇 걷어낸 뒤</b> — A 를 자기 과거로 설명하는 식(AR)을 만들어 A·B 둘 다에서 그 몫을 빼고 다시 봅니다. 둘 다 '천천히 움직이는 버릇'이 있어서 닮아 보였던 거라면 여기서 사라집니다. 그래프의 ◆ 점.</p>
-        <p>③ <b>앞·뒤 기간</b> — 기간을 반으로 나눠 두 기간 모두 같은 방향이어야 합니다. 한 시기에만 있던 관계를 거릅니다.</p>
-        <p>④ <b>크기</b> — |r| 가 0.3 이상. 통계적으로만 의미 있고 실제로는 약한 관계를 거릅니다.</p>
-        <p>시험: 서로 관계없이 천천히 움직이는 가짜 지표 40쌍에 옛 기준을 쓰면 33쌍이 '기준 넘음'으로 나왔고, 새 기준으로는 0쌍이 '뚜렷함'이었습니다. 실제로 3개월 앞서는 가짜 지표 20쌍은 20쌍 모두 +3개월로 잡았습니다.</p>
-      </details>`;
-  }
-
-  async function loadMatrix() {
-    const q = new URLSearchParams({ mode: $("m-mx-mode").value });
-    if ($("m-since").value) q.set("since", $("m-since").value);
-    let rows;
-    try { rows = await api(`/macro/matrix?${q}`); } catch (e) { $("m-mx-info").textContent = e.message; return; }
-    const cnt = (v) => rows.filter(r => r.verdict === v).length;
-    $("m-mx-info").textContent = `${rows.length}쌍 중 뚜렷함 ${cnt("뚜렷함")} · 약함 ${cnt("약함")} · 우연일 수 있음 ${cnt("우연일 수 있음")} · 줄을 누르면 위에서 자세히`;
-    $("m-matrix").innerHTML = `<thead><tr><th>먼저 움직이는 쪽</th><th></th><th>따라오는 쪽</th><th class="num">몇 개월</th><th class="num">상관 r</th><th class="num">유효 표본</th><th>판정</th></tr></thead><tbody>`
-      + rows.map(r => `<tr class="click ${r.verdict === "뚜렷함" ? "" : "dim"}" data-a="${esc(r.lead)}" data-b="${esc(r.follow)}">
-          <td>${esc(r.lead_name)}</td><td>→</td><td>${esc(r.follow_name)}</td>
-          <td class="num">${r.months ? r.months : "같은 달"}</td><td class="num">${r.r}</td><td class="num">${Math.round(r.n_eff)} / ${r.n}</td>
-          <td><span class="badge ${VERDICT_CLASS[r.verdict]}">${esc(r.verdict)}</span>${r.failed.length && r.verdict !== "뚜렷함" ? ` <span class="tiny">못 넘음: ${esc(r.failed.join(", "))}</span>` : ""}</td></tr>`).join("") + "</tbody>";
-  }
+  // ① 거시 선행·후행 화면은 2026-10-10 병철 요청으로 뺐다 (서버 API /macro/* 와 MCP macro_lead_lag 는 그대로).
+  // ① 자리는 '내 포트폴리오 · 상관' (fin_portfolio.js).
 
   // ---------------------------------------------------------------- ② 섹터
   async function loadSector() {
@@ -806,7 +652,7 @@
   // ---------------------------------------------------------------- 화면 전환
   async function refreshView(all = false) {
     try {
-      if (view === "macro" || all) await initMacro();
+      if (view === "portfolio") document.dispatchEvent(new CustomEvent("finportfolio", { detail: { all } }));   // fin_portfolio.js (v20)
       if (view === "sector") await loadSector();
       if (view === "company") await initCompany();
       if (view === "graph") { await loadScript("cytoscape").catch(() => {}); await loadGraph(); }
@@ -825,9 +671,6 @@
   async function start() {
     started = true;
     meta = await api("/meta");
-    const modeOpts = `<option value="auto">자동 (지표에 맞게)</option>`
-      + Object.entries(meta.modes).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
-    for (const id of ["m-mode", "m-mode-b", "m-mx-mode"]) { $(id).innerHTML = modeOpts; $(id).value = "auto"; }
     $("g-metric").innerHTML += Object.entries(meta.metrics).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
     $("co-new-sector").innerHTML += Object.entries(meta.sectors).map(([k, v]) => `<option value="${k}">${esc(v)} ${k}</option>`).join("");
     $("ef-kind").innerHTML = meta.edge_kinds.map(k => `<option>${esc(k)}</option>`).join("");
@@ -835,20 +678,6 @@
 
     $("f-refresh").addEventListener("click", refreshAll);
     $("f-views").addEventListener("click", (e) => { const b = e.target.closest("button[data-view]"); if (b) setView(b.dataset.view); });
-    $("m-go").addEventListener("click", () => { loadPair(); loadMatrix(); });
-    for (const id of ["m-a", "m-b"]) $(id).addEventListener("change", loadPair);
-    for (const id of ["m-mode", "m-mode-b"]) $(id).addEventListener("change", loadPair);
-    $("m-mx-mode").addEventListener("change", loadMatrix);
-    $("m-since").addEventListener("change", () => { loadPair(); loadMatrix(); });
-    for (const id of ["m-align", "m-axis"]) $(id).addEventListener("change", drawPair);
-    $("m-flip").addEventListener("change", () => { drawPair(); $("m-reading").querySelector(".fliphint")?.remove(); });
-    $("m-matrix").addEventListener("click", (e) => {
-      const tr = e.target.closest("tr[data-a]");
-      if (!tr) return;
-      $("m-a").value = tr.dataset.a; $("m-b").value = tr.dataset.b;
-      loadPair();
-      $("m-reading").scrollIntoView({ behavior: "smooth", block: "center" });
-    });
     $("s-months").addEventListener("change", loadSector);
     $("s-save").addEventListener("click", saveWeights);
     $("co-ticker").addEventListener("change", loadCompany);
@@ -887,7 +716,7 @@
     $("e-x-open").addEventListener("click", () => $("e-x").querySelectorAll("details.relx").forEach(d => { d.open = true; }));
     $("e-x-close").addEventListener("click", () => $("e-x").querySelectorAll("details.relx").forEach(d => { d.open = false; }));
     $("e-form").addEventListener("submit", addEdge);
-    for (const key of ["macro", "sector", "company"]) {
+    for (const key of ["sector", "company"]) {
       $(`vw-${key}`).addEventListener("click", async (e) => {
         const b = e.target.closest("[data-vdel]");
         if (!b) return;
@@ -900,11 +729,9 @@
     catch (e) { $("f-errors").innerHTML = `<span class="error">${esc(e.message)} — 표와 숫자는 그대로 보입니다.</span>`; }
     await loadStatus();
     loadIndices();
-    $("f-indices").addEventListener("click", (e) => {
-      const b = e.target.closest("[data-series]"); if (!b) return;
-      if (![...$("m-a").options].some(o => o.value === b.dataset.series)) return;
-      setView("macro"); $("m-a").value = b.dataset.series; loadPair();
-      $("m-reading").scrollIntoView({ behavior: "smooth", block: "center" });
+    $("f-indices").addEventListener("click", (e) => {   // 지수 칸을 누르면 바로 아래 캔들이 그 지수로 (fin_portfolio.js)
+      const b = e.target.closest("[data-candle]"); if (!b) return;
+      window.finCandle?.showIndex(b.dataset.candle);
     });
     refreshView();
   }
@@ -913,6 +740,9 @@
   window.finUI = {
     setView: (v) => setView(v),
     loadScript: (n) => loadScript(n),
+    api: (p, o) => api(p, o),
+    css: (n) => css(n),
+    chart: (k, id, cfg) => chart(k, id, cfg),
     showGraph: (center) => {
       $("e-scope").value = "all"; $("e-hops").value = "1";
       const sel = $("e-center");
