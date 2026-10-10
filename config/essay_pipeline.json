@@ -1,0 +1,47 @@
+{
+  "_설명": [
+    "영어 에세이 공장 (v20, 병철 요청 2026-10-10): 모으기(사이트 새 글 목록) → Jev 분류 → 조합 → 무료 모델 초고 → 병철이 고침 → 워드 저장.",
+    "저장소에는 링크 + Jev 분류표만 남긴다(원문·요약 없음). 초고를 쓸 때마다 노트북이 원문을 새로 읽어 모델에게 건넨다.",
+    "사이트: feed 가 있으면 그 주소, 없으면 home 에서 RSS 주소를 찾아 쓴다. medium = 이 사이트 글이 주로 어느 매체인지(Jev 가 글마다 다시 정함).",
+    "숫자: collect_per_day(하루에 새로 담을 후보 수), index_per_day(Jev 가 하루에 분류할 수), drafts_per_day(하루 초고 수 — 주제마다 다른 모델)."
+  ],
+  "collect_per_day": 24,
+  "per_source": 3,
+  "index_per_day": 24,
+  "drafts_per_day": 2,
+  "run_after_hour": 6,
+  "min_words": 900,
+  "jev": {
+    "model": "typesafe/jev-1.13",
+    "max_chars": 60000,
+    "keep_threshold": 0.55,
+    "theme_threshold": 0.6
+  },
+  "writers": {
+    "auto_pick": 4,
+    "min_context": 32000,
+    "allow_data_collection": true,
+    "max_tokens": 6000,
+    "source_chars": 9000,
+    "_메모": "무료 모델은 대개 입력을 저장·학습에 쓸 수 있는 제공사에서만 돌아서 allow_data_collection=true 여야 쓸 수 있다(초고 요청에는 모은 영어 글·문체 장부·병철이 고친 글 일부가 들어감). false 면 무료 모델 대부분이 막힌다."
+  },
+  "docx_dir": "",
+  "sources": [
+    {"name": "Aeon", "home": "https://aeon.co/essays", "feed": "https://aeon.co/feed.rss", "medium": "철학"},
+    {"name": "Psyche", "home": "https://psyche.co", "medium": "철학"},
+    {"name": "The Marginalian", "home": "https://www.themarginalian.org", "feed": "https://www.themarginalian.org/feed/", "medium": "책"},
+    {"name": "Public Domain Review", "home": "https://publicdomainreview.org/essays/", "medium": "책"},
+    {"name": "Noema", "home": "https://www.noemamag.com", "feed": "https://www.noemamag.com/feed/", "medium": "철학"},
+    {"name": "The Point", "home": "https://thepointmag.com", "feed": "https://thepointmag.com/feed/", "medium": "철학"},
+    {"name": "1000-Word Philosophy", "home": "https://1000wordphilosophy.com", "feed": "https://1000wordphilosophy.com/feed/", "medium": "철학"},
+    {"name": "Los Angeles Review of Books", "home": "https://lareviewofbooks.org", "medium": "책"},
+    {"name": "Public Books", "home": "https://www.publicbooks.org", "feed": "https://www.publicbooks.org/feed/", "medium": "책"},
+    {"name": "The Paris Review Daily", "home": "https://www.theparisreview.org/blog/", "feed": "https://www.theparisreview.org/blog/feed/", "medium": "책"},
+    {"name": "Literary Hub", "home": "https://lithub.com", "feed": "https://lithub.com/feed/", "medium": "책"},
+    {"name": "Senses of Cinema", "home": "https://www.sensesofcinema.com", "feed": "https://www.sensesofcinema.com/feed/", "medium": "영화"},
+    {"name": "Bright Lights Film Journal", "home": "https://brightlightsfilm.com", "feed": "https://brightlightsfilm.com/feed/", "medium": "영화"},
+    {"name": "Reverse Shot", "home": "https://reverseshot.org", "medium": "영화"},
+    {"name": "The Quietus", "home": "https://thequietus.com", "medium": "음악"},
+    {"name": "Aquarium Drunkard", "home": "https://aquariumdrunkard.com", "feed": "https://aquariumdrunkard.com/feed/", "medium": "음악"}
+  ]
+}

@@ -22,6 +22,7 @@ from app.modules.judgment.router import router as judgment_router
 from app.modules.finance import scheduler as finance_scheduler
 from app.modules.finance.router import router as finance_router
 from app.modules.problem.router import router as problem_router
+from app.modules.reference import essay_scheduler
 from app.modules.reference import watcher as inbox_watcher
 from app.modules.reference.router import router as reference_router
 
@@ -36,7 +37,9 @@ async def lifespan(app: FastAPI):
     chat_store.orphan_runs()  # 서버가 꺼지며 끊긴 대화 답은 '실패'로 정리
     inbox_watcher.start()  # inbox 자동 가져오기 (.env ORCHESTRA_AUTO_IMPORT=0 이면 꺼짐)
     finance_scheduler.start()  # 금융 자료 하루 한 번 (.env ORCHESTRA_FIN_AUTO=0 이면 꺼짐)
+    essay_scheduler.start()  # 영어 에세이 공장 하루 한 번 (v21, .env ORCHESTRA_ESSAY_AUTO=0 이면 꺼짐)
     yield
+    essay_scheduler.stop()
     finance_scheduler.stop()
     inbox_watcher.stop()
 

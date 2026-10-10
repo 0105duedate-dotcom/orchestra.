@@ -16,6 +16,7 @@
       "key_env": "OPENROUTER_API_KEY",
       "catalog": "/models",
       "key_info": "/key",
+      "decisions_url": "https://openrouter.ai/api/alpha/decisions",
       "headers": {"HTTP-Referer": "http://127.0.0.1:8000/", "X-Title": "orchestra"},
       "body": {"provider": {"data_collection": "deny", "require_parameters": true}, "usage": {"include": true}},
       "max_tokens": 8000

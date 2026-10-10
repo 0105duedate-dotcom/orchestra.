@@ -901,3 +901,20 @@ table.ftable tr.on td { background: var(--sunk); font-weight: 700; }
          background: linear-gradient(90deg, var(--clay) var(--w), var(--sunk) var(--w)); }
 .cbad { color: var(--corrhi); font-weight: 700; } .cgood { color: var(--corrlo); font-weight: 700; }
 .cstats > div, .corrwrap > div { min-width: 0; }
+
+/* ---- 영어 에세이 공장 (v21) */
+.esstats { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 10px; align-items: flex-end; }
+.esstats > div { display: flex; flex-direction: column; }
+.esstats b { font-size: 16px; color: var(--ink); }
+.esstats .esmedia, .esstats > .tiny { flex-direction: row; align-self: center; }
+.esbar { display: inline-block; width: 60px; height: 7px; background: var(--sunk); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; vertical-align: middle; }
+.esbar i { display: block; height: 100%; background: var(--pine); }
+.estable td { vertical-align: top; }
+.estable td:nth-child(2) { min-width: 240px; }
+.estable .chip { margin: 1px 2px 1px 0; display: inline-block; }
+.badge.es-분류됨 { color: var(--pine); border-color: var(--pine); }
+.badge.es-건너뜀 { color: var(--muted); }
+.badge.es-끊김 { color: var(--clay); border-color: var(--clay); }
+.badge.es-새로 { color: var(--gold); border-color: var(--gold); }
+.esruns { padding-left: 18px; margin: 4px 0; font-size: 12.5px; line-height: 1.7; }
+.esruns li.bad { color: var(--clay); }

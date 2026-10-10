@@ -88,7 +88,12 @@ def friendly(status: Optional[int], message: str, label: str = "OpenRouter") -> 
         return f"{label} 키가 맞지 않습니다 — .env 의 키를 확인하세요."
     if status == 402 or "insufficient" in low or "credits" in low and "limit" not in low:
         return f"{label} 잔액(크레딧)이 모자랍니다 — {label} 사이트에서 충전하거나 키의 사용 한도를 올리세요."
-    if "key limit" in low or "limit exceeded" in low:
+    if status == 429 and ("free-models-per-day" in low or "free" in low and "per-day" in low):
+        return ("OpenRouter 무료 모델 하루 사용 횟수를 다 썼습니다 — 내일 다시 쓰거나 다른 무료 모델을 쓰세요 "
+                "(크레딧을 충전해 두면 무료 모델 하루 한도가 늘어나는 경우가 있음).")
+    if status == 429 or "rate limit" in low:
+        return "요청이 너무 잦아 잠시 막혔습니다 — 조금 뒤 다시 보내 주세요."
+    if "key limit" in low or ("limit exceeded" in low and status in (402, 403)):
         return f"{label} 키에 걸어 둔 사용 한도를 다 썼습니다 — 사이트의 Keys 에서 한도를 올리거나 다음 달까지 기다리세요."
     if status == 404 and ("tool" in low or "endpoints" in low or "data policy" in low):
         return ("이 모델을 '도구 부르기 + 자료를 저장·학습하지 않는 제공사' 조건으로 서비스하는 곳이 지금 없습니다 — 다른 모델을 고르거나 "
@@ -124,7 +129,8 @@ def _merge_reasoning(acc: list, items: list) -> None:
 
 def stream(name: str, model: str, messages: list[dict], tools: Optional[list[dict]] = None,
            on_text: Optional[Callable[[str], None]] = None, stop_check: Optional[Callable[[], bool]] = None,
-           max_tokens: Optional[int] = None, timeout_s: float = 180.0, tool_choice: str = "auto") -> dict:
+           max_tokens: Optional[int] = None, timeout_s: float = 180.0, tool_choice: str = "auto",
+           body_override: Optional[dict] = None) -> dict:
     """한 번 묻고 답 받기 (스트리밍). 도구를 부르겠다는 답이면 tool_calls 가 채워진다.
     tool_choice='none' = 도구 목록은 보여 주되 이번에는 부르지 말고 답하라 (도구 기록이 있는 대화는 목록을 빼면 거절하는 제공사가 있음)."""
     import httpx
@@ -137,6 +143,11 @@ def stream(name: str, model: str, messages: list[dict], tools: Optional[list[dic
     if max_tokens:
         body["max_tokens"] = max_tokens
     body.update(_body_extra(name))
+    for k, v in (body_override or {}).items():   # 예: 초고 작가는 provider.data_collection 을 따로 정함
+        if isinstance(v, dict) and isinstance(body.get(k), dict):
+            body[k] = {**body[k], **v}
+        else:
+            body[k] = v
     url = p["base_url"].rstrip("/") + "/chat/completions"
     text, finish, usage, gen_id = "", None, None, None
     calls: dict[int, dict] = {}

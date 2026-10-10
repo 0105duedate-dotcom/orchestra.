@@ -13,6 +13,7 @@ import json
 from collections import Counter
 from typing import Optional
 
+from app.core import authors
 from app.core.db import PIECE_FORMS, get_conn
 from app.modules.reference import style, themes
 
@@ -68,9 +69,9 @@ def _pair(versions: list[dict]) -> tuple[Optional[dict], Optional[dict]]:
     """비교할 두 판: 가장 최근 병철 판과, 그 바로 앞의 Claude 판. 병철 판이 없으면 (마지막 Claude 판, None)."""
     last_b = next((v for v in reversed(versions) if v["author"] == "byeong"), None)
     if not last_b:
-        last_c = next((v for v in reversed(versions) if v["author"] == "claude"), None)
+        last_c = next((v for v in reversed(versions) if v["author"] != "byeong"), None)
         return last_c, None
-    base = next((v for v in reversed(versions) if v["author"] == "claude" and v["n"] < last_b["n"]), None)
+    base = next((v for v in reversed(versions) if v["author"] != "byeong" and v["n"] < last_b["n"]), None)
     return base, last_b
 
 
@@ -133,11 +134,13 @@ def request_draft(combo_id: int, note: Optional[str] = None, created_by: str = "
 
 
 def save_claude_version(body: str, form: str, title: str, combo_id: Optional[int] = None, piece_id: Optional[int] = None,
-                        parent_id: Optional[int] = None, note: Optional[str] = None) -> dict:
-    """Claude 가 쓴 판을 저장한다.
+                        parent_id: Optional[int] = None, note: Optional[str] = None, author: str = "claude") -> dict:
+    """AI 가 쓴 판을 저장한다 (author = 'claude' 또는 v21 무료 모델 'ai:회사/모델').
     - piece_id 없이: 새 글 (에세이면 combo_id, 인스타면 parent_id=에세이 id 를 준다)
     - piece_id 와 함께: '요청' 상태이거나 병철이 '다시 써 줘'를 누른 글에만 새 판을 더한다 (병철이 고치는 중인 글을 덮지 않는다)."""
     body, title = (body or "").strip(), _clean(title)
+    if not authors.is_ai(author):
+        raise DraftError(f"AI 판의 작성자가 올바르지 않음: {author}")
     if form not in PIECE_FORMS:
         raise DraftError(f"형태는 {PIECE_FORMS} 중 하나")
     if len(body) < 200:
@@ -156,8 +159,8 @@ def save_claude_version(body: str, form: str, title: str, combo_id: Optional[int
                 if p["form"] != form:
                     raise DraftError(f"#{piece_id} 는 {p['form']} 입니다.")
                 n = (conn.execute("SELECT MAX(n) FROM ref_piece_versions WHERE piece_id = ?", (piece_id,)).fetchone()[0] or 0) + 1
-                conn.execute("INSERT INTO ref_piece_versions (piece_id, n, author, body, note) VALUES (?, ?, 'claude', ?, ?)",
-                             (piece_id, n, body, _clean(note)))
+                conn.execute("INSERT INTO ref_piece_versions (piece_id, n, author, body, note) VALUES (?, ?, ?, ?, ?)",
+                             (piece_id, n, author, body, _clean(note)))
                 conn.execute("UPDATE ref_pieces SET status = '초고', rewrite_requested = 0, title = COALESCE(?, title), "
                              "updated_at = datetime('now', 'localtime') WHERE id = ?", (title, piece_id))
                 # 다시 쓰기 전에 달린 열린 메모는 이번 판에 반영한 것으로
@@ -182,12 +185,12 @@ def save_claude_version(body: str, form: str, title: str, combo_id: Optional[int
                     req = conn.execute("SELECT id FROM ref_pieces WHERE combo_id = ? AND form = '에세이' AND status = '요청'",
                                        (combo_id,)).fetchone()
                     if req:   # 병철이 요청해 둔 빈 글이 있으면 거기에 채운다
-                        return save_claude_version(body, form, title, piece_id=req["id"], note=note)
+                        return save_claude_version(body, form, title, piece_id=req["id"], note=note, author=author)
                 pid = conn.execute("INSERT INTO ref_pieces (combo_id, parent_id, form, title, status, created_by) "
-                                   "VALUES (?, ?, ?, ?, '초고', 'claude')",
-                                   (combo_id, parent_id if form == "인스타" else None, form, title)).lastrowid
-                conn.execute("INSERT INTO ref_piece_versions (piece_id, n, author, body, note) VALUES (?, 1, 'claude', ?, ?)",
-                             (pid, body, _clean(note)))
+                                   "VALUES (?, ?, ?, ?, '초고', ?)",
+                                   (combo_id, parent_id if form == "인스타" else None, form, title, author)).lastrowid
+                conn.execute("INSERT INTO ref_piece_versions (piece_id, n, author, body, note) VALUES (?, 1, ?, ?, ?)",
+                             (pid, author, body, _clean(note)))
     finally:
         conn.close()
     return get_piece(pid, with_compare=False)
@@ -227,7 +230,71 @@ def set_status(pid: int, status: str) -> dict:
         raise DraftError("아직 고친 판이 없습니다. 고친 뒤 저장하고 '다 고침'을 눌러 주세요.")
     _piece_row(pid)
     _exec("UPDATE ref_pieces SET status = ?, updated_at = datetime('now', 'localtime') WHERE id = ?", (status, pid))
-    return get_piece(pid)
+    out = get_piece(pid)
+    if status == "다 고침":   # v21: 다 고친 글은 워드 파일로도 (orchestra → 파일, 한쪽으로만)
+        try:
+            out["docx"] = export_docx(pid)
+        except Exception as e:   # noqa: BLE001 — 파일 저장 실패가 상태 바꾸기를 막지 않게
+            out["docx"] = {"error": f"{type(e).__name__}: {e}"}
+    return out
+
+
+# ---------------------------------------------------------------- 워드 파일 (v21)
+
+def docx_dir():
+    import os
+    from pathlib import Path
+    from app.core.db import ROOT_DIR
+    from app.modules.reference import essays
+    d = (os.environ.get("ORCHESTRA_DOCX_DIR") or essays.config().get("docx_dir") or "").strip()
+    return Path(d) if d else Path(ROOT_DIR) / "글모음"
+
+
+def export_docx(pid: int) -> dict:
+    """병철이 고친 마지막 판을 .docx 로 (없으면 마지막 판). C:\orchestra\글모음\날짜_제목_#id.docx — 같은 글은 덮어씀."""
+    import re as _re
+    from datetime import date
+    from docx import Document
+    from docx.shared import Pt
+    p = _piece_row(pid)
+    vs = _versions(pid)
+    if not vs:
+        raise DraftError("아직 판이 없습니다.")
+    mine = next((v for v in reversed(vs) if v["author"] == "byeong"), None)
+    v = mine or vs[-1]
+    base = next((b for b in reversed(vs) if b["author"] != "byeong" and b["n"] < v["n"]), None) if mine else v
+    doc = Document()
+    st = doc.styles["Normal"]
+    st.font.name = "맑은 고딕"
+    st.font.size = Pt(11)
+    doc.add_heading(p["title"], level=1)
+    for para in _re.split(r"\n\s*\n", v["body"].strip()):
+        if para.strip() == "---":
+            doc.add_paragraph("")
+            continue
+        doc.add_paragraph(para.strip())
+    meta = doc.add_paragraph()
+    run = meta.add_run(f"\n{p['form']} · 초고 {authors.label(base['author']) if base else '?'} · "
+                       f"{'병철이 고침' if mine else '고치기 전'} · {v['updated_at'][:10]} · orchestra #{pid}")
+    run.font.size = Pt(8)
+    if p.get("combo_id"):
+        links = _q("SELECT r.title, r.permalink FROM ref_combo_items ci JOIN refs r ON r.id = ci.ref_id "
+                   "WHERE ci.combo_id = ? AND r.permalink IS NOT NULL ORDER BY ci.sort", (p["combo_id"],))
+        if links:
+            src = doc.add_paragraph()
+            r2 = src.add_run("참고한 글: " + " / ".join(f"{x['title']} ({x['permalink']})" for x in links))
+            r2.font.size = Pt(8)
+    folder = docx_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    safe = _re.sub(r'[\\/:*?"<>|\r\n]+', " ", p["title"]).strip()[:60] or "글"
+    for old in folder.glob(f"*_#{pid}.docx"):   # 같은 글의 예전 파일은 지움(제목이 바뀌었을 수 있음)
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    path = folder / f"{date.today():%Y-%m-%d}_{safe}_#{pid}.docx"
+    doc.save(str(path))
+    return {"path": str(path), "version": v["n"], "by_byeong": bool(mine)}
 
 
 def request_rewrite(pid: int, note: Optional[str] = None) -> dict:
@@ -389,7 +456,7 @@ def _edited_pairs(form: Optional[str] = None) -> list[dict]:
         for v in vs:
             if v["author"] != "byeong":
                 continue
-            base = next((b for b in reversed(vs) if b["author"] == "claude" and b["n"] < v["n"]), None)
+            base = next((b for b in reversed(vs) if b["author"] != "byeong" and b["n"] < v["n"]), None)
             if base:
                 out.append({"piece": p, "base": base, "mine": v})
     return sorted(out, key=lambda x: x["mine"]["updated_at"])
@@ -408,10 +475,11 @@ def style_profile(form: Optional[str] = None, examples: int = 4) -> dict:
         trend.append({"piece_id": x["piece"]["id"], "form": x["piece"]["form"], "title": x["piece"]["title"],
                       "versions": f"{x['base']['n']}→{x['mine']['n']}판",
                       "date": x["mine"]["updated_at"][:10], "edit_ratio": cmp_["summary"]["edit_ratio"],
-                      "kept_share": cmp_["summary"]["kept_share"]})
+                      "kept_share": cmp_["summary"]["kept_share"], "author": x["base"]["author"]})
         for o in cmp_["ops"]:
             if o["op"] == "edit" and o["ratio"] < 0.9:
-                recent.append({"piece_id": x["piece"]["id"], "form": x["piece"]["form"], "claude": o["a"], "byeong": o["b"]})
+                recent.append({"piece_id": x["piece"]["id"], "form": x["piece"]["form"], "claude": o["a"], "byeong": o["b"],
+                               "author": x["base"]["author"]})
     claude_m = style.mean_metrics([x["base"]["body"] for x in pairs])
     byeong_m = style.mean_metrics([x["mine"]["body"] for x in pairs])
     numbers = []
@@ -427,8 +495,16 @@ def style_profile(form: Optional[str] = None, examples: int = 4) -> dict:
     past_c = _q("SELECT c.quote, c.comment, p.form FROM ref_piece_comments c JOIN ref_pieces p ON p.id = c.piece_id "
                 "WHERE c.status != '열림'" + (" AND p.form = ?" if form else "") + " ORDER BY c.id DESC LIMIT 30",
                 (form,) if form else ())
+    by_model: dict[str, dict] = {}
+    for t in trend:   # 모델마다 병철이 얼마나 고쳤나 (낮을수록 병철 문체에 가까움)
+        b = by_model.setdefault(t["author"], {"author": t["author"], "pieces": 0, "edit_sum": 0.0})
+        b["pieces"] += 1
+        b["edit_sum"] += float(t["edit_ratio"] or 0)
+    for b in by_model.values():
+        b["edit_ratio"] = round(b.pop("edit_sum") / b["pieces"], 3) if b["pieces"] else None
     return {
         "form": form, "pieces_edited": len(pairs),
+        "by_model": sorted(by_model.values(), key=lambda b: (b["edit_ratio"] is None, b["edit_ratio"] or 0)),
         "rules": [r for r in list_rules(form) if r["status"] == "켜짐"],
         "rules_off": [{"id": r["id"], "rule": r["rule"]} for r in list_rules(form, "꺼짐")],
         "numbers": numbers,
@@ -468,7 +544,7 @@ def style_diff(piece_id: Optional[int] = None, version_id: Optional[int] = None)
         raise DraftError("piece_id 나 version_id 가 필요합니다.")
     p = _piece_row(piece_id)
     vs = _versions(piece_id)
-    base = next((b for b in reversed(vs) if b["author"] == "claude" and b["n"] < mine["n"]), None)
+    base = next((b for b in reversed(vs) if b["author"] != "byeong" and b["n"] < mine["n"]), None)
     if not base:
         raise DraftError("비교할 Claude 판이 없습니다.")
     c = style.compare(base["body"], mine["body"])
@@ -548,9 +624,9 @@ def draft_plan() -> dict:
         "style": {"에세이": style_profile("에세이"), "인스타": style_profile("인스타")},
         "how": {
             **FORM_GUIDE,
-            "순서": "먼저 문체 정리(reviews: style_diff → add_style_rule / reinforce_style_rule → mark_style_reviewed), "
-                  "그다음 다시 쓰기(rewrites: save_draft(piece_id=…)), 마지막으로 오늘의 새 글 한 편(요청이 있으면 그것, 없으면 next_combo): "
-                  "에세이 save_draft(form='에세이', combo_id) → 같은 내용을 인스타로 save_draft(form='인스타', parent_id=에세이 id).",
+            "순서": "v21(2026-10-10)부터 Claude 는 검토만 한다: 문체 정리(reviews: style_diff → add_style_rule / reinforce_style_rule → "
+                  "mark_style_reviewed)와 by_model(모델마다 병철이 고친 정도) 점검. 새 초고·다시 쓰기·요청 초고는 무료 모델 작가"
+                  "(essay_writer, 하루 한 번 자동)가 쓴다 — Claude 는 save_draft 를 부르지 않는다(병철이 대화에서 직접 부탁할 때만).",
             "문체": "style.rules(켜진 규칙)를 모두 지키고, numbers 의 '늘릴 것/줄일 것'과 substitutions(병철이 자주 바꾼 말)을 따른다. "
                   "open_comments·past_comments 에 병철이 적은 바람도 반영한다. 병철 흉내를 과장하지 않는다.",
         },

@@ -451,6 +451,7 @@
       <button type="button" data-view="themes" aria-selected="false">주제 색인</button>
       <button type="button" data-view="saved" aria-selected="false">저장한 조합</button>
       <button type="button" data-view="map" aria-selected="false">주제 지도</button>
+      <button type="button" data-view="essays" aria-selected="false">영어 에세이</button>
       <button type="button" data-view="drafts" aria-selected="false">초고</button>
       <button type="button" data-view="style" aria-selected="false">문체 장부</button>
       <button type="button" data-view="judgment" aria-selected="false">판단 사슬</button>
@@ -499,14 +500,16 @@
       </div>
     </div>
 
+    <div id="r-essays" hidden></div>
+
     <div id="r-drafts" hidden>
       <div class="panel">
         <div class="row"><b class="ptitle">초고</b>
           <div class="filters" id="dr-status" role="group" aria-label="상태"></div>
           <div class="filters" id="dr-form" role="group" aria-label="형태"></div></div>
-        <p class="tiny" style="margin:8px 0 0">Claude 가 <b>매일 아침 한 편</b>, 조합(글감)으로 <b>에세이·칼럼</b>을 쓰고 같은 내용을 <b>인스타 게시물</b>(카드 + 캡션)로 다시 엮습니다.
-          오른쪽 칸에서 <b>직접 고쳐 저장</b>하고, 글자를 골라 <b>메모</b>를 달 수 있습니다. 고친 글은 Claude 초고와 비교해 문체 장부에 쌓이고, 다음 초고에 반영됩니다.
-          특정 조합으로 쓰게 하려면 '저장한 조합' 카드의 <b>[초고 요청]</b>.</p>
+        <p class="tiny" style="margin:8px 0 0">v21부터 <b>무료 모델 작가들</b>이 하루에 몇 편, 주제마다 다른 모델이 영어 에세이 조합으로 <b>에세이·칼럼</b> 초고를 씁니다(예전 글은 Claude 초고).
+          오른쪽 칸에서 <b>직접 고쳐 저장</b>하고, 글자를 골라 <b>메모</b>를 달 수 있습니다. 고친 글은 초고와 비교해 문체 장부에 쌓이고, <b>모든 작가</b>가 다음 초고 전에 같은 장부를 읽습니다.
+          <b>[다 고침]</b>을 누르면 워드 파일(C:\orchestra\글모음)로도 저장됩니다. 특정 조합으로 쓰게 하려면 '저장한 조합' 카드의 <b>[초고 요청]</b>.</p>
       </div>
       <div id="dr-list" class="drlist"></div>
       <div id="dr-detail" hidden></div>
@@ -516,7 +519,7 @@
       <div class="panel">
         <div class="row"><b class="ptitle">문체 장부</b><div class="filters" id="st-form" role="group" aria-label="형태"></div>
           <span class="tiny" id="st-info"></span></div>
-        <p class="tiny" style="margin:8px 0 0">머신러닝 모델을 훈련하는 것이 아니라, <b>병철이 고친 흔적을 장부에 적어 두고 Claude 가 초고를 쓰기 전에 읽는</b> 방식입니다.
+        <p class="tiny" style="margin:8px 0 0">머신러닝 모델을 훈련하는 것이 아니라, <b>병철이 고친 흔적을 장부에 적어 두고 모든 작가(무료 모델·Claude)가 초고를 쓰기 전에 읽는</b> 방식입니다.
           ① 두 글을 문장마다 맞춰 무엇을 지우고·보태고·고쳤는지, ② 문장 길이·끝맺음 같은 버릇을 센 숫자, ③ 메모와 고친 흔적에서 Claude 가 뽑은 규칙.
           <b>고친 정도</b>가 글마다 내려가면 초고가 병철 문체에 가까워지고 있다는 뜻입니다.</p>
       </div>
@@ -531,7 +534,8 @@
           <button type="submit" class="send">더하기</button><span class="error" id="st-add-err"></span>
         </form>
       </div>
-      <div class="panel" data-fold="style-numbers"><div class="row"><b class="ptitle">버릇 숫자 — Claude 초고 vs 병철이 고친 글</b></div><div id="st-numbers"></div></div>
+      <div class="panel" data-fold="style-models"><div class="row"><b class="ptitle">작가마다 고친 정도</b><span class="tiny">낮을수록 병철 문체에 가까운 초고</span></div><div id="st-models"></div></div>
+      <div class="panel" data-fold="style-numbers"><div class="row"><b class="ptitle">버릇 숫자 — AI 초고 vs 병철이 고친 글</b></div><div id="st-numbers"></div></div>
       <div class="panel" data-fold="style-subs"><div class="row"><b class="ptitle">자주 바꾼 말</b></div><div id="st-subs"></div></div>
       <div class="panel" data-fold="style-examples"><div class="row"><b class="ptitle">최근에 고친 문장</b></div><div id="st-examples"></div></div>
     </div>
@@ -707,6 +711,7 @@
 <script src="/static/reference.js"></script>
 <script src="/static/ref_index.js"></script>
 <script src="/static/ref_drafts.js"></script>
+<script src="/static/ref_essays.js"></script>
 <script src="/static/judgment.js"></script>
 <script src="/static/finance.js"></script>
 <script src="/static/fin_dossier.js"></script>

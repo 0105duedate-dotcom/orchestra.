@@ -151,7 +151,7 @@
     원문 전체는 저장하지 않는다: 링크 + Claude 가 쓴 요약(content_desc) + 300자 이하 인용(caption) + 키워드
     reading.py: fetch_web_text(노트북에서 본문 뽑기, 표준 라이브러리) / save_reading / 읽어 줘 대기열(data/reading_queue.json)
     읽을 곳 config/reading_sources.json (20곳, 2026-09 영화·음악·책 사이트 추가). 브라우저: 크롬 확장은 미연결, 데스크톱 앱 브라우저 창으로 읽을 수 있음(사이트마다 허용)
-    정기 작업: 'orchestra 인문학 글 읽기 (매일)' 하루 2~4편(v18부터, 판단과 함께) + 대기열 전부 / 'orchestra 레퍼런스 정리 (3일마다)' 는 가져오기·설명·색인·조합만(읽기 없음)
+    정기 작업: 'orchestra 인문학 글 읽기 (매일)' → v21부터 '영어 에세이 검토'(새 주제 제안·대기열만, 직접 수집 안 함) / 'orchestra 레퍼런스 정리 (3일마다)' 는 가져오기·설명·색인·조합만(읽기 없음)
     정기 작업은 노트북 도구(orchestra-memory)를 쓰므로 반드시 '이 컴퓨터 필요'(requires_local_device)로 만든다 — 클라우드 전용이면 도구가 없음
     reading_plan: recent_readings 80개(주소 포함, 다시 읽지 않게) · readings_by_topic
   - 내용 주제 색인(themes.py): ref_themes(이름·설명·큰 주제) · ref_theme_items(게시물/글 ↔ 주제, 이유, 비중 1/0.5)
@@ -169,8 +169,8 @@
     Claude 는 '요청'된 글이나 병철이 '메모대로 다시 써 줘'를 누른 글에만 새 판을 씀(고치는 중인 글을 덮지 않음). 새 판을 쓰면 열린 메모는 '반영'
     학습 = 머신러닝이 아님: style.compare 가 Claude 판과 병철 판을 문장 단위로 맞춤(같음/고침/나눔/합침/지움/보탬, 고친 문장은 어절 단위),
     치환 쌍(자주 바꾼 말), 버릇 숫자(문장 길이·끝맺음·~것이다·접속어·강조어·얼버무림·1인칭·피동 등). '고친 정도' edit_ratio 추이가 내려가면 가까워지는 것
-    Claude 정기 작업 'orchestra 초고 쓰기 (매일)': draft_plan → reviews(style_diff → add_style_rule/reinforce_style_rule → mark_style_reviewed)
-    → rewrites → 새 글(요청 우선, 없으면 next_combo: 채택→후보 중 글 없는 조합) — 쓰기 전에 style(style_profile) 을 읽음
+    Claude 정기 작업 'orchestra 초고 쓰기 (매일)' → v21부터 '초고 검토': draft_plan → reviews(style_diff → add_style_rule/reinforce_style_rule → mark_style_reviewed)만.
+    새 글·다시 쓰기는 무료 모델 작가(아래 '영어 에세이 공장')
     병철은 화면에서: 조합 카드 [초고 요청]/[초고 보기], 두 칸(Claude 초고 | 내가 고친 글) 나란히, 글자 골라 메모, 저장·다 고침·다시 써 줘·보관, 비교,
     문체 장부(규칙 켜기/끄기·직접 적기, 버릇 숫자, 자주 바꾼 말, 추이)
     MCP: draft_plan, get_draft, save_draft, style_profile, style_diff, add_style_rule, reinforce_style_rule, mark_style_reviewed
@@ -232,6 +232,30 @@
   - 화면(static/chat.js): [한 모델|여럿 함께] + 모델 칩(회사 색), Claude 를 고르면 세부 모델 선택, 여럿이면 차례마다 칸을 나란히(좁은 화면은 세로) — 칸마다 도구·비용·[멈춤]·[이 답이 낫다].
     [모델 관리]: 키·잔액·이번 달 비용(모델별)·고른 횟수·내 모델(켜기·이름·빼기)·모델 찾기(회사·이름, 넣기)·다른 모델이 쓴 것. 전역 CSS 'header' 가 sticky 라 칸 머리는 div(.chcolhead)
   - 설정 안내 config/OpenRouter_설정방법.txt (가입·충전·키 한도·개인정보·.env). 시험: 가짜 OpenRouter SSE 서버로 끝에서 끝까지(스크래치패드 or/)
+
+- 영어 에세이 공장(v21, 병철 요청 2026-10-10): 예전엔 Claude 가 글 찾기·색인·초고를 다 했지만, 이제 모으기 → Jev 분류 → 조합 → 무료 모델 초고 → 병철이 고침 → 워드 저장.
+  Claude 는 검토만(문체 장부 정리·작가별 고친 정도 점검·새 주제 제안). 화면: 레퍼런스 탭 '영어 에세이'(static/ref_essays.js)
+  - 설정 config/essay_pipeline.json: sources(name·home·feed·medium — feed 없으면 home 에서 RSS/Atom 자동 찾기), collect_per_day·per_source·index_per_day·
+    drafts_per_day·run_after_hour(6)·min_words(900), jev(model·max_chars 60000·keep_threshold·theme_threshold), writers(auto_pick·min_context 32000·
+    allow_data_collection — 무료 모델은 대개 학습 허용 제공사라 true 여야 돌아감·max_tokens·source_chars 9000), docx_dir(비면 C:\orchestra\글모음, .env ORCHESTRA_DOCX_DIR)
+  - 모으기(essays.collect): 피드에서 링크·제목만 → essays(status 새로). LLM 없음. 이미 essays·refs 에 있는 주소는 건너뜀
+  - Jev(app/modules/chat/jev.py): OpenRouter Decisions API POST /api/alpha/decisions (config ai_providers.json decisions_url), model typesafe/jev-1.13,
+    body {model, state, questions{이름: {type noul|choice|score, instructions, criteria}}} → answers(noul 확률·choice+probabilities·score 위치)·usage.cost.
+    글을 쓰지 않음(선택만), 입력 토큰만 과금(편당 1원 안쪽), 입력 한도 32K 토큰. 질문 40개까지 한 요청, 거절되면 12개씩 나눔
+  - 분류(essays.index_one): 원문을 잠깐 읽어(reading.fetch_web_text) min_words 미만이면 Jev 없이 건너뜀 → 질문 keep·medium(영화/철학/음악/책/기타)·depth·fit + 주제(ref_themes)마다 theme_<id> 예/아니오.
+    담을 글 = refs(글, created_by 'ai:typesafe/jev-1.13', content_desc·caption 없음, description 은 꼬리표 '영어 에세이 · … — 원문은 링크에서 (요약 없음)')
+    + 주제 색인(이유 'Jev 90%'). 원문·요약은 저장하지 않음(병철 결정). Jev 는 새 주제를 못 만듦 → Claude 가 essay_review_plan.no_theme 보고 set_theme → essay_reclassify
+  - 조합(essays.make_combos): 한 주제에 서로 다른 매체 3개 이상이면 매체마다 최고점(Jev 확률×(1+fit)×(1+depth/2), 영어 에세이 우선, 모자라면 예전 '글') → ref_combos(created_by Jev 이름표)
+  - 초고(essay_writer.py): 작가 = essay_writers(무료 ':free' 모델만, 키가 생기면 회사마다 최신 하나씩 자동). 일 순서 = 다시 써 줘(처음 쓴 모델이) → 병철 요청 → 새 조합.
+    한 번에 같은 모델이 두 편 안 씀(주제마다 다른 모델, 가장 덜 쓴 모델부터), 실패(429 하루 한도 등)면 다음 모델. 원문은 쓸 때마다 새로 읽음(끊기면 essays 끊김).
+    지시문 = GUIDE(2,000~3,000자, 요약 나열 금지, 인용 300자 이하·출처, 지어내기 금지, 끝에 참고한 글) + style_block(켜진 규칙·버릇 숫자·자주 바꾼 말·AI→병철 고친 예시·메모·
+    병철이 다 고친 글 2편 발췌) — 모든 작가가 같은 장부를 읽음(문체 흡수). 판 author = 'ai:회사/모델', drafts.save_claude_version(author=…)
+  - drafts.py: 작성자 일반화(AI 판 = author != byeong), style_profile.by_model(모델마다 병철이 고친 정도), export_docx(다 고침 때 자동 + [워드로 저장]) — python-docx
+  - 자동(essay_scheduler.py): 서버가 10분마다 확인, run_after_hour 지나고 오늘 안 돌았으면 모으기→분류→조합→초고(essay_runs kind 하루). 끄기 .env ORCHESTRA_ESSAY_AUTO=0. 키 없으면 모으기만
+  - 테이블(v21): essays(url·title·site·status 새로/분류됨/건너뜀/끊김/오류·words·medium·keep_p·depth·fit·themes JSON·jev 줄인 답·cost_usd·ref_id) · essay_writers · essay_runs
+  - API /api/references/essays(목록·현황·job) · POST essays/jobs {step 모으기|분류|조합|초고|하루}(뒤에서) · essays/{id}/skip · essays/writers(GET/POST, PATCH/DELETE {key:path}, catalog) ·
+    POST pieces/{id}/docx. MCP essay_review_plan · essay_reclassify (Claude 검토용). AI 대화 모델 지시문에도 켜진 문체 규칙(ai_engine._style_hint)
+  - 시험: 가짜 OpenRouter(피드·글·Decisions·무료 모델)로 끝에서 끝까지(스크래치패드 or/t_e2e20.py)
 
 - judgment: 판단 사슬(v18, 병철 요청 2026-09-27) — app/modules/judgment/(store.py 사슬·장부·계획·타임라인, relations.py 관계 7칸 검토, router.py), 화면 static/judgment.js
   - 목적: ① Claude 가 수집·제안하는 모든 것에 판단 이유를 논리 순서로 남기고 ② 병철의 채택·기각·수정·보류·다시 생각·메모와 근거를 읽어 판단 장부(규칙)를 쌓고

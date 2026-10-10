@@ -52,6 +52,12 @@ def _who(key) -> Optional[str]:
 def names():
     """이름표 → 화면 이름 (병철이 붙인 이름, 없으면 모델 이름을 다듬은 것). 모든 탭의 whoLabel 이 씀."""
     out = {}
+    try:   # v21 초고 작가(무료 모델)도
+        from app.modules.reference import essay_writer
+        for w in essay_writer.writers():
+            out[w["who"]] = w["label"]
+    except Exception:   # noqa: BLE001
+        pass
     for r in M.my_models(include_off=True):
         out[r["who"]] = r["label"]
     return out

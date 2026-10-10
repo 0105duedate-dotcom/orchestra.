@@ -19,7 +19,7 @@ BACKUP_DIR = DB_PATH.parent / "backups"
 WHO_VALUES = ("byeong", "claude", "meta")
 KIND_VALUES = ("질문", "제안", "결정", "반박", "메모", "결론", "수집")
 
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 
 # 문제 정의 모듈(5단계)
 PROBLEM_STATUS = ("후보", "보류", "채택", "기각")
@@ -984,11 +984,69 @@ CREATE TABLE IF NOT EXISTS fin_portfolio_days (
             conn.execute(stmt)
 
 
+def _migrate_to_21(conn: sqlite3.Connection) -> None:
+    """v21 영어 에세이 공장 (병철 요청 2026-10-10):
+    - essays: 웹에서 모은 영어 에세이 '링크 + Jev 분류표'(원문·요약은 저장하지 않음). 분류가 끝나면 refs(글) 한 줄과 이어짐(ref_id)
+    - essay_writers: 초고를 쓰는 무료 모델 목록(돌아가며)
+    - essay_runs: 모으기·분류·조합·초고 작업 기록
+    """
+    ddl = """
+CREATE TABLE IF NOT EXISTS essays (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    url         TEXT NOT NULL UNIQUE,
+    title       TEXT NOT NULL,
+    site        TEXT,
+    author      TEXT,
+    published   TEXT,
+    source      TEXT,                       -- config/essay_pipeline.json 의 사이트 이름
+    status      TEXT NOT NULL DEFAULT '새로' CHECK (status IN ('새로', '분류됨', '건너뜀', '끊김', '오류')),
+    words       INTEGER,
+    medium      TEXT,                       -- 영화 / 철학 / 음악 / 책 / 기타 (Jev)
+    medium_p    REAL,
+    keep_p      REAL,                       -- 글감으로 담을 만한가 (Jev 확률)
+    depth       REAL,                       -- 0 가벼움 ~ 2 깊음 (Jev score)
+    fit         REAL,                       -- 서로 다른 매체를 잇는 에세이 글감으로 맞나 0~2
+    themes      TEXT NOT NULL DEFAULT '[]', -- [{"id", "name", "p"}]
+    jev         TEXT,                       -- Jev 답 원본(줄임)
+    cost_usd    REAL NOT NULL DEFAULT 0,
+    ref_id      INTEGER REFERENCES refs(id) ON DELETE SET NULL,
+    error       TEXT,
+    found_at    TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    indexed_at  TEXT,
+    checked_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS essays_status ON essays(status, id);
+CREATE TABLE IF NOT EXISTS essay_writers (
+    key         TEXT PRIMARY KEY,           -- openrouter:qwen/…:free
+    label       TEXT,
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    sort        INTEGER NOT NULL DEFAULT 0,
+    context_length INTEGER,
+    drafts      INTEGER NOT NULL DEFAULT 0,
+    fails       INTEGER NOT NULL DEFAULT 0,
+    last_at     TEXT,
+    last_error  TEXT,
+    added_at    TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE TABLE IF NOT EXISTS essay_runs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind        TEXT NOT NULL,              -- 모으기 / 분류 / 조합 / 초고 / 하루
+    ok          INTEGER NOT NULL DEFAULT 1,
+    detail      TEXT,
+    started_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    finished_at TEXT
+);
+"""
+    for stmt in ddl.split(";"):      # executescript 는 열린 트랜잭션을 끝내므로 한 문장씩
+        if stmt.strip():
+            conn.execute(stmt)
+
+
 MIGRATIONS = {2: _migrate_to_2, 3: _migrate_to_3, 4: _migrate_to_4, 5: _migrate_to_5, 6: _migrate_to_6,
               7: _migrate_to_7, 8: _migrate_to_8, 9: _migrate_to_9, 10: _migrate_to_10, 11: _migrate_to_11,
               12: _migrate_to_12, 13: _migrate_to_13, 14: _migrate_to_14,
               15: _migrate_to_15, 16: _migrate_to_16, 17: _migrate_to_17,
-              18: _migrate_to_18, 19: _migrate_to_19, 20: _migrate_to_20}
+              18: _migrate_to_18, 19: _migrate_to_19, 20: _migrate_to_20, 21: _migrate_to_21}
 
 
 def _backup(db_path: Path, from_version: int) -> Path:

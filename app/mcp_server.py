@@ -32,6 +32,7 @@ from app.modules.judgment import store as jd  # noqa: E402
 from app.modules.problem import store as problems  # noqa: E402
 from app.modules.reference import collect as ref_collect  # noqa: E402
 from app.modules.reference import drafts as ref_drafts  # noqa: E402
+from app.modules.reference import essays as ref_essays  # noqa: E402
 from app.modules.reference import instagram as ref_instagram  # noqa: E402
 from app.modules.reference import links as ref_links  # noqa: E402
 from app.modules.reference import reading as ref_reading  # noqa: E402
@@ -62,7 +63,9 @@ mcp = MCPServer(
         "오케스트라 대화창에서 넘어온 조사는 우편함(mailbox_plan → claim_mailbox → answer_mailbox)으로 처리하고 답은 같은 대화에 달린다. "
         "판단 사슬(v18): 수집·제안하기 전에 judgment_plan(분야)로 병철의 지난 결정에서 배우고(to_review → 규칙 → mark_judgment_reviewed), "
         "rethink 부터 다시 판단한다. 새 수집은 분야마다 2~4건만, 모든 수집·제안에 judgment(권고·확신·이유 단계)를 붙인다. "
-        "기업 관계는 pair_review_plan → propose_relation_review(7칸 모두)로. 올린 판에서 사실·숫자 잘못을 찾으면 병철이 답하기 전에 amend_judgment 로 고친다(고친 기록이 남음)."
+        "기업 관계는 pair_review_plan → propose_relation_review(7칸 모두)로. 올린 판에서 사실·숫자 잘못을 찾으면 병철이 답하기 전에 amend_judgment 로 고친다(고친 기록이 남음). "
+        "영어 에세이 공장(v21): 모으기·Jev 분류·조합·무료 모델 초고는 서버가 하루 한 번 스스로 한다. Claude 는 검토만 — "
+        "essay_review_plan 으로 주제 없는 글(새 주제 제안 set_theme → essay_reclassify)과 문체 정리(draft_plan.reviews)를 본다. Claude 는 초고를 쓰지 않는다(병철이 직접 부탁할 때만)."
     ),
 )
 
@@ -719,6 +722,34 @@ def draft_plan() -> dict:
     · requests(병철이 조합 카드에서 요청한 초고, 조합 내용 포함) · next_combo(요청이 없을 때 오늘 쓸 조합)
     · style(에세이·인스타 문체 장부: 켜진 규칙, 버릇 숫자, 병철이 자주 바꾼 말, 고친 예시, 메모) · how(형태별 쓰는 법과 순서)."""
     return _ref(ref_drafts.draft_plan)
+
+
+@mcp.tool()
+def essay_review_plan(limit: Annotated[int, Field(ge=1, le=60, description="몇 편까지")] = 20) -> dict:
+    """[v21 영어 에세이 공장 — Claude 검토용] 현황(상태별 수·이번 달 Jev 비용·조합 수) · Jev 가 어느 주제에도 넣지 못한 글(no_theme: 제목·링크·매체)
+    · 최근 작업 기록(모으기·분류·조합·초고, 오류) · 초고 작가(무료 모델)별 병철이 고친 정도(by_model, 낮을수록 병철 문체에 가까움).
+    할 일: no_theme 가 쌓이면 링크를 읽고(fetch_web_text) 여러 글을 묶을 새 내용 주제를 set_theme 로 만든 뒤 essay_reclassify 로 다시 분류시킨다.
+    원문 요약을 저장하지 않는다(병철 요청: 링크 + 분류표만)."""
+    st = ref_essays.stats()
+    no_theme = [{k: e[k] for k in ("id", "title", "url", "site", "medium", "keep_p", "depth", "fit")}
+                for e in ref_essays.list_essays("분류됨", 300) if not e["themes"]][:limit]
+    prof = ref_drafts.style_profile("에세이", 0)
+    from app.modules.reference import essay_writer
+    return {"stats": st, "no_theme": no_theme, "by_model": prof.get("by_model", []),
+            "writers": [{k: w[k] for k in ("key", "label", "enabled", "drafts", "fails", "last_error")} for w in essay_writer.writers()],
+            "style_reviews_waiting": len(ref_drafts.pending_reviews())}
+
+
+@mcp.tool()
+def essay_reclassify(essay_ids: Annotated[list[int], Field(min_length=1, max_length=40, description="다시 분류할 에세이 id")]) -> dict:
+    """[v21] 새 주제를 만든 뒤 이 에세이들을 Jev 가 다시 분류하게 '새로' 상태로 되돌린다(다음 분류 때 반영, 편당 1원 안쪽)."""
+    out = []
+    for i in essay_ids:
+        try:
+            out.append(ref_essays.skip(i, back=True)["id"])
+        except ref_essays.EssayError as e:
+            raise ToolError(str(e)) from None
+    return {"queued": out}
 
 
 @mcp.tool()

@@ -65,7 +65,19 @@ def system_prompt(tid: int, m: dict) -> str:
 - 코드는 고칠 수 없다(그건 Claude 구독 엔진의 몫). 오래 걸리는 조사(기업 심층 분석, 여러 회사 관계 탐구, 유료 자료가 필요한 것)는
   queue_for_cowork(thread_id={tid}, request=무엇을 왜)로 Cowork(Claude 정기 작업)에 넘기고 그렇게 했다고 말한다.
 - 앞 내용에 '[참고 — 다른 모델의 답]' 으로 붙은 글은 병철이 아니라 다른 AI 가 쓴 것이다. 맞는지 스스로 따져 보고, 동의·반대를 밝혀도 좋다.
-"""
+""" + _style_hint()
+
+
+def _style_hint() -> str:
+    """v21: 모든 모델의 지시문에 병철 문체가 스며들게 — 켜진 문체 규칙(최대 15개)."""
+    try:
+        from app.modules.reference import drafts
+        rules = [r for r in drafts.list_rules(None) if r["status"] == "켜짐"][:15]
+    except Exception:   # noqa: BLE001
+        return ""
+    if not rules:
+        return ""
+    return "\n## 병철의 문체 장부 (병철 대신 글·초고를 쓸 때 따른다)\n" + "\n".join(f"- {r['rule']}" for r in rules) + "\n"
 
 
 # ---------------------------------------------------------------- 앞 내용

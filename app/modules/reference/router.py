@@ -523,6 +523,125 @@ def delete_rule(rid: int):
     return Response(status_code=204)
 
 
+@router.post("/pieces/{pid}/docx")
+def post_piece_docx(pid: int):
+    """v21: 이 글을 워드(.docx)로 저장 — C:\\orchestra\\글모음 (병철이 고친 마지막 판, 없으면 마지막 판)."""
+    return _guard(drafts.export_docx, pid)
+
+
+# ---------------------------------------------------------------- 영어 에세이 공장 (v21)
+
+def _eguard(fn, *args, **kwargs):
+    from app.modules.chat import models as _M
+    from app.modules.chat import providers as _P
+    from app.modules.reference import essay_writer, essays
+    try:
+        return fn(*args, **kwargs)
+    except (essays.EssayError, essay_writer.WriterError, _M.ModelError, _P.ProviderError) as e:
+        raise HTTPException(400, str(e))
+
+
+_JOB: dict = {"step": None, "started": None, "result": None}
+
+
+def _job(step: str, n: Optional[int]) -> None:
+    import time as _t
+    from app.modules.reference import essay_scheduler, essay_writer, essays
+    fns = {"모으기": lambda: essays.collect(n), "분류": lambda: essays.index(n), "조합": lambda: essays.make_combos(n or 4),
+           "초고": lambda: essay_writer.run(n), "하루": lambda: essay_scheduler.run_day(True)}
+    lock = essay_scheduler._busy
+    if step != "하루" and not lock.acquire(blocking=False):
+        _JOB["result"] = {"error": "다른 작업이 돌고 있습니다."}
+        return
+    try:
+        _JOB.update(step=step, started=_t.time(), result=None)
+        try:
+            _JOB["result"] = fns[step]()
+        except Exception as e:   # noqa: BLE001
+            _JOB["result"] = {"error": f"{type(e).__name__}: {e}"[:500]}
+    finally:
+        _JOB["step"] = None
+        if step != "하루":
+            lock.release()
+
+
+@router.get("/essays")
+def get_essays(status: Optional[str] = None, limit: int = Query(150, ge=1, le=500)):
+    """모은 영어 에세이(링크 + Jev 분류표) · 현황 · 지금 도는 작업."""
+    from app.modules.chat import providers as _P
+    from app.modules.reference import essays
+    return {"essays": essays.list_essays(status or None, limit), "stats": essays.stats(), "has_key": _P.has_key("openrouter"),
+            "job": {"step": _JOB["step"], "result": _JOB["result"]}}
+
+
+class EssayJobIn(BaseModel):
+    step: str = Field(pattern="^(모으기|분류|조합|초고|하루)$")
+    n: Optional[int] = Field(None, ge=1, le=50)
+
+
+@router.post("/essays/jobs", status_code=202)
+def post_essay_job(j: EssayJobIn):
+    """작업 하나를 뒤에서 시작 (모으기 · 분류 · 조합 · 초고 · 하루 = 전부). 끝나면 GET /essays 의 job.result."""
+    import threading as _th
+    if _JOB["step"]:
+        raise HTTPException(409, f"'{_JOB['step']}' 작업이 아직 도는 중입니다.")
+    _th.Thread(target=_job, args=(j.step, j.n), daemon=True, name=f"essay-{j.step}").start()
+    return {"started": j.step}
+
+
+class EssaySkipIn(BaseModel):
+    back: bool = False
+
+
+@router.post("/essays/{eid}/skip")
+def post_essay_skip(eid: int, s: EssaySkipIn):
+    from app.modules.reference import essays
+    return _eguard(essays.skip, eid, s.back)
+
+
+@router.get("/essays/writers")
+def get_writers():
+    """초고 작가(무료 모델) 목록과 모델마다 병철이 고친 정도."""
+    from app.modules.reference import essay_writer
+    essay_writer.seed_writers()
+    prof = drafts.style_profile("에세이", 0)
+    return {"writers": essay_writer.writers(), "by_model": prof.get("by_model", [])}
+
+
+@router.get("/essays/writers/catalog")
+def get_writer_catalog(q: str = ""):
+    from app.modules.reference import essay_writer
+    return _eguard(essay_writer.free_catalog, q)[:80]
+
+
+class WriterIn(BaseModel):
+    key: str = Field(min_length=3, max_length=200)
+
+
+@router.post("/essays/writers", status_code=201)
+def post_writer(w: WriterIn):
+    from app.modules.reference import essay_writer
+    return _eguard(essay_writer.add_writer, w.key)
+
+
+class WriterPatch(BaseModel):
+    enabled: Optional[bool] = None
+    label: Optional[str] = Field(None, max_length=60)
+
+
+@router.patch("/essays/writers/{key:path}")
+def patch_writer(key: str, w: WriterPatch):
+    from app.modules.reference import essay_writer
+    return _eguard(essay_writer.update_writer, key, w.enabled, w.label)
+
+
+@router.delete("/essays/writers/{key:path}", status_code=204)
+def delete_writer(key: str):
+    from app.modules.reference import essay_writer
+    essay_writer.delete_writer(key)
+    return Response(status_code=204)
+
+
 @router.get("/{ref_id}/themes")
 def get_ref_themes(ref_id: int):
     return themes.ref_themes(ref_id)

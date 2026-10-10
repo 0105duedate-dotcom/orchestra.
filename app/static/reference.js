@@ -185,7 +185,7 @@
     $("r-grid").hidden = v !== "posts";
     $("r-design").hidden = v !== "design";
     $("r-links").hidden = v !== "content";
-    for (const k of ["themes", "saved", "map", "drafts", "style", "judgment"]) $(`r-${k}`).hidden = v !== k;
+    for (const k of ["themes", "saved", "map", "essays", "drafts", "style", "judgment"]) $(`r-${k}`).hidden = v !== k;
     if (v === "judgment") window.judgmentUI?.mount($("r-judgment"), "레퍼런스");   // judgment.js (v18)
     if (v === "design") renderDesign();
     if (v === "content") renderLinks();

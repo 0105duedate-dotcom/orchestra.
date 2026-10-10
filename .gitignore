@@ -5,3 +5,4 @@ __pycache__/
 *.pyc
 logs/
 inbox/
+글모음/
