@@ -517,7 +517,7 @@
       ${d.models.map(m => `<tr><td><b>${esc(m.name)}</b><br><span class="tiny" title="${esc(m.description || "")}">${esc(m.model_id)}</span></td><td>${esc(m.company || "")}</td>
         <td>${money(m.price_in)} / ${money(m.price_out)}</td><td>${m.context_length ? `${Math.round(m.context_length / 1000)}k` : "?"}</td>
         <td class="tiny">${m.created ? new Date(m.created * 1000).toISOString().slice(0, 10) : ""}</td>
-        <td>${m.mine ? `<span class="tiny">넣음</span>` : `<button type="button" class="mini" data-add="${esc(m.key)}">넣기</button>`}</td></tr>`).join("")}</tbody></table></div>`
+        <td>${m.app_only ? `<span class="tiny warn" title="OpenRouter 가 특정 코딩 에이전트 앱에서만 쓰게 막아 둔 모델">앱 전용 — 못 씀</span>` : m.mine ? `<span class="tiny">넣음</span>` : `<button type="button" class="mini" data-add="${esc(m.key)}">넣기</button>`}</td></tr>`).join("")}</tbody></table></div>`
       : `<p class="tiny">${d.fetched_at ? "맞는 모델이 없습니다." : "아직 목록이 없습니다 — 서버가 인터넷에 닿으면 [목록 새로 받기]."}</p>`);
   }
 

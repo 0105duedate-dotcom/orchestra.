@@ -256,6 +256,10 @@
     GET/POST models, PATCH/DELETE models/{key:path}, GET models/catalog, POST models-refresh-prices, GET usage, GET ai-writes, GET names
   - 화면(static/chat.js): [한 모델|여럿 함께] + 모델 칩(회사 색), Claude 를 고르면 세부 모델 선택, 여럿이면 차례마다 칸을 나란히(좁은 화면은 세로) — 칸마다 도구·비용·[멈춤]·[이 답이 낫다].
     [모델 관리]: 키·잔액·이번 달 비용(모델별)·고른 횟수·내 모델(켜기·이름·빼기)·모델 찾기(회사·이름, 넣기)·다른 모델이 쓴 것. 전역 CSS 'header' 가 sticky 라 칸 머리는 div(.chcolhead)
+  - 앱 전용 모델(v22, 2026-10-11): OpenRouter 가 일부 무료 모델(예: thinkingmachines/inkling-small:free)을 openrouter.ai/apps 의 에이전트 앱에서만 쓰게 막음
+    (403 'only available on agentic harnesses'). 다른 앱 행세(머리말 위조)는 하지 않는다 — providers.is_app_only → APP_ONLY_MSG,
+    models.block_app_only: data/ai_seeded.json 'app_only' 에 적고 내 모델에서 끔, 켜진 OpenRouter 모델이 없으면 다른 회사의 최신 무료 도구 모델 하나를 대신 넣음.
+    heal_app_only(overview 때)가 예전 실패 기록도 정리. 모델 찾기에 '앱 전용 — 못 씀', add_model 거절, 영어 에세이 작가도 같은 오류면 끄고 free_catalog 에서 뺌
   - 설정 안내 config/OpenRouter_설정방법.txt (가입·충전·키 한도·개인정보·.env). 시험: 가짜 OpenRouter SSE 서버로 끝에서 끝까지(스크래치패드 or/)
   - 자동 고르기(v21 보완, 병철 요청 2026-10-11, autoroute.py): 병철이 따로 고르지 않으면 '자동'(키 auto)이 기본(autoroute.default_keys —
     models 도 participants 도 없으면 ['auto'], OpenRouter 키가 없으면 Claude). 칩으로 직접 고르면 그것이 '특별한 요청'(대화마다 participants 로 기억, Jev 안 부름).

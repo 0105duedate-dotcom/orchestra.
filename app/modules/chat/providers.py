@@ -82,8 +82,21 @@ def _body_extra(name: str) -> dict:
     return extra
 
 
+APP_ONLY_MSG = ("이 무료 모델은 OpenRouter 가 정해 둔 코딩 에이전트·생산성 앱(openrouter.ai/apps 목록)에서만 쓰게 막아 둔 모델이라 "
+                "orchestra 에서는 쓸 수 없습니다 — 내 모델에서 껐습니다. 다른 모델을 고르세요.")
+
+
+def is_app_only(message: str) -> bool:
+    """OpenRouter 가 특정 앱(에이전트 도구)에서만 쓰게 한 모델인가 (2026-10 Inkling Small 무료 판: 403 'only available on agentic harnesses').
+    다른 앱 행세(머리말 위조)로 돌아가지 않는다 — 그 모델은 끄고 다른 모델을 쓴다."""
+    low = (message or "").lower()
+    return "agentic harness" in low or ("only available on" in low and "openrouter.ai/apps" in low) or "이 무료 모델은 openrouter 가 정해 둔" in low
+
+
 def friendly(status: Optional[int], message: str, label: str = "OpenRouter") -> str:
     low = (message or "").lower()
+    if is_app_only(message):
+        return APP_ONLY_MSG
     if status == 401 or "invalid api key" in low or "no auth" in low:
         return f"{label} 키가 맞지 않습니다 — .env 의 키를 확인하세요."
     if status == 402 or "insufficient" in low or "credits" in low and "limit" not in low:

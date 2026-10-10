@@ -282,7 +282,15 @@ def _run(run_id: int, tid: int, m: dict, turn_id: int) -> None:
         except P.ProviderError as e:
             if box["mid"] is not None:
                 store.set_message(box["mid"], "", {"empty": True, "model": key})
-            store.add_message(tid, "error", f"{label}: {e}", run_id, meta={"model": key, "status": e.status})
+            msg = f"{label}: {e}"
+            if P.is_app_only(str(e)):   # 특정 앱 전용 모델 → 끄고, 남은 모델이 없으면 다른 무료 모델을 대신 넣음 (v22)
+                try:
+                    rep = M.block_app_only(key)
+                    if rep:
+                        msg += f" 대신 '{rep['label']}' 을(를) 내 모델에 넣었습니다 — 같은 질문을 다시 보내 보세요."
+                except Exception as ex:   # 끄기에 실패해도 답 실패 기록은 남김
+                    msg += f" (자동으로 끄지 못함: {ex})"
+            store.add_message(tid, "error", msg, run_id, meta={"model": key, "status": e.status})
             save("실패", f"{e.status or ''} {e}"[:800])
             return
         u = r.get("usage") or {}

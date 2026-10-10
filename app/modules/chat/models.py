@@ -125,6 +125,7 @@ def search_catalog(prov: str = "openrouter", q: str = "", company: str = "", too
     cat = catalog(prov)
     words = [w for w in (q or "").lower().split() if w]
     mine = {m["key"] for m in my_models(include_off=True)}
+    blocked = app_only()
     out = []
     for m in cat.get("models", []):
         if tools_only and not m["tools"]:
@@ -134,8 +135,8 @@ def search_catalog(prov: str = "openrouter", q: str = "", company: str = "", too
         hay = f"{m['model_id']} {m['name']} {m['company']}".lower()
         if words and not all(w in hay for w in words):
             continue
-        out.append({**m, "mine": m["key"] in mine})
-    out.sort(key=lambda m: -m["created"])
+        out.append({**m, "mine": m["key"] in mine, "app_only": m["model_id"] in blocked})
+    out.sort(key=lambda m: (m["app_only"], -m["created"]))
     vendors = sorted({m["vendor"] for m in cat.get("models", []) if m["tools"] and m["vendor"]})
     return {"models": out[:limit], "total": len(out), "fetched_at": cat.get("fetched_at"), "error": cat.get("error"),
             "vendors": [{"vendor": v, "company": authors.company_of(v + "/x")} for v in vendors]}
@@ -177,6 +178,8 @@ def add_model(key: str, label: Optional[str] = None) -> dict:
     m = next((x for x in catalog(prov).get("models", []) if x["model_id"] == mid), None)
     if m and not m["tools"]:
         raise ModelError(f"{mid} 는 도구 부르기를 지원하지 않아 orchestra 자료를 읽고 쓸 수 없습니다 — 다른 모델을 고르세요.")
+    if mid in app_only():
+        raise ModelError(f"{mid} 는 OpenRouter 가 특정 코딩 에이전트 앱에서만 쓰게 막아 둔 모델이라 orchestra 에서는 쓸 수 없습니다.")
     who_for(key)   # 이름표로 바꿀 수 있는지 확인
     n = (_q("SELECT COALESCE(MAX(sort), 0) AS s FROM ai_models")[0]["s"] or 0) + 10
     _x("INSERT INTO ai_models (key, provider, model_id, label, company, sort, context_length, price_in, price_out, tools) "
@@ -228,6 +231,47 @@ def mark_seeded(name: str, value: bool = True) -> None:
     d[name] = value
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+
+
+# ---------------------------------------------------------------- 특정 앱에서만 쓰게 막힌 모델 (v22, 2026-10-11 Inkling Small 무료 판)
+
+def app_only() -> set[str]:
+    try:
+        return set(json.loads(_flags_path().read_text(encoding="utf-8")).get("app_only") or [])
+    except (OSError, ValueError):
+        return set()
+
+
+def mark_app_only(model_id: str) -> None:
+    p = _flags_path()
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    d["app_only"] = sorted(set(d.get("app_only") or []) | {model_id})
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+
+
+def block_app_only(key: str) -> Optional[dict]:
+    """그 모델을 '앱 전용'으로 적고 내 모델에서 끈다. 켜진 다른 회사 모델이 하나도 안 남으면
+    도구를 지원하는 가장 최근 무료 모델(다른 회사) 하나를 대신 넣는다 — 넣은 모델을 돌려줌."""
+    prov, mid = split_key(key)
+    mark_app_only(mid)
+    if _q("SELECT 1 FROM ai_models WHERE key = ?", (key,)):
+        _x("UPDATE ai_models SET enabled = 0, note = ? WHERE key = ?", ("OpenRouter 가 특정 앱에서만 쓰게 막은 모델 — 자동으로 끔", key))
+    if _q("SELECT 1 FROM ai_models WHERE enabled = 1 AND provider = ?", (prov,)):
+        return None
+    blocked, vendor = app_only(), mid.split("/")[0]
+    for m in sorted(catalog(prov).get("models", []), key=lambda m: -(m.get("created") or 0)):
+        if (m["tools"] and m["model_id"] not in blocked and m["vendor"] != vendor and (m.get("context_length") or 0) >= 32000
+                and (m.get("price_in") or 0) == 0 and (m.get("price_out") or 0) == 0 and m["model_id"] != "openrouter/free"
+                and not any(w in m["model_id"] for w in ("guard", "safety", "embed", "audio", "image", "lyria", "omni"))):
+            try:
+                return add_model(m["key"])
+            except ModelError:
+                continue
+    return None
 
 
 def refresh_prices(prov: str = "openrouter") -> None:
@@ -318,7 +362,23 @@ def key_info(prov: str = "openrouter") -> Optional[dict]:
     return info
 
 
+def heal_app_only() -> list[str]:
+    """예전에 '앱 전용' 오류로 실패한 모델이 아직 켜져 있으면 끈다 (대화창이 모델 목록을 읽을 때마다, 가벼운 조회 한 번)."""
+    done = []
+    for r in _q("SELECT DISTINCT model FROM chat_runs WHERE state = '실패' AND (error LIKE '%agentic harness%' OR error LIKE '%특정 앱에서만%' "
+                "OR error LIKE '%정해 둔 코딩 에이전트%')"):
+        k = r["model"] or ""
+        if ":" in k and _q("SELECT 1 FROM ai_models WHERE key = ? AND enabled = 1", (k,)):
+            block_app_only(k)
+            done.append(k)
+    return done
+
+
 def overview() -> dict:
+    try:
+        heal_app_only()
+    except Exception:   # 고치기에 실패해도 목록은 보여 줌
+        pass
     provs = []
     for name, p in P.providers().items():
         provs.append({"name": name, "label": p.get("label", name), "has_key": P.has_key(name), "key_env": p.get("key_env"),

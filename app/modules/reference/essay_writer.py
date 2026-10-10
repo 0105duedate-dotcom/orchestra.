@@ -66,10 +66,11 @@ def writers(include_off: bool = True) -> list[dict]:
 def free_catalog(q: str = "") -> list[dict]:
     cat = M.catalog(PROV).get("models", [])
     mine = {w["key"] for w in writers()}
+    blocked = M.app_only()
     words = [w for w in q.lower().split() if w]
     out = []
     for m in cat:
-        if not is_free(m) or (m.get("context_length") or 0) < int(wcfg().get("min_context") or 32000):
+        if not is_free(m) or (m.get("context_length") or 0) < int(wcfg().get("min_context") or 32000) or m["model_id"] in blocked:
             continue
         if "text" not in (m.get("input") or ["text"]):
             continue
@@ -287,6 +288,9 @@ def write(task: dict, used: set, tries: int = 3) -> dict:
                 raise WriterError(f"답이 너무 짧습니다 ({len(body)}자)")
         except (P.ProviderError, WriterError) as e:
             _x("UPDATE essay_writers SET fails = fails + 1, last_error = ? WHERE key = ?", (str(e)[:300], w["key"]))
+            if P.is_app_only(str(e)):   # 특정 앱 전용 무료 모델 → 작가에서 끄고 다시 고르지 않음 (v22)
+                M.mark_app_only(M.split_key(w["key"])[1])
+                _x("UPDATE essay_writers SET enabled = 0 WHERE key = ?", (w["key"],))
             errors.append({"key": w["key"], "error": str(e)})
             continue
         note = (f"{w['label']} (무료) · 글감 {len(srcs)}편(원문 {sum(1 for s in srcs if s['full'])}) · "
