@@ -238,7 +238,11 @@ def _stream(name: str, model: str, messages: list[dict], tools: Optional[list[di
                 if r.status_code >= 400:
                     raw = r.read().decode("utf-8", "replace")
                     try:
-                        msg = (json.loads(raw).get("error") or {}).get("message") or raw
+                        j = json.loads(raw)
+                        if isinstance(j, list) and j:   # Gemini(OpenAI 호환)는 오류를 [{"error": …}] 목록으로 줌 (v28)
+                            j = j[0]
+                        e = j.get("error") if isinstance(j, dict) else None
+                        msg = (e.get("message") if isinstance(e, dict) else e) or raw
                     except ValueError:
                         msg = raw
                     raise ProviderError(friendly(r.status_code, str(msg), label), r.status_code, raw[:2000])
