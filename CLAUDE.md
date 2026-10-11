@@ -319,6 +319,10 @@
   - 테이블(v21): essays(url·title·site·status 새로/분류됨/건너뜀/끊김/오류·words·medium·keep_p·depth·fit·themes JSON·jev 줄인 답·cost_usd·ref_id) · essay_writers · essay_runs
   - API /api/references/essays(목록·현황·job) · POST essays/jobs {step 모으기|분류|조합|초고|하루}(뒤에서) · essays/{id}/skip · essays/writers(GET/POST, PATCH/DELETE {key:path}, catalog) ·
     POST pieces/{id}/docx. MCP essay_review_plan · essay_reclassify (Claude 검토용). AI 대화 모델 지시문에도 켜진 문체 규칙(ai_engine._style_hint)
+  - 흐름 도식(병철 요청 2026-10-11, essays.pipeline → GET /essays 의 pipeline, 화면 ref_essays.js drawFlow): 맨 위 한 줄 막대 = 모은 글 전체가 어디 있나
+    (분류 기다림·담음 조합 전·조합에 들어감·걸러짐) + 단계 6칸(① 모으기 ② Jev 분류 = 글 단위 · ③ 조합 = 조합 단위 · ④ 무료 모델 초고 ⑤ 병철 고침 ⑥ 다 고침·워드 = 초고 단위).
+    큰 숫자 = 지금 그 단계에 머문 수(다음으로 가면 빠짐), 작은 글 = 누적(모두 N편 모음·걸러짐·조합 수·워드 파일 수). 도는 단계는 테두리가 숨 쉼.
+    ①② 누르면 아래 목록이 그 상태로, ③ → '저장한 조합', ④⑤⑥ → '초고'. 공장의 초고 = 무료 모델(ai:) 판이 있거나 Jev 조합에서 나왔거나 '요청'인 에세이
   - 시험: 가짜 OpenRouter(피드·글·Decisions·무료 모델)로 끝에서 끝까지(스크래치패드 or/t_e2e20.py)
   - OpenRouter 없이도(v23, 병철 요청 2026-10-11 — 'LLM 도 구축도 무료로'): 스키마 변경 없음
     - 무료 통로 config ai_providers.json free_channels (대화창 providers 와 따로 — P.channels(), P.get 은 둘 다 찾음): gemini(GEMINI_API_KEY, OpenAI 호환

@@ -504,3 +504,52 @@ def stats() -> dict:
             pass
     return {"by_status": by, "media": media, "jev_cost_month": round(float(cost), 5), "combos": combos, "no_theme": no_theme,
             "runs": runs, "sources": [s.get("name") for s in config().get("sources") or []]}
+
+
+def pipeline() -> dict:
+    """흐름 도식용 (병철 요청 2026-10-11): 글이 지금 어느 단계에 몇 편 있나.
+    ①② 는 글(essays) 단위, ③ 은 조합 단위, ④⑤⑥ 은 초고(ref_pieces) 단위 — 한 편이 다음 단계로 가면 앞 단계 숫자에서 빠진다(지금 머문 곳만 셈)."""
+    by = {r["status"]: r["n"] for r in _q("SELECT status, COUNT(*) AS n FROM essays GROUP BY status")}
+    total = sum(by.values())
+    used = _q("""SELECT COUNT(*) AS n FROM essays e WHERE e.status = '분류됨' AND e.ref_id IN
+                 (SELECT ci.ref_id FROM ref_combo_items ci JOIN ref_combos c ON c.id = ci.combo_id WHERE c.status != '보관')""")[0]["n"]
+    kept = by.get("분류됨", 0)
+    jw = jev_who()
+    # 공장의 초고: 무료 모델(ai:)이 쓴 판이 있거나, Jev 조합에서 나왔거나, 아직 '요청'인 에세이
+    pieces = _q("""SELECT p.id, p.status, p.rewrite_requested FROM ref_pieces p LEFT JOIN ref_combos c ON c.id = p.combo_id
+                   WHERE p.form = '에세이' AND p.parent_id IS NULL AND (p.status = '요청' OR c.created_by = ?
+                         OR EXISTS (SELECT 1 FROM ref_piece_versions v WHERE v.piece_id = p.id AND v.author GLOB 'ai:*'))""", (jw,))
+    ps: dict[str, int] = {}
+    for p in pieces:
+        ps[p["status"]] = ps.get(p["status"], 0) + 1
+    rewrite = sum(1 for p in pieces if p["rewrite_requested"] and p["status"] in ("초고", "고치는 중"))
+    combos_all = _q("SELECT COUNT(*) AS n FROM ref_combos WHERE created_by = ? AND status != '보관'", (jw,))[0]["n"]
+    combos_wait = _q("""SELECT COUNT(*) AS n FROM ref_combos c WHERE c.created_by = ? AND c.status != '보관'
+                        AND NOT EXISTS (SELECT 1 FROM ref_pieces p WHERE p.combo_id = c.id AND p.form = '에세이')""", (jw,))[0]["n"]
+    words = 0
+    try:   # 워드로 저장된 글 수 (C:\orchestra\글모음\…_#id.docx)
+        from app.modules.reference import drafts
+        done_ids = {p["id"] for p in pieces if p["status"] == "다 고침"}
+        words = sum(1 for f in drafts.docx_dir().glob("*_#*.docx") if f.stem.rsplit("_#", 1)[-1].isdigit()
+                    and int(f.stem.rsplit("_#", 1)[-1]) in done_ids)
+    except Exception:
+        pass
+    dropped = by.get("건너뜀", 0) + by.get("끊김", 0) + by.get("오류", 0)
+    stages = [
+        {"key": "collect", "steps": ["모으기"], "name": "모으기", "n": by.get("새로", 0), "unit": "편", "what": "분류 기다림",
+         "sub": f"모두 {total}편 모음"},
+        {"key": "index", "steps": ["분류", "주제"], "name": "Jev 분류", "n": max(0, kept - used), "unit": "편", "what": "담음 · 조합 전",
+         "sub": f"걸러짐 {dropped}편" if dropped else "걸러진 글 없음"},
+        {"key": "combo", "steps": ["조합"], "name": "조합", "n": combos_wait + ps.get("요청", 0), "unit": "개", "what": "초고 기다림",
+         "sub": f"조합 {combos_all}개 · 글 {used}편 씀"},
+        {"key": "draft", "steps": ["초고"], "name": "무료 모델 초고", "n": ps.get("초고", 0), "unit": "편", "what": "병철 차례",
+         "sub": f"다시 쓰기 대기 {rewrite}편" if rewrite else "무료 모델이 씀"},
+        {"key": "edit", "steps": [], "name": "병철 고침", "n": ps.get("고치는 중", 0), "unit": "편", "what": "고치는 중", "sub": ""},
+        {"key": "done", "steps": [], "name": "다 고침 · 워드", "n": ps.get("다 고침", 0), "unit": "편", "what": "끝",
+         "sub": f"워드 파일 {words}개"},
+    ]
+    return {"total": total, "stages": stages,
+            "bar": [{"key": "wait", "label": "분류 기다림", "n": by.get("새로", 0)},
+                    {"key": "kept", "label": "담음 · 조합 전", "n": max(0, kept - used)},
+                    {"key": "used", "label": "조합에 들어감", "n": used},
+                    {"key": "drop", "label": "걸러짐(건너뜀·끊김·오류)", "n": dropped}]}

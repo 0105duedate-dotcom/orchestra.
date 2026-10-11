@@ -23,12 +23,13 @@
     $("r-essays").innerHTML = `
       <div class="panel">
         <div class="row"><b class="ptitle">영어 에세이 공장</b><span class="tiny" id="es-key"></span></div>
-        <p class="tiny" style="margin:8px 0 0"><b>① 모으기</b> 사이트들의 새 글 목록에서 링크만 담음(0원) → <b>② Jev 분류</b> 원문을 잠깐 읽어
+        <div id="es-flow" class="esflow" aria-label="글이 지금 어느 단계에 있나"></div>
+        <details class="eshow"><summary class="tiny">어떻게 돌아가나</summary><p class="tiny" style="margin:6px 0 0"><b>① 모으기</b> 사이트들의 새 글 목록에서 링크만 담음(0원) → <b>② Jev 분류</b> 원문을 잠깐 읽어
           담을지·매체·깊이·주제를 고름(한 편 1원 안쪽, <b>저장은 링크 + 분류표만</b>. Jev 키가 없으면 무료 LLM 이 대신) →
           <b>②-1 주제 짓기</b> 어느 주제에도 안 든 글들을 무료 LLM 이 읽고 새 주제를 지은 뒤 다시 분류 → <b>③ 조합</b> 한 주제에 서로 다른 매체 3개 이상이면 자동으로 묶음 →
           <b>④ 초고</b> 무료 모델이 원문을 새로 읽어 씀(주제마다 다른 모델, 모두 같은 문체 장부를 읽음) → '초고'에서 병철이 고침 → [다 고침] 하면 워드 파일.
-          서버가 켜져 있으면 <b>매일 아침 한 번</b> 저절로 돕니다. Claude 는 검토(문체 장부 정리·새 주제 제안)만 합니다.</p>
-        <div id="es-stats" class="esstats"></div>
+          서버가 켜져 있으면 <b>매일 아침 한 번</b> 저절로 돕니다. Claude 는 검토(문체 장부 정리·새 주제 제안)만 합니다.</p></details>
+        <div id="es-stats" class="tiny esline"></div>
         <div class="btns" id="es-jobs" style="margin-top:8px">
           <button type="button" data-job="모으기">① 모으기</button>
           <button type="button" data-job="분류">② Jev 분류</button>
@@ -77,6 +78,33 @@
     return `<li class="${r.ok ? "" : "bad"}"><b>${esc(kind)}</b> <span class="tiny">${esc((r.finished_at || "").slice(5, 16))}</span> — ${txt}</li>`;
   }
 
+  // ---------------------------------------------------------------- 흐름 도식 (병철 요청 2026-10-11)
+  // 위: 모은 글 전체가 지금 어디 있나 (한 줄 막대) · 아래: 단계 6칸 — 큰 숫자 = 지금 그 단계에 머문 수 (다음으로 가면 빠짐)
+  const GROUPS = [["글", ["collect", "index"]], ["조합", ["combo"]], ["초고", ["draft", "edit", "done"]]];
+  function drawFlow(pl, job) {
+    if (!pl) { $("es-flow").innerHTML = ""; return; }
+    const total = pl.total || 0;
+    const seg = (pl.bar || []).filter(b => b.n > 0);
+    const barHtml = total ? `<div class="esflow-top"><b>모은 글 ${total.toLocaleString()}편</b>
+        <div class="esflow-bar" role="img" aria-label="${seg.map(b => `${b.label} ${b.n}`).join(", ")}">${seg.map(b => `<i class="fb-${b.key}" style="flex:${b.n}" title="${esc(b.label)} ${b.n}편"></i>`).join("")}</div>
+        <div class="esflow-legend">${(pl.bar || []).map(b => `<span class="${b.n ? "" : "zero"}"><i class="fb-${b.key}"></i>${esc(b.label)} <b>${b.n}</b></span>`).join("")}</div></div>`
+      : `<div class="esflow-top tiny">아직 모은 글이 없습니다 — [① 모으기]를 누르거나 내일 아침 자동 작업을 기다리세요.</div>`;
+    const by = Object.fromEntries((pl.stages || []).map((s, i) => [s.key, { ...s, i }]));
+    const node = (s) => {
+      const run = !!job?.step && (s.steps || []).includes(job.step);
+      return `<button type="button" class="esnode${s.n ? " has" : ""}${run ? " run" : ""}" data-stage="${s.key}" title="${esc(s.what)} ${s.n}${esc(s.unit)}">
+          <span class="esn-head"><span class="esn-no">${s.i + 1}</span>${esc(s.name)}</span>
+          <span class="esn-num"><b>${s.n}</b>${esc(s.unit)}</span>
+          <span class="esn-what">${run ? "지금 하는 중…" : esc(s.what)}</span>
+          ${s.sub ? `<span class="esn-sub">${esc(s.sub)}</span>` : ""}</button>`;
+    };
+    const groups = GROUPS.map(([g, keys], gi) => `<div class="esgroup" style="flex:${keys.length}">
+        <div class="esgroup-label">${esc(g)} 단위</div>
+        <div class="esgroup-row">${keys.filter(k => by[k]).map((k, j) => (j ? `<span class="esarrow" aria-hidden="true"></span>` : "") + node(by[k])).join("")}</div></div>`
+      + (gi < GROUPS.length - 1 ? `<span class="esarrow big" aria-hidden="true"></span>` : "")).join("");
+    $("es-flow").innerHTML = barHtml + `<div class="esflow-row">${groups}</div>`;
+  }
+
   async function load() {
     const d = await api(`${BASE}${fStatus ? `?status=${encodeURIComponent(fStatus)}` : ""}`);
     const s = d.stats;
@@ -86,13 +114,11 @@
       : can.free?.length ? `<span class="tiny">Jev 키 없음 — 무료 LLM 이 대신 분류</span>`
       : `<span class="warn">Jev 키도 무료 LLM 도 없음 — 모으기만 됩니다 (config\\무료_LLM_설정방법.txt)</span>`;
     const by = s.by_status || {};
-    $("es-stats").innerHTML = [
-      ["모은 글", Object.values(by).reduce((a, b) => a + b, 0)], ["분류 대기", by["새로"] || 0], ["담음", by["분류됨"] || 0],
-      ["건너뜀", by["건너뜀"] || 0], ["끊김", by["끊김"] || 0], ["조합", s.combos], ["이번 달 Jev", `$${Number(s.jev_cost_month || 0).toFixed(4)}`],
-    ].map(([k, v]) => `<div><span class="tiny">${esc(k)}</span><b>${esc(String(v))}</b></div>`).join("")
-      + (Object.keys(s.media || {}).length ? `<div class="esmedia tiny">매체: ${Object.entries(s.media).map(([m, n]) => `<span class="t-${esc(m)}">${esc(m)} ${n}</span>`).join(" · ")}</div>` : "")
-      + (s.no_theme ? `<div class="tiny">주제 없음 ${s.no_theme}편 — [②-1 주제 짓기]가 무료 LLM 으로 새 주제를 지어 다시 분류합니다 (Claude 는 검토)</div>` : "");
     const job = d.job || {};
+    drawFlow(d.pipeline, job);
+    $("es-stats").innerHTML = [`이번 달 Jev $${Number(s.jev_cost_month || 0).toFixed(4)}`,
+      Object.keys(s.media || {}).length ? `담은 글 매체: ${Object.entries(s.media).map(([m, n]) => `<span class="t-${esc(m)}">${esc(m)} ${n}</span>`).join(" · ")}` : "",
+      s.no_theme ? `주제 없음 ${s.no_theme}편 — [②-1 주제 짓기]가 무료 LLM 으로 새 주제를 지어 다시 분류합니다` : ""].filter(Boolean).join(" · ");
     $("es-job").innerHTML = job.step ? `<b>${esc(job.step)}</b> 하는 중…` : job.result ? (job.result.error ? `<span class="warn">${esc(job.result.error)}</span>` : "끝") : "";
     for (const b of $("es-jobs").querySelectorAll("[data-job]"))
       b.disabled = !!job.step || (b.dataset.job === "분류" && !can.classify) || (b.dataset.job === "주제" && !can.themes);
@@ -161,6 +187,16 @@
       const b = e.target.closest("[data-job]"); if (!b) return;
       try { await api(`${BASE}/jobs`, { method: "POST", body: { step: b.dataset.job } }); } catch (err) { $("es-job").innerHTML = `<span class="warn">${esc(err.message)}</span>`; }
       load().catch(() => {});
+    });
+    $("es-flow").addEventListener("click", (e) => {   // 단계를 누르면 그 글들로
+      const b = e.target.closest("[data-stage]"); if (!b) return;
+      const k = b.dataset.stage;
+      if (k === "collect" || k === "index") {
+        fStatus = k === "collect" ? "새로" : "분류됨";
+        load().then(() => $("es-list").closest(".panel")?.scrollIntoView({ behavior: "smooth", block: "start" })).catch(() => {});
+      } else {
+        document.querySelector(`#r-views [data-view="${k === "combo" ? "saved" : "drafts"}"]`)?.click();
+      }
     });
     $("es-status").addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (b) { fStatus = b.dataset.v; load(); } });
     $("es-list").addEventListener("click", async (e) => {

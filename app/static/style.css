@@ -996,3 +996,50 @@ nav a.memtab { margin-left: auto; }
 .chroute { margin-top: 3px; font-size: 12px; color: var(--muted); text-align: right; }
 .chroute b { color: var(--ink); }
 .chroute.warn b { color: var(--clay); }
+
+/* ---- 영어 에세이 공장: 흐름 도식 (병철 요청 2026-10-11) — 위 한 줄 막대 = 모은 글 전체가 어디 있나, 아래 6칸 = 단계마다 지금 머문 수 */
+.esflow { margin: 12px 0 4px; }
+.esflow-top b { font-size: 14px; }
+.esflow-bar { display: flex; height: 10px; margin: 6px 0 5px; border-radius: 5px; overflow: hidden; background: var(--sunk); gap: 2px; }
+.esflow-bar i { display: block; min-width: 3px; }
+.fb-wait { background: color-mix(in srgb, var(--muted) 45%, var(--paper)); }
+.fb-kept { background: var(--gold); }
+.fb-used { background: var(--pine); }
+.fb-drop { background: color-mix(in srgb, var(--clay) 35%, var(--paper)); }
+.esflow-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+.esflow-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.esflow-legend span.zero { opacity: .55; }
+.esflow-legend i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+.esflow-legend b { color: var(--ink); font-weight: 600; }
+.esflow-row { display: flex; align-items: stretch; gap: 6px; margin-top: 14px; }
+.esgroup { display: flex; flex-direction: column; min-width: 0; }
+.esgroup-label { font-size: 11px; color: var(--muted); letter-spacing: .02em; padding: 0 2px 4px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
+.esgroup-row { display: flex; align-items: stretch; gap: 6px; flex: 1; }
+.esnode { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; cursor: pointer;
+          background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px 9px; color: var(--muted); font: inherit; }
+.esnode:hover { border-color: var(--muted); }
+.esnode.has { color: var(--ink); border-left: 3px solid var(--pine); padding-left: 8px; }
+.esnode.run { border-color: var(--pine); box-shadow: 0 0 0 2px color-mix(in srgb, var(--pine) 22%, transparent); animation: esrun 1.6s ease-in-out infinite; }
+@keyframes esrun { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--pine) 10%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .esnode.run { animation: none; } }
+.esn-head { font-size: 12px; display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.esn-no { display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; font-size: 10.5px; flex: none;
+          border: 1px solid var(--line); color: var(--muted); }
+.esnode.has .esn-no { background: var(--pine); border-color: var(--pine); color: var(--paper); }
+.esn-num { font-size: 12px; margin-top: 3px; }
+.esn-num b { font-family: var(--serif); font-size: 24px; line-height: 1.1; margin-right: 2px; }
+.esnode:not(.has) .esn-num b { font-weight: 400; }
+.esn-what { font-size: 11.5px; }
+.esn-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.esarrow { flex: none; align-self: center; width: 7px; height: 7px; border-top: 1.5px solid var(--muted); border-right: 1.5px solid var(--muted); transform: rotate(45deg); margin: 0 1px; opacity: .7; }
+.esarrow.big { margin-top: 24px; width: 9px; height: 9px; border-color: var(--ink); opacity: .5; }
+.eshow { margin-top: 10px; }
+.eshow summary { cursor: pointer; }
+.esline { margin-top: 8px; }
+@media (max-width: 820px) {
+  .esflow-row { flex-direction: column; gap: 4px; }
+  .esgroup-row { flex-wrap: wrap; }
+  .esgroup-row .esnode { flex: 1 1 calc(50% - 20px); }
+  .esarrow.big { transform: rotate(135deg); margin: 2px auto 4px; }
+  .esgroup-row .esarrow { display: none; }
+}

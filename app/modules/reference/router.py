@@ -572,7 +572,7 @@ def get_essays(status: Optional[str] = None, limit: int = Query(150, ge=1, le=50
     from app.modules.chat import jev as _J, providers as _P
     from app.modules.reference import essays, free_llm as _FL
     free = _FL.order("classify")
-    return {"essays": essays.list_essays(status or None, limit), "stats": essays.stats(), "has_key": _P.has_key("openrouter"),
+    return {"essays": essays.list_essays(status or None, limit), "stats": essays.stats(), "pipeline": essays.pipeline(), "has_key": _P.has_key("openrouter"),
             "can": {"jev": _J.channels(), "free": free, "classify": bool(_J.channels() or free), "themes": bool(free)},
             "job": {"step": _JOB["step"], "result": _JOB["result"]}}
 
