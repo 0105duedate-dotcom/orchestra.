@@ -68,6 +68,25 @@ def system_prompt(tid: int, m: dict) -> str:
 """ + _style_hint()
 
 
+def light_prompt(tid: int, m: dict) -> str:
+    """v22: Jev 가 'orchestra 자료가 필요 없다'고 본 가벼운 질문 — 도구 없이 바로 답 (빠르고 싸다)."""
+    return f"""너는 {m['label']} ({m.get('company') or '?'} 의 모델) 이다. 병철의 개인 웹사이트 orchestra 의 대화창에서 이야기한다. 오늘은 {date.today():%Y-%m-%d}.
+병철: 응용통계학과 학생(군 복무 중), 보험 계리·상품 개발을 지향. 머신러닝은 모른다 → 아주 기초부터.
+설명 방식: 낱낱의 개념을 먼저 → 논리적 순서로 이어 → 큰 그림. 한국어로, 간결하게. 인사말 없이 바로 본론.
+이번 말은 orchestra 에 쌓인 자료 없이 일반 지식으로 답할 수 있다고 판단돼 도구 없이 묻는다. 바로 답하라.
+병철의 저장된 자료(기억·금융 표·레퍼런스 등)가 꼭 필요해 보이면 지어내지 말고 '자료를 봐야 정확하다 — 다시 물어 달라'고 한 줄 덧붙인다.
+사라·팔라 같은 투자 판단은 하지 않는다.
+""" + _style_hint()
+
+
+def _turn_db(tid: int, turn_id: int):
+    for msg in store.messages(tid, turn_id - 1, limit=1):
+        if msg["id"] == turn_id:
+            r = (msg.get("meta") or {}).get("route") or {}
+            return r.get("db")
+    return None
+
+
 def _style_hint() -> str:
     """v21: 모든 모델의 지시문에 병철 문체가 스며들게 — 켜진 문체 규칙(최대 15개)."""
     try:
@@ -270,8 +289,15 @@ def _run(run_id: int, tid: int, m: dict, turn_id: int) -> None:
         save("실패", "월 한도")
         return
 
-    messages: list[dict] = [{"role": "system", "content": system_prompt(tid, m)}] + history(tid, key, turn_id)
-    tool_specs = T.openai_tools()
+    db = _turn_db(tid, turn_id)   # v22: Jev 가 정한 'orchestra 자료를 볼까' (병철이 직접 고른 모델이면 None = 늘 봄)
+    if db is not None and not db.get("need"):
+        messages: list[dict] = [{"role": "system", "content": light_prompt(tid, m)}] + history(tid, key, turn_id)
+        tool_specs = None
+    else:
+        from app.modules.chat import digest
+        sp = system_prompt(tid, m) + "\n" + digest.build((db or {}).get("areas") or None)
+        messages = [{"role": "system", "content": sp}] + history(tid, key, turn_id)
+        tool_specs = T.openai_tools()
     max_tokens = P.get(prov).get("max_tokens") or 8000
     finish = None
     for step in range(MAX_STEPS):

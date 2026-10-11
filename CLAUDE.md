@@ -271,6 +271,11 @@
     대화 중 404 도 같은 처리(tool_choice 빼고 한 번 더 → 안 되면 bad). models.unusable = 앱 전용 or bad → 자동 고르기·막힘 대신 후보·대신 넣기·모델 찾기 목록에서 빠짐,
     내 모델에 켜져 있으면 끔(hide_everywhere). 초고 작가는 도구를 안 쓰므로 bad 라도 그대로(앱 전용만 끔). 무료 후보는 시험 ok 인 것부터.
     ORCHESTRA_AI_DATA_COLLECTION=allow 여도 404 가 나는 것은 데이터 정책이 아니라 도구 조건 때문 — friendly 문구도 그렇게 고침
+  - 자료를 볼까 + DB 압축본(v22, 병철 요청 2026-10-11): 자동(Jev)이 tools(자료 필요?)와 분야 5개(기억·금융·레퍼런스·문제·판단, digest.AREA_JEV) 예/아니오를 함께 물음.
+    need = tools ≥ db_min(0.5) 또는 한 분야 ≥ 0.8 또는 코드 수정 → route.db {need, p, areas, area_p}, 이유 줄에 '자료: 금융 압축본 + 도구' / '안 봄(바로 답)'.
+    need=False → 다른 회사 모델은 light_prompt + 도구 없음(빠르고 쌈), Claude 는 말 앞에 '도구 없이 바로 답해도 됨'. need=True → digest.build(areas)
+    (chat/digest.py: 분야마다 숫자·이름·최근 것 ~1,500자, 10분 보관, 계좌는 넣지 않음)를 지시문(Claude 는 말 앞)에 붙이고 도구도 줌.
+    병철이 모델을 직접 고르면 route 가 없으므로 늘 도구 + 압축본 전체. 막혀서 바꿔 물을 때도 같은 route.db 를 따름
   - 설정 안내 config/OpenRouter_설정방법.txt (가입·충전·키 한도·개인정보·.env). 시험: 가짜 OpenRouter SSE 서버로 끝에서 끝까지(스크래치패드 or/)
   - 자동 고르기(v21 보완, 병철 요청 2026-10-11, autoroute.py): 병철이 따로 고르지 않으면 '자동'(키 auto)이 기본(autoroute.default_keys —
     models 도 participants 도 없으면 ['auto'], OpenRouter 키가 없으면 Claude). 칩으로 직접 고르면 그것이 '특별한 요청'(대화마다 participants 로 기억, Jev 안 부름).

@@ -54,6 +54,8 @@ DEFAULT = {
     "free_model": "auto",
     "honor_requests": True,
     "request_min": 0.8,
+    "db_min": 0.5,          # v22: Jev 가 'orchestra 자료가 필요하다'고 볼 확률이 이 이상이면 도구 + 압축본, 아니면 도구 없이 바로 답
+    "area_min": 0.5,        # 분야(기억·금융·레퍼런스·문제·판단)마다 이 이상이면 그 분야 압축본을 붙임
 }
 _OLD_TARGET = {"free": "free", "haiku": "claude:haiku", "sonnet": "claude:sonnet", "opus": "claude:opus"}
 
@@ -180,6 +182,10 @@ def _questions(c: dict) -> tuple[dict, dict[str, str]]:
                           "Yes — it refers to the user's stored records or site data.",
                           "No — general knowledge is enough."),
     }
+    from app.modules.chat import digest   # v22: 어느 분야의 orchestra 자료가 필요한가 → 그 분야 압축본만
+    for k, d in digest.AREA_JEV.items():
+        q[f"area_{k}"] = jev.noul(f"Would answering well need this part of the user's stored data — {d}?",
+                                  "Yes — this stored data is relevant to the request.", "No — not relevant.")
     opts: dict[str, str] = {}
     if c.get("honor_requests", True):
         opts = _ask_options(c)
@@ -329,6 +335,15 @@ def decide(tid: int, text: str) -> dict:
         target = "claude"
     key, sub, label = got
     out["target"] = target
+    # v22: orchestra 자료를 볼까 — tools 확률(전체) + 분야별 확률. 필요 없으면 도구 없이 가볍게 답
+    from app.modules.chat import digest
+    area_p = {k: round(jev.p_yes(A.get(f"area_{k}")) or 0.0, 2) for k in digest.AREAS}
+    need = tools_p >= float(c.get("db_min", 0.5)) or any(p >= 0.8 for p in area_p.values()) or code_p >= 0.6
+    areas = [k for k, p in sorted(area_p.items(), key=lambda kv: -kv[1]) if p >= float(c.get("area_min", 0.5))] if need else []
+    if need and not areas:
+        areas = [max(area_p, key=area_p.get)] if area_p else []
+    out["db"] = {"need": need, "p": round(tools_p, 2), "areas": areas, "area_p": area_p}
+    why.append("자료: " + ("·".join(digest.AREAS[a] for a in areas) + " 압축본 + 도구" if need else "안 봄(바로 답)"))
     if key == M.CLAUDE_KEY:
         out.update(key=key, claude_model=sub, effort=effort, effort_label=EFFORT_KO.get(effort, effort),
                    label=f"{label} · 노력 {EFFORT_KO.get(effort, effort)}",

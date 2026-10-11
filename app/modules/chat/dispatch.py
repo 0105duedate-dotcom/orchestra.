@@ -150,6 +150,8 @@ def send(tid: int, text: str, models: Optional[list[str]] = None, claude_model: 
             upd["title"] = re.sub(r"\s+", " ", text)[:40]
         t = store.update_thread(tid, **upd)
         to_claude = claude_text(tid, text) if M.CLAUDE_KEY in run_keys else None
+        if to_claude is not None and route and route.get("db") is not None:
+            to_claude = db_preamble(route["db"]) + to_claude
         meta: dict = {"models": keys}
         if route:
             meta["route"] = route
@@ -173,10 +175,22 @@ def send(tid: int, text: str, models: Optional[list[str]] = None, claude_model: 
     return {"turn_id": turn, "runs": started, "errors": errors, "route": route, "thread": store.get_thread(tid)}
 
 
+def db_preamble(db: dict) -> str:
+    """v22 Claude 에게: Jev 가 정한 자료 범위. 필요하면 그 분야 압축본, 아니면 도구 없이 바로 답해도 된다는 표시."""
+    if not db.get("need"):
+        return ("(orchestra: Jev 가 이번 말은 orchestra 자료 없이 답할 수 있다고 봤다 — 도구를 부르지 말고 바로 답해도 된다. "
+                "자료가 꼭 필요해 보이면 그때만 찾아본다.)\n\n")
+    from app.modules.chat import digest
+    return digest.build(db.get("areas") or None) + "\n\n---\n"
+
+
 def start_failover(tid: int, turn_id: int, nxt: dict) -> int:
     """막힌 모델 대신 Jev 가 고른 모델로 같은 병철 말에 다시 답하게 한다 (v22)."""
     if nxt["key"] == M.CLAUDE_KEY:
-        body = next((m["body"] for m in store.messages(tid, 0, limit=5000) if m["id"] == turn_id), "")
-        return engine.start_claude(tid, claude_text(tid, body, upto=turn_id), nxt.get("claude_model") or None, turn_id,
+        msg = next((m for m in store.messages(tid, 0, limit=5000) if m["id"] == turn_id), None)
+        body = msg["body"] if msg else ""
+        db = ((msg or {}).get("meta") or {}).get("route", {}).get("db") if msg else None
+        pre = db_preamble(db) if db is not None else ""
+        return engine.start_claude(tid, pre + claude_text(tid, body, upto=turn_id), nxt.get("claude_model") or None, turn_id,
                                    effort=nxt.get("effort"))
     return ai_engine.start(tid, nxt["key"], turn_id)
