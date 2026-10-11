@@ -117,6 +117,10 @@ def catalog(prov: str = "openrouter", refresh: bool = False) -> dict:
                 cached = {"provider": prov, "fetched_at": time.time(), "models": items}
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(json.dumps(cached, ensure_ascii=False), encoding="utf-8")
+                try:   # v27: 목록을 새로 받으면 '내 모델'에 적어 둔 가격도 같이 새로 (전에는 넣을 때 값 그대로 남았음)
+                    refresh_prices(prov)
+                except Exception:
+                    pass
             except P.ProviderError as e:
                 if not cached:
                     return {"provider": prov, "fetched_at": None, "models": [], "error": str(e)}
@@ -381,10 +385,30 @@ def month_cost(month: Optional[str] = None) -> dict:
         b["runs"] += 1
         b["tokens_in"] += int(res.get("tokens_in") or 0)
         b["tokens_out"] += int(res.get("tokens_out") or 0)
+    # v27: Jev(TypeSafe, 유료 — 읽는 쪽 100만 토큰당 $0.042) 비용도 합계·한도에 넣는다 — 대화의 '자동' 고르기 + 레퍼런스 에세이 분류
+    jev_chat, n_chat = 0.0, 0
+    for r in _q("SELECT meta FROM chat_messages WHERE role = 'user' AND substr(created_at, 1, 7) = ? AND meta LIKE '%cost_usd%'", (month,)):
+        try:
+            c = float(((json.loads(r["meta"]) or {}).get("route") or {}).get("cost_usd") or 0)
+        except (ValueError, TypeError, AttributeError):
+            c = 0.0
+        if c > 0:
+            jev_chat += c
+            n_chat += 1
+    try:
+        e = _q("SELECT COUNT(*) AS n, COALESCE(SUM(cost_usd), 0) AS c FROM essays WHERE cost_usd > 0 AND substr(indexed_at, 1, 7) = ?", (month,))[0]
+    except Exception:   # 에세이 표가 없으면
+        e = {"n": 0, "c": 0}
+    for key, label, c, n in (("jev:route", "Jev — 대화 '자동' 모델 고르기", jev_chat, n_chat),
+                             ("jev:essays", "Jev — 레퍼런스 에세이 분류", float(e["c"] or 0), int(e["n"] or 0))):
+        if c > 0:
+            by[key] = {"model": key, "label": label, "cost_usd": c, "runs": n, "tokens_in": 0, "tokens_out": 0, "jev": True}
+            total += c
     for b in by.values():
-        b["cost_usd"] = round(b["cost_usd"], 4)
+        b["cost_usd"] = round(b["cost_usd"], 6 if b.get("jev") else 4)
     return {"month": month, "total_usd": round(total, 4), "limit_usd": monthly_limit(),
-            "by_model": sorted(by.values(), key=lambda b: -b["cost_usd"])}
+            "by_model": sorted(by.values(), key=lambda b: -b["cost_usd"]),
+            "note": "Claude 구독(노트북 Claude)은 정액이라 여기 넣지 않음 · OpenRouter 는 답마다 OpenRouter 가 알려 준 실제 금액(usage.cost), 없으면 토큰 × 가격으로 어림"}
 
 
 def key_info(prov: str = "openrouter") -> Optional[dict]:

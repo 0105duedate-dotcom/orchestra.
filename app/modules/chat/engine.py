@@ -181,6 +181,9 @@ def policy(tool: str, inp: dict) -> tuple[str, str]:
         return "deny", "비밀값 파일(.env 등)은 찾지 않습니다."
     if tool in READ_TOOLS:
         if path and not _inside(path):
+            from app.modules.chat import autoallow
+            if autoallow.own_scratch(path):   # v27: 노트북 Claude 가 스스로 만든 도구 결과·임시 파일 — 묻지 않음
+                return "allow", ""
             return "ask", "C:\\orchestra 밖의 파일을 읽으려 합니다."
         return "allow", ""
     if tool in EDIT_TOOLS:
@@ -431,16 +434,24 @@ async def _run(run_id: int, tid: int, text: str, model: Optional[str], retry_fre
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask"}}
 
     async def can_use(tool: str, inp: dict, ctx) -> Any:
+        from app.modules.chat import autoallow
         decision, why = policy(tool, inp)
         if decision == "allow":
             return PermissionResultAllow()
         if decision == "deny":
             return PermissionResultDeny(message=why)
-        aid = store.add_approval(run_id, tid, tool, inp, approval_summary(tool, inp))
+        ok, note = autoallow.check(tid, tool, inp)   # v27 병철이 켠 종류면 묻지 않고 허락 (기록은 남김)
+        if ok:
+            store.add_approval(run_id, tid, tool, inp, approval_summary(tool, inp), state="자동 허락", reason=note)
+            return PermissionResultAllow()
+        aid = store.add_approval(run_id, tid, tool, inp, approval_summary(tool, inp), reason=note if "자동으로 허락하지 않음" in note else None)
         waited = 0.0
         while waited < APPROVAL_WAIT_S:
             a = store.get_approval(aid)
             if a["state"] != "대기":
+                break
+            if autoallow.check(tid, tool, inp)[0]:   # 기다리는 사이 자동 허락을 켰으면
+                store.decide_approval(aid, True, "자동 허락을 켜서")
                 break
             if info.get("stopping"):
                 store.decide_approval(aid, False, "대화를 멈춤")

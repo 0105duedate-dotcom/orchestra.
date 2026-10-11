@@ -1092,7 +1092,7 @@ nav a.memtab { margin-left: auto; }
 .blab .cbasket { min-height: 90px; }
 .bwtools { margin: 4px 0 6px; gap: 6px 10px; }
 .bwlist { display: flex; flex-direction: column; gap: 3px; }
-.bwrow { display: grid; grid-template-columns: 18px minmax(90px, 1.1fr) minmax(90px, 2fr) auto 96px 18px; align-items: center; gap: 8px;
+.bwrow, .bwhead { display: grid; grid-template-columns: 18px minmax(110px, 1.6fr) auto minmax(96px, 1fr) 54px 92px 18px; align-items: center; gap: 8px;
          padding: 3px 4px; border-radius: 4px; }
 .bwrow.over { outline: 2px solid var(--gold); outline-offset: 0; }
 .bwrow .cidx { font-size: 11px; color: var(--muted); text-align: right; }
@@ -1106,7 +1106,20 @@ nav a.memtab { margin-left: auto; }
 .bwrc { display: block; position: relative; height: 16px; background: var(--sunk); border-radius: 2px; overflow: hidden; font-size: 11px; }
 .bwrc i { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--clay) 45%, transparent); }
 .bwrc em { position: relative; font-style: normal; padding-left: 5px; line-height: 16px; color: var(--ink); white-space: nowrap; }
+.opchip { display: inline-block; padding: 2px 9px; border-radius: 10px; font-size: 12.5px; font-weight: 700; border: 1px solid; }
+.opchip.ok { color: var(--pine); border-color: var(--pine); }
+.opchip.no { color: var(--clay); border-color: var(--clay); }
 .bperf { margin-top: 12px; }
+.bwhead { padding: 0 4px 2px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.bwhead .num, .bwamt, .bwpct { text-align: right; }
+.bwname { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.bwname .bwpx { color: var(--muted); line-height: 1.3; }
+.bwamt { display: flex; flex-direction: column; font-variant-numeric: tabular-nums; }
+.bwpct { font-variant-numeric: tabular-nums; }
+.bwcash { border-top: 1px dashed var(--line); margin-top: 2px; padding-top: 5px; }
+.bwnum .mini:disabled { opacity: .35; cursor: not-allowed; }
+.bacct { gap: 6px 10px; margin: 4px 0 2px; align-items: center; }
+.bmoney { flex-basis: 100%; font-size: 13px; }
 .bwadd { border: 1px dashed var(--line); border-radius: 4px; padding: 6px 8px; margin-top: 4px; text-align: center; }
 .bwadd.over { border-color: var(--pine); background: var(--sunk); }
 #c-periods td .opchip { margin-left: 6px; font-size: 11.5px; padding: 1px 7px; }
@@ -1117,7 +1130,13 @@ nav a.memtab { margin-left: auto; }
 @media (max-width: 820px) {
   .blab { grid-template-columns: 1fr; }
   .bpool { position: static; max-height: 260px; }
-  .bwrow { grid-template-columns: 16px minmax(0, 1fr) auto 22px; grid-template-areas: "i c n x" "r r r r" "k k k k"; row-gap: 2px; border-bottom: 1px solid var(--line); }
-  .bwrow .cidx { grid-area: i; } .bwrow .dchip { grid-area: c; } .bwrow .bwnum { grid-area: n; } .bwrow .cx { grid-area: x; }
-  .bwrow input[type=range] { grid-area: r; } .bwrow .bwrc { grid-area: k; }
+  .bwhead { display: none; }
+  .bwrow { grid-template-columns: 16px minmax(0, 1fr) auto 52px; grid-template-areas: "i c c x" "n n a p" "k k k k"; row-gap: 3px; border-bottom: 1px solid var(--line); }
+  .bwrow .cidx { grid-area: i; } .bwrow .bwname { grid-area: c; } .bwrow .bwnum { grid-area: n; } .bwrow .cx { grid-area: x; }
+  .bwrow .bwamt { grid-area: a; } .bwrow .bwpct { grid-area: p; } .bwrow .bwrc { grid-area: k; } .bwrow .cx { justify-self: end; }
+  .bwcash { grid-template-areas: "c c a p"; } .bwcash > span:empty { display: none; }
 }
+
+/* ---- 대화창 자동 허락 (v27) */
+.chauto { gap: 4px 12px; padding: 6px 10px; margin: 0 0 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); font-size: 12.5px; }
+.chauto input:checked + * { font-weight: 700; }

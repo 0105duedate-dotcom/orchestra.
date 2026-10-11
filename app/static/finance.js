@@ -661,7 +661,6 @@
     try {
       if (view === "portfolio") {
         document.dispatchEvent(new CustomEvent("finportfolio", { detail: { all } }));   // fin_portfolio.js (v20) — 바구니 실험실(v25)
-        document.dispatchEvent(new CustomEvent("finoptim"));                           // fin_optim.js 자동 구성 (v24 ⑦ → v25 부터 ① 안)
       }
       if (view === "sector") await loadSector();
       if (view === "company") await initCompany();

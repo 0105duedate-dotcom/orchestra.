@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from app.modules.chat import ai_engine, dispatch, engine, store
+from app.modules.chat import ai_engine, autoallow, dispatch, engine, store
 from app.modules.chat import models as M
 from app.modules.chat import providers as P
 from app.modules.chat import tools as T
@@ -93,6 +93,7 @@ def thread(tid: int, after: int = Query(0, ge=0)):
     return {"thread": t, "messages": msgs, "run": run, "runs": _runs_view(runs),
             "active": [r["id"] for r in act], "picks": store.picks(tid),
             "approvals": store.approvals(tid, only_waiting=True),
+            "autoallow": {**autoallow.overview(tid), "count": store.auto_count(tid)},   # v27 자동 허락
             "mailbox": [b for b in store.list_mailbox(limit=50) if b["thread_id"] == tid]}
 
 
@@ -260,11 +261,39 @@ def ai_writes(who: Optional[str] = None, thread_id: Optional[int] = None, limit:
 class DecideIn(BaseModel):
     allow: bool
     reason: Optional[str] = Field(None, max_length=1000)
+    always: bool = False          # v27 '허락 + 이 대화에서 이런 건 계속 허락'
 
 
 @router.post("/approvals/{aid}")
 def decide(aid: int, body: DecideIn):
+    if body.always and body.allow:
+        a = _guard(store.get_approval, aid)
+        kind = autoallow.kind_of(a["tool"])
+        if kind:
+            autoallow.allow_kind(a["thread_id"], kind)
     return _guard(store.decide_approval, aid, body.allow, body.reason)
+
+
+class AutoIn(BaseModel):
+    thread_id: Optional[int] = None
+    scope: Literal["thread", "default", "reset"] = "thread"
+    edit: bool = False
+    bash: bool = False
+    read: bool = False
+
+
+@router.get("/autoallow")
+def autoallow_get(thread_id: Optional[int] = Query(None)):
+    """자동 허락 (v27): 지금 이 대화에 걸린 규칙 · 새 대화 기본값."""
+    return autoallow.overview(thread_id)
+
+
+@router.put("/autoallow")
+def autoallow_put(b: AutoIn):
+    try:
+        return autoallow.set_rules(b.thread_id, b.model_dump(), b.scope)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @router.post("/mailbox/{bid}/cancel")

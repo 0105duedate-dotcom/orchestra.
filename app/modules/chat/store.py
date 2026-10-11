@@ -207,9 +207,19 @@ def orphan_runs() -> int:
 
 # ---------------------------------------------------------------- 허락
 
-def add_approval(run_id: int, tid: int, tool: str, inp: dict, summary: str) -> int:
-    return _x("INSERT INTO chat_approvals (run_id, thread_id, tool, input, summary) VALUES (?, ?, ?, ?, ?)",
-              (run_id, tid, tool, json.dumps(inp, ensure_ascii=False, default=str)[:60000], summary))
+def add_approval(run_id: int, tid: int, tool: str, inp: dict, summary: str, state: str = "대기", reason: Optional[str] = None) -> int:
+    """state='자동 허락'(v27 autoallow) 이면 바로 끝난 기록으로 — 무엇을 묻지 않고 했는지 남긴다.
+    표의 state 는 정해진 값만 받으므로 '허락' 으로 적고 reason 을 '자동 허락 — …' 으로 시작한다."""
+    if state == "대기":
+        return _x("INSERT INTO chat_approvals (run_id, thread_id, tool, input, summary, reason) VALUES (?, ?, ?, ?, ?, ?)",
+                  (run_id, tid, tool, json.dumps(inp, ensure_ascii=False, default=str)[:60000], summary, reason))
+    return _x("INSERT INTO chat_approvals (run_id, thread_id, tool, input, summary, state, reason, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))",
+              (run_id, tid, tool, json.dumps(inp, ensure_ascii=False, default=str)[:60000], summary, "허락",
+               reason if (reason or "").startswith("자동 허락") else f"자동 허락 — {reason or ''}"))
+
+
+def auto_count(tid: int) -> int:
+    return _q("SELECT COUNT(*) AS n FROM chat_approvals WHERE thread_id = ? AND state = '허락' AND reason LIKE '자동 허락%'", (tid,))[0]["n"]
 
 
 def get_approval(aid: int) -> dict:

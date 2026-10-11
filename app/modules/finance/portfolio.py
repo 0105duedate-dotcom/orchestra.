@@ -944,7 +944,9 @@ def basket_prices(symbols: list[str], months: int = BASKET_MONTHS) -> dict:
         else:
             errors.setdefault(s, "일봉을 받지 못했습니다")
     names = _names(list(series))
-    return {"dates": dates, "bench": BASKET_BENCH, "bench_name": "S&P 500 (SPY ETF 로 대신)",
+    fx, fx_src = _usdkrw()   # v27 계좌 총액(원·달러)으로 주식 수를 셀 때 — 미국 종목 값 × 환율
+    return {"fx": fx, "fx_source": fx_src, "currency": {s: ("KRW" if collect.is_kr_symbol(s) else "USD") for s in series},
+            "dates": dates, "bench": BASKET_BENCH, "bench_name": "S&P 500 (SPY ETF 로 대신)",
             "bench_close": [round(bench[d], 4) for d in dates], "series": series, "first": first,
             "names": {s: names.get(s, s) for s in series}, "errors": errors, "months": months,
             "note": "수정주가(토스증권) 종가 · 기간 시작일에 비중대로 사서 그대로 들고 간 값 · 거래 비용·세금·환율 없음",
@@ -1004,6 +1006,7 @@ def save_baskets(baskets: list[dict]) -> list[dict]:
         if not name or len(syms) < 2:
             raise FinanceError("바구니에는 이름과 종목 둘 이상이 필요합니다")
         out.append({"name": name, "symbols": syms, "weights": bk.get("weights") or None,
+                    "shares": bk.get("shares") or None, "total": bk.get("total"), "cur": bk.get("cur"),   # v27 계좌 총액 · 주식 수
                     "saved_at": bk.get("saved_at") or _now()})
     _set_setting("corr_baskets", out)
     return out

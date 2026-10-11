@@ -388,6 +388,9 @@ class BasketIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
     symbols: list[str] = Field(min_length=2, max_length=20)
     weights: Optional[dict[str, float]] = None
+    shares: Optional[dict[str, float]] = None      # v27 주식 수 (계좌 총액 방식)
+    total: Optional[float] = Field(None, ge=0)     # 계좌 총액 (cur 단위)
+    cur: Optional[Literal["KRW", "USD"]] = None
     saved_at: Optional[str] = None
 
 

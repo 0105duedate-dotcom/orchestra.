@@ -5,7 +5,7 @@
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
   const LAST_KEY = "orchestra-chat-last", PICK_KEY = "orchestra-chat-models";
   const CLAUDE = "claude";
-  let cur = null, msgs = [], byId = new Map(), approvals = [], thread = null, mailbox = [];
+  let cur = null, msgs = [], byId = new Map(), approvals = [], thread = null, mailbox = [], auto = null;
   let runs = new Map(), active = [], picks = {};
   let timer = null, busyPoll = false, inited = false, sig = "", openGroups = new Set(), delArm = null, shown = false;
   let ov = null, mode = "one", selected = ["auto"], maxPar = 4;
@@ -107,14 +107,15 @@
       if (!m.enabled) continue;
       const ok = !!keyOK[m.provider];
       out.push({ key: m.key, label: m.label, company: m.company || "", ok, price: m,
-                 title: ok ? `${m.model_id} · 100만 토큰당 $${fmtP(m.price_in)} / $${fmtP(m.price_out)}` : "OpenRouter 키가 아직 없습니다 — 모델 관리를 보세요" });
+                 title: ok ? `${m.model_id} · 100만 토큰당 ${price(m.price_in)} / ${price(m.price_out)}` : "OpenRouter 키가 아직 없습니다 — 모델 관리를 보세요" });
     }
     return out;
   }
   // 자동 고르기 칸 표 (config ai_providers.json router.levels — 칸이 늘면 여기도 저절로)
   const routeTable = () => (ov?.router?.levels || []).filter(l => l.allowed).map(l => `${l.name} → ${l.label}`).join(" · ") || "기초 → 무료 모델 · 보통 → Haiku · 어려움 → Sonnet · 아주 어려움 → Opus";
   const defaultSel = () => (!ov || (ov.router?.default_auto !== false && ov.router?.usable !== false && (ov.providers || []).some(p => p.name === "openrouter" && p.has_key))) ? [AUTO] : [CLAUDE];
-  const fmtP = (v) => v == null ? "?" : v < 1 ? v.toFixed(2) : v < 10 ? v.toFixed(1) : Math.round(v);
+  // 100만 토큰당 달러 — 0 = 무료, 1 달러 아래는 유효숫자 2~3자리까지 (전에는 소수 둘째 자리에서 잘려 $0.042 가 0.04, $0.004 가 0.00 으로 보였음)
+  const fmtP = (v) => v == null ? "?" : v === 0 ? "무료" : v < 0.01 ? v.toPrecision(2) : v < 1 ? (+v.toFixed(3)).toString() : v < 10 ? (+v.toFixed(2)).toString() : Math.round(v);
   const labelOf = (key) => key === AUTO ? "자동(Jev)" : key === CLAUDE ? "Claude" : (ov?.models || []).find(m => m.key === key)?.label || key.split("/").pop();
 
   function drawPicker() {
@@ -214,7 +215,7 @@
     busyPoll = true;
     try {
       const d = await api(`/threads/${cur}?after=${afterId()}`);
-      thread = d.thread; approvals = d.approvals; mailbox = d.mailbox || [];
+      thread = d.thread; approvals = d.approvals; mailbox = d.mailbox || []; auto = d.autoallow || null; drawAuto();
       active = d.active || []; picks = d.picks || {};
       for (const r of d.runs || []) runs.set(r.id, r);
       if (d.run && !runs.has(d.run.id)) runs.set(d.run.id, d.run);
@@ -246,6 +247,7 @@
     $("ch-log").innerHTML = EXAMPLES;
     selected = defaultSel(); mode = "one"; drawPicker();   // 새 대화 = 자동(Jev)
     $("ch-approvals").innerHTML = "";
+    auto = null; drawAuto();
     $("ch-run").textContent = "";
     $("ch-send").disabled = false;
     $("ch-send").textContent = "보내기";
@@ -419,6 +421,27 @@
     return `<pre class="chcode"><code>${esc(JSON.stringify(i, null, 2).slice(0, 3000))}</code></pre>`;
   }
 
+  // ---------------------------------------------------------------- 자동 허락 (v27): 켠 종류는 묻지 않고 허락 — 위험한 명령·비밀값·결정 기록은 그래도 물음/막음
+  const AUTO_KIND = { Edit: "edit", Write: "edit", MultiEdit: "edit", NotebookEdit: "edit", Bash: "bash", PowerShell: "bash", Read: "read", Glob: "read", Grep: "read", LS: "read" };
+  function drawAuto() {
+    const el = $("ch-auto"); if (!el) return;
+    if (!cur || !auto) { el.hidden = true; el.innerHTML = ""; return; }
+    el.hidden = false;
+    const n = auto.now || {};
+    const box = (k, label) => `<label class="field" title="${esc(auto.kinds?.[k] || "")}"><input type="checkbox" data-auto="${k}" ${n[k] ? "checked" : ""}> ${label}</label>`;
+    el.innerHTML = `<b class="tiny">자동 허락</b>${box("edit", "파일 고치기")}${box("bash", "명령 실행")}${box("read", "밖 파일 읽기")}
+      <span class="tiny">${n.scope === "thread" ? "이 대화에 따로 정함" : "새 대화 기본값을 따름"}${auto.count ? ` · 묻지 않고 허락한 것 ${auto.count}건` : ""}</span>
+      <button type="button" class="mini" data-autodef="1" title="지금 고른 것을 앞으로 새로 여는 대화의 기본값으로">새 대화 기본값으로</button>
+      ${n.scope === "thread" ? `<button type="button" class="mini" data-autoreset="1">기본값 따르기</button>` : ""}
+      <span class="tiny" title="지우기·git push/reset/commit·패키지 설치·프로세스 끄기, DB 를 읽기 전용(mode=ro)이 아니게 여는 명령, 결정 기록은 켜 두어도 묻습니다. 비밀값(.env)·C:\\orchestra 밖 고치기·data 폴더 고치기는 늘 막습니다.">ⓘ 그래도 묻는 것</span>`;
+  }
+  async function setAuto(scope) {
+    const el = $("ch-auto"); if (!el || !cur) return;
+    const v = Object.fromEntries([...el.querySelectorAll("input[data-auto]")].map(c => [c.dataset.auto, c.checked]));
+    try { const r = await api("/autoallow", { method: "PUT", body: { thread_id: cur, scope, ...v } }); auto = { ...auto, ...r }; drawAuto(); poll(); }
+    catch (e) { $("ch-err").textContent = e.message; }
+  }
+
   function drawApprovals() {
     const keep = {};
     for (const t of $("ch-approvals").querySelectorAll("textarea[data-r]")) keep[t.dataset.r] = t.value;
@@ -427,7 +450,8 @@
         <div class="row"><span class="badge s-후보">허락이 필요합니다</span><b>${esc(a.summary || a.tool)}</b></div>
         ${detail(a)}
         <textarea data-r="${a.id}" rows="1" placeholder="거절 이유나 바라는 점 (선택) — Claude 에게 전달됩니다">${esc(keep[a.id] || "")}</textarea>
-        <div class="row"><button type="button" class="send" data-allow="${a.id}">허락</button><button type="button" class="mini danger" data-deny="${a.id}">거절</button>
+        ${a.reason ? `<p class="tiny">${esc(a.reason)}</p>` : ""}
+        <div class="row"><button type="button" class="send" data-allow="${a.id}">허락</button>${AUTO_KIND[a.tool] && !(a.reason || "").includes("자동으로 허락하지 않음") ? `<button type="button" class="mini" data-always="${a.id}" title="허락하고, 이 대화에서는 같은 종류(${esc(auto?.kinds?.[AUTO_KIND[a.tool]] || "")})를 다시 묻지 않음">허락 + 이 대화에서 계속</button>` : ""}<button type="button" class="mini danger" data-deny="${a.id}">거절</button>
           <span class="tiny">15분 동안 답하지 않으면 하지 않고 넘어갑니다.</span></div>
       </div>`).join("");
   }
@@ -449,9 +473,9 @@
     } catch (e) { $("ch-err").textContent = e.message; }
   }
 
-  async function decide(aid, allow) {
+  async function decide(aid, allow, always = false) {
     const reason = $("ch-approvals").querySelector(`textarea[data-r="${aid}"]`)?.value || null;
-    try { await api(`/approvals/${aid}`, { method: "POST", body: { allow, reason } }); }
+    try { await api(`/approvals/${aid}`, { method: "POST", body: { allow, reason, always } }); }
     catch (e) { $("ch-err").textContent = e.message; }
     approvals = approvals.filter(a => a.id !== aid);
     drawApprovals();
@@ -468,6 +492,7 @@
 
   // ---------------------------------------------------------------- 모델 관리
   const money = (v, d = 2) => v == null ? "?" : `$${Number(v).toFixed(d)}`;
+  const price = (v) => v == null ? "?" : v === 0 ? "무료" : `$${fmtP(v)}`;   // 100만 토큰당 가격 칸
 
   function drawMgr() {
     if (!ov) return;
@@ -489,14 +514,15 @@
         <span title="한도에 닿으면 새 답을 시작하지 않습니다. .env ORCHESTRA_AI_MONTHLY_USD 로 바꿈">ⓘ</span></span>
         <span class="ubar"><i style="width:${pct.toFixed(1)}%"></i></span></div>`
       + (u.by_model?.length ? `<div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>모델</th><th>답</th><th>토큰(읽기→쓰기)</th><th>비용</th></tr></thead><tbody>
-        ${u.by_model.map(b => `<tr><td>${esc(labelOf(b.model))}</td><td>${b.runs}</td><td>${(b.tokens_in / 1000).toFixed(1)}k → ${(b.tokens_out / 1000).toFixed(1)}k</td><td>${money(b.cost_usd, 4)}</td></tr>`).join("")}</tbody></table></div>` : "")
+        ${u.by_model.map(b => `<tr><td>${esc(b.label || labelOf(b.model))}</td><td>${b.runs}</td><td>${b.jev ? "–" : `${(b.tokens_in / 1000).toFixed(1)}k → ${(b.tokens_out / 1000).toFixed(1)}k`}</td><td>${money(b.cost_usd, b.jev ? 5 : 4)}</td></tr>`).join("")}</tbody></table></div>` : "")
+      + (u.note ? `<p class="tiny">${esc(u.note)}</p>` : "")
       + (ov.picks?.length ? `<p class="tiny">여럿에게 물었을 때 고른 답: ${ov.picks.map(p => `${esc(p.engine === "claude" ? "Claude" : labelOf(p.model))} ${p.picked}/${p.answered}`).join(" · ")}</p>` : "");
     const mine = ov.models || [];
     const seedBtn = has ? `<p class="tiny"><button type="button" class="mini" data-seed>대표 모델 다시 넣기</button> 회사마다 도구를 지원하는 최신 모델 하나씩 (모두 빼도 다시 저절로 들어오지 않습니다)</p>` : "";
     $("ch-mgr-mine").innerHTML = seedBtn + (mine.length ? `<div class="tscroll"><table class="ftable chmine" data-nofold><thead><tr><th>켜기</th><th>이름</th><th>회사</th><th>100만 토큰당</th><th>한 번에 읽는 양</th><th></th></tr></thead><tbody>
       ${mine.map(m => `<tr data-k="${esc(m.key)}"><td><input type="checkbox" data-on ${m.enabled ? "checked" : ""} aria-label="${esc(m.label)} 켜기"></td>
         <td><span class="mdot" style="--h:${hueOf(m.key)}"></span><b>${esc(m.label)}</b> <a href="#" data-rename class="tiny">이름</a><br><span class="tiny">${esc(m.model_id)}</span></td>
-        <td>${esc(m.company || "")}</td><td>${money(m.price_in)} / ${money(m.price_out)}</td><td>${m.context_length ? `${Math.round(m.context_length / 1000)}k` : "?"}</td>
+        <td>${esc(m.company || "")}</td><td>${price(m.price_in)} / ${price(m.price_out)}</td><td>${m.context_length ? `${Math.round(m.context_length / 1000)}k` : "?"}</td>
         <td><button type="button" class="mini danger" data-del>빼기</button></td></tr>`).join("")}</tbody></table></div>`
       : `<p class="tiny">${has ? "아래 '모델 찾기'에서 넣거나 [대표 모델 다시 넣기]." : "키를 넣고 서버를 다시 켜면 대표 회사(OpenAI·Google·xAI·DeepSeek 등)의 최신 모델이 하나씩 저절로 들어옵니다."}</p>`);
   }
@@ -515,7 +541,7 @@
       + (d.models.length ? `<p class="tiny">${d.total}개 중 ${d.models.length}개 (최근 나온 순)${when ? ` · 목록 받은 때 ${esc(when)}` : ""}</p>
       <div class="tscroll chcat"><table class="ftable" data-nofold><thead><tr><th>모델</th><th>회사</th><th>100만 토큰당</th><th>읽는 양</th><th>나온 날</th><th></th></tr></thead><tbody>
       ${d.models.map(m => `<tr><td><b>${esc(m.name)}</b><br><span class="tiny" title="${esc(m.description || "")}">${esc(m.model_id)}</span></td><td>${esc(m.company || "")}</td>
-        <td>${money(m.price_in)} / ${money(m.price_out)}</td><td>${m.context_length ? `${Math.round(m.context_length / 1000)}k` : "?"}</td>
+        <td>${price(m.price_in)} / ${price(m.price_out)}</td><td>${m.context_length ? `${Math.round(m.context_length / 1000)}k` : "?"}</td>
         <td class="tiny">${m.created ? new Date(m.created * 1000).toISOString().slice(0, 10) : ""}</td>
         <td>${m.app_only ? `<span class="tiny warn" title="OpenRouter 가 특정 코딩 에이전트 앱에서만 쓰게 막아 둔 모델">앱 전용 — 못 씀</span>` : m.mine ? `<span class="tiny">넣음</span>` : `<button type="button" class="mini" data-add="${esc(m.key)}">넣기</button>`}</td></tr>`).join("")}</tbody></table></div>`
       : `<p class="tiny">${d.fetched_at ? "맞는 모델이 없습니다." : "아직 목록이 없습니다 — 서버가 인터넷에 닿으면 [목록 새로 받기]."}</p>`);
@@ -624,8 +650,14 @@
       try { await api(`/models/${enc(k)}`, { method: "PATCH", body: { enabled: cb.checked } }); await loadModels(); }
       catch (err) { $("ch-err").textContent = err.message; }
     });
+    $("ch-auto")?.addEventListener("change", (e) => { if (e.target.dataset.auto) setAuto("thread"); });
+    $("ch-auto")?.addEventListener("click", (e) => {
+      if (e.target.closest("[data-autodef]")) setAuto("default");
+      if (e.target.closest("[data-autoreset]")) setAuto("reset");
+    });
     $("ch-approvals").addEventListener("click", (e) => {
       const y = e.target.closest("[data-allow]"); if (y) decide(+y.dataset.allow, true);
+      const w = e.target.closest("[data-always]"); if (w) decide(+w.dataset.always, true, true);
       const n = e.target.closest("[data-deny]"); if (n) decide(+n.dataset.deny, false);
     });
     $("ch-log").addEventListener("click", async (e) => {

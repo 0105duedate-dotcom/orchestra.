@@ -88,6 +88,20 @@
     저장한 바구니는 weights(%) 까지. 자동 구성 결과 [바구니에 담기] = window.finLab.load(큰 비중 20종목, 비중).
     고친 것(v25 '직접 조건 맞출 때 업데이트가 안 됨'): ⑦ 막대·스위치·성향을 바꿔도 [구성하기]를 다시 눌러야만 바뀌던 것 → 0.9초 뒤 자동 계산(autoRun) / 직접 맞춘 조건이 결과에 '중간'으로 적히던 것 → '직접'(optimizer._params) /
     직접 정하기 숫자가 칸을 벗어나야 반영되던 것 → input 때마다 / 바구니에서 빠진 종목의 짝 그래프가 열려 있던 것 → 닫음.
+  - ① 바구니 실험실 v27(병철 요청 2026-10-11 '계좌 총액을 적고 그 안에서 종목 선택, 비중은 주식 수로, 주식 수 · 금액 · 비율 순, 머신러닝 부분 제거'):
+    계좌 총액(#c-acct, 원/달러 — localStorage corr:total·corr:cur) 안에서 종목마다 주식 수(corr:sh, −/+ 한 주 · 숫자 칸, '미국 주식 소수점' 켜면 0.01주).
+    줄 = 종목·1주 값(최근 종가, 미국은 × USDKRW — /basket/prices 의 fx·currency) | 주식 수 | 금액 | 비율(총액 대비) | 위험 기여, 맨 아래 현금 = 총액 − 담은 금액(음수면 빨강 경고, + 는 남은 현금으로 못 사면 꺼짐).
+    한 번에: 같은 금액으로 채우기 / 최소 분산으로 채우기(/corr sets.minvar) = allocate(목표 비중 → 내림 → 남은 돈으로 목표보다 가장 모자란 종목에 한 주씩) / 내 계좌 수량 그대로 / 모두 0주.
+    성과 그래프·기간표는 금액 비율로 그대로 들고 간 값, '남은 현금도 계좌 수익에 넣기'(corr:cashin, 기본 켬)면 현금 0% 를 섞은 계좌 전체. 새로 담은 종목 = 남은 현금 안에서 총액/n, 줄 위에 놓아 바꾼 종목 = 앞 종목 금액을 이어받음.
+    저장한 바구니 = weights(%) + shares + total + cur (v25 비중만 있는 바구니는 지금 총액 안에서 주식 수로 나눔). [내 계좌 종목 모두] = 보유 수량 그대로 + 총액 = 평가금액.
+    '자동 구성'(옛 ⑦) 화면은 v27 에서 뺌(병철: 머신러닝 부분은 불필요 — fin_optim.js·fin_optim.css 는 index.html 에서 안 읽음, optimizer.py·/optimizer API·scheduler optuni 는 남김 — S&P 500 일봉 이어 받기용).
+    ML 실험(워크포워드, 2026-10-11 Cowork 세션)은 앱에 넣지 않았고 노트북 사본 data/ml_export 도 지움.
+  - 대화창 자동 허락(v27, 병철 '로컬에서 돌리는 기업분석 요청에서 계속 내 허락을 받게 되는데 자동화'): app/modules/chat/autoallow.py · data/chat_autoallow.json.
+    종류 edit(C:\orchestra 안 파일 고치기) · bash(명령) · read(밖 파일 읽기), 대화마다 + 새 대화 기본값. 대화창 머리 아래 #ch-auto 칸, 허락 카드 [허락 + 이 대화에서 계속](POST /approvals/{id} always).
+    켜도 묻는 것 = DANGER_CMD(지우기·git push/reset/commit/clean·설치·프로세스 끄기·레지스트리 등) · orchestra.db 를 mode=ro 없이 여는 명령 · record_my_decision · 다른 MCP. 막는 것(engine.policy deny)은 그대로.
+    자동으로 허락한 것도 chat_approvals 에 state '허락' + reason '자동 허락 — …'(표의 state CHECK 때문) — 대화 칸에 건수. 노트북 Claude 의 도구 결과(~/.claude/projects/*/tool-results)·임시 폴더 읽기는 늘 묻지 않음.
+  - LLM 가격(v27 점검 2026-10-11): OpenRouter 100만 토큰당 = pricing × 1e6 (실제 값과 대조해 맞음), 답 비용 = usage.cost(실제), Claude 구독 run 의 total_cost_usd 는 API 환산값이라 화면·합계에 안 씀(auth=api 일 때만).
+    고친 것: 1달러 아래 가격이 소수 둘째 자리에서 잘리던 것($0.042 → 0.04) → 유효숫자, 0 = '무료' / 목록을 새로 받을 때 '내 모델' 가격도 새로(refresh_prices) / Jev(대화 자동 고르기 · 에세이 분류) 비용을 이번 달 합계·한도에 넣음.
   - 자동 구성 = 옛 ⑦ 포트폴리오 구성기(v24 — v25 부터 ① 안, 병철 요청 2026-10-11 '포트폴리오 이론으로 적당한 변동성·하방·상단 수익률', optimizer.py · 화면 static/fin_optim.js·fin_optim.css):
     병철이 정한 틀 — 고를 곳 = S&P 500 편입 종목(fin_universe indexes S&P500, 위키 BRK-B → 토스 BRK.B) + SPY + 국채 ETF BIL·SHY·IEF·TLT 까지만.
     하방 = 바구니 CVaR 95%(가장 나쁜 5% 날 평균 손실) ≤ SPY CVaR × down(기본 1.0 'S&P 500 보다 더 빠지지 않게', 막대로 0.5~1.5). 상단 = 기대 수익 ≥ S&P 500 기대 + excess(기본 3%p — 병철 'S&P 500 기준 3%' 를 이렇게 해석).
