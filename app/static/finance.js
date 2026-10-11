@@ -660,6 +660,7 @@
       if (view === "graph") { await loadScript("cytoscape").catch(() => {}); document.dispatchEvent(new CustomEvent("fingraph")); await loadGraph(); }   // fin_graph.js (v22)
       if (view === "dossier") document.dispatchEvent(new CustomEvent("findossier"));   // fin_dossier.js
       if (view === "judgment") window.judgmentUI?.mount($("fv-judgment"), "금융");   // judgment.js (v18)
+      if (view === "optim") document.dispatchEvent(new CustomEvent("finoptim"));   // fin_optim.js (v24)
     } catch (e) { console.error(e); }
   }
 

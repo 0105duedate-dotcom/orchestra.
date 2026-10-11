@@ -11,7 +11,7 @@ import threading
 from datetime import datetime
 from typing import Optional
 
-from app.modules.finance import collect, markets, portfolio, store
+from app.modules.finance import collect, markets, optimizer, portfolio, store
 
 state = {"enabled": False, "running": None, "last_result": None, "last_error": None}
 _lock = threading.Lock()
@@ -21,7 +21,8 @@ _thread: Optional[threading.Thread] = None
 PARTS = {"all": collect.refresh_all, "macro": collect.refresh_macro,
          "prices": collect.refresh_prices, "companies": collect.refresh_companies,
          "consensus": collect.refresh_consensus, "indices": markets.refresh_market_all,
-         "candles": portfolio.refresh_extras, "markets": markets.refresh_all}
+         "candles": portfolio.refresh_extras, "markets": markets.refresh_all,
+         "optuni": optimizer.nightly}   # optuni = ⑦ 구성기 후보(S&P 500·SPY·국채 ETF) 일봉 이어 받기 (v24, 처음 받기는 화면 버튼)
 # indices = 지수 종가 + 지수 캔들(ETF 일봉) + 내 계좌 (v20) + 시장 지표(지수·원자재·환율·금리, v23)
 INDEX_EVERY_HOURS = 3
 
@@ -100,6 +101,10 @@ def _loop() -> None:
             if _due() and not state["running"]:
                 run("all")
                 run("candles")
+                try:
+                    run("optuni")
+                except Exception as e:
+                    state["last_error"] = f"구성기 일봉: {type(e).__name__}: {e}"
             elif _indices_due() and not state["running"]:
                 run("indices")
         except Exception as e:

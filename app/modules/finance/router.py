@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.core import memory
-from app.modules.finance import analysis, collect, dossier, markets, portfolio, scheduler, store
+from app.modules.finance import analysis, collect, dossier, markets, optimizer, portfolio, scheduler, store
 
 router = APIRouter(prefix="/api/finance", tags=["금융"])
 
@@ -411,4 +411,52 @@ def markets_candles(id: str, tf: Literal["d", "w", "m"] = "d", n: int = Query(25
 def markets_refresh(probe: bool = False):
     """지금 새로 받기 (probe=true 면 토스 후보 심볼도 다시 물어봄). 뒤에서 돈다."""
     threading.Thread(target=lambda: markets.refresh_all(probe), name="finance-markets-now", daemon=True).start()
+    return {"started": True}
+
+
+# ---- ⑦ 포트폴리오 구성기 (v24, optimizer.py)
+
+@router.get("/optimizer")
+def optimizer_state():
+    """성향·기본값·후보 일봉 상태·지난 계산·지난 백테스트·진행 중인 일."""
+    return optimizer.state()
+
+
+@router.post("/optimizer/data", status_code=202)
+def optimizer_data(force: bool = False):
+    """S&P 500 + SPY + 국채 ETF 일봉 받기 (뒤에서, 처음은 15~25분)."""
+    _guard(optimizer.refresh_data_background, force)
+    return {"started": True}
+
+
+class OptParams(BaseModel):
+    preset: Optional[Literal["안정", "중간", "공격"]] = None
+    down: Optional[float] = Field(None, ge=0.3, le=2.0)
+    excess: Optional[float] = Field(None, ge=-5, le=15)
+    max_w: Optional[float] = Field(None, ge=0.02, le=0.5)
+    sector_max: Optional[float] = Field(None, ge=0.1, le=1.0)
+    min_bond: Optional[float] = Field(None, ge=0, le=0.8)
+    trust: Optional[float] = Field(None, ge=0, le=1)
+    erp: Optional[float] = Field(None, ge=0, le=10)
+    vol_cap: Optional[float] = Field(None, ge=3, le=80)
+    fund_max: Optional[float] = Field(None, ge=0.1, le=1.0)
+    per_sector: Optional[int] = Field(None, ge=2, le=12)
+    lookback: Optional[Literal["1y", "3y", "5y"]] = None
+
+
+@router.post("/optimizer/run")
+def optimizer_run(p: OptParams):
+    """계산 (몇 초). 결과는 fin_settings opt_last 에도 남음."""
+    return _guard(optimizer.run_optimize, p.model_dump())
+
+
+class BacktestIn(BaseModel):
+    params: OptParams = Field(default_factory=OptParams)
+    years: float = Field(2.0, ge=0.5, le=4.0)
+
+
+@router.post("/optimizer/backtest", status_code=202)
+def optimizer_backtest(b: BacktestIn):
+    """워크포워드 백테스트 (뒤에서 1~3분). 결과는 GET /optimizer 의 backtest."""
+    _guard(optimizer.backtest_background, b.params.model_dump(), b.years)
     return {"started": True}

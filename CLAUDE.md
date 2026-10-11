@@ -77,6 +77,19 @@
     항목 MARKETS(config finance.json "markets" 로 바꿀 수 있음): 지수 9(코스피·코스닥·S&P·나스닥 종합·나스닥 100·다우·러셀·반도체·VIX) · 원자재 7 · 환율 4(원/달러 DEXKOUS·달러 지수 DTWEXBGS·엔·위안) ·
     금리 7(미국채 3개월·2·10·30년 DGS*, 10년−2년 T10Y2Y, 국고채 3·10년 토스). 금리는 변화를 bp 로. 저장 fin_ohlc 키 'TI:심볼'·'FRED:아이디'·ETF 티커(공용), fin_settings 'ohlc:키'.
     3시간마다 scheduler part indices(markets.refresh_market_all = 지수 종가·캔들·계좌 + 시장 지표). API GET /markets · /markets/candles?id&tf&n · POST /markets/refresh?probe. MCP market_indicators(읽기만)
+  - ⑦ 포트폴리오 구성기(v24, 병철 요청 2026-10-11 '포트폴리오 이론으로 적당한 변동성·하방·상단 수익률', optimizer.py · 화면 static/fin_optim.js·fin_optim.css):
+    병철이 정한 틀 — 고를 곳 = S&P 500 편입 종목(fin_universe indexes S&P500, 위키 BRK-B → 토스 BRK.B) + SPY + 국채 ETF BIL·SHY·IEF·TLT 까지만.
+    하방 = 바구니 CVaR 95%(가장 나쁜 5% 날 평균 손실) ≤ SPY CVaR × down(기본 1.0 'S&P 500 보다 더 빠지지 않게', 막대로 0.5~1.5). 상단 = 기대 수익 ≥ S&P 500 기대 + excess(기본 3%p — 병철 'S&P 500 기준 3%' 를 이렇게 해석).
+    목표 = 성향 3단계(PRESETS 안정·중간·공격) + 막대 직접. 일봉 = portfolio.ensure_ohlc(5.6년, 토스 수정주가), [후보 일봉 받기] 뒤에서(처음 15~25분, optimizer.job 진행률),
+    한 번 받은 뒤엔 scheduler 하루 한 번 part optuni(optimizer.nightly). 기대 수익 = 무위험(FRED:DGS3MO) + β×erp(시장 위험 프리미엄 기본 5%p) + trust(기본 0.4)×α(과거 초과 성과)
+    — 처음엔 과거 평균 섞기였으나 1년 평균이 음수인 해엔 'S&P+3%' 가 국채만으로 채워지는 문제 → 시장 모형 + α 수축으로 바꿈(SPY 기대 = 무위험 + erp 로 고정).
+    공분산 ×252, 대각 쪽 10% 수축. 후보 = 섹터마다 (μ−무위험)/변동성 상위 per_sector(5) + SPY·국채. 효율적 투자선 = γ 14개(10^-0.6~10^2.6) '기대 − γ/2 분산' 최대
+    (FISTA 투영 경사 상승: 주식 상한 max_w, SPY·국채 fund_max 60%, 섹터 sector_max·국채 min_bond 는 매번 _repair 로 맞춤 — 정확한 투영은 아님) + 하방 경계 근처 5번 이분.
+    고르기: 하방 한도 안 & 목표 넘음 → 변동성 최소(목표 달성) / 하방 안에서 기대 최대(상단 목표 미달) / 가장 덜 빠지는 점(하방 한도 초과). 0.5% 미만 비중은 빼고 다시 맞춤.
+    결과 = 카드(기대·변동성·CVaR·최대 낙폭·하락/상승 포착률·기간 실제 수익 vs SPY), 효율적 투자선 점그림, 계산 기간 누적선, 섹터 띠, 비중표(μ·과거 연 수익·α·β·변동성·위험 기여), fin_settings opt_last.
+    워크포워드 백테스트(뒤에서): 63거래일마다 그때까지의 lookback 만으로 다시 정하고 그대로 들고 감(값 따라 비중 흐름), 1~3년, fin_settings opt_backtest.
+    고정 문구 optimizer.NOT_ADVICE(추천 아님·생존 편향·거래 비용 없음). [상관 실험실 바구니로 저장] = corr_baskets 에 큰 비중 20개 + weights.
+    API GET /optimizer · POST /optimizer/data · POST /optimizer/run(OptParams) · POST /optimizer/backtest {params, years}. 계좌 정보는 쓰지 않음, MCP 도구 없음
   - 6a: 변환(yoy 등) → ADF 단위근(-2.86) → 교차상관 ±12개월 → 네 관문 판정 → 그랜저(참고용). 6c 혁신 강도는 '대리지표일 뿐' 경고 고정
     네 관문(2026-09 병철 요청으로 보수적으로): ① 자기상관 보정 — 유효 표본 수(Pyper·Peterman 1998) + t 분포 + 본페로니(25개 시차)
     ② 사전 백색화 — A 에 AR(1~4, AIC) 맞춰 A·B 둘 다 걸러낸 뒤 같은 방향·기준 넘음(시차 ±1 허용) ③ 앞·뒤 절반 같은 방향·절반 이상 크기 ④ |r|≥0.3

@@ -1,0 +1,19 @@
+/* 금융 ⑦ 포트폴리오 구성기 (v24, fin_optim.js) — style.css 와 따로 */
+.opbar { height: 6px; background: var(--sunk); border-radius: 3px; margin-top: 8px; overflow: hidden; }
+.opbar i { display: block; height: 100%; width: 0; background: var(--pine); transition: width .4s; }
+.opgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px 16px; margin: 10px 0 4px; }
+.opsl { display: flex; flex-direction: column; gap: 3px; background: var(--paper); border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; min-width: 0; }
+.opsl-h { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+.opsl output { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--pine); }
+.opsl input[type=range] { width: 100%; accent-color: var(--pine); }
+.opsl .tiny { line-height: 1.45; }
+.opcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 10px 0; }
+.opcard { background: var(--paper); border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; min-width: 0; }
+.opcard.good { border-color: var(--pine); } .opcard.badc { border-color: var(--clay); }
+.opcard .opv { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.opcard.good .opv { color: var(--pine); } .opcard.badc .opv { color: var(--clay); }
+.opstack { display: flex; height: 14px; border-radius: 3px; overflow: hidden; margin: 3px 0 4px; background: var(--sunk); }
+.opstack i { display: block; height: 100%; }
+.oplegend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); margin-bottom: 8px; }
+.oplegend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+#fv-optim .grid2 > div { min-width: 0; }
