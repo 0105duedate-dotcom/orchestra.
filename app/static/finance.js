@@ -654,19 +654,21 @@
   // ---------------------------------------------------------------- 화면 전환
   async function refreshView(all = false) {
     try {
-      if (view === "portfolio") document.dispatchEvent(new CustomEvent("finportfolio", { detail: { all } }));   // fin_portfolio.js (v20)
+      if (view === "portfolio") {
+        document.dispatchEvent(new CustomEvent("finportfolio", { detail: { all } }));   // fin_portfolio.js (v20) — 바구니 실험실(v25)
+        document.dispatchEvent(new CustomEvent("finoptim"));                           // fin_optim.js 자동 구성 (v24 ⑦ → v25 부터 ① 안)
+      }
       if (view === "sector") await loadSector();
       if (view === "company") await initCompany();
       if (view === "graph") { await loadScript("cytoscape").catch(() => {}); document.dispatchEvent(new CustomEvent("fingraph")); await loadGraph(); }   // fin_graph.js (v22)
       if (view === "dossier") document.dispatchEvent(new CustomEvent("findossier"));   // fin_dossier.js
       if (view === "judgment") window.judgmentUI?.mount($("fv-judgment"), "금융");   // judgment.js (v18)
-      if (view === "optim") document.dispatchEvent(new CustomEvent("finoptim"));   // fin_optim.js (v24)
     } catch (e) { console.error(e); }
   }
 
   function setView(v) {
     view = v;
-    for (const b of document.querySelectorAll("#f-views button")) b.setAttribute("aria-selected", b.dataset.view === v);
+    for (const b of document.querySelectorAll("#f-views button[data-view]")) b.setAttribute("aria-selected", b.dataset.view === v);
     for (const s of document.querySelectorAll(".fview")) s.hidden = s.id !== `fv-${v}`;
     refreshView();
   }

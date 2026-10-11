@@ -873,6 +873,65 @@ def correlation_pair(a: str, b: str, period: str = "1y", window: int = 60, adjus
             "a_adj": cum(ra) if adjust != "raw" else None, "b_adj": cum(rb) if adjust != "raw" else None}
 
 
+BASKET_BENCH = "SPY"          # 바구니 가격 그래프의 기준 지수 — 늘 S&P 500 (SPY ETF 로 대신)
+BASKET_MONTHS = 24            # 화면 기간 3·6·9·12·24개월 중 가장 긴 것
+
+
+def basket_prices(symbols: list[str], months: int = BASKET_MONTHS) -> dict:
+    """바구니 종목 + S&P 500(SPY) 의 최근 months 개월(+ 여유) 종가를 SPY 거래일에 맞춰 준다 (v25, 병철 요청 2026-10-11).
+    화면(fin_portfolio.js)이 이것으로 비중을 바꿀 때마다 서버 왕복 없이 바구니 값·기간별 수익·낙폭·변동성을 다시 계산한다.
+    SPY 가 쉬는 날(국내 휴장 차이 등)은 빼고, 종목이 그날 값이 없으면 바로 앞 값으로 채운다(최대 5거래일 — 상장 전은 비움)."""
+    syms = []
+    for s in symbols:
+        s = clean_symbol(s)
+        if s not in syms and s != BASKET_BENCH:
+            syms.append(s)
+    if not syms:
+        raise FinanceError("바구니에 종목이 없습니다")
+    if len(syms) > MAX_BASKET:
+        raise FinanceError(f"한 번에 {MAX_BASKET}개까지")
+    years = months / 12 + 0.15
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        got = dict(zip(syms + [BASKET_BENCH], ex.map(lambda s: _closes(s, years), syms + [BASKET_BENCH])))
+    bench, berr = got.pop(BASKET_BENCH)
+    if len(bench) < 60:
+        raise FinanceError("S&P 500(SPY) 일봉을 받지 못했습니다" + (f" — {berr}" if berr else ""))
+    start = (date.fromisoformat(max(bench)) - timedelta(days=int(months * 30.44) + 12)).isoformat()
+    dates = sorted(d for d in bench if d >= start)
+    series, first, errors = {}, {}, {}
+    for s, (c, e) in got.items():
+        if e:
+            errors[s] = e
+        out, last, gap = [], None, 0
+        for d in dates:
+            v = c.get(d)
+            if v is not None:
+                last, gap = v, 0
+            elif last is not None:
+                gap += 1
+                v = last if gap <= 5 else None
+            out.append(round(v, 4) if v is not None else None)
+        if any(v is not None for v in out):
+            series[s] = out
+            first[s] = next(d for d, v in zip(dates, out) if v is not None)
+        else:
+            errors.setdefault(s, "일봉을 받지 못했습니다")
+    names = _names(list(series))
+    return {"dates": dates, "bench": BASKET_BENCH, "bench_name": "S&P 500 (SPY ETF 로 대신)",
+            "bench_close": [round(bench[d], 4) for d in dates], "series": series, "first": first,
+            "names": {s: names.get(s, s) for s in series}, "errors": errors, "months": months,
+            "note": "수정주가(토스증권) 종가 · 기간 시작일에 비중대로 사서 그대로 들고 간 값 · 거래 비용·세금·환율 없음",
+            "not_advice": NOT_ADVICE}
+
+
+def sp500_list() -> list[dict]:
+    """종목 모음의 'S&P 500' 묶음 — 섹터별로 끌어 쓰라고 (편입 목록은 fin_universe, 위키백과 한 달에 한 번)."""
+    from app.modules.finance.optimizer import universe
+    from app.modules.finance.store import SECTOR_KO
+    return [{"s": u["symbol"], "t": u["ticker"], "n": u["name"], "sec": SECTOR_KO.get(u["sector"], u["sector"])}
+            for u in universe() if u["kind"] == "주식"]
+
+
 def pool() -> dict:
     """상관 실험실 왼쪽 종목 모음: 내 계좌 종목 · 관심 기업 · 심층 분석 · 저장한 바구니 · 직접 넣은 종목."""
     snap = latest_snapshot()
@@ -883,8 +942,12 @@ def pool() -> dict:
     baskets = _setting("corr_baskets") or []
     allsyms = list(dict.fromkeys(held + tracked + extra + [s for bk in baskets for s in bk.get("symbols", [])]))
     names = _names(allsyms)
+    try:
+        sp = sp500_list()
+    except Exception:
+        sp = []
     return {"held": held, "tracked": [t for t in tracked if t not in held], "extra": [e for e in extra if e not in held and e not in tracked],
-            "names": names, "baskets": baskets, "periods": PERIOD_LABEL}
+            "names": names, "baskets": baskets, "periods": PERIOD_LABEL, "sp500": sp}
 
 
 def add_extra(symbol: str) -> list[str]:

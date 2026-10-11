@@ -1,7 +1,7 @@
 // 금융 탭 맨 위 '지수 캔들'과 ① 내 포트폴리오 · 상관 (v20, 병철 요청 2026-10-10).
 // - 캔들: Chart.js 막대 두 겹(가는 막대 = 고가~저가 꼬리, 굵은 막대 = 시가~종가 몸통) + 이동평균 선 6개 + 거래량. 플러그인 없이 Chart.js 만.
 // - 히트맵: 넓이 = 평가금액(원화 환산), 색 = 수익률 — FINVIZ 색(오름 초록·내림 빨강, 0 은 짙은 회색, v22 병철 요청). 직사각형 나누기(squarified treemap)는 직접 계산.
-// - 상관 실험실: 종목 칩을 끌어서(HTML 드래그 앤 드롭) 바구니에 넣고 빼고 서로 바꾸면 바로 다시 계산.
+// - 바구니 실험실(v25): 왼쪽 목록에서 끌어 바구니에 넣고 빼고 바꾸기 → 비중 막대 → 가격 그래프 vs S&P 500 · 3~24개월 상회/하회 · 상관 표.
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
@@ -348,66 +348,334 @@
     loadPool();
   }
 
-  // ================================================================ ① 상관계수 실험실
+  // ================================================================ ① 바구니 실험실 (v25 — 상관 실험실 + 비중 + S&P 500 대비, 병철 요청 2026-10-11)
+  // 왼쪽 목록에서 끌어 바구니에 담기 → 비중 막대를 올리고 내리면 가격 그래프 · 기간별(3·6·9·12·24개월) 상회/하회 · 위험 기여가
+  // 서버에 다시 묻지 않고 바로 바뀐다(가격은 /basket/prices 로 한 번 받아 둠). 상관 표는 바구니·기간·보는 방식이 바뀔 때만 /corr.
+  const RANGES = [3, 6, 9, 12, 24];
+  const MAXB = 20;
   const lab = {
-    basket: store.get("corr:basket", null), pool: null, res: null,
-    period: store.get("corr:period", "1y"), wmode: store.get("corr:wmode", "equal"), cap: store.get("corr:cap", "0.35"),
-    custom: store.get("corr:custom", {}), seq: 0, timer: null, pair: null,
+    basket: store.get("corr:basket", null), pool: null, res: null, px: null, pxKey: "", pxSeq: 0,
+    w: store.get("corr:w", null), range: store.get("corr:range", 12), showStocks: store.get("corr:showstocks", false),
+    period: store.get("corr:period", "1y"), cap: store.get("corr:cap", "0.35"),
+    seq: 0, timer: null, pxTimer: null, pair: null, q: "", pending: null,
     adjust: store.get("corr:adjust", "beta"), bench: store.get("corr:bench", "auto"), benchList: null,   // v22 공유 지수 빼고 보기
+    open: store.get("corr:poolopen", {}),
   };
   const ADJ_SHORT = { raw: "원래 수익률", excess: "지수를 뺀 수익률", beta: "β 만큼 지수를 뺀 수익률" };
-  const nameOf = (s) => lab.pool?.names?.[s] ?? s;
+  const nameOf = (s) => lab.pool?.names?.[s] ?? lab.px?.names?.[s] ?? lab.spName?.[s] ?? s;
+  const pctf = (v, d = 1) => v == null ? "–" : `${Number(v).toFixed(d)}%`;
 
+  // ---------------------------------------------------------------- 비중 (합이 늘 100)
+  function normW() {
+    const b = lab.basket, old = lab.w ?? {};
+    const w = {};
+    const known = b.filter(s => old[s] > 0 || old[s] === 0);
+    const fresh = b.filter(s => !(s in w) && !known.includes(s));
+    const share = b.length ? 100 / b.length : 0;
+    let sumK = known.reduce((a, s) => a + (old[s] || 0), 0);
+    const room = 100 - share * fresh.length;
+    for (const s of known) w[s] = sumK > 0 ? old[s] / sumK * room : room / Math.max(known.length, 1);
+    for (const s of fresh) w[s] = share;
+    lab.w = w;
+    store.set("corr:w", w);
+  }
+  // 한 종목을 v% 로 → 나머지는 지금 비율대로 늘거나 줄어 합 100
+  function setW(sym, v) {
+    v = Math.min(Math.max(+v || 0, 0), 100);
+    const others = lab.basket.filter(s => s !== sym);
+    if (!others.length) v = 100;
+    const sumO = others.reduce((a, s) => a + (lab.w[s] || 0), 0);
+    for (const s of others) lab.w[s] = sumO > 1e-9 ? lab.w[s] / sumO * (100 - v) : (100 - v) / others.length;
+    lab.w[sym] = v;
+    store.set("corr:w", lab.w);
+  }
+  function setAllW(map) {   // map = {종목: 무게(합 아무거나)}
+    const tot = lab.basket.reduce((a, s) => a + Math.max(+map[s] || 0, 0), 0);
+    if (!(tot > 0)) return false;
+    lab.w = Object.fromEntries(lab.basket.map(s => [s, Math.max(+map[s] || 0, 0) / tot * 100]));
+    store.set("corr:w", lab.w);
+    return true;
+  }
+  function applyPreset(kind) {
+    const b = lab.basket; if (!b.length) return;
+    $("c-err").textContent = "";
+    if (kind === "equal") { setAllW(Object.fromEntries(b.map(s => [s, 1]))); afterW(true); return; }
+    const r = lab.res;
+    const fresh = r && r.symbols.length === b.length && b.every(s => r.symbols.includes(s)) && r._cap === lab.cap;
+    if (!fresh) { lab.pending = kind; compute(); $("c-wstat").textContent = "계산 중…"; return; }
+    const set = r.sets[kind];
+    if (!set) { $("c-err").textContent = kind === "account" ? "바구니에 내 계좌 종목이 없어 '내 계좌 비중'을 쓸 수 없습니다" : "계산하지 못했습니다"; return; }
+    setAllW(Object.fromEntries(r.symbols.map((s, i) => [s, set.w[i]])));
+    afterW(true);
+  }
+
+  // ---------------------------------------------------------------- 왼쪽 종목 목록
   async function loadPool() {
     try { lab.pool = await api("/corr/pool"); } catch (e) { $("c-err").textContent = e.message; return; }
+    lab.spName = Object.fromEntries((lab.pool.sp500 ?? []).map(x => [x.s, x.n]));
     if (!Array.isArray(lab.basket) || !lab.basket.length) {
       lab.basket = (lab.pool.held.length >= 2 ? lab.pool.held : [...lab.pool.held, ...lab.pool.tracked]).slice(0, 6);
+    }
+    if (!lab.w) {   // 옛 '직접 정하기' 값(비율)이 있으면 이어 씀
+      const old = store.get("corr:wmode", "equal") === "custom" ? store.get("corr:custom", {}) : {};
+      lab.w = Object.fromEntries(lab.basket.map(s => [s, +(old[s] ?? 1)]));
+      const t = Object.values(lab.w).reduce((a, v) => a + v, 0) || 1;
+      for (const k in lab.w) lab.w[k] = lab.w[k] / t * 100;
     }
     drawPool(); drawBasket();
   }
 
-  function chip(sym, from, extra = "") {
-    const inB = lab.basket.includes(sym);
+  function chip(sym, from, extra = "", label = null) {
+    const inB = lab.basket.includes(sym), nm = label ?? nameOf(sym);
     return `<span class="dchip${inB && from === "pool" ? " in" : ""}" draggable="true" data-dsym="${esc(sym)}" data-from="${from}" tabindex="0"
-      title="${esc(nameOf(sym))} (${esc(sym)}) — 끌어서 바구니로${from === "pool" ? " · 누르면 넣고 빼기" : ""}">${from === "basket" ? `<b class="cidx"></b>` : ""}${esc(nameOf(sym) === sym ? sym : nameOf(sym))}<span class="tiny"> ${nameOf(sym) === sym ? "" : esc(sym)}</span>${extra}</span>`;
+      title="${esc(nm)} (${esc(sym)}) — 끌어서 바구니로${from === "pool" ? " · 누르면 넣고 빼기" : ""}"><span class="dn">${esc(nm === sym ? sym : nm)}</span>${nm === sym ? "" : `<span class="tiny"> ${esc(sym)}</span>`}${extra}</span>`;
   }
 
   function drawPool() {
     const P = lab.pool; if (!P) return;
-    const grp = (title, list, from = "pool", x = false) => list.length ? `<div class="cgrp"><div class="tiny">${title}</div><div class="cchips">${list.map(s => chip(s, from, x ? `<button type="button" class="cx" data-xdel="${esc(s)}" title="모음에서 빼기">×</button>` : "")).join("")}</div></div>` : "";
-    $("c-pool").innerHTML = `<div class="row"><b class="tiny">종목 모음</b><span class="tiny">← 바구니에서 끌어내면 빠짐</span></div>`
-      + grp("★ 내 계좌", P.held) + grp("관심 기업 (③)", P.tracked) + grp("직접 넣은 종목", P.extra, "pool", true)
-      + `<form class="row" id="c-addform" style="margin-top:6px"><input type="text" id="c-add" placeholder="티커 넣기 (예: PLTR, AAPL, 005930)" style="width:200px" maxlength="12"><button type="submit" class="mini">넣기</button><span class="error" id="c-adderr"></span></form>`
-      + (P.baskets.length ? `<div class="cgrp"><div class="tiny">저장한 바구니 — 누르면 불러오기</div><div class="cchips">${P.baskets.map((b, i) => `<span class="bchip" data-bload="${i}" title="${esc(b.symbols.join(", "))}">${esc(b.name)} <span class="tiny">${b.symbols.length}</span><button type="button" class="cx" data-bdel="${i}" title="지우기">×</button></span>`).join("")}</div></div>` : "")
-      + `<form class="row" id="c-saveform" hidden style="margin-top:6px"><input type="text" id="c-savename" placeholder="바구니 이름 (예: AI 반도체 + 방어주)" maxlength="40" style="width:220px"><button type="submit" class="mini">저장</button><button type="button" class="mini" id="c-savecancel">그만</button></form>`;
+    const q = lab.q.trim().toLowerCase();
+    const grp = (key, title, list, x = false) => {
+      if (!list.length) return "";
+      const open = lab.open[key] ?? (key !== "sp" && !key.startsWith("sp:"));
+      return `<details class="pgrp" data-g="${esc(key)}" ${open ? "open" : ""}><summary class="tiny">${title} <span>${list.length}</span></summary><div class="plist">${list.map(s => typeof s === "string"
+        ? chip(s, "pool", x ? `<button type="button" class="cx" data-xdel="${esc(s)}" title="목록에서 빼기">×</button>` : "")
+        : chip(s.s, "pool", "", s.n)).join("")}</div></details>`;
+    };
+    let body;
+    if (q) {   // 찾기: 모든 묶음에서 이름·티커로
+      const all = [...P.held, ...P.tracked, ...P.extra].map(s => ({ s, n: nameOf(s) }));
+      for (const x of P.sp500 ?? []) if (!all.some(a => a.s === x.s)) all.push(x);
+      const hit = all.filter(x => x.s.toLowerCase().includes(q) || (x.n ?? "").toLowerCase().includes(q) || (x.t ?? "").toLowerCase().includes(q)).slice(0, 80);
+      body = hit.length ? `<div class="plist">${hit.map(x => chip(x.s, "pool", "", x.n)).join("")}</div>`
+        : `<p class="tiny">목록에 없습니다 — Enter 를 누르면 '${esc(lab.q.trim().toUpperCase())}' 를 토스증권에서 받아 넣습니다.</p>`;
+    } else {
+      const bySec = {};
+      for (const x of P.sp500 ?? []) (bySec[x.sec] ??= []).push(x);
+      body = grp("held", "★ 내 계좌", P.held) + grp("tracked", "관심 기업 (③)", P.tracked) + grp("extra", "직접 넣은 종목", P.extra, true)
+        + (P.baskets.length ? `<details class="pgrp" data-g="baskets" ${lab.open.baskets ?? true ? "open" : ""}><summary class="tiny">저장한 바구니 <span>${P.baskets.length}</span></summary><div class="plist">${P.baskets.map((b, i) => `<span class="bchip" data-bload="${i}" title="${esc(b.symbols.join(", "))} — 누르면 불러오기">${esc(b.name)} <span class="tiny">${b.symbols.length}${b.weights ? " · 비중" : ""}</span><button type="button" class="cx" data-bdel="${i}" title="지우기">×</button></span>`).join("")}</div></details>` : "")
+        + (Object.keys(bySec).length ? `<div class="tiny pgh">S&amp;P 500 — 섹터별 ${(P.sp500 ?? []).length}종목</div>` + Object.keys(bySec).sort().map(k => grp(`sp:${k}`, esc(k), bySec[k].sort((a, b) => a.n.localeCompare(b.n)))).join("") : "");
+    }
+    $("c-pool").innerHTML = `<form class="psearch" id="c-addform"><input type="search" id="c-add" placeholder="찾기 · 티커 넣기 (PLTR, 005930)" maxlength="40" value="${esc(lab.q)}" autocomplete="off"></form><span class="error" id="c-adderr"></span>`
+      + `<div class="pbody">${body}</div>`
+      + `<form class="row" id="c-saveform" hidden style="margin-top:6px"><input type="text" id="c-savename" placeholder="바구니 이름" maxlength="40" style="width:100%"><button type="submit" class="mini">저장</button><button type="button" class="mini" id="c-savecancel">그만</button></form>`;
   }
 
+  // ---------------------------------------------------------------- 바구니 줄(비중 막대)
   function drawBasket() {
-    $("c-chips").innerHTML = lab.basket.length ? lab.basket.map((s, i) => `<span class="slot" data-slot="${i}">${chip(s, "basket", `<button type="button" class="cx" data-bx="${i}" title="바구니에서 빼기">×</button>`)}</span>`).join("")
-      : `<span class="tiny cempty">여기로 종목을 끌어 놓으세요 (둘 이상)</span>`;
-    $("c-count").textContent = `${lab.basket.length}개 (최대 20)`;
-    for (const el of document.querySelectorAll("#c-chips .cidx")) el.textContent = (+el.closest(".slot").dataset.slot + 1);
-    for (const el of document.querySelectorAll("#c-pool .dchip")) el.classList.toggle("in", lab.basket.includes(el.dataset.dsym));
-    store.set("corr:basket", lab.basket);
+    normW();
+    const b = lab.basket;
+    $("c-chips").innerHTML = b.length ? b.map((s, i) => `<div class="bwrow slot" data-slot="${i}">
+        <b class="cidx">${i + 1}</b>${chip(s, "basket")}
+        <input type="range" class="bwr" data-wr="${esc(s)}" min="0" max="100" step="0.5" value="${lab.w[s].toFixed(1)}" aria-label="${esc(nameOf(s))} 비중">
+        <span class="bwnum"><button type="button" class="mini bws" data-ws="${esc(s)}" data-d="-1" title="1%p 줄이기">−</button><input type="number" class="bwn" data-wn="${esc(s)}" min="0" max="100" step="0.5" value="${lab.w[s].toFixed(1)}"><span class="tiny">%</span><button type="button" class="mini bws" data-ws="${esc(s)}" data-d="1" title="1%p 늘리기">+</button></span>
+        <span class="bwrc" data-rc="${esc(s)}" title="바구니 흔들림 가운데 이 종목 몫 (최근 1년)"><i></i><em></em></span>
+        <button type="button" class="cx" data-bx="${i}" title="바구니에서 빼기">×</button></div>`).join("")
+      : `<span class="tiny cempty">왼쪽 목록에서 종목을 여기로 끌어 놓으세요 (누르기만 해도 들어옵니다)</span>`;
+    if (b.length && b.length < MAXB) $("c-chips").insertAdjacentHTML("beforeend", `<div class="bwadd tiny">+ 여기에 놓으면 바구니에 더하기 · 줄 위에 놓으면 그 종목과 바꾸기(비중은 이어받음) · 목록으로 끌어내면 빠짐</div>`);
+    $("c-count").textContent = `${b.length}개 (최대 ${MAXB}) · 비중 합 100%`;
+    for (const el of document.querySelectorAll("#c-pool .dchip")) el.classList.toggle("in", b.includes(el.dataset.dsym));
+    store.set("corr:basket", b);
+    if (lab.pair && !(b.includes(lab.pair.a) && b.includes(lab.pair.b))) { $("c-pairbox").hidden = true; lab.pair = null; }   // 빠진 종목의 짝 그래프는 닫음
     schedule();
+    schedulePx();
+    afterW(false);
+  }
+
+  // 비중이 바뀐 뒤: 막대·숫자만 고쳐 쓰고(줄을 다시 만들지 않음 — 막대를 끄는 중에도 매끄럽게) 그래프·표 다시
+  function afterW(moveSliders, except = null) {
+    for (const s of lab.basket) {
+      const v = (lab.w[s] ?? 0).toFixed(1);
+      const r = document.querySelector(`#c-chips input[data-wr="${CSS.escape(s)}"]`);
+      const n = document.querySelector(`#c-chips input[data-wn="${CSS.escape(s)}"]`);
+      if (r && (moveSliders || r !== except)) r.value = v;
+      if (n && n !== except) n.value = v;
+    }
+    drawPerf();
   }
 
   function schedule() { clearTimeout(lab.timer); lab.timer = setTimeout(compute, 250); }
+  function schedulePx() { clearTimeout(lab.pxTimer); lab.pxTimer = setTimeout(loadPx, 200); }
 
-  // 끌어 놓기: from(어디서) → 어디에 놓았나
+  // ---------------------------------------------------------------- 가격 받기 · 계산 (화면에서)
+  async function loadPx() {
+    const b = lab.basket;
+    const key = [...b].sort().join(",");
+    if (!b.length) { lab.px = null; lab.pxKey = ""; drawPerf(); return; }
+    if (key === lab.pxKey && lab.px) { drawPerf(); return; }
+    const seq = ++lab.pxSeq;
+    $("c-perfinfo").textContent = "가격 받는 중… (처음 보는 종목은 2년치 일봉을 받느라 몇 초)";
+    let r;
+    try { r = await api(`/basket/prices?${new URLSearchParams({ symbols: b.join(","), months: 24 })}`); }
+    catch (e) { if (seq === lab.pxSeq) $("c-perfinfo").innerHTML = `<span class="error">${esc(e.message)}</span>`; return; }
+    if (seq !== lab.pxSeq) return;
+    lab.px = r; lab.pxKey = key;
+    await waitChart().catch(() => {});
+    drawPerf();
+  }
+
+  function startIndex(dates, months) {   // 마지막 날에서 달력으로 months 개월 앞 → 그날이나 그 뒤 첫 거래일
+    let [y, m, d] = dates.at(-1).split("-").map(Number);
+    m -= months;
+    while (m < 1) { m += 12; y -= 1; }
+    d = Math.min(d, new Date(y, m, 0).getDate());
+    const iso = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    if (iso < dates[0]) return null;
+    const i = dates.findIndex(x => x >= iso);
+    return i < 0 ? null : i;
+  }
+  const mddOf = (vals) => { let pk = -Infinity, m = 0; for (const v of vals) { pk = Math.max(pk, v); m = Math.min(m, v / pk - 1); } return -m * 100; };
+  const volOf = (vals) => {
+    const r = []; for (let t = 1; t < vals.length; t++) r.push(Math.log(vals[t] / vals[t - 1]));
+    if (r.length < 5) return null;
+    const m = r.reduce((a, x) => a + x, 0) / r.length;
+    return Math.sqrt(r.reduce((a, x) => a + (x - m) ** 2, 0) / (r.length - 1) * 252) * 100;
+  };
+  function closeAt(ser, t) { for (let k = t; k >= 0; k--) if (ser[k] != null) return ser[k]; return null; }
+
+  // 기간 첫날에 지금 비중대로 사서 그대로 들고 간 바구니 값 (처음 = 1)
+  function pathFor(i0) {
+    const P = lab.px, D = P.dates;
+    const syms = lab.basket.filter(s => P.series[s]);
+    const missing = syms.filter(s => P.series[s][i0] == null).map(s => `${s}(${P.first[s]}부터)`);
+    const nodata = lab.basket.filter(s => !P.series[s]);
+    if (missing.length || !syms.length) return { missing, nodata };
+    const tot = syms.reduce((a, s) => a + (lab.w[s] || 0), 0) || 1;
+    const port = [], bench = [], each = {};
+    for (const s of syms) each[s] = [];
+    for (let t = i0; t < D.length; t++) {
+      let v = 0;
+      for (const s of syms) {
+        const x = closeAt(P.series[s], t) / P.series[s][i0];
+        v += (lab.w[s] || 0) / tot * x;
+        each[s].push(x);
+      }
+      port.push(v);
+      bench.push(P.bench_close[t] / P.bench_close[i0]);
+    }
+    return { port, bench, each, syms, nodata, missing: [] };
+  }
+
+  function riskStats() {   // 최근 1년(있는 만큼) 하루 로그 수익률 공분산으로 바구니 변동성 · 위험 기여
+    const P = lab.px; if (!P) return null;
+    const syms = lab.basket.filter(s => P.series[s]);
+    if (syms.length < 1) return null;
+    const D = P.dates, n0 = Math.max(1, D.length - 252);
+    const R = syms.map(() => []);
+    for (let t = n0; t < D.length; t++) {
+      const ok = syms.every(s => P.series[s][t] != null && P.series[s][t - 1] != null);
+      if (!ok) continue;
+      syms.forEach((s, i) => R[i].push(Math.log(P.series[s][t] / P.series[s][t - 1])));
+    }
+    const T = R[0].length; if (T < 20) return null;
+    const mu = R.map(r => r.reduce((a, x) => a + x, 0) / T);
+    const C = syms.map((_, i) => syms.map((_, j) => { let c = 0; for (let t = 0; t < T; t++) c += (R[i][t] - mu[i]) * (R[j][t] - mu[j]); return c / (T - 1); }));
+    const tot = syms.reduce((a, s) => a + (lab.w[s] || 0), 0) || 1;
+    const w = syms.map(s => (lab.w[s] || 0) / tot);
+    const Sw = C.map(row => row.reduce((a, c, j) => a + c * w[j], 0));
+    const varp = w.reduce((a, x, i) => a + x * Sw[i], 0);
+    const vol = Math.sqrt(Math.max(varp, 0) * 252) * 100;
+    const each = C.map((row, i) => Math.sqrt(row[i] * 252) * 100);
+    const avg = w.reduce((a, x, i) => a + x * each[i], 0);
+    return { syms, vol, avg, div: vol ? avg / vol : null, rc: Object.fromEntries(syms.map((s, i) => [s, varp ? w[i] * Sw[i] / varp * 100 : null])), days: T };
+  }
+
+  function drawPerf() {
+    const P = lab.px;
+    for (const b of document.querySelectorAll("#c-range button")) b.setAttribute("aria-pressed", +b.dataset.m === lab.range);
+    if (!P || !lab.basket.length) {
+      charts["c-price"]?.destroy(); delete charts["c-price"];
+      $("c-periods").innerHTML = ""; $("c-wstat").textContent = ""; if (!lab.basket.length) $("c-perfinfo").textContent = "";
+      return;
+    }
+    if ([...lab.basket].sort().join(",") !== lab.pxKey) { $("c-perfinfo").textContent = "가격 받는 중…"; return; }   // 바구니가 바뀌어 새 가격을 기다리는 중
+    const D = P.dates;
+    // 위험
+    const rs = riskStats();
+    for (const s of lab.basket) {
+      const el = document.querySelector(`#c-chips [data-rc="${CSS.escape(s)}"]`); if (!el) continue;
+      const v = rs?.rc[s];
+      el.querySelector("i").style.width = `${Math.max(0, Math.min(v ?? 0, 100))}%`;
+      el.querySelector("em").textContent = v == null ? "" : `위험 ${v.toFixed(0)}%`;
+    }
+    $("c-wstat").innerHTML = rs ? `바구니 연 변동성 <b>${rs.vol.toFixed(1)}%</b> · 종목 변동성 평균 ${rs.avg.toFixed(1)}% · 분산 비율 ${rs.div?.toFixed(2) ?? "–"} (클수록 섞어서 위험이 많이 줄어듦) · 최근 ${rs.days}거래일 기준`
+      : "비중을 바꾸면 위험(변동성)도 여기서 다시 계산합니다";
+    // 기간별 표
+    const rows = RANGES.map(m => {
+      const i0 = startIndex(D, m);
+      if (i0 == null) return { m, na: "자료 모자람" };
+      const p = pathFor(i0);
+      if (!p.port) return { m, na: p.missing.length ? `${p.missing.slice(0, 3).join(", ")}${p.missing.length > 3 ? " 등" : ""} — 그때 일봉 없음` : "가격 없음", start: D[i0] };
+      const ret = (p.port.at(-1) - 1) * 100, bret = (p.bench.at(-1) - 1) * 100;
+      return { m, start: D[i0], ret, bret, diff: ret - bret, mdd: mddOf(p.port), bmdd: mddOf(p.bench), vol: volOf(p.port), bvol: volOf(p.bench) };
+    });
+    const ok = rows.filter(r => r.ret != null);
+    const nUp = ok.filter(r => r.diff > 0).length, nDn = ok.filter(r => r.mdd <= r.bmdd).length;
+    const badge = (good, yes, no) => `<span class="opchip ${good ? "ok" : "no"}">${good ? yes : no}</span>`;
+    const dfmt = (d) => { const t = d.toFixed(1); return `${t === "-0.0" ? "0.0" : (d > 0 ? "+" : "") + t}%p`; };
+    $("c-periods").innerHTML = `<thead><tr><th>기간</th><th>시작</th><th class="num">바구니</th><th class="num">S&amp;P 500</th><th>차이</th><th>최대 낙폭 <span class="vs">바구니 / S&amp;P</span></th><th class="num">변동성 <span class="vs">바구니 / S&amp;P</span></th></tr></thead><tbody>`
+      + rows.map(r => r.ret == null
+        ? `<tr class="click${r.m === lab.range ? " on" : ""}" data-range="${r.m}"><td><b>${r.m}개월</b></td><td class="tiny">${esc(r.start ?? "")}</td><td colspan="5" class="tiny">${esc(r.na)}</td></tr>`
+        : `<tr class="click${r.m === lab.range ? " on" : ""}" data-range="${r.m}"><td><b>${r.m}개월</b></td><td class="tiny">${esc(r.start)}</td>
+            <td class="num ${updn(r.ret)}"><b>${sgn(r.ret, 1)}</b></td><td class="num ${updn(r.bret)}">${sgn(r.bret, 1)}</td>
+            <td><b>${dfmt(r.diff)}</b>${badge(r.diff > 0, "상회", "하회")}</td>
+            <td>${pctf(r.mdd)} <span class="vs">/ ${pctf(r.bmdd)}</span>${badge(r.mdd <= r.bmdd, "덜 빠짐", "더 빠짐")}</td>
+            <td class="num">${pctf(r.vol)} <span class="vs">/ ${pctf(r.bvol)}</span></td></tr>`).join("") + "</tbody>";
+    $("c-perfnote").innerHTML = `${ok.length}개 기간 중 S&amp;P 500 <b>상회 ${nUp}</b> · <b>덜 빠짐 ${nDn}</b> — 줄을 누르면 그 기간 그래프. ${esc(P.note)}.`
+      + (Object.keys(P.errors ?? {}).length ? ` <span class="error">새로 받기 실패(있는 값으로 계산): ${esc(Object.entries(P.errors).map(([s, e]) => `${s}: ${e}`).join(" / "))}</span>` : "")
+      + ` ${esc(P.not_advice)}`;
+    // 그래프
+    const sel = rows.find(r => r.m === lab.range);
+    const i0 = startIndex(D, lab.range);
+    const p = i0 == null ? null : pathFor(i0);
+    if (!p?.port) {
+      charts["c-price"]?.destroy(); delete charts["c-price"];
+      $("c-perfinfo").textContent = sel?.na ? `${lab.range}개월: ${sel.na} — 더 짧은 기간을 골라 보세요` : "";
+      return;
+    }
+    $("c-perfinfo").innerHTML = `${esc(D[i0])} ~ ${esc(D.at(-1))} · 바구니 <b class="${updn(sel.ret)}">${sgn(sel.ret, 1)}</b> vs S&amp;P 500 <b class="${updn(sel.bret)}">${sgn(sel.bret, 1)}</b>`
+      + ` <label class="field" style="margin-left:6px"><input type="checkbox" id="c-showstocks" ${lab.showStocks ? "checked" : ""}> 종목별 선도</label>`;
+    const labels = D.slice(i0);
+    const port = p.port.map(v => +(v * 100).toFixed(2)), bench = p.bench.map(v => +(v * 100).toFixed(2));
+    const COLS = ["--ma5", "--ma10", "--ma20", "--ma60", "--ma120", "--ma200", "--gold", "--pine", "--muted"];
+    const stockSets = lab.showStocks ? p.syms.map((s, k) => ({ label: s, data: p.each[s].map(v => +(v * 100).toFixed(2)), borderColor: css(COLS[k % COLS.length]), borderWidth: 0.9, pointRadius: 0, order: 3, stock: true })) : [];
+    const ch = charts["c-price"];
+    const sig = `${labels[0]}|${labels.length}|${lab.showStocks ? p.syms.join(",") : ""}`;
+    if (ch && ch._sig === sig) {   // 같은 기간·같은 선 — 값만 바꿔 끼움(비중 막대를 끄는 동안 깜빡이지 않게)
+      ch.data.datasets[0].data = port; ch.data.datasets[1].data = bench;
+      stockSets.forEach((d, k) => { if (ch.data.datasets[2 + k]) ch.data.datasets[2 + k].data = d.data; });
+      ch.update("none");
+      return;
+    }
+    const c = mkChart("c-price", $("c-price"), {
+      type: "line",
+      data: { labels, datasets: [
+        { label: "바구니 (지금 비중, 처음 = 100)", data: port, borderColor: css("--clay"), backgroundColor: css("--clay"), borderWidth: 2.2, pointRadius: 0, order: 1 },
+        { label: "S&P 500 (SPY)", data: bench, borderColor: css("--indigo"), backgroundColor: css("--indigo"), borderWidth: 1.5, borderDash: [5, 3], pointRadius: 0, order: 2 },
+        ...stockSets] },
+      options: { animation: false, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
+        scales: { x: { ticks: { maxTicksLimit: 7, maxRotation: 0 }, grid: { display: false } }, y: { position: "right", grace: "3%" } },
+        plugins: { legend: { labels: { boxWidth: 12, boxHeight: 2, filter: (it, d) => !d.datasets[it.datasetIndex].stock || lab.showStocks } },
+          tooltip: { callbacks: {
+            label: (x) => `${x.dataset.label.split(" (")[0]} ${x.raw.toFixed(1)}`,
+            afterBody: (items) => { const k = items[0]?.dataIndex; if (k == null) return ""; const d = port[k] - bench[k]; return `차이 ${d > 0 ? "+" : ""}${d.toFixed(1)} (바구니 − S&P 500)`; } } } } },
+    });
+    if (c) c._sig = sig;
+  }
+
+  // ---------------------------------------------------------------- 끌어 놓기
   function dropTo(info, target) {
     const b = lab.basket.slice();
     const at = b.indexOf(info.sym);
     if (target.kind === "slot") {
       const j = target.idx; if (j < 0 || j >= b.length) return;
-      if (at >= 0) { [b[at], b[j]] = [b[j], b[at]]; }        // 바구니 안끼리(또는 이미 든 종목) → 서로 자리 바꾸기
-      else b[j] = info.sym;                                  // 모음에서 → 그 자리 종목과 바꾸기(원래 종목은 빠짐)
+      if (at >= 0) { [b[at], b[j]] = [b[j], b[at]]; }        // 바구니 안끼리 → 자리 바꾸기 (비중은 종목을 따라감)
+      else { lab.w[info.sym] = lab.w[b[j]]; delete lab.w[b[j]]; b[j] = info.sym; }   // 목록에서 → 그 자리 종목과 바꾸기(비중을 이어받음)
     } else if (target.kind === "basket") {
-      if (at >= 0) { b.splice(at, 1); b.push(info.sym); }   // 맨 뒤로
-      else if (b.length < 20) b.push(info.sym);
-      else { $("c-err").textContent = "바구니는 20개까지입니다"; return; }
+      if (at >= 0) { b.splice(at, 1); b.push(info.sym); }
+      else if (b.length < MAXB) b.push(info.sym);
+      else { $("c-err").textContent = `바구니는 ${MAXB}개까지입니다`; return; }
     } else if (target.kind === "pool") {
-      if (at >= 0) b.splice(at, 1);
+      if (at >= 0) { b.splice(at, 1); delete lab.w[info.sym]; }
     }
     lab.basket = b;
     drawBasket();
@@ -424,6 +692,7 @@
   function bindDnD() {
     const root = $("fv-portfolio");
     root.addEventListener("dragstart", (e) => {
+      if (e.target.matches?.("input")) return;
       const c = e.target.closest?.("[data-dsym]"); if (!c) return;
       e.dataTransfer.setData("text/plain", JSON.stringify({ sym: c.dataset.dsym, from: c.dataset.from }));
       e.dataTransfer.effectAllowed = "move";
@@ -439,7 +708,7 @@
       const t = targetOf(e.target); if (!t) return;
       e.preventDefault(); e.dataTransfer.dropEffect = "move";
       for (const x of root.querySelectorAll(".over")) x.classList.remove("over");
-      (e.target.closest("[data-slot]") ?? e.target.closest("#c-basket, #c-pool"))?.classList.add("over");
+      (e.target.closest("[data-slot], .bwadd") ?? e.target.closest("#c-basket, #c-pool"))?.classList.add("over");
     });
     root.addEventListener("drop", (e) => {
       const t = targetOf(e.target); if (!t) return;
@@ -450,24 +719,26 @@
     });
   }
 
+  // ---------------------------------------------------------------- 상관 표 (서버 /corr)
   async function compute() {
     const syms = lab.basket;
     $("c-err").textContent = "";
     if (syms.length < 2) {
-      $("c-matrix").innerHTML = ""; $("c-sets").innerHTML = ""; $("c-stocks").innerHTML = ""; $("c-pairs").innerHTML = ""; $("c-scale").textContent = "";
-      $("c-info").textContent = "바구니에 종목을 둘 이상 넣어 주세요"; return;
+      $("c-matrix").innerHTML = ""; $("c-stocks").innerHTML = ""; $("c-pairs").innerHTML = ""; $("c-scale").textContent = "";
+      $("c-info").textContent = syms.length ? "상관계수는 종목이 둘 이상일 때 (가격 그래프는 한 종목도 됨)" : ""; return;
     }
     const seq = ++lab.seq;
-    $("c-info").textContent = "계산 중… (처음 보는 종목은 일봉을 받느라 몇 초 걸립니다)";
+    $("c-info").textContent = "상관 계산 중… (처음 보는 종목은 일봉을 받느라 몇 초)";
     const q = new URLSearchParams({ symbols: syms.join(","), period: lab.period, cap: lab.cap, adjust: lab.adjust, bench: lab.bench });
-    if (lab.wmode === "custom") q.set("weights", syms.map(s => `${s}:${lab.custom[s] ?? 1}`).join(","));
     let r;
     try { r = await api(`/corr?${q}`); }
     catch (e) { if (seq === lab.seq) { $("c-err").textContent = e.message; $("c-info").textContent = ""; } return; }
     if (seq !== lab.seq) return;   // 그사이 바구니가 또 바뀜
+    r._cap = lab.cap;
     lab.res = r;
     drawCorr();
     if (lab.pair) openPair(lab.pair.a, lab.pair.b);
+    if (lab.pending) { const k = lab.pending; lab.pending = null; applyPreset(k); }
   }
 
   function corrBg(v) {
@@ -486,7 +757,7 @@
     $("c-benchinfo").innerHTML = adj
       ? `<b>${esc(r.bench.label)}</b> — ${esc(r.bench.reason)} · 같은 기간 지수 ${bret}`
         + (r.bench.sector_hint && lab.bench === "auto" ? ` · 모두 ${esc(r.bench.sector_hint.sector)} 섹터 — <a class="click" data-bench="${esc(r.bench.sector_hint.symbol)}">섹터(${esc(r.bench.sector_hint.symbol)})까지 빼 보기</a>` : "")
-      : `지수를 빼지 않은 그대로 — 시장이 같이 움직인 몫이 섞여 있음 (위 '베타 보정'을 누르면 빼고 봄)`;
+      : `지수를 빼지 않은 그대로 — 시장이 같이 움직인 몫이 섞여 있음 ('베타 보정'을 누르면 빼고 봄)`;
     $("c-info").textContent = `${r.start} ~ ${r.end} · 함께 거래된 ${r.n_days}일의 ${ADJ_SHORT[r.adjust]} · 평균 상관 ${r.avg_corr ?? "–"}${adj && r.avg_corr_raw != null ? ` (원래 ${r.avg_corr_raw})` : ""}`
       + (r.dropped.length ? ` · 자료가 없어 뺀 종목: ${r.dropped.join(", ")}` : "")
       + (r.mixed_markets ? " · 국내·미국이 섞임(두 나라가 모두 연 날만, 시차 때문에 상관이 낮게 나옴)" : "");
@@ -500,30 +771,20 @@
       }).join("") + `<td class="num tiny">${r.avg_corr_each[i]?.toFixed(2) ?? "–"}</td></tr>`).join("");
     $("c-matrix").innerHTML = head + "<tbody>" + body + "</tbody>";
     $("c-scale").innerHTML = `<span class="hmscale"><i style="background:${corrBg(-1)}"></i>−1 반대로<i style="background:${corrBg(0)}"></i>0 서로 무관<i style="background:${corrBg(1)}"></i>+1 같이</span> · 칸을 누르면 아래에 두 종목의 상관이 시간에 따라 어떻게 바뀌었는지`;
-
-    const sets = r.sets, order = ["equal", "account", "custom", "minvar"].filter(k => sets[k]);
-    if (lab.wmode === "account" && !sets.account) $("c-err").textContent = (($("c-err").textContent ? $("c-err").textContent + " / " : "") + "바구니에 내 계좌 종목이 없어 '내 계좌 비중'을 계산할 수 없습니다 — 같은 비중으로 보여 줍니다");
-    const sel = sets[lab.wmode] ? lab.wmode : "equal";
-    $("c-sets").innerHTML = `<thead><tr><th>비중</th><th class="num">바구니 변동성</th><th class="num">종목 변동성 평균</th><th class="num">분산 비율</th></tr></thead><tbody>`
-      + order.map(k => `<tr class="click${k === sel ? " on" : ""}" data-wmode="${k}"><td>${esc(sets[k].label)}${k === "account" && sets.account.held.length < n ? ` <span class="tiny">(계좌에 없는 종목은 0%)</span>` : ""}</td>
-          <td class="num"><b>${sets[k].vol.toFixed(1)}%</b></td><td class="num">${sets[k].avg_vol.toFixed(1)}%</td><td class="num">${sets[k].div_ratio?.toFixed(2) ?? "–"}</td></tr>`).join("") + "</tbody>";
     const pr = (lst) => lst.map(p => `${esc(nameOf(p.a))} × ${esc(nameOf(p.b))} <b>${p.r.toFixed(2)}</b>${adj && p.raw != null ? ` <span class="tiny">(원래 ${p.raw.toFixed(2)})</span>` : ""}`).join(" · ");
     $("c-pairs").innerHTML = adj
       ? `<div><b>지수를 빼도 남는 짝</b> (같은 업종·같은 재료로 묶인 진짜 짝)<br>${pr(r.pairs_high)}</div>`
-        + `<div style="margin-top:6px"><b>시장 탓이던 짝</b> (지수를 빼자 상관이 가장 많이 줄어듦 — 둘이 닮은 게 아니라 둘 다 시장을 탄 것)<br>${pr(r.pairs_market)}</div>`
+        + `<div style="margin-top:6px"><b>시장 탓이던 짝</b> (지수를 빼자 상관이 가장 많이 줄어듦 — 둘 다 시장을 탄 것)<br>${pr(r.pairs_market)}</div>`
         + `<div style="margin-top:6px"><b>지수를 빼면 따로 노는 짝</b><br>${pr(r.pairs_low)}</div>`
       : `<div><b>가장 따로 움직이는 짝</b> (섞으면 위험이 많이 줄어듦)<br>${pr(r.pairs_low)}</div><div style="margin-top:6px"><b>가장 닮은 짝</b> (둘 다 들고 있으면 사실상 한 종목에 몰린 것과 비슷)<br>${pr(r.pairs_high)}</div>`;
-    const W = sets[sel];
     $("c-stocks").innerHTML = `<thead><tr><th>종목</th><th class="num">연 변동성</th><th class="num">${esc(r.period_label)} 수익률</th>`
       + `<th class="num" title="지수가 1% 움직일 때 이 종목이 평균 몇 % 움직였나">β</th><th class="num" title="하루 움직임 가운데 지수로 설명되는 몫 (R²)">지수 설명 몫</th><th class="num" title="지수 몫을 뺀 나머지의 연 변동성">고유 변동성</th>`
-      + `<th class="num">다른 종목과 평균 상관</th><th class="num">비중 (${esc(W.label)})</th><th class="num">위험 기여</th></tr></thead><tbody>`
+      + `<th class="num">다른 종목과 평균 상관</th></tr></thead><tbody>`
       + S.map((s, i) => `<tr><td><b>${esc(N[i])}</b> <span class="tiny">${esc(s)}</span>${r.bench.used.length > 1 ? ` <span class="tiny">vs ${esc(r.bench.per[i])}</span>` : ""}</td><td class="num">${r.vol[i].toFixed(1)}%</td>
           <td class="num ${updn(r.ret[i])}">${sgn(r.ret[i], 1)}</td>
           <td class="num">${r.beta[i].toFixed(2)}</td><td class="num"><span class="rcbar" style="--w:${Math.max(0, Math.min(r.r2[i], 100))}%"></span>${r.r2[i].toFixed(0)}%</td><td class="num">${r.idio_vol[i].toFixed(1)}%</td>
-          <td class="num">${r.avg_corr_each[i]?.toFixed(2) ?? "–"}</td>
-          <td class="num">${sel === "custom" ? `<input type="number" class="cw" data-cw="${esc(s)}" min="0" step="1" value="${lab.custom[s] ?? 1}" style="width:64px" title="비율(합이 100 이 아니어도 됨)"> → ` : ""}${W.w[i].toFixed(1)}%</td>
-          <td class="num">${W.rc[i] == null ? "–" : `<span class="rcbar" style="--w:${Math.max(0, Math.min(W.rc[i], 100))}%"></span>${W.rc[i].toFixed(1)}%`}</td></tr>`).join("") + "</tbody>";
-    $("c-advice").textContent = `${adj ? "상관 표는 지수를 뺀 값, 비중·바구니 변동성은 원래 수익률 기준. " : ""}비중·최소 분산은 ${r.not_advice}`;
+          <td class="num">${r.avg_corr_each[i]?.toFixed(2) ?? "–"}</td></tr>`).join("") + "</tbody>";
+    $("c-advice").textContent = `${adj ? "상관 표는 지수를 뺀 값, 비중·바구니 변동성은 원래 수익률 기준. " : ""}비중·최소 분산·기간별 비교는 ${r.not_advice}`;
   }
 
   async function openPair(a, b) {
@@ -531,11 +792,11 @@
     $("c-pairbox").hidden = false;
     $("c-pairtitle").textContent = `${nameOf(a)} × ${nameOf(b)} — 불러오는 중…`;
     let d;
-    // 상관 표와 같은 기준 지수 (자동이면 바구니 전체로 고른 지수를 종목마다 그대로)
     const R = lab.res, ia = R?.symbols.indexOf(a) ?? -1, ib = R?.symbols.indexOf(b) ?? -1;
     const pb = R && ia >= 0 && ib >= 0 ? `${R.bench.per[ia]},${R.bench.per[ib]}` : lab.bench;
     try { d = await api(`/corr/pair?${new URLSearchParams({ a, b, period: lab.period, window: $("c-window").value, adjust: lab.adjust, bench: pb })}`); }
     catch (e) { $("c-pairtitle").textContent = e.message; return; }
+    if (!lab.pair || lab.pair.a !== a || lab.pair.b !== b) return;
     await waitChart().catch(() => {});
     const adj = d.adjust !== "raw";
     $("c-pairtitle").textContent = `${d.name_a} × ${d.name_b} · ${d.period_label} 상관 ${d.corr?.toFixed(2) ?? "–"}`
@@ -565,9 +826,9 @@
   }
 
   async function saveBasket(name) {
-    const P = lab.pool; if (!P || lab.basket.length < 2) return;
+    const P = lab.pool; if (!P || lab.basket.length < 2) { $("c-err").textContent = "바구니에 종목이 둘 이상 있어야 저장합니다"; return; }
     const list = P.baskets.filter(b => b.name !== name);
-    list.unshift({ name, symbols: lab.basket.slice(), weights: lab.wmode === "custom" ? Object.fromEntries(lab.basket.map(s => [s, +(lab.custom[s] ?? 1)])) : null });
+    list.unshift({ name, symbols: lab.basket.slice(), weights: Object.fromEntries(lab.basket.map(s => [s, +(lab.w[s] ?? 0).toFixed(2)])) });
     try { P.baskets = await api("/corr/baskets", { method: "PUT", body: { baskets: list } }); }
     catch (e) { $("c-err").textContent = e.message; return; }
     drawPool();
@@ -577,15 +838,36 @@
     try { P.baskets = await api("/corr/baskets", { method: "PUT", body: { baskets: list } }); } catch (e) { $("c-err").textContent = e.message; return; }
     drawPool();
   }
+  // 자동 구성(fin_optim.js) 결과를 바구니로 — 비중까지
+  function loadBasket(symbols, weights) {
+    lab.basket = symbols.slice(0, MAXB);
+    lab.w = null;
+    if (weights) { lab.w = {}; setAllW(weights); } else normW();
+    drawBasket();
+  }
+  window.finLab = { load: loadBasket };
+
+  async function addTyped() {
+    const v = lab.q.trim().toUpperCase(); if (!v) return;
+    const P = lab.pool;
+    const known = [...(P?.held ?? []), ...(P?.tracked ?? []), ...(P?.extra ?? []), ...(P?.sp500 ?? []).map(x => x.s)];
+    const hitList = [...document.querySelectorAll("#c-pool .pbody [data-dsym]")].map(el => el.dataset.dsym);
+    const sym = known.includes(v) ? v : hitList.length === 1 ? hitList[0] : null;
+    if (sym) { if (!lab.basket.includes(sym) && lab.basket.length < MAXB) { lab.basket.push(sym); drawBasket(); } lab.q = ""; drawPool(); return; }
+    $("c-adderr").textContent = "받는 중…";
+    try { await api("/corr/extra", { method: "POST", body: { symbol: v } }); }
+    catch (err) { $("c-adderr").textContent = err.message; return; }
+    if (!lab.basket.includes(v) && lab.basket.length < MAXB) lab.basket.push(v);
+    lab.q = "";
+    await loadPool();
+  }
 
   function bindLab() {
     bindDnD();
-    $("c-period").value = lab.period; $("c-wmode").value = lab.wmode; $("c-cap").value = lab.cap;
+    $("c-period").value = lab.period; $("c-cap").value = lab.cap;
     $("c-period").addEventListener("change", () => { lab.period = $("c-period").value; store.set("corr:period", lab.period); compute(); });
-    $("c-wmode").addEventListener("change", () => { lab.wmode = $("c-wmode").value; store.set("corr:wmode", lab.wmode); compute(); });
     $("c-cap").addEventListener("change", () => { lab.cap = $("c-cap").value; store.set("corr:cap", lab.cap); compute(); });
     $("c-window").addEventListener("change", () => { if (lab.pair) openPair(lab.pair.a, lab.pair.b); });
-    // v22 공유 지수 빼고 보기: 보는 방식(원래·지수 빼기·베타 보정) + 기준 지수
     const setBench = (v) => { lab.bench = v; store.set("corr:bench", v); if (![...$("c-bench").options].some(o => o.value === v)) $("c-bench").insertAdjacentHTML("beforeend", `<option value="${esc(v)}">${esc(v)}</option>`); $("c-bench").value = v; compute(); };
     $("c-adjust").addEventListener("click", (e) => {
       const b = e.target.closest("button[data-adj]"); if (!b) return;
@@ -603,44 +885,63 @@
       $("c-bench").value = lab.bench;
     }).catch(() => {});
     $("c-pairclose").addEventListener("click", () => { $("c-pairbox").hidden = true; lab.pair = null; });
-    $("c-held").addEventListener("click", () => { if (lab.pool?.held.length) { lab.basket = lab.pool.held.slice(0, 20); drawBasket(); } });
-    $("c-clear").addEventListener("click", () => { lab.basket = []; drawBasket(); });
+    $("c-held").addEventListener("click", () => { if (lab.pool?.held.length) { lab.basket = lab.pool.held.slice(0, MAXB); drawBasket(); } });
+    $("c-clear").addEventListener("click", () => { lab.basket = []; lab.w = {}; drawBasket(); });
     $("c-save").addEventListener("click", () => {
       const f = $("c-saveform"); if (!f) return;
       f.hidden = false; $("c-savename").focus(); f.scrollIntoView({ behavior: "smooth", block: "nearest" });
     });
-    $("c-sets").addEventListener("click", (e) => {
-      const tr = e.target.closest("tr[data-wmode]"); if (!tr) return;
-      lab.wmode = tr.dataset.wmode; $("c-wmode").value = lab.wmode; store.set("corr:wmode", lab.wmode); drawCorr();
+    $("c-wpreset").addEventListener("click", (e) => { const b = e.target.closest("button[data-wp]"); if (b) applyPreset(b.dataset.wp); });
+    // 비중 막대 · 숫자 · −/+ — 'input' 때마다 바로 (전에는 숫자 칸을 벗어나야 반영돼 안 바뀌는 것처럼 보였음)
+    $("c-chips").addEventListener("input", (e) => {
+      const s = e.target.dataset.wr ?? e.target.dataset.wn; if (!s) return;
+      if (e.target.value === "" || isNaN(+e.target.value)) return;
+      setW(s, +e.target.value);
+      afterW(false, e.target);
     });
-    $("c-stocks").addEventListener("change", (e) => {
-      const s = e.target.dataset?.cw; if (!s) return;
-      lab.custom[s] = Math.max(0, +e.target.value || 0); store.set("corr:custom", lab.custom); compute();
+    $("c-chips").addEventListener("change", (e) => { if (e.target.dataset.wn) afterW(true); });
+    $("c-chips").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-ws]"); if (!b) return;
+      setW(b.dataset.ws, (lab.w[b.dataset.ws] ?? 0) + +b.dataset.d);
+      afterW(true);
     });
+    $("c-range").addEventListener("click", (e) => { const b = e.target.closest("button[data-m]"); if (!b) return; lab.range = +b.dataset.m; store.set("corr:range", lab.range); drawPerf(); });
+    $("c-periods").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-range]"); if (!tr) return; lab.range = +tr.dataset.range; store.set("corr:range", lab.range); drawPerf(); });
+    $("c-perfinfo").addEventListener("change", (e) => { if (e.target.id === "c-showstocks") { lab.showStocks = e.target.checked; store.set("corr:showstocks", lab.showStocks); drawPerf(); } });
     $("c-matrix").addEventListener("click", (e) => {
       const td = e.target.closest("td[data-i]"); if (!td || !lab.res) return;
       openPair(lab.res.symbols[+td.dataset.i], lab.res.symbols[+td.dataset.j]);
       setTimeout(() => $("c-pairbox").scrollIntoView({ behavior: "smooth", block: "nearest" }), 80);
     });
+    // 왼쪽 목록: 찾기 · 묶음 접기 기억
+    $("c-pool").addEventListener("input", (e) => {
+      if (e.target.id !== "c-add") return;
+      lab.q = e.target.value;
+      const pos = e.target.selectionStart;
+      drawPool();
+      const inp = $("c-add"); inp.focus(); try { inp.setSelectionRange(pos, pos); } catch { /* search 칸 */ }
+    });
+    $("c-pool").addEventListener("toggle", (e) => {
+      const d = e.target.closest?.("details[data-g]"); if (!d) return;
+      lab.open[d.dataset.g] = d.open; store.set("corr:poolopen", lab.open);
+    }, true);
     const root = $("fv-portfolio");
     root.addEventListener("click", async (e) => {
       const bx = e.target.closest("[data-bx]");
-      if (bx) { lab.basket.splice(+bx.dataset.bx, 1); drawBasket(); return; }
+      if (bx) { const s = lab.basket[+bx.dataset.bx]; lab.basket.splice(+bx.dataset.bx, 1); delete lab.w[s]; drawBasket(); return; }
       const xd = e.target.closest("[data-xdel]");
       if (xd) { e.stopPropagation(); await api(`/corr/extra/${encodeURIComponent(xd.dataset.xdel)}`, { method: "DELETE" }).catch(() => {}); lab.basket = lab.basket.filter(s => s !== xd.dataset.xdel); await loadPool(); return; }
       const bd = e.target.closest("[data-bdel]");
       if (bd) { e.stopPropagation(); deleteBasket(+bd.dataset.bdel); return; }
       const bl = e.target.closest("[data-bload]");
-      if (bl) {
-        const b = lab.pool.baskets[+bl.dataset.bload]; lab.basket = b.symbols.slice();
-        if (b.weights) { lab.custom = { ...lab.custom, ...b.weights }; lab.wmode = "custom"; $("c-wmode").value = "custom"; store.set("corr:custom", lab.custom); }
-        drawBasket(); return;
-      }
+      if (bl) { const b = lab.pool.baskets[+bl.dataset.bload]; loadBasket(b.symbols, b.weights); return; }
       if (e.target.id === "c-savecancel") { $("c-saveform").hidden = true; return; }
       const pc = e.target.closest("#c-pool [data-dsym]");
       if (pc) {
         const s = pc.dataset.dsym;
-        lab.basket = lab.basket.includes(s) ? lab.basket.filter(x => x !== s) : (lab.basket.length < 20 ? [...lab.basket, s] : lab.basket);
+        if (lab.basket.includes(s)) { lab.basket = lab.basket.filter(x => x !== s); delete lab.w[s]; }
+        else if (lab.basket.length < MAXB) lab.basket = [...lab.basket, s];
+        else { $("c-err").textContent = `바구니는 ${MAXB}개까지입니다`; return; }
         drawBasket(); return;
       }
       const hm = e.target.closest("#pf-heat [data-sym], #pf-table tr[data-sym]");
@@ -650,15 +951,8 @@
       if (e.key === "Enter" && e.target.matches?.("[data-dsym]")) e.target.click();
     });
     root.addEventListener("submit", async (e) => {
-      if (e.target.id === "c-addform") {
-        e.preventDefault();
-        const v = $("c-add").value.trim().toUpperCase(); if (!v) return;
-        $("c-adderr").textContent = "받는 중…";
-        try { await api("/corr/extra", { method: "POST", body: { symbol: v } }); }
-        catch (err) { $("c-adderr").textContent = err.message; return; }
-        if (!lab.basket.includes(v) && lab.basket.length < 20) lab.basket.push(v);
-        await loadPool();
-      } else if (e.target.id === "c-saveform") {
+      if (e.target.id === "c-addform") { e.preventDefault(); await addTyped(); }
+      else if (e.target.id === "c-saveform") {
         e.preventDefault();
         const name = $("c-savename").value.trim(); if (!name) return;
         await saveBasket(name);
@@ -680,13 +974,13 @@
   let bound = false;
   async function showPortfolio() {
     if (!bound) { bound = true; bindLab(); await loadPortfolio("auto"); await loadPool(); return; }
-    drawPortfolio(); drawCorr();
+    drawPortfolio(); drawCorr(); drawPerf();
   }
   document.addEventListener("finportfolio", () => { showPortfolio().catch(e => { $("pf-err").textContent = e.message; }); });
   document.addEventListener("tabshown", (e) => { if (e.detail === "finance") initTop(); });
   // 명암을 바꾸면 차트·히트맵 색도 다시
   document.addEventListener("click", (e) => {
     if (e.target.id !== "theme") return;
-    setTimeout(() => { top?.redraw(); pfBox?.redraw(); if (bound) { drawPortfolio(); drawCorr(); } }, 60);
+    setTimeout(() => { top?.redraw(); pfBox?.redraw(); if (bound) { drawPortfolio(); drawCorr(); if (charts["c-price"]) charts["c-price"]._sig = null; drawPerf(); } }, 60);
   });
 })();

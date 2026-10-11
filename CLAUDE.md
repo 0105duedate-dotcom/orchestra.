@@ -77,7 +77,18 @@
     항목 MARKETS(config finance.json "markets" 로 바꿀 수 있음): 지수 9(코스피·코스닥·S&P·나스닥 종합·나스닥 100·다우·러셀·반도체·VIX) · 원자재 7 · 환율 4(원/달러 DEXKOUS·달러 지수 DTWEXBGS·엔·위안) ·
     금리 7(미국채 3개월·2·10·30년 DGS*, 10년−2년 T10Y2Y, 국고채 3·10년 토스). 금리는 변화를 bp 로. 저장 fin_ohlc 키 'TI:심볼'·'FRED:아이디'·ETF 티커(공용), fin_settings 'ohlc:키'.
     3시간마다 scheduler part indices(markets.refresh_market_all = 지수 종가·캔들·계좌 + 시장 지표). API GET /markets · /markets/candles?id&tf&n · POST /markets/refresh?probe. MCP market_indicators(읽기만)
-  - ⑦ 포트폴리오 구성기(v24, 병철 요청 2026-10-11 '포트폴리오 이론으로 적당한 변동성·하방·상단 수익률', optimizer.py · 화면 static/fin_optim.js·fin_optim.css):
+  - ① 바구니 실험실 + 화면 배치(v25, 병철 요청 2026-10-11 '상관계수 실험실에서 파생 — 바구니 종목 비중을 능동적으로 조절, 기준 지수 S&P 500, 3·6·9·12·24개월 상회/하회, ⑦을 ①에 통합, 레퍼런스처럼 왼쪽 목록'):
+    금융 하위 화면 목록 = 레퍼런스와 같은 .rlayout/.rside 왼쪽 세로 목록(①~⑥, ⑦ 없음 — 자동 구성 패널들은 ① #fv-portfolio 안 '자동 구성' 아래로, finance.js 가 ① 을 열 때 finoptim 도 보냄).
+    실험실(fin_portfolio.js lab): 왼쪽 .bpool = 찾기 칸 + 내 계좌·관심 기업·직접 넣은·저장한 바구니·S&P 500 섹터별(/corr/pool sp500 = optimizer.universe) — 끌어서/눌러서 바구니로.
+    바구니 줄마다 비중 막대(0~100, 0.5)·숫자·−/+(1%p)·위험 기여. 한 종목을 바꾸면 나머지가 지금 비율대로 늘거나 줄어 합 100 (setW). 비중 한 번에: 같은 비중 / 최소 분산(/corr sets.minvar, 한 종목 최대) / 내 계좌 비중.
+    localStorage corr:w(%, 종목별) · corr:range · corr:showstocks · corr:poolopen (옛 corr:custom·corr:wmode 는 처음 한 번 이어 씀). 줄 위에 놓기 = 그 종목과 바꾸기(비중 이어받음), 아래 점선 칸 = 더하기.
+    가격: GET /basket/prices?symbols=&months=24 (portfolio.basket_prices — 종목 + SPY 종가를 SPY 거래일에 맞춤, 빈 날 앞 값 5일까지) 를 바구니가 바뀔 때만 한 번 받고,
+    비중이 바뀌면 화면에서 바로: 기간 첫날(달력으로 N개월 전 이후 첫 거래일)에 비중대로 사서 그대로 들고 간 값 vs SPY(처음 = 100) 선 그래프, 기간별 표(수익·차이 상회/하회·최대 낙폭 덜/더 빠짐·변동성),
+    최근 252거래일 로그 수익률 공분산으로 바구니 변동성·분산 비율·위험 기여. 기준 지수는 늘 S&P 500(BASKET_BENCH = SPY) — 상관 표의 '뺄 지수'(c-bench)와 따로. 상관 표(/corr)는 바구니·기간·보는 방식·한 종목 최대가 바뀔 때만.
+    저장한 바구니는 weights(%) 까지. 자동 구성 결과 [바구니에 담기] = window.finLab.load(큰 비중 20종목, 비중).
+    고친 것(v25 '직접 조건 맞출 때 업데이트가 안 됨'): ⑦ 막대·스위치·성향을 바꿔도 [구성하기]를 다시 눌러야만 바뀌던 것 → 0.9초 뒤 자동 계산(autoRun) / 직접 맞춘 조건이 결과에 '중간'으로 적히던 것 → '직접'(optimizer._params) /
+    직접 정하기 숫자가 칸을 벗어나야 반영되던 것 → input 때마다 / 바구니에서 빠진 종목의 짝 그래프가 열려 있던 것 → 닫음.
+  - 자동 구성 = 옛 ⑦ 포트폴리오 구성기(v24 — v25 부터 ① 안, 병철 요청 2026-10-11 '포트폴리오 이론으로 적당한 변동성·하방·상단 수익률', optimizer.py · 화면 static/fin_optim.js·fin_optim.css):
     병철이 정한 틀 — 고를 곳 = S&P 500 편입 종목(fin_universe indexes S&P500, 위키 BRK-B → 토스 BRK.B) + SPY + 국채 ETF BIL·SHY·IEF·TLT 까지만.
     하방 = 바구니 CVaR 95%(가장 나쁜 5% 날 평균 손실) ≤ SPY CVaR × down(기본 1.0 'S&P 500 보다 더 빠지지 않게', 막대로 0.5~1.5). 상단 = 기대 수익 ≥ S&P 500 기대 + excess(기본 3%p — 병철 'S&P 500 기준 3%' 를 이렇게 해석).
     목표 = 성향 3단계(PRESETS 안정·중간·공격) + 막대 직접. 일봉 = portfolio.ensure_ohlc(5.6년, 토스 수정주가), [후보 일봉 받기] 뒤에서(처음 15~25분, optimizer.job 진행률),

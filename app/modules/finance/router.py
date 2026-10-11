@@ -352,6 +352,12 @@ def corr_pair(a: str, b: str, period: Literal["3m", "6m", "1y", "3y"] = "1y", wi
     return _guard(portfolio.correlation_pair, a, b, period, window, adjust, bench)
 
 
+@router.get("/basket/prices")
+def basket_prices(symbols: str, months: int = Query(24, ge=3, le=36)):
+    """바구니 종목 + S&P 500(SPY) 종가를 같은 날짜에 맞춰 (v25) — 비중을 바꾸면 화면이 이것으로 바로 다시 그림."""
+    return _guard(portfolio.basket_prices, [s for s in symbols.split(",") if s.strip()], months)
+
+
 @router.get("/corr/bench")
 def corr_bench():
     """상관 실험실 '기준 지수' 고르기 목록 (v22)."""

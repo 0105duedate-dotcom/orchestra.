@@ -412,7 +412,8 @@ def _params(params: Optional[dict]) -> dict:
     """기본값 ← 성향(preset) ← 화면에서 직접 바꾼 값 순으로 덮음. 범위를 벗어난 값은 막음."""
     params = {k: v for k, v in (params or {}).items() if v is not None}
     p = {**DEFAULTS, **PRESETS.get(params.get("preset") or "중간", {}), **params}
-    p["preset"] = params.get("preset") or "중간"
+    # 성향 없이 막대를 직접 맞춰 보냈으면 '직접' (전에는 '중간'으로 적혀 직접 바꾼 조건이 반영 안 된 것처럼 보였음)
+    p["preset"] = params.get("preset") or ("직접" if any(k in params for k in PRESETS["중간"]) else "중간")
     lim = {"down": (0.3, 2.0), "excess": (-5.0, 15.0), "max_w": (0.02, 0.5), "sector_max": (0.1, 1.0), "min_bond": (0.0, 0.8),
            "trust": (0.0, 1.0), "fund_max": (0.1, 1.0), "per_sector": (2, 12), "erp": (0.0, 10.0)}
     for k, (a, b) in lim.items():

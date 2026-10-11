@@ -1065,3 +1065,59 @@ nav a.memtab { margin-left: auto; }
   .rside button { white-space: nowrap; border-left: none; border-bottom: 2px solid transparent; border-radius: 0; }
   .rside button[aria-selected=true] { border-bottom-color: var(--pine); background: none; }
 }
+
+/* ---- ① 바구니 실험실 (v25, 병철 요청 2026-10-11): 왼쪽 종목 목록 → 바구니 비중 막대 → 가격 vs S&P 500 */
+.blab { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 14px; align-items: start; margin-top: 8px; }
+.bpool { position: sticky; top: calc(var(--header-h) + 10px); max-height: calc(100vh - var(--header-h) - 24px); overflow-y: auto;
+         border: 1px dashed var(--line); border-radius: 4px; padding: 8px; background: var(--paper); min-width: 0; }
+.bpool.over { background: var(--sunk); }
+.psearch input { width: 100%; box-sizing: border-box; }
+.pgh { margin: 10px 2px 2px; letter-spacing: .02em; }
+.pgrp { margin-top: 4px; }
+.pgrp > summary { cursor: pointer; padding: 3px 2px; list-style: none; display: flex; align-items: center; }
+.pgrp > summary::-webkit-details-marker { display: none; }
+.pgrp > summary::before { content: "▸"; margin-right: 4px; color: var(--muted); }
+.pgrp[open] > summary::before { content: "▾"; }
+.pgrp > summary span { color: var(--muted); margin-left: auto; }
+.plist { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 4px; }
+.bpool .dchip { display: flex; width: 100%; box-sizing: border-box; border-radius: 3px; border-color: transparent; padding: 3px 6px; justify-content: flex-start; }
+.bpool .dchip:hover { border-color: var(--pine); background: var(--card); }
+.bpool .dchip .dn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.bpool .dchip .tiny { margin-left: auto; padding-left: 6px; flex: none; }
+.bpool .dchip .cx { flex: none; }
+.bpool .dchip.in { opacity: 1; background: color-mix(in srgb, var(--pine) 10%, transparent); border-style: solid; border-color: transparent; }
+.bpool .dchip.in::before { content: "✓"; color: var(--pine); margin-right: 4px; font-weight: 700; }
+.bpool .bchip { margin: 1px 0; }
+.bmain { min-width: 0; }
+.blab .cbasket { min-height: 90px; }
+.bwtools { margin: 4px 0 6px; gap: 6px 10px; }
+.bwlist { display: flex; flex-direction: column; gap: 3px; }
+.bwrow { display: grid; grid-template-columns: 18px minmax(90px, 1.1fr) minmax(90px, 2fr) auto 96px 18px; align-items: center; gap: 8px;
+         padding: 3px 4px; border-radius: 4px; }
+.bwrow.over { outline: 2px solid var(--gold); outline-offset: 0; }
+.bwrow .cidx { font-size: 11px; color: var(--muted); text-align: right; }
+.bwrow .dchip { min-width: 0; overflow: hidden; }
+.bwrow .dchip .dn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bwrow input[type=range] { width: 100%; accent-color: var(--clay); min-width: 0; }
+.bwnum { display: inline-flex; align-items: center; gap: 3px; }
+.bwnum input { width: 64px; text-align: right; font-variant-numeric: tabular-nums; -moz-appearance: textfield; }
+.bwnum input::-webkit-outer-spin-button, .bwnum input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.bwnum .mini { padding: 1px 7px; min-width: 24px; }
+.bwrc { display: block; position: relative; height: 16px; background: var(--sunk); border-radius: 2px; overflow: hidden; font-size: 11px; }
+.bwrc i { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--clay) 45%, transparent); }
+.bwrc em { position: relative; font-style: normal; padding-left: 5px; line-height: 16px; color: var(--ink); white-space: nowrap; }
+.bperf { margin-top: 12px; }
+.bwadd { border: 1px dashed var(--line); border-radius: 4px; padding: 6px 8px; margin-top: 4px; text-align: center; }
+.bwadd.over { border-color: var(--pine); background: var(--sunk); }
+#c-periods td .opchip { margin-left: 6px; font-size: 11.5px; padding: 1px 7px; }
+#c-periods .vs { color: var(--muted); }
+.bperf .chartbox { height: 300px; }
+#c-periods tr.on td { background: color-mix(in srgb, var(--pine) 8%, transparent); }
+.opsect { margin: 22px 0 6px; padding-top: 14px; border-top: 2px solid var(--line); gap: 6px 12px; }
+@media (max-width: 820px) {
+  .blab { grid-template-columns: 1fr; }
+  .bpool { position: static; max-height: 260px; }
+  .bwrow { grid-template-columns: 16px minmax(0, 1fr) auto 22px; grid-template-areas: "i c n x" "r r r r" "k k k k"; row-gap: 2px; border-bottom: 1px solid var(--line); }
+  .bwrow .cidx { grid-area: i; } .bwrow .dchip { grid-area: c; } .bwrow .bwnum { grid-area: n; } .bwrow .cx { grid-area: x; }
+  .bwrow input[type=range] { grid-area: r; } .bwrow .bwrc { grid-area: k; }
+}

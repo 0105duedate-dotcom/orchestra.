@@ -1,4 +1,5 @@
-// 금융 ⑦ 포트폴리오 구성기 (v24, 병철 요청 2026-10-11) — 서버 optimizer.py.
+// 금융 ① 안 '자동 구성' (v24 ⑦ 포트폴리오 구성기 → v25 부터 ① 바구니 실험실 아래, 병철 요청 2026-10-11) — 서버 optimizer.py.
+// v25: 조건(성향·막대·스위치)을 바꾸면 0.9초 뒤 알아서 다시 계산 — 전에는 [구성하기]를 다시 눌러야 해서 '반영이 안 되는' 것처럼 보였음.
 // 성향 3단계(안정·중간·공격)로 시작하고 막대로 직접 조절 → [구성하기] → 결과(카드·효율적 투자선·비중표) → [백테스트]로 검증.
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -31,6 +32,12 @@
     ["erp", "시장 위험 프리미엄", 2, 8, 0.5, 1, "%p", "주식이 무위험 수익보다 장기적으로 더 버는 몫의 가정 — S&P 500 기대 수익 = 무위험 + 이 값"],
     ["per_sector", "섹터당 후보", 3, 10, 1, 1, "개", "섹터마다 몇 종목까지 후보로 남길까 (많을수록 느림)"],
   ];
+  let autoT = null;
+  function autoRun() {   // 조건을 바꾸면 잠깐 기다렸다가 다시 계산 (막대를 끄는 동안 여러 번 돌지 않게)
+    clearTimeout(autoT);
+    $("op-runinfo").textContent = "조건이 바뀌었습니다 — 곧 다시 계산…";
+    autoT = setTimeout(() => { if (st && !st.job.running && !st.data.universe_empty && st.data.full > 0) run(); else $("op-runinfo").textContent = "조건이 바뀌었습니다 — [구성하기]"; }, 900);
+  }
   let st = null, params = store.get("opt:params", null), preset = store.get("opt:preset", "중간"), poll = null, bound = false;
 
   function fmtVal(s, v) { const [, , , , stp, k, u] = s; const x = v * k; return `${stp * k < 1 ? x.toFixed(stp * k < 0.1 ? 2 : 1) : Math.round(x)}${u}`; }
@@ -69,6 +76,7 @@
                include_index: params?.include_index ?? st.defaults.include_index, mdd_check: params?.mdd_check ?? st.defaults.mdd_check, pick: params?.pick ?? st.defaults.pick };
     store.set("opt:preset", preset); store.set("opt:params", params);
     drawSliders();
+    autoRun();
   }
 
   function drawData() {
@@ -198,6 +206,7 @@
   }
 
   async function run() {
+    clearTimeout(autoT);
     $("op-run").disabled = true; $("op-runinfo").textContent = "계산 중… (5~20초)";
     const body = { ...params, preset: preset === "직접" ? null : preset };
     try { const r = await api("/optimizer/run", { method: "POST", body }); st.last = r; drawResult(r); }
@@ -214,7 +223,7 @@
     list.unshift({ name, symbols: top.map(h => h.symbol), weights: Object.fromEntries(top.map(h => [h.symbol, h.w])) });
     try { await api("/corr/baskets", { method: "PUT", body: { baskets: list } }); }
     catch (e) { $("op-saveinfo").textContent = e.message; return; }
-    $("op-saveinfo").textContent = `저장했습니다 — ① 상관 실험실 '저장한 바구니'에서 불러오면 비중이 '직접 정하기'로 들어갑니다${r.holdings.length > 20 ? " (큰 비중 20종목만)" : ""}.`;
+    $("op-saveinfo").textContent = `저장했습니다 — 위 바구니 실험실 왼쪽 '저장한 바구니'에서 불러오면 비중까지 들어갑니다${r.holdings.length > 20 ? " (큰 비중 20종목만)" : ""}.`;
   }
 
   function bind() {
@@ -229,20 +238,22 @@
       else return;
       if (preset !== "직접") { preset = "직접"; for (const b of document.querySelectorAll("#op-presets button")) b.setAttribute("aria-pressed", b.dataset.preset === "직접"); $("op-presetnote").textContent = "막대를 바꿔 '직접' 상태"; }
       store.set("opt:params", params); store.set("opt:preset", preset);
+      autoRun();
     });
     $("op-sliders").addEventListener("change", (e) => {
       if (e.target.id === "op-volon") { params.vol_cap = e.target.checked ? +$("op-vol").value : null; $("op-vol").disabled = !e.target.checked; $("op-v-vol").textContent = params.vol_cap == null ? "없음" : `${params.vol_cap}%`; store.set("opt:params", params); }
       if (e.target.id === "op-lookback") { params.lookback = e.target.value; store.set("opt:params", params); }
+      if (e.target.id === "op-volon" || e.target.id === "op-lookback") autoRun();
     });
     $("op-switches").addEventListener("change", (e) => {
       if (e.target.id === "op-index") params.include_index = e.target.checked;
       else if (e.target.id === "op-mdd") params.mdd_check = e.target.checked;
       else return;
-      store.set("opt:params", params); drawSliders();
+      store.set("opt:params", params); drawSliders(); autoRun();
     });
     $("op-switches").addEventListener("click", (e) => {
       const b = e.target.closest("button[data-pick]"); if (!b) return;
-      params.pick = b.dataset.pick; store.set("opt:params", params); drawSliders();
+      params.pick = b.dataset.pick; store.set("opt:params", params); drawSliders(); autoRun();
     });
     $("op-run").addEventListener("click", run);
     $("op-getdata").addEventListener("click", async () => {
@@ -253,6 +264,13 @@
       try { await api("/optimizer/backtest", { method: "POST", body: { params: { ...params, preset: preset === "직접" ? null : preset }, years: +$("op-btyears").value } }); }
       catch (e) { $("op-btinfo").innerHTML = `<span class="error">${esc(e.message)}</span>`; return; }
       load();
+    });
+    $("op-tobasket").addEventListener("click", () => {   // v25: 결과 비중 그대로 위 바구니 실험실로 (큰 비중 20종목)
+      const r = st?.last; if (!r || !window.finLab) return;
+      const top = r.holdings.slice(0, 20);
+      window.finLab.load(top.map(h => h.symbol), Object.fromEntries(top.map(h => [h.symbol, h.w])));
+      $("op-saveinfo").textContent = r.holdings.length > 20 ? `큰 비중 20종목을 바구니에 담았습니다 (나머지 ${r.holdings.length - 20}종목은 빼고 다시 100%로)` : "바구니에 담았습니다 — 위에서 비중을 더 다듬어 보세요";
+      document.getElementById("c-basket")?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
     $("op-save").addEventListener("click", () => { $("op-saveform").hidden = false; $("op-savename").focus(); });
     $("op-saveform").addEventListener("submit", (e) => { e.preventDefault(); const n = $("op-savename").value.trim(); if (n) saveBasket(n); });
