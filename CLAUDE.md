@@ -151,6 +151,10 @@
 - dashboard: app/modules/dashboard/router.py (/api/dashboard, 읽기만) + static/dashboard.js. 첫 화면
   - v22(병철 요청 2026-10-11): 모듈 카드(접기 dash-cards) + 그 아래 AI 대화창(chat.js, 'AI 대화' 탭은 없앰 — #chat 주소는 대시보드 대화창으로).
     입력 칸은 Claude 화면처럼 맨 아래 둥근 상자(sticky, 쓰는 만큼 늘어남). 최근 기억 저장소 칸·기억 카드는 뺌 — 기억 저장소는 바닥에서 돌아가고, 머리 메뉴 오른쪽 '기억 저장소' 탭에서 봄
+- reference 화면 배치(병철 요청 2026-10-11): 왼쪽 목록(nav#r-views.rside, 무리: 영어 에세이 공장 = 영어 에세이·초고·문체 장부 / 인스타그램(Meta) = 게시물·디자인 모음 · 가져오기·내용 연결 /
+  엮기 = 주제 색인·저장한 조합·주제 지도 / 기록 = 판단 사슬) + 오른쪽 화면(.rmain). 처음 들어오면 '영어 에세이'(reference.js view 기본값).
+  Meta 자료 가져오기(#r-import)·이미지 올리기(#r-drop)는 '디자인 모음 · 가져오기' 화면에만, 찾기·거르기·수집 묶음(#r-filter)·주제 조합(#r-combo)은 '게시물' 화면에만(setView 가 숨김).
+  Ctrl+V 이미지 붙여넣기도 #r-drop 이 보일 때만. 좁은 화면은 왼쪽 목록이 위 가로줄로
 - reference: 인스타 인기 게시물을 '디자인'과 '내용' 두 겹으로 저장하고, 디자인끼리 모으고, 다른 주제끼리 내용을 이어 새 게시물로 재조립한다
   - 주제: 영화 · 철학 · 음악 · 책 (db.REF_TOPICS). Meta가 3일마다 주제별 인기순 10개(총 40개)를 JSON 으로 준다
   - 코드: app/modules/reference/ — collect.py(JSON·엑셀 수집), store.py(저장·검색·무작위 조합), links.py(디자인 모음·내용 연결·연결 조합),
@@ -320,7 +324,7 @@
   - API /api/references/essays(목록·현황·job) · POST essays/jobs {step 모으기|분류|조합|초고|하루}(뒤에서) · essays/{id}/skip · essays/writers(GET/POST, PATCH/DELETE {key:path}, catalog) ·
     POST pieces/{id}/docx. MCP essay_review_plan · essay_reclassify (Claude 검토용). AI 대화 모델 지시문에도 켜진 문체 규칙(ai_engine._style_hint)
   - 흐름 도식(병철 요청 2026-10-11, essays.pipeline → GET /essays 의 pipeline, 화면 ref_essays.js drawFlow): 맨 위 한 줄 막대 = 모은 글 전체가 어디 있나
-    (분류 기다림·담음 조합 전·조합에 들어감·걸러짐) + 단계 6칸(① 모으기 ② Jev 분류 = 글 단위 · ③ 조합 = 조합 단위 · ④ 무료 모델 초고 ⑤ 병철 고침 ⑥ 다 고침·워드 = 초고 단위).
+    (분류 기다림·담음 조합 전·조합에 들어감·걸러짐) + 단계 6칸(① 모으기 ② 분류(Jev·무료 LLM) = 글 단위 · ③ 조합 = 조합 단위 · ④ 초고(무료 모델) ⑤ 병철 고침 ⑥ 다 고침(워드) = 초고 단위).
     큰 숫자 = 지금 그 단계에 머문 수(다음으로 가면 빠짐), 작은 글 = 누적(모두 N편 모음·걸러짐·조합 수·워드 파일 수). 도는 단계는 테두리가 숨 쉼.
     ①② 누르면 아래 목록이 그 상태로, ③ → '저장한 조합', ④⑤⑥ → '초고'. 공장의 초고 = 무료 모델(ai:) 판이 있거나 Jev 조합에서 나왔거나 '요청'인 에세이
   - 시험: 가짜 OpenRouter(피드·글·Decisions·무료 모델)로 끝에서 끝까지(스크래치패드 or/t_e2e20.py)

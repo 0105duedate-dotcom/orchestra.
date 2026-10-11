@@ -1043,3 +1043,25 @@ nav a.memtab { margin-left: auto; }
   .esarrow.big { transform: rotate(135deg); margin: 2px auto 4px; }
   .esgroup-row .esarrow { display: none; }
 }
+
+/* ---- 레퍼런스: 왼쪽 목록 + 오른쪽 화면 (병철 요청 2026-10-11 — 처음은 영어 에세이, Meta 가져오기는 '디자인 모음 · 가져오기' 안) */
+.rlayout { display: grid; grid-template-columns: 172px minmax(0, 1fr); gap: 20px; align-items: start; margin-top: 6px; }
+.rside { position: sticky; top: calc(var(--header-h) + 14px); display: flex; flex-direction: column; gap: 1px;
+         border-right: 1px solid var(--line); padding-right: 12px; max-height: calc(100vh - var(--header-h) - 28px); overflow-y: auto; }
+.rside-g { font-size: 11px; color: var(--muted); letter-spacing: .02em; margin: 12px 0 4px 10px; }
+.rside-g:first-child { margin-top: 2px; }
+.rside button { text-align: left; background: none; border: none; border-left: 2px solid transparent; border-radius: 0 4px 4px 0;
+                padding: 6px 10px; font-size: 13px; color: var(--muted); cursor: pointer; }
+.rside button:hover { color: var(--ink); background: var(--sunk); }
+.rside button[aria-selected=true] { color: var(--ink); font-weight: 700; border-left-color: var(--pine); background: color-mix(in srgb, var(--pine) 8%, transparent); }
+.rmain { min-width: 0; }
+.rmain > .panel:first-child, .rmain > div:not([hidden]) > .panel:first-child { margin-top: 0; }
+@media (max-width: 820px) {
+  .rlayout { grid-template-columns: 1fr; gap: 8px; }
+  .rside { position: static; flex-direction: row; flex-wrap: nowrap; overflow-x: auto; max-height: none; border-right: none;
+           border-bottom: 1px solid var(--line); padding: 0 0 4px; scrollbar-width: none; }
+  .rside::-webkit-scrollbar { display: none; }
+  .rside-g { display: none; }
+  .rside button { white-space: nowrap; border-left: none; border-bottom: 2px solid transparent; border-radius: 0; }
+  .rside button[aria-selected=true] { border-bottom-color: var(--pine); background: none; }
+}

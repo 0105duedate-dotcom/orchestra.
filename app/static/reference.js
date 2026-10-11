@@ -9,7 +9,7 @@
   let topic = "";
   let batch = "";          // 수집 묶음 거르기
   let medium = "";         // 게시물 / 글
-  let view = "posts";      // posts | design | content
+  let view = "essays";     // 처음 들어오면 영어 에세이 공장 (병철 요청 2026-10-11)
   let topicDefaults = ["영화", "철학", "음악", "책"];
   const topicOptions = (cur) => `<option value="">(주제 없음)</option>` + topicDefaults
     .map(t => `<option${t === cur ? " selected" : ""}>${esc(t)}</option>`).join("")
@@ -117,7 +117,7 @@
     $("r-file").addEventListener("change", (e) => { addFiles([...e.target.files]); e.target.value = ""; });
     // 레퍼런스 탭이 보일 때 어디서든 Ctrl+V 로 이미지를 받는다 (입력칸에 글을 붙여넣을 때는 제외).
     document.addEventListener("paste", (e) => {
-      if ($("tab-reference").hidden) return;
+      if ($("tab-reference").hidden || $("r-drop").hidden) return;   // 이미지 올리기는 '디자인 모음 · 가져오기' 화면에서만
       const files = [...(e.clipboardData?.files ?? [])].filter(f => f.type.startsWith("image/"));
       if (!files.length) return;
       e.preventDefault();
@@ -185,6 +185,9 @@
     $("r-grid").hidden = v !== "posts";
     $("r-design").hidden = v !== "design";
     $("r-links").hidden = v !== "content";
+    // Meta 자료 가져오기·이미지 올리기 = 디자인 모음 안 / 찾기·거르기·주제 조합 = 게시물 안 (병철 요청 2026-10-11, 왼쪽 목록)
+    $("r-import").hidden = $("r-drop").hidden = v !== "design";
+    $("r-filter").hidden = $("r-combo").hidden = v !== "posts";
     for (const k of ["themes", "saved", "map", "essays", "drafts", "style", "judgment"]) $(`r-${k}`).hidden = v !== k;
     if (v === "judgment") window.judgmentUI?.mount($("r-judgment"), "레퍼런스");   // judgment.js (v18)
     if (v === "design") renderDesign();
@@ -587,6 +590,7 @@
   }
 
   async function init() {
+    setView(view);   // 기본 화면(영어 에세이)을 바로 보여 줌
     axes = await api("/api/references/axes");
     $("r-xlsx").addEventListener("change", (e) => { if (e.target.files.length) importFiles([...e.target.files]); e.target.value = ""; });
     $("r-inbox-btn").addEventListener("click", showInbox);

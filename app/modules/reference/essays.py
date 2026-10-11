@@ -538,14 +538,14 @@ def pipeline() -> dict:
     stages = [
         {"key": "collect", "steps": ["모으기"], "name": "모으기", "n": by.get("새로", 0), "unit": "편", "what": "분류 기다림",
          "sub": f"모두 {total}편 모음"},
-        {"key": "index", "steps": ["분류", "주제"], "name": "Jev 분류", "n": max(0, kept - used), "unit": "편", "what": "담음 · 조합 전",
+        {"key": "index", "steps": ["분류", "주제"], "name": "분류", "n": max(0, kept - used), "unit": "편", "what": "담음 · 조합 전",
          "sub": f"걸러짐 {dropped}편" if dropped else "걸러진 글 없음"},
         {"key": "combo", "steps": ["조합"], "name": "조합", "n": combos_wait + ps.get("요청", 0), "unit": "개", "what": "초고 기다림",
          "sub": f"조합 {combos_all}개 · 글 {used}편 씀"},
-        {"key": "draft", "steps": ["초고"], "name": "무료 모델 초고", "n": ps.get("초고", 0), "unit": "편", "what": "병철 차례",
+        {"key": "draft", "steps": ["초고"], "name": "초고", "n": ps.get("초고", 0), "unit": "편", "what": "병철 차례",
          "sub": f"다시 쓰기 대기 {rewrite}편" if rewrite else "무료 모델이 씀"},
         {"key": "edit", "steps": [], "name": "병철 고침", "n": ps.get("고치는 중", 0), "unit": "편", "what": "고치는 중", "sub": ""},
-        {"key": "done", "steps": [], "name": "다 고침 · 워드", "n": ps.get("다 고침", 0), "unit": "편", "what": "끝",
+        {"key": "done", "steps": [], "name": "다 고침", "n": ps.get("다 고침", 0), "unit": "편", "what": "끝",
          "sub": f"워드 파일 {words}개"},
     ]
     return {"total": total, "stages": stages,
