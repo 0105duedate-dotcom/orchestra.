@@ -320,6 +320,27 @@
   - API /api/references/essays(목록·현황·job) · POST essays/jobs {step 모으기|분류|조합|초고|하루}(뒤에서) · essays/{id}/skip · essays/writers(GET/POST, PATCH/DELETE {key:path}, catalog) ·
     POST pieces/{id}/docx. MCP essay_review_plan · essay_reclassify (Claude 검토용). AI 대화 모델 지시문에도 켜진 문체 규칙(ai_engine._style_hint)
   - 시험: 가짜 OpenRouter(피드·글·Decisions·무료 모델)로 끝에서 끝까지(스크래치패드 or/t_e2e20.py)
+  - OpenRouter 없이도(v23, 병철 요청 2026-10-11 — 'LLM 도 구축도 무료로'): 스키마 변경 없음
+    - 무료 통로 config ai_providers.json free_channels (대화창 providers 와 따로 — P.channels(), P.get 은 둘 다 찾음): gemini(GEMINI_API_KEY, OpenAI 호환
+      generativelanguage…/v1beta/openai) · mistral(MISTRAL_API_KEY, 무료 Experiment) · groq(GROQ_API_KEY, 분당 토큰이 작아 groq/compound 먼저) ·
+      ollama(local, 키 없음, 노트북 127.0.0.1:11434 네이티브 /api/chat — num_ctx·think:false·format json) · _예시_cerebras(2026-09부터 카드 필요라 꺼 둠).
+      모델 이름은 적지 않음: 통로 /models(24시간 data/free_models_<통로>.json, Ollama 는 /api/tags)에서 prefer 정규식 순서·avoid 로 고르고 버전 숫자 큰 것.
+      budget(source_chars·style_chars·max_tokens)은 통로마다. 안내 config/무료_LLM_설정방법.txt
+    - app/modules/reference/free_llm.py: usable(키·Ollama 켜짐 5분 보관) · choose · status · chat · clean(<think> 걷기) · ask_json(free_classifier_order 순서,
+      429 등은 M.cool) · decide(Jev 와 같은 질문 → 같은 모양 답, LLM 이 매긴 0~1 — 보정 확률 아님, who 를 함께) ·
+      sync_writers(쓸 수 있는 통로마다 작가 하나 '통로:모델', data/free_channels.json seeded — 병철이 뺀 작가는 다시 안 넣음, 새 모델을 고르면 예전 자동 작가는 끔)
+    - 초고(essay_writer): ready(키·켜짐·쉬는 중 아님)인 작가만, Ollama 는 늘 맨 뒤(무료 API 가 모두 막혔을 때). 작가마다 budget 으로 원문·장부를 잘라 지시문을 만듦.
+      429·바쁨은 switch_reason 으로 M.cool, 413(너무 큼)은 6시간 쉼. 한 번에 최대 5 작가 시도. 같은 날 같은 모델이 두 편 안 쓰는 규칙은 그대로
+    - Jev(jev.py): channels() = TypeSafe 직접(.env TYPESAFE_API_KEY, config jev_direct: POST api.typesafe.ai/v1/systemone, model jev-latest,
+      usage 에 cost 가 없어 input_tokens×0.042/1M) → OpenRouter. 키·잔액·한도 오류면 다음 통로. decide(prov=None) 기본이 이 순서(AI 대화 자동 고르기도 따름)
+    - 분류(essays._classify): Jev → 안 되면 free_llm.decide (essay_pipeline jev.free_fallback·free_max_chars). 그 글의 refs·주제 색인 이름표 = 그 모델,
+      essays.jev 에 _by. 조합(ref_combos) 이름표는 여전히 Jev 이름표(todo 가 그것으로 찾음)
+    - 주제 짓기(essays.propose_themes, 단계 '주제', essay_runs kind 주제): 분류됨·주제 없는 글 최대 12편의 앞부분을 무료 LLM 이 읽고 2편 이상 묶는
+      새 주제(최대 3, 기존과 같으면 existing) → themes.ensure_theme(이름표 = 그 모델) → 그 글들을 바로 다시 분류. Claude 는 essay_review_plan.ai_themes 를 보고 합치기·고치기만
+    - 하루(essay_scheduler): 모으기 → 분류(can_classify 아니면 건너뜀) → 주제(무료 LLM 없으면 건너뜀) → 조합 → 초고. OpenRouter 키 검사 없앰
+    - API: GET essays 에 can{jev, free, classify, themes}, GET essays/channels(?refresh), jobs step '주제', GET essays/writers 가 sync_writers 도 부름.
+      화면: [②-1 주제 짓기], '무료 통로' 표(쓸 수 있나·못 쓰는 이유·키 받는 곳·고른 모델·건네는 양), 맨 위 Jev 통로 줄
+    - 시험: 가짜 서버(Gemini·Mistral /models·SSE, Ollama /api/tags·/api/chat, TypeSafe /v1/systemone)로 노트북 리눅스 셸의 복사본에서 끝에서 끝까지
 
 - judgment: 판단 사슬(v18, 병철 요청 2026-09-27) — app/modules/judgment/(store.py 사슬·장부·계획·타임라인, relations.py 관계 7칸 검토, router.py), 화면 static/judgment.js
   - 목적: ① Claude 가 수집·제안하는 모든 것에 판단 이유를 논리 순서로 남기고 ② 병철의 채택·기각·수정·보류·다시 생각·메모와 근거를 읽어 판단 장부(규칙)를 쌓고

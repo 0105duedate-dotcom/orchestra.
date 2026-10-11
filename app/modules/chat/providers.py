@@ -43,8 +43,13 @@ def providers() -> dict[str, dict]:
     return {k: v for k, v in (config().get("providers") or {}).items() if not k.startswith("_") and isinstance(v, dict)}
 
 
+def channels() -> dict[str, dict]:
+    """v23: OpenRouter 밖 무료 통로(config free_channels — 영어 에세이 공장 전용). 대화창 통로(providers)와 따로 둔다."""
+    return {k: v for k, v in (config().get("free_channels") or {}).items() if not k.startswith("_") and isinstance(v, dict)}
+
+
 def get(name: str) -> dict:
-    p = providers().get(name)
+    p = providers().get(name) or channels().get(name)
     if not p:
         raise ProviderError(f"통로 '{name}' 이 config/ai_providers.json 에 없습니다.")
     return p

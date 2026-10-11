@@ -1,6 +1,8 @@
 """무료 모델 초고 작가 (스키마 v21, 병철 요청 2026-10-10).
 
-- 작가 = OpenRouter 의 무료 모델(':free', 0달러). essay_writers 표에 목록(처음엔 회사마다 최신 무료 모델을 자동으로 몇 개).
+- 작가 = OpenRouter 의 무료 모델(':free', 0달러) + (v23) OpenRouter 밖 무료 통로(Gemini·Mistral·Groq 무료 API, 마지막 예비로 노트북 Ollama — free_llm.py).
+  essay_writers 표에 목록(처음엔 회사마다 최신 무료 모델을 자동으로 몇 개, 키가 있는 무료 통로마다 하나씩).
+  키 = '통로:모델' (openrouter:… / gemini:… / mistral:… / groq:… / ollama:…). Ollama 는 늘 맨 뒤(무료 API 가 다 막혔을 때).
 - 하루에 drafts_per_day 편: 주제(조합)마다 다른 모델이 쓴다(한 번에 같은 모델이 두 편 쓰지 않음, 가장 덜 쓴 모델부터).
 - 쓸 때마다 노트북이 조합의 원문 링크를 새로 읽어 건넨다(저장소엔 원문이 없음). 링크가 없는 구성품(인스타 게시물 등)은 저장된 설명을 쓴다.
 - 문체 흡수: 모든 작가의 지시문에 같은 문체 장부(켜진 규칙·버릇 숫자·자주 바꾼 말·AI 초고→병철 고친 문장 예시·병철의 메모)와
@@ -18,7 +20,7 @@ from app.core import authors
 from app.core.db import get_conn
 from app.modules.chat import models as M
 from app.modules.chat import providers as P
-from app.modules.reference import drafts, essays, reading, store, themes
+from app.modules.reference import drafts, essays, free_llm as FL, reading, store, themes
 
 PROV = "openrouter"
 
@@ -84,7 +86,9 @@ def free_catalog(q: str = "") -> list[dict]:
 
 def add_writer(key: str, label: Optional[str] = None) -> dict:
     prov, mid = M.split_key(key)
-    m = next((x for x in M.catalog(prov).get("models", []) if x["model_id"] == mid), None)
+    if prov != PROV and not FL.is_channel(prov):
+        raise WriterError(f"모르는 통로: {prov} — openrouter 또는 config/ai_providers.json free_channels 의 이름.")
+    m = next((x for x in M.catalog(prov).get("models", []) if x["model_id"] == mid), None) if prov == PROV else None
     if m and not is_free(m):
         raise WriterError(f"{mid} 는 무료 모델이 아닙니다 — 초고 작가는 무료 모델만 (돈이 들지 않게).")
     n = (_q("SELECT COALESCE(MAX(sort), 0) AS s FROM essay_writers")[0]["s"] or 0) + 10
@@ -241,21 +245,49 @@ def parse_draft(text: str, fallback_title: str) -> tuple[str, str]:
 
 # ---------------------------------------------------------------- 쓰기
 
+def ready(w: dict) -> bool:
+    """지금 이 작가를 부를 수 있나 (키·Ollama 켜짐·잠시 쉬는 중 아님)."""
+    prov, mid = M.split_key(w["key"])
+    if M.cooling(mid):
+        return False
+    if prov == PROV:
+        return P.has_key(PROV)
+    return FL.usable(prov)[0] if FL.is_channel(prov) else False
+
+
+def _local(w: dict) -> bool:
+    return FL.is_local(M.split_key(w["key"])[0])
+
+
 def pick(exclude: set) -> Optional[dict]:
-    cands = [w for w in writers(include_off=False) if w["key"] not in exclude]
-    cands.sort(key=lambda w: (w["drafts"], w["last_at"] or "", w["sort"]))
+    """가장 덜 쓴 작가부터. 노트북 Ollama 는 늘 맨 뒤(무료 API 가 모두 막혔을 때만)."""
+    cands = [w for w in writers(include_off=False) if w["key"] not in exclude and ready(w)]
+    cands.sort(key=lambda w: (_local(w), w["drafts"], w["last_at"] or "", w["sort"]))
     return cands[0] if cands else None
 
 
-def _call(w: dict, messages: list[dict]) -> dict:
+def budget_for(w: dict) -> dict:
+    prov = M.split_key(w["key"])[0]
+    if prov == PROV:
+        return {"source_chars": int(wcfg().get("source_chars") or 9000), "style_chars": 7000,
+                "max_tokens": int(wcfg().get("max_tokens") or 6000)}
+    return FL.budget(prov)
+
+
+def _call(w: dict, messages: list[dict], b: dict) -> dict:
     prov, mid = M.split_key(w["key"])
+    if prov != PROV:
+        return FL.chat(prov, mid, messages, b["max_tokens"])
     over = {"provider": {"data_collection": "allow" if wcfg().get("allow_data_collection", True) else "deny",
                          "require_parameters": False}}
-    return P.stream(prov, mid, messages, None, max_tokens=int(wcfg().get("max_tokens") or 6000), timeout_s=300,
-                    body_override=over)
+    return P.stream(prov, mid, messages, None, max_tokens=b["max_tokens"], timeout_s=300, body_override=over)
 
 
-def write(task: dict, used: set, tries: int = 3) -> dict:
+def _trim(srcs: list[dict], n: int) -> list[dict]:
+    return [{**s, "text": (s["text"] or "")[:n]} for s in srcs]
+
+
+def write(task: dict, used: set, tries: int = 5) -> dict:
     """task = {"kind": 다시 쓰기/요청/새 조합, "combo_id", "piece_id", "prefer"} → 초고 한 편."""
     combo = themes.get_combo(task["combo_id"]) if task.get("combo_id") else None
     srcs = sources_for(combo) if combo else []
@@ -269,31 +301,41 @@ def write(task: dict, used: set, tries: int = 3) -> dict:
         mine = next((v for v in reversed(vs) if v["author"] == "byeong" and (not ai or v["n"] > ai["n"])), None)
         rewrite = {"ai": ai["body"] if ai else "", "mine": mine["body"] if mine else None,
                    "comments": [c for c in g["comment_list"] if c["status"] == "열림"]}
-    messages = build_messages(combo, srcs, style_block(), rewrite, task.get("note"))
+    styles: dict[int, str] = {}
     errors = []
     order = []
     if task.get("prefer"):
         pw = next((w for w in writers(include_off=False) if w["who"] == task["prefer"]), None)
-        if pw and pw["key"] not in used:
+        if pw and pw["key"] not in used and ready(pw):
             order.append(pw)
     for _ in range(tries):
         w = order.pop(0) if order else pick(used | {e["key"] for e in errors})
         if not w:
             break
         t0 = time.monotonic()
+        b = budget_for(w)
+        if b["style_chars"] not in styles:
+            styles[b["style_chars"]] = style_block(b["style_chars"])
+        messages = build_messages(combo, _trim(srcs, b["source_chars"]), styles[b["style_chars"]], rewrite, task.get("note"))
         try:
-            r = _call(w, messages)
-            title, body = parse_draft(r.get("text") or "", (combo or {}).get("title") or "초고")
+            r = _call(w, messages, b)
+            title, body = parse_draft(FL.clean(r.get("text") or ""), (combo or {}).get("title") or "초고")
             if len(body) < 600:
                 raise WriterError(f"답이 너무 짧습니다 ({len(body)}자)")
         except (P.ProviderError, WriterError) as e:
+            mid = M.split_key(w["key"])[1]
+            sw = P.switch_reason(getattr(e, "status", None), str(e))
+            if sw:                                        # 429·바쁨 등 → 그 모델을 잠시 쉬게 (오늘 다른 초고에서도 건너뜀)
+                M.cool(mid, sw[1], sw[0])
+            elif getattr(e, "status", None) == 413:      # 한 번에 건네는 양이 그 통로 무료 한도보다 큼
+                M.cool(mid, 6 * 3600, "요청이 너무 큼")
             _x("UPDATE essay_writers SET fails = fails + 1, last_error = ? WHERE key = ?", (str(e)[:300], w["key"]))
             if P.is_app_only(str(e)):   # 특정 앱 전용 무료 모델 → 작가에서 끄고 다시 고르지 않음 (v22)
                 M.mark_app_only(M.split_key(w["key"])[1])
                 _x("UPDATE essay_writers SET enabled = 0 WHERE key = ?", (w["key"],))
             errors.append({"key": w["key"], "error": str(e)})
             continue
-        note = (f"{w['label']} (무료) · 글감 {len(srcs)}편(원문 {sum(1 for s in srcs if s['full'])}) · "
+        note = (f"{w['label']} (무료{' · 노트북' if _local(w) else ''}) · 글감 {len(srcs)}편(원문 {sum(1 for s in srcs if s['full'])}) · "
                 f"{round(time.monotonic() - t0)}초 · 토큰 {((r.get('usage') or {}).get('prompt_tokens') or 0)}→"
                 f"{((r.get('usage') or {}).get('completion_tokens') or 0)}")
         saved = drafts.save_claude_version(body, "에세이", title, combo_id=task.get("combo_id"), piece_id=task.get("piece_id"),
@@ -304,7 +346,8 @@ def write(task: dict, used: set, tries: int = 3) -> dict:
         return {"ok": True, "kind": task["kind"], "piece_id": saved["id"], "title": saved["title"], "writer": w["label"],
                 "who": w["who"], "errors": errors}
     raise WriterError("쓸 수 있는 무료 모델이 없었습니다: " + "; ".join(f"{e['key']}: {e['error'][:120]}" for e in errors) if errors
-                      else "켜진 무료 작가가 없습니다 — '초고 작가'에서 모델을 넣어 주세요.")
+                      else "지금 부를 수 있는 무료 작가가 없습니다 — 키가 있는 통로가 없거나 모두 잠시 막힘 "
+                           "(config/무료_LLM_설정방법.txt, '초고 작가'에서 확인).")
 
 
 def todo(n: int) -> list[dict]:
@@ -329,9 +372,11 @@ def todo(n: int) -> list[dict]:
 
 def run(n: Optional[int] = None) -> dict:
     n = int(n or essays.config().get("drafts_per_day") or 2)
-    if not P.has_key(PROV):
-        raise WriterError("OpenRouter 키가 없습니다 — .env 에 OPENROUTER_API_KEY (config/OpenRouter_설정방법.txt).")
+    FL.sync_writers()
     seed_writers()
+    if not any(ready(w) for w in writers(include_off=False)):
+        raise WriterError("부를 수 있는 무료 작가가 없습니다 — .env 에 GEMINI_API_KEY·MISTRAL_API_KEY·GROQ_API_KEY 중 하나, "
+                          "또는 노트북에 Ollama (config/무료_LLM_설정방법.txt). OpenRouter 키도 됩니다.")
     used: set = set()
     done, errors = [], []
     for t in todo(n):

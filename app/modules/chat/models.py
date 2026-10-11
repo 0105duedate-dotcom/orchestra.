@@ -60,7 +60,10 @@ def who_for(key: str) -> str:
     if key == CLAUDE_KEY:
         return "claude"
     prov, mid = split_key(key)
-    vendor = (P.providers().get(prov) or {}).get("vendor")
+    ch = P.providers().get(prov) or P.channels().get(prov) or {}
+    vendor = ch.get("vendor")
+    if ch.get("local"):
+        mid = mid.replace(":", "-")      # Ollama 'qwen3:8b' — 크기 꼬리를 살림 (ai_who 는 ':' 뒤를 버림)
     if vendor and "/" not in mid:
         mid = f"{vendor}/{mid}"
     return authors.ai_who(mid)

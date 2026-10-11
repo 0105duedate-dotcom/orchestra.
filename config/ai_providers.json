@@ -43,6 +43,85 @@
       "body": {"stream_options": {"include_usage": true}}
     }
   },
+  "free_channels": {
+    "_설명": [
+      "v23 (병철 요청 2026-10-11): OpenRouter 를 거치지 않는 무료 통로. 지금은 영어 에세이 공장(초고 작가·분류 예비·새 주제 이름 짓기)만 쓴다 — AI 대화창은 그대로.",
+      "키는 .env 에만(key_env 이름). 키가 없는 통로는 저절로 건너뛴다. local=true(Ollama)는 키 없이 노트북에서 돌고, 무료 API 가 모두 막혔을 때 마지막 예비로 쓴다.",
+      "prefer = 그 통로의 모델 목록(/models)에서 고를 순서(정규식, 앞의 것부터). 맞는 것이 여럿이면 숫자(버전)가 큰 것. avoid = 이름에 들어 있으면 뺀다.",
+      "budget = 한 번에 건네는 양: source_chars(글감 하나당 원문 글자), style_chars(문체 장부 글자), max_tokens(답 길이). 무료 한도가 작은 통로는 작게.",
+      "설정 방법: config/무료_LLM_설정방법.txt"
+    ],
+    "gemini": {
+      "label": "Google Gemini (무료)",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "key_env": "GEMINI_API_KEY",
+      "vendor": "google",
+      "signup": "https://aistudio.google.com/apikey",
+      "prefer": ["^gemini-[0-9.]+-flash$", "^gemini-[0-9.]+-flash-latest$", "^gemini-flash-latest$", "^gemma-[0-9.]+"],
+      "avoid": ["lite", "image", "tts", "live", "audio", "embedding", "preview", "exp", "thinking", "aqa", "veo", "imagen", "native"],
+      "budget": {"source_chars": 9000, "style_chars": 7000, "max_tokens": 8000},
+      "classify": true
+    },
+    "mistral": {
+      "label": "Mistral (무료 체험 요금제)",
+      "base_url": "https://api.mistral.ai/v1",
+      "key_env": "MISTRAL_API_KEY",
+      "vendor": "mistralai",
+      "signup": "https://console.mistral.ai/api-keys",
+      "prefer": ["^mistral-large-latest$", "^mistral-medium-latest$", "^mistral-small-latest$"],
+      "avoid": ["embed", "moderation", "ocr", "codestral", "devstral", "pixtral", "voxtral", "saba"],
+      "budget": {"source_chars": 8000, "style_chars": 6000, "max_tokens": 6000},
+      "classify": true
+    },
+    "groq": {
+      "label": "Groq (무료)",
+      "base_url": "https://api.groq.com/openai/v1",
+      "key_env": "GROQ_API_KEY",
+      "vendor": "groq",
+      "signup": "https://console.groq.com/keys",
+      "prefer": ["^groq/compound$", "gpt-oss-120b", "qwen", "llama-3.3-70b"],
+      "avoid": ["whisper", "guard", "tts", "playai", "orpheus", "safeguard", "mini", "prompt"],
+      "budget": {"source_chars": 4000, "style_chars": 3500, "max_tokens": 5000},
+      "body": {"stream_options": {"include_usage": true}},
+      "classify": false,
+      "_메모": "Groq 무료는 모델마다 '분당 토큰'이 작다(gpt-oss-120b 8천). 긴 초고는 분당 7만인 groq/compound 를 먼저 쓴다."
+    },
+    "_예시_cerebras": {
+      "label": "Cerebras",
+      "base_url": "https://api.cerebras.ai/v1",
+      "key_env": "CEREBRAS_API_KEY",
+      "vendor": "cerebras",
+      "signup": "https://cloud.cerebras.ai",
+      "prefer": ["qwen", "gpt-oss", "llama"],
+      "budget": {"source_chars": 6000, "style_chars": 5000, "max_tokens": 6000},
+      "_메모": "2026-09부터 결제 수단을 넣어야 30일짜리 5달러 체험 크레딧이 나옴 — 완전 무료가 아니라 꺼 둠. 쓰려면 이름에서 '_예시_'를 지운다."
+    },
+    "ollama": {
+      "label": "Ollama (노트북, 0원)",
+      "local": true,
+      "host": "http://127.0.0.1:11434",
+      "host_env": "OLLAMA_HOST",
+      "vendor": "ollama",
+      "signup": "https://ollama.com/download",
+      "prefer": ["exaone", "qwen3", "qwen2.5", "gemma3", "gemma", "llama3"],
+      "avoid": ["embed", "bge", "vision", "-vl", "coder", "guard", "minilm"],
+      "num_ctx": 16384,
+      "think": false,
+      "timeout_s": 1800,
+      "budget": {"source_chars": 5000, "style_chars": 4000, "max_tokens": 4500},
+      "classify": true
+    }
+  },
+  "free_classifier_order": ["gemini", "mistral", "ollama"],
+  "jev_direct": {
+    "_설명": "Jev 를 OpenRouter 없이 TypeSafe 에서 바로 부르기. .env 에 TYPESAFE_API_KEY 가 있으면 이쪽을 먼저 쓴다(가입 때 5달러 크레딧 ≈ 1억 2천만 토큰). 없으면 OpenRouter, 둘 다 없으면 무료 LLM 이 대신 분류.",
+    "label": "TypeSafe (Jev 직접)",
+    "url": "https://api.typesafe.ai/v1/systemone",
+    "key_env": "TYPESAFE_API_KEY",
+    "model": "jev-latest",
+    "price_in_per_m": 0.042,
+    "signup": "https://console.typesafe.ai"
+  },
   "featured": ["openai", "google", "x-ai", "deepseek", "qwen", "moonshotai", "z-ai", "mistralai", "meta-llama"],
   "monthly_limit_usd_default": 10,
   "router": {

@@ -7,6 +7,11 @@
   3) 조합(make_combos): 한 주제에 서로 다른 매체 3개 이상이 모이면 매체마다 가장 맞는 글 하나씩 골라 조합(ref_combos)을 만든다.
   4) 초고는 essay_writer.py (무료 모델이 원문을 새로 읽어 씀).
 이름표: Jev 가 만든 것 = 'ai:typesafe/jev-1.13'.
+v23 (병철 요청 2026-10-11, OpenRouter 없이도 돌게):
+  - Jev 통로 = TypeSafe 직접(TYPESAFE_API_KEY) → OpenRouter. 둘 다 없거나 키·잔액 문제면 무료 LLM(free_llm.decide)이 같은 질문에 답해 대신 분류
+    (그 글의 이름표는 그 모델, essays.jev 에 _by 로 남김).
+  - 주제 짓기(propose_themes): Jev 는 새 주제를 못 만들므로, 어느 주제에도 안 든 글들을 무료 LLM 이 읽고 여러 글을 묶는 새 주제를 지어
+    ref_themes 에 넣은 뒤 그 글들을 바로 다시 분류한다. Claude 는 검토(합치기·이름 고치기)만.
 """
 from __future__ import annotations
 
@@ -258,11 +263,7 @@ def index_one(eid: int) -> dict:
         return {"id": eid, "status": "건너뜀", "words": words}
     trows = _q("SELECT id, name, description FROM ref_themes ORDER BY id")
     state = {"title": page.get("title") or e["title"], "site": page.get("site") or e["site"] or "", "text": text}
-    try:
-        res = jev.decide(state, _questions(trows), model=jc.get("model"))
-    except jev.JevError as ex:
-        _x("UPDATE essays SET error = ? WHERE id = ?", (str(ex)[:300], eid))
-        raise EssayError(str(ex))
+    res = _classify(eid, state, _questions(trows), jc)
     A = res["answers"]
     keep_p = jev.p_yes(A.get("keep"))
     medium, medium_p = jev.picked(A.get("medium"))
@@ -279,21 +280,25 @@ def index_one(eid: int) -> dict:
     slim = {k: {kk: vv for kk, vv in (v or {}).items() if kk in ("choice", "noul", "score", "confidence")} for k, v in A.items()
             if isinstance(v, dict)}
     ref_id = None
-    who = jev_who()
+    who = res.get("who") or jev_who()
+    if res.get("who"):
+        slim["_by"] = res["who"]
     if keep and medium in TOPICS:
         try:
             ref = store.insert_reference(who, topic=medium, title=state["title"][:300], permalink=e["url"],
                                          author=page.get("author") or e["author"], keywords=[g["name"] for g in got[:6]],
                                          source="web", medium="글", site=state["site"][:120] or None,
-                                         note="영어 에세이 공장 — Jev 분류 (원문·요약 저장 안 함)",
-                                         description=(f"영어 에세이 · {state['site'] or e['source'] or ''} · Jev 분류: {medium}"
+                                         note=f"영어 에세이 공장 — {'Jev' if not res.get('who') else '무료 LLM'} 분류 (원문·요약 저장 안 함)",
+                                         description=(f"영어 에세이 · {state['site'] or e['source'] or ''} · "
+                                                      f"{'Jev' if not res.get('who') else '무료 LLM'} 분류: {medium}"
                                                       + (f" · 주제 {', '.join(g['name'] for g in got[:4])}" if got else "")
                                                       + " — 원문은 링크에서 (요약 없음)"))
             ref_id = ref["id"]
         except store.DuplicateReference as d:
             ref_id = d.existing_id
         if ref_id and got:
-            themes.assign(ref_id, [{"name": g["name"], "reason": f"Jev {g['p']:.0%}", "weight": 1 if g["p"] >= 0.8 else 0.5}
+            tag = "Jev" if not res.get("who") else "무료 LLM"
+            themes.assign(ref_id, [{"name": g["name"], "reason": f"{tag} {g['p']:.0%}", "weight": 1 if g["p"] >= 0.8 else 0.5}
                                    for g in got[:6]], who)
     _x("""UPDATE essays SET status = ?, words = ?, medium = ?, medium_p = ?, keep_p = ?, depth = ?, fit = ?, themes = ?, jev = ?,
           cost_usd = cost_usd + ?, ref_id = COALESCE(?, ref_id), error = NULL, title = ?, author = COALESCE(author, ?),
@@ -301,6 +306,35 @@ def index_one(eid: int) -> dict:
        (status, words, medium, medium_p, keep_p, depth, fit, json.dumps(got, ensure_ascii=False), json.dumps(slim, ensure_ascii=False),
         res["cost_usd"], ref_id, state["title"][:300], page.get("author"), eid))
     return {"id": eid, "status": status, "medium": medium, "keep_p": keep_p, "themes": got, "cost_usd": res["cost_usd"], "ref_id": ref_id}
+
+
+def can_classify() -> bool:
+    from app.modules.chat import jev
+    from app.modules.reference import free_llm
+    return jev.available() or bool(free_llm.order("classify"))
+
+
+def _classify(eid: int, state: dict, questions: dict, jc: dict) -> dict:
+    """Jev(TypeSafe 직접 → OpenRouter) → 안 되면(키 없음·잔액·한도) 무료 LLM 이 같은 질문에 답함."""
+    from app.modules.chat import jev
+    from app.modules.reference import free_llm
+    err = None
+    if jev.available():
+        try:
+            return jev.decide(state, questions, model=jc.get("model"))
+        except jev.JevError as ex:
+            err = str(ex)
+            if not any(w in err for w in ("키", "잔액", "한도", "401", "402", "크레딧", "닿지 못", "답하지 않")):
+                _x("UPDATE essays SET error = ? WHERE id = ?", (err[:300], eid))
+                raise EssayError(err)
+    if jc.get("free_fallback", True):
+        try:
+            return free_llm.decide(state, questions, max_text=int(jc.get("free_max_chars") or 14000))
+        except free_llm.FreeError as ex:
+            err = (err + " / " if err else "") + str(ex)
+    msg = err or "분류할 통로가 없습니다 — Jev 키(TYPESAFE_API_KEY·OPENROUTER_API_KEY)나 무료 LLM(config/무료_LLM_설정방법.txt)."
+    _x("UPDATE essays SET error = ? WHERE id = ?", (msg[:300], eid))
+    raise EssayError(msg)
 
 
 def index(limit: Optional[int] = None) -> dict:
@@ -318,6 +352,75 @@ def index(limit: Optional[int] = None) -> dict:
     log_run("분류", not errors, {"done": len(done), "kept": sum(1 for d in done if d["status"] == "분류됨"),
                                  "cost_usd": cost, "errors": errors[:10]})
     return {"done": done, "errors": errors, "cost_usd": cost}
+
+
+# ---------------------------------------------------------------- 2-1) 새 주제 짓기 (무료 LLM)
+
+THEME_GUIDE = """너는 병철의 글감 서가를 정리하는 사서다. 아래 영어 에세이들은 기존 주제 어디에도 들지 못했다.
+여러 글을 함께 묶을 '내용 주제'를 지어라. 주제 = 그 글들이 공통으로 묻는 인간적 물음 (예: '기억과 시간', '몸이 아는 것', '확신과 의심 사이').
+- 주제마다 서로 다른 글 2편 이상을 묶는다. 한 편만 맞는 주제는 만들지 않는다.
+- 영화·음악·책·철학을 가로질러 이어질 만한 보편적인 물음일수록 좋다. 매체 이름(영화, 음악)이나 사람 이름은 주제가 아니다.
+- 이름은 한국어 20자 이하, 설명은 한국어 한두 문장(무엇을 묻는 주제인가).
+- 아래 '기존 주제'와 뜻이 같으면 새로 만들지 말고 existing 에 그 이름을 그대로 쓴다.
+- 최대 MAXN개. 묶을 것이 없으면 빈 목록.
+JSON 하나로만 답한다: {"themes": [{"name": "...", "description": "...", "existing": null 또는 "기존 주제 이름", "essays": [글 번호, ...]}]}"""
+
+
+def propose_themes(limit: int = 12, max_new: int = 3, reindex: bool = True) -> dict:
+    """주제 없이 담긴 글(분류됨·themes 빈 것)을 무료 LLM 이 읽고 새 주제를 지음 → ref_themes → 그 글들을 다시 분류(새 주제 질문이 붙음)."""
+    from app.modules.reference import free_llm
+    rows = _q("SELECT id, url, title, site, medium FROM essays WHERE status = '분류됨' AND themes = '[]' ORDER BY id DESC LIMIT ?", (limit,))
+    if len(rows) < 2:
+        return {"made": [], "reindexed": [], "note": "주제 없는 글이 2편 미만"}
+    docs = []
+    for i, r in enumerate(rows, 1):
+        try:
+            page = reading.fetch_web_text(r["url"], max_chars=2500)
+            ex = re.sub(r"\s+", " ", page.get("text") or "")[:1400]
+        except store.ReferenceRuleError:
+            ex = ""
+        docs.append(f"[{i}] ({r['medium'] or '?'}) {r['title']} — {r['site'] or ''}\n{ex}")
+    existing = [t["name"] for t in _q("SELECT name FROM ref_themes ORDER BY id")]
+    system = THEME_GUIDE.replace("MAXN", str(max_new))
+    user = "기존 주제: " + (", ".join(existing) if existing else "(없음)") + "\n\n글들:\n" + "\n\n".join(docs)
+    try:
+        raw, who = free_llm.ask_json(system, user, max_tokens=3000, kind="classify")
+    except free_llm.FreeError as ex:
+        log_run("주제", False, {"error": str(ex)[:300]})
+        raise EssayError(str(ex))
+    made, touched = [], set()
+    for t in (raw.get("themes") if isinstance(raw, dict) else None) or []:
+        if len(made) >= max_new or not isinstance(t, dict):
+            continue
+        ids = []
+        for n in t.get("essays") or []:
+            try:
+                k = int(n)
+            except (TypeError, ValueError):
+                continue
+            if 1 <= k <= len(rows) and rows[k - 1]["id"] not in ids:
+                ids.append(rows[k - 1]["id"])
+        if len(ids) < 2:
+            continue
+        name = (t.get("existing") or t.get("name") or "").strip()
+        if not name or len(name) > 40:
+            continue
+        try:
+            th = themes.ensure_theme(name, who, (t.get("description") or "").strip()[:300] or None)
+        except store.ReferenceRuleError:
+            continue
+        made.append({"id": th["id"], "name": th["name"], "new": name not in existing, "essays": ids})
+        touched.update(ids)
+    redone = []
+    if reindex and touched:
+        for eid in sorted(touched):
+            _x("UPDATE essays SET status = '새로' WHERE id = ?", (eid,))
+            try:
+                redone.append(index_one(eid))
+            except EssayError as ex:
+                redone.append({"id": eid, "error": str(ex)[:200]})
+    log_run("주제", True, {"made": made, "by": who, "reindexed": len(redone)})
+    return {"made": made, "by": who, "reindexed": redone}
 
 
 # ---------------------------------------------------------------- 3) 조합

@@ -730,13 +730,20 @@ def essay_review_plan(limit: Annotated[int, Field(ge=1, le=60, description="몇 
     """[v21 영어 에세이 공장 — Claude 검토용] 현황(상태별 수·이번 달 Jev 비용·조합 수) · Jev 가 어느 주제에도 넣지 못한 글(no_theme: 제목·링크·매체)
     · 최근 작업 기록(모으기·분류·조합·초고, 오류) · 초고 작가(무료 모델)별 병철이 고친 정도(by_model, 낮을수록 병철 문체에 가까움).
     할 일: no_theme 가 쌓이면 링크를 읽고(fetch_web_text) 여러 글을 묶을 새 내용 주제를 set_theme 로 만든 뒤 essay_reclassify 로 다시 분류시킨다.
+    v23: 무료 LLM 이 먼저 주제를 짓는다(공장의 '주제' 단계) — Claude 는 그 주제(ai_themes)를 보고 합치기(merge_themes)·이름 고치기만.
+    channels = OpenRouter 밖 무료 통로(키·켜짐·고른 모델), jev = Jev 통로 순서.
     원문 요약을 저장하지 않는다(병철 요청: 링크 + 분류표만)."""
     st = ref_essays.stats()
     no_theme = [{k: e[k] for k in ("id", "title", "url", "site", "medium", "keep_p", "depth", "fit")}
                 for e in ref_essays.list_essays("분류됨", 300) if not e["themes"]][:limit]
     prof = ref_drafts.style_profile("에세이", 0)
     from app.modules.reference import essay_writer
-    return {"stats": st, "no_theme": no_theme, "by_model": prof.get("by_model", []),
+    from app.modules.chat import jev as _jev
+    from app.modules.reference import free_llm as _fl
+    ai_themes = [{k: t.get(k) for k in ("id", "name", "description", "created_by")} for t in ref_themes.list_themes()
+                 if str(t.get("created_by") or "").startswith("ai:") and t.get("created_by") != ref_essays.jev_who()][-15:]
+    return {"stats": st, "no_theme": no_theme, "by_model": prof.get("by_model", []), "ai_themes": ai_themes,
+            "channels": _fl.status(), "jev": _jev.channels(),
             "writers": [{k: w[k] for k in ("key", "label", "enabled", "drafts", "fails", "last_error")} for w in essay_writer.writers()],
             "style_reviews_waiting": len(ref_drafts.pending_reviews())}
 

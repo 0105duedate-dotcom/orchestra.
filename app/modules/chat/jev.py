@@ -6,10 +6,13 @@ Jev 는 글을 쓰지 않는다. 우리가 정한 질문에 '고른 답 + 확률
   score  = 낮음→높음 단계 (criteria [단계 설명, …]) → score(확률 가중 위치 0..n-1)·confidence·probabilities
 요금은 읽는 쪽(입력)만, 100만 토큰당 몇 센트 — 응답 usage.cost(달러)를 그대로 쓴다.
 한 요청에 같은 글(state)에 대한 질문을 여러 개 묶는다(서로의 답은 못 봄). 질문이 많으면 나눠 보낸다.
+v23 (병철 요청 2026-10-11): OpenRouter 없이도 — .env 에 TYPESAFE_API_KEY 가 있으면 TypeSafe 에 바로(POST api.typesafe.ai/v1/systemone,
+같은 질문 모양, 응답에 cost 가 없어 input_tokens × price_in_per_m 로 셈). 순서: TypeSafe 직접 → OpenRouter. 키·잔액 문제면 다음 통로.
 """
 from __future__ import annotations
 
 import json
+import os
 from typing import Any, Optional
 
 from app.modules.chat import providers as P
@@ -24,8 +27,43 @@ class JevError(Exception):
     pass
 
 
+DIRECT = "typesafe"
+
+
+def _direct() -> dict:
+    return P.config().get("jev_direct") or {}
+
+
+def _direct_key() -> Optional[str]:
+    env = _direct().get("key_env") or "TYPESAFE_API_KEY"
+    return (os.environ.get(env) or "").strip() or None
+
+
+def channels() -> list[str]:
+    """Jev 를 부를 수 있는 통로 (먼저 쓸 것부터)."""
+    out = []
+    if _direct_key() and _direct().get("url"):
+        out.append(DIRECT)
+    if P.has_key("openrouter"):
+        out.append("openrouter")
+    return out
+
+
+def available() -> bool:
+    return bool(channels())
+
+
 def _url(prov: str = "openrouter") -> str:
+    if prov == DIRECT:
+        return _direct().get("url")
     return (P.get(prov).get("decisions_url") or DEFAULT_URL).strip()
+
+
+def _model_for(prov: str, model: str) -> str:
+    """OpenRouter 이름(typesafe/jev-1.13) ↔ TypeSafe 이름(jev-1.13 / jev-latest)."""
+    if prov == DIRECT:
+        return _direct().get("model") or (model.split("/", 1)[-1] if model else "jev-latest")
+    return model if "/" in model else f"typesafe/{model}"
 
 
 def noul(instructions: str, yes: str, no: str) -> dict:
@@ -42,10 +80,15 @@ def score(instructions: str, levels: list[str]) -> dict:
 
 def _post(state: dict, questions: dict, model: str, prov: str, timeout_s: float) -> dict:
     import httpx
-    label = P.get(prov).get("label", prov)
-    body = {"model": model, "state": state, "questions": questions}
+    if prov == DIRECT:
+        label = _direct().get("label", "TypeSafe")
+        headers = {"Authorization": f"Bearer {_direct_key()}", "Content-Type": "application/json"}
+    else:
+        label = P.get(prov).get("label", prov)
+        headers = P._headers(prov)
+    body = {"model": _model_for(prov, model), "state": state, "questions": questions}
     try:
-        r = httpx.post(_url(prov), headers=P._headers(prov), json=body, timeout=timeout_s)
+        r = httpx.post(_url(prov), headers=headers, json=body, timeout=timeout_s)
     except httpx.TimeoutException:
         raise JevError(f"Jev 가 {int(timeout_s)}초 안에 답하지 않았습니다.")
     except httpx.HTTPError as e:
@@ -57,16 +100,41 @@ def _post(state: dict, questions: dict, model: str, prov: str, timeout_s: float)
             msg = r.text
         raise JevError(P.friendly(r.status_code, str(msg)[:400], label))
     try:
-        return r.json()
+        res = r.json()
     except ValueError:
         raise JevError("Jev 응답을 읽지 못했습니다 (JSON 아님).")
+    if prov == DIRECT and isinstance(res, dict):     # TypeSafe 직접은 usage 에 돈이 없어 토큰으로 셈
+        u = res.get("usage") if isinstance(res.get("usage"), dict) else {}
+        if u.get("cost") is None:
+            u["cost"] = int(u.get("input_tokens") or 0) * float(_direct().get("price_in_per_m") or 0.042) / 1_000_000
+        res["usage"] = u
+    return res
 
 
-def decide(state: dict, questions: dict, model: Optional[str] = None, prov: str = "openrouter",
+_MONEY = ("키", "잔액", "한도", "401", "402", "크레딧")
+
+
+def decide(state: dict, questions: dict, model: Optional[str] = None, prov: Optional[str] = None,
            timeout_s: float = 60.0) -> dict:
-    """질문들에 답 받기 → {"answers": {이름: 답}, "cost_usd", "input_tokens", "raw": [응답 id…]}."""
+    """질문들에 답 받기 → {"answers": {이름: 답}, "cost_usd", "input_tokens", "raw": [응답 id…], "channel"}.
+    prov 를 주지 않으면 channels() 순서(TypeSafe 직접 → OpenRouter), 키·잔액 문제면 다음 통로로."""
     if not questions:
-        return {"answers": {}, "cost_usd": 0.0, "input_tokens": 0, "raw": []}
+        return {"answers": {}, "cost_usd": 0.0, "input_tokens": 0, "raw": [], "channel": None}
+    order = [prov] if prov else channels()
+    if not order:
+        raise JevError("Jev 키가 없습니다 — .env 에 TYPESAFE_API_KEY(TypeSafe 직접) 또는 OPENROUTER_API_KEY.")
+    last: Optional[JevError] = None
+    for ch in order:
+        try:
+            return {**_decide(state, questions, model, ch, timeout_s), "channel": ch}
+        except JevError as e:
+            last = e
+            if not any(w in str(e) for w in _MONEY):
+                raise
+    raise last  # type: ignore[misc]
+
+
+def _decide(state: dict, questions: dict, model: Optional[str], prov: str, timeout_s: float) -> dict:
     names = list(questions)
     answers: dict[str, Any] = {}
     cost, tin, ids = 0.0, 0, []

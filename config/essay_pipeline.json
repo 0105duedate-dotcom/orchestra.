@@ -3,7 +3,8 @@
     "영어 에세이 공장 (v20, 병철 요청 2026-10-10): 모으기(사이트 새 글 목록) → Jev 분류 → 조합 → 무료 모델 초고 → 병철이 고침 → 워드 저장.",
     "저장소에는 링크 + Jev 분류표만 남긴다(원문·요약 없음). 초고를 쓸 때마다 노트북이 원문을 새로 읽어 모델에게 건넨다.",
     "사이트: feed 가 있으면 그 주소, 없으면 home 에서 RSS 주소를 찾아 쓴다. medium = 이 사이트 글이 주로 어느 매체인지(Jev 가 글마다 다시 정함).",
-    "숫자: collect_per_day(하루에 새로 담을 후보 수), index_per_day(Jev 가 하루에 분류할 수), drafts_per_day(하루 초고 수 — 주제마다 다른 모델)."
+    "숫자: collect_per_day(하루에 새로 담을 후보 수), index_per_day(Jev 가 하루에 분류할 수), drafts_per_day(하루 초고 수 — 주제마다 다른 모델).",
+    "v23 (2026-10-11): OpenRouter 없이도 돈다 — 초고 작가·분류 예비·주제 짓기에 무료 통로(Gemini·Mistral·Groq 무료 API, 마지막 예비 노트북 Ollama). 통로 설정은 config/ai_providers.json free_channels, 방법은 config/무료_LLM_설정방법.txt"
   ],
   "collect_per_day": 24,
   "per_source": 3,
@@ -15,7 +16,10 @@
     "model": "typesafe/jev-1.13",
     "max_chars": 60000,
     "keep_threshold": 0.55,
-    "theme_threshold": 0.6
+    "theme_threshold": 0.6,
+    "free_fallback": true,
+    "free_max_chars": 14000,
+    "_메모": "v23: Jev 통로 = TypeSafe 직접(.env TYPESAFE_API_KEY) → OpenRouter. 둘 다 안 되면 free_fallback=true 일 때 무료 LLM(config/ai_providers.json free_channels)이 같은 질문에 답해 대신 분류(원문 앞 free_max_chars 자만)."
   },
   "writers": {
     "auto_pick": 4,

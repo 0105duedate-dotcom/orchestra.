@@ -547,7 +547,8 @@ _JOB: dict = {"step": None, "started": None, "result": None}
 def _job(step: str, n: Optional[int]) -> None:
     import time as _t
     from app.modules.reference import essay_scheduler, essay_writer, essays
-    fns = {"모으기": lambda: essays.collect(n), "분류": lambda: essays.index(n), "조합": lambda: essays.make_combos(n or 4),
+    fns = {"모으기": lambda: essays.collect(n), "분류": lambda: essays.index(n), "주제": lambda: essays.propose_themes(n or 12),
+           "조합": lambda: essays.make_combos(n or 4),
            "초고": lambda: essay_writer.run(n), "하루": lambda: essay_scheduler.run_day(True)}
     lock = essay_scheduler._busy
     if step != "하루" and not lock.acquire(blocking=False):
@@ -568,14 +569,16 @@ def _job(step: str, n: Optional[int]) -> None:
 @router.get("/essays")
 def get_essays(status: Optional[str] = None, limit: int = Query(150, ge=1, le=500)):
     """모은 영어 에세이(링크 + Jev 분류표) · 현황 · 지금 도는 작업."""
-    from app.modules.chat import providers as _P
-    from app.modules.reference import essays
+    from app.modules.chat import jev as _J, providers as _P
+    from app.modules.reference import essays, free_llm as _FL
+    free = _FL.order("classify")
     return {"essays": essays.list_essays(status or None, limit), "stats": essays.stats(), "has_key": _P.has_key("openrouter"),
+            "can": {"jev": _J.channels(), "free": free, "classify": bool(_J.channels() or free), "themes": bool(free)},
             "job": {"step": _JOB["step"], "result": _JOB["result"]}}
 
 
 class EssayJobIn(BaseModel):
-    step: str = Field(pattern="^(모으기|분류|조합|초고|하루)$")
+    step: str = Field(pattern="^(모으기|분류|주제|조합|초고|하루)$")
     n: Optional[int] = Field(None, ge=1, le=50)
 
 
@@ -599,10 +602,21 @@ def post_essay_skip(eid: int, s: EssaySkipIn):
     return _eguard(essays.skip, eid, s.back)
 
 
+@router.get("/essays/channels")
+def get_essay_channels(refresh: bool = False):
+    """v23 OpenRouter 밖 무료 통로(Gemini·Mistral·Groq·Ollama)와 Jev 통로 — 키·켜짐·고른 모델."""
+    from app.modules.chat import jev as _J
+    from app.modules.reference import free_llm as _FL
+    d = _J._direct()
+    return {"channels": _FL.status(refresh), "jev": _J.channels(),
+            "jev_direct": {"label": d.get("label"), "key_env": d.get("key_env"), "signup": d.get("signup")}}
+
+
 @router.get("/essays/writers")
 def get_writers():
     """초고 작가(무료 모델) 목록과 모델마다 병철이 고친 정도."""
-    from app.modules.reference import essay_writer
+    from app.modules.reference import essay_writer, free_llm as _FL
+    _FL.sync_writers()
     essay_writer.seed_writers()
     prof = drafts.style_profile("에세이", 0)
     return {"writers": essay_writer.writers(), "by_model": prof.get("by_model", [])}
