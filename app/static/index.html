@@ -433,6 +433,7 @@
           <span class="tiny" id="op-presetnote"></span>
           <span class="row" style="margin-left:auto"><button type="button" class="send" id="op-run">구성하기</button><span class="tiny" id="op-runinfo"></span></span>
         </div>
+        <div class="opswitch" id="op-switches"></div>
         <div class="opgrid" id="op-sliders"></div>
         <details class="howto">
           <summary class="tiny">이 구성기가 하는 일 (차례대로)</summary>
@@ -446,7 +447,8 @@
             <li><b>후보 줄이기</b> — 500개를 한꺼번에 풀면 노트북에서 너무 오래 걸려서, 섹터마다 '기대 초과 수익 ÷ 변동성'이 높은 종목을 몇 개씩 + SPY + 국채 ETF 만 남깁니다.</li>
             <li><b>효율적 투자선</b> — '위험을 얼마나 싫어하나'를 조금씩 바꿔 가며, 그때마다 '기대 수익 − 위험 벌점'이 가장 큰 비중을 구합니다(공매도 없음, 한 종목·섹터 상한, 국채 하한). 이 점들을 이으면 같은 위험에서 가장 높은 기대 수익의 경계가 됩니다.</li>
             <li><b>하방 검사</b> — 점마다 과거 날들로 CVaR 95%(가장 나쁜 5% 날들의 평균 손실)를 재서 S&amp;P 500 CVaR × 하방 배수 이하인지 봅니다. 최대 낙폭(고점 대비 가장 깊이 빠진 정도)·하락 포착률(S&amp;P 500 이 빠진 날 평균적으로 그 몇 % 빠졌나)도 함께.</li>
-            <li><b>고르기</b> — 하방 한도를 지키면서 상단 목표를 넘는 점 중 <b>변동성이 가장 작은 점</b>. 목표를 못 넘으면 하방 한도 안에서 기대 수익이 가장 큰 점(목표 미달), 하방 한도조차 못 지키면 가장 덜 빠지는 점(한도 초과)을 보여 주고 무엇을 바꾸면 되는지 적습니다.</li>
+            <li><b>지수 펀드 포함/미포함</b> — 포함이면 SPY 자체도 후보라 'S&amp;P 500 을 바탕에 깔고 종목·국채로 보태는' 바구니가 나오기 쉽고, 미포함이면 개별 종목과 국채만으로 S&amp;P 500 을 이기려는 바구니가 됩니다. 비교 기준(S&amp;P 500)은 어느 쪽이든 같습니다.</li>
+            <li><b>고르기</b> — 하방 한도(CVaR, 켜 두면 최대 낙폭까지)를 지키면서 상단 목표를 넘는 점 중 <b>'덜 흔들리게' = 변동성이 가장 작은 점</b>, <b>'더 많이 벌게' = 기대 수익이 가장 큰 점</b>. 목표를 못 넘으면 하방 한도 안에서 기대 수익이 가장 큰 점(목표 미달), 하방 한도조차 못 지키면 가장 덜 빠지는 점(한도 초과)을 보여 주고 무엇을 바꾸면 되는지 적습니다.</li>
             <li><b>검증</b> — 백테스트는 '그때까지의 자료로만' 비중을 정하고 다음 약 3개월을 그대로 들고 가기를 되풀이합니다. 계산 결과(효율적 투자선)는 과거에 맞춰 만든 것이라 늘 좋아 보이므로, 판단은 백테스트로 하세요.</li>
           </ol>
         </details>
@@ -455,6 +457,8 @@
         <div class="row"><b class="ptitle">결과</b><span class="badge" id="op-verdict"></span><span class="tiny" id="op-why"></span>
           <span class="row" style="margin-left:auto"><button type="button" class="mini" id="op-save">상관 실험실 바구니로 저장</button></span></div>
         <form class="row" id="op-saveform" hidden><input type="text" id="op-savename" maxlength="40" placeholder="바구니 이름 (예: 중간 성향 10월)" style="width:220px"><button type="submit" class="mini">저장</button><span class="tiny" id="op-saveinfo"></span></form>
+        <p class="error" id="op-warn" hidden></p>
+        <div class="opgoal" id="op-goal"></div>
         <div class="opcards" id="op-cards"></div>
         <div class="grid2">
           <div><div class="tiny">효율적 투자선 — 점 하나 = 위험 회피 정도 하나. 초록 = 하방 한도 안, ◆ = 고른 비중, ■ = S&amp;P 500</div><div class="chartbox"><canvas id="op-front"></canvas></div></div>
@@ -470,6 +474,7 @@
           <label class="field">기간 <select id="op-btyears"><option value="1">1년</option><option value="2" selected>2년</option><option value="3">3년</option></select></label>
           <button type="button" class="mini" id="op-bt">지금 목표로 백테스트</button><span class="tiny" id="op-btinfo"></span></div>
         <p class="tiny" style="margin:4px 0 0">그때까지의 자료로만 비중을 정하고 다음 63거래일(약 3개월)을 그대로 들고 가기를 되풀이합니다. 지금의 S&amp;P 500 종목으로 과거를 돌리므로 실제보다 좋게 나옵니다(생존 편향). 거래 비용·세금은 빠져 있습니다.</p>
+        <div class="opgoal" id="op-btgoal"></div>
         <div class="opcards" id="op-btcards"></div>
         <div class="chartbox"><canvas id="op-btchart"></canvas></div>
         <div class="tscroll"><table class="ftable" id="op-btsteps"></table></div>

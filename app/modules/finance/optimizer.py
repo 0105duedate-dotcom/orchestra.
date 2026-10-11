@@ -53,7 +53,11 @@ PRESETS = {   # down = S&P 500 CVaR 의 몇 배까지, excess = S&P 500 + %p, ma
     "중간": {"down": 1.00, "excess": 3.0, "max_w": 0.08, "sector_max": 0.30, "min_bond": 0.00, "trust": 0.4},
     "공격": {"down": 1.25, "excess": 5.0, "max_w": 0.12, "sector_max": 0.40, "min_bond": 0.00, "trust": 0.5},
 }
-DEFAULTS = {**PRESETS["중간"], "vol_cap": None, "fund_max": 0.60, "per_sector": 5, "lookback": "3y", "min_hold": 0.005, "erp": 5.0}
+DEFAULTS = {**PRESETS["중간"], "vol_cap": None, "fund_max": 0.60, "per_sector": 5, "lookback": "3y", "min_hold": 0.005, "erp": 5.0,
+            "include_index": True, "mdd_check": True, "pick": "safe"}
+# include_index(v24.1): 지수 펀드(SPY)를 후보에 넣을까 — 빼면 '지수를 직접 사지 않고' 종목·국채로만 지수보다 덜 빠지고 더 버는 바구니를 찾음
+# mdd_check: 하방에 최대 낙폭(고점 대비 가장 깊이 빠진 정도)도 S&P 500 × down 이하로 / pick: safe = 목표를 넘는 것 중 가장 덜 흔들림, max = 하방 안에서 가장 많이 버는 것
+MIN_STOCKS = 30
 NOT_ADVICE = ("과거 일봉으로 계산한 결과일 뿐 앞으로도 같다는 뜻이 아니며, 사거나 팔라는 추천이 아닙니다. "
               "지금의 S&P 500 편입 종목으로 과거를 계산해 생존 편향(그동안 빠진 종목이 없음)이 있고, 거래 비용·세금은 넣지 않았습니다.")
 
@@ -369,7 +373,10 @@ def _prep(p: dict, end: Optional[str] = None) -> dict:
     for st in stats:
         if st["kind"] == "주식":
             by_sec.setdefault(st["sector"], []).append(st)
-    cand = [st for st in stats if st["kind"] != "주식"]
+    cand = [st for st in stats if st["kind"] != "주식" and (p["include_index"] or st["s"] != BENCH)]
+    n_stocks = sum(1 for st in stats if st["kind"] == "주식")
+    if n_stocks < MIN_STOCKS:
+        raise FinanceError(f"일봉이 있는 S&P 500 종목이 {n_stocks}개뿐입니다 — [후보 일봉 받기]가 끝난 뒤 계산해 주세요 (처음 15~25분)")
     for sec, lst in by_sec.items():
         cand += sorted(lst, key=lambda x: -x["score"])[:p["per_sector"]]
     idx = {s: i for i, s in enumerate(keep)}
@@ -389,7 +396,8 @@ def _prep(p: dict, end: Optional[str] = None) -> dict:
                 S[i][j] *= 0.9
     mu_spy = rf + p["erp"] / 100                      # S&P 500 기대 수익 = 무위험 + 시장 위험 프리미엄 (과거 1년 평균처럼 크게 흔들리지 않게)
     return {"cand": cand, "R": R, "rm": rm, "S": S, "dates": dates, "rf": rf, "rf_note": rf_note, "mu_m": mu_spy, "hist_m": mu_m,
-            "n_universe": len(keep), "dropped": dropped, "meta": meta}
+            "n_universe": len(keep), "n_stocks": n_stocks, "n_stocks_total": sum(1 for u in uni if u["kind"] == "주식"),
+            "dropped": dropped, "meta": meta}
 
 
 def _evaluate(w, d) -> dict:
@@ -410,6 +418,10 @@ def _params(params: Optional[dict]) -> dict:
     for k, (a, b) in lim.items():
         p[k] = min(max(float(p[k]), a), b)
     p["per_sector"] = int(p["per_sector"])
+    p["include_index"] = bool(p["include_index"]) if not isinstance(p["include_index"], str) else p["include_index"] not in ("0", "false", "False")
+    p["mdd_check"] = bool(p["mdd_check"]) if not isinstance(p["mdd_check"], str) else p["mdd_check"] not in ("0", "false", "False")
+    if p["pick"] not in ("safe", "max"):
+        p["pick"] = "safe"
     if p.get("vol_cap") is not None:
         p["vol_cap"] = min(max(float(p["vol_cap"]), 3.0), 80.0)
     return p
@@ -430,10 +442,12 @@ def optimize(params: Optional[dict] = None, d: Optional[dict] = None, frontier_p
     spy.update(exp_ret=round(d["mu_m"] * 100, 2), hist_mean=round(d["hist_m"] * 100, 2))
     target_ret = d["mu_m"] * 100 + p["excess"]
     cvar_lim = spy["cvar"] * p["down"]
+    mdd_lim = spy["mdd"] * p["down"] if p["mdd_check"] else None
     vol_lim = p["vol_cap"]
 
     def ok_down(e):
-        return e["cvar"] <= cvar_lim + 1e-9 and (vol_lim is None or e["vol"] <= vol_lim + 1e-9)
+        return (e["cvar"] <= cvar_lim + 1e-9 and (mdd_lim is None or e["mdd"] <= mdd_lim + 1e-9)
+                and (vol_lim is None or e["vol"] <= vol_lim + 1e-9))
 
     gammas = [10 ** (-0.6 + 3.2 * k / (frontier_points - 1)) for k in range(frontier_points)][::-1]
     w = _project([1 / n] * n, caps)
@@ -459,12 +473,16 @@ def optimize(params: Optional[dict] = None, d: Optional[dict] = None, frontier_p
             break
     feas = [x for x in pts if ok_down(x)]
     hit = [x for x in feas if x["exp_ret"] >= target_ret - 1e-9]
-    if hit:
+    down_txt = "CVaR" + (" · 최대 낙폭" if mdd_lim is not None else "")
+    if hit and p["pick"] == "max":
+        best, verdict = max(hit, key=lambda x: x["exp_ret"]), "목표 달성"
+        why = f"하방 한도({down_txt} ≤ S&P 500 × {p['down']:.2f}) 안에서 기대 수익이 가장 큰 것"
+    elif hit:
         best, verdict = min(hit, key=lambda x: x["exp_vol"]), "목표 달성"
-        why = f"하방 한도 안에서 상단 목표(S&P 500 + {p['excess']:.1f}%p)를 넘는 비중 중 변동성이 가장 작은 것"
+        why = f"하방 한도({down_txt} ≤ S&P 500 × {p['down']:.2f}) 안에서 상단 목표(S&P 500 + {p['excess']:.1f}%p)를 넘는 비중 중 변동성이 가장 작은 것"
     elif feas:
         best, verdict = max(feas, key=lambda x: x["exp_ret"]), "상단 목표 미달"
-        why = (f"하방 한도(CVaR ≤ S&P 500 의 {p['down']:.2f}배)를 지키면서 낼 수 있는 기대 수익이 S&P 500 + "
+        why = (f"하방 한도({down_txt} ≤ S&P 500 × {p['down']:.2f})를 지키면서 낼 수 있는 기대 수익이 S&P 500 + "
                f"{max(feas, key=lambda x: x['exp_ret'])['exp_ret'] - d['mu_m'] * 100:.1f}%p 가 최대 — 하방 한도를 넓히거나 목표를 낮추세요")
     else:
         best, verdict = min(pts, key=lambda x: x["cvar"]), "하방 한도 초과"
@@ -505,15 +523,26 @@ def optimize(params: Optional[dict] = None, d: Optional[dict] = None, frontier_p
     front = sorted(({"exp_vol": x["exp_vol"], "exp_ret": x["exp_ret"], "cvar": x["cvar"], "mdd": x["mdd"],
                      "ok": ok_down(x), "hit": ok_down(x) and x["exp_ret"] >= target_ret} for x in pts), key=lambda x: x["exp_vol"])
     spy_vol = math.sqrt(S[[c["s"] for c in cand].index(BENCH)][[c["s"] for c in cand].index(BENCH)]) * 100 if BENCH in [c["s"] for c in cand] else spy["vol"]
+    goal = {   # 병철의 목표: 지수보다 덜 빠지고(하방) 더 번다(상단)
+        "less_drop": ev["cvar"] <= spy["cvar"] + 1e-9 and ev["mdd"] <= spy["mdd"] + 1e-9,
+        "more_earn": ev["exp_ret"] >= spy["exp_ret"] + p["excess"] - 1e-9,
+        "beat_index_hist": ev["hist_ret"] > spy["hist_ret"],
+    }
+    cov_ratio = d["n_stocks"] / max(d["n_stocks_total"], 1)
+    warn = (f"S&P 500 {d['n_stocks_total']}종목 중 일봉이 있는 {d['n_stocks']}종목으로만 계산했습니다 — [후보 일봉 받기]를 끝내면 결과가 달라집니다"
+            if cov_ratio < 0.8 else None)
     return {
-        "params": {k: p[k] for k in ("preset", "down", "excess", "max_w", "sector_max", "min_bond", "trust", "vol_cap", "fund_max", "per_sector", "lookback", "erp") if k in p},
+        "goal": goal, "warning": warn,
+        "params": {k: p[k] for k in ("preset", "down", "excess", "max_w", "sector_max", "min_bond", "trust", "vol_cap", "fund_max", "per_sector", "lookback", "erp",
+                                        "include_index", "mdd_check", "pick") if k in p},
         "window": {"start": d["dates"][0], "end": d["dates"][-1], "days": len(d["rm"])},
         "rf": round(d["rf"] * 100, 2), "rf_note": d["rf_note"],
         "spy": {**spy, "exp_vol": round(spy_vol, 2)},
-        "target": {"ret": round(target_ret, 2), "cvar": round(cvar_lim, 3), "vol": vol_lim},
+        "target": {"ret": round(target_ret, 2), "cvar": round(cvar_lim, 3), "mdd": round(mdd_lim, 2) if mdd_lim is not None else None, "vol": vol_lim},
         "verdict": verdict, "why": why, "result": ev, "holdings": holds, "sectors": sectors,
         "n_holdings": len(holds), "frontier": front,
-        "universe": {"n": d["n_universe"], "candidates": n, "dropped": len(d["dropped"])},
+        "universe": {"n": d["n_universe"], "candidates": n, "dropped": len(d["dropped"]), "stocks": d["n_stocks"], "stocks_total": d["n_stocks_total"],
+                     "index_fund": p["include_index"]},
         "not_advice": NOT_ADVICE, "at": _now(),
         "curve": _curve(rp, d["rm"], d["dates"]),
     }
@@ -567,6 +596,7 @@ def backtest(params: dict, years: float = 2.0, hold: int = 63) -> dict:
         w = {h["symbol"]: h["w"] / 100 for h in r["holdings"]}
         i1 = min(i0 + hold, len(alld) - 1)
         seg = alld[i0:i1 + 1]
+        seg_a, seg_b = [], []
         # 들고 가기: 종목마다 시작 금액 = 비중, 매일 그 종목 값만큼 변함
         val = dict(w)
         prev_total = 1.0
@@ -584,17 +614,28 @@ def backtest(params: dict, years: float = 2.0, hold: int = 63) -> dict:
             vb *= 1 + rb
             rp_all.append(ra)
             rm_all.append(rb)
+            seg_a.append(ra)
+            seg_b.append(rb)
             curve_d.append(seg[t])
             curve_a.append(round(va, 2))
             curve_b.append(round(vb, 2))
+        ta = (math.prod(1 + x for x in seg_a) - 1) * 100 if seg_a else 0.0
+        tb = (math.prod(1 + x for x in seg_b) - 1) * 100 if seg_b else 0.0
         steps.append({"date": end, "verdict": r["verdict"], "n": r["n_holdings"], "exp_ret": r["result"]["exp_ret"],
+                      "seg_ret": round(ta, 2), "seg_spy": round(tb, 2), "seg_mdd": round(_mdd(seg_a), 2) if seg_a else 0, "seg_mdd_spy": round(_mdd(seg_b), 2) if seg_b else 0,
                       "spy_exp": r["spy"]["exp_ret"], "top": [f"{h['ticker']} {h['w']:.0f}%" for h in r["holdings"][:5]],
                       "bond": round(sum(h["w"] for h in r["holdings"] if h["kind"] == "국채"), 1)})
         job["done"] = k + 1
     stp = _scen_stats(rp_all, rm_all)
     sts = _scen_stats(rm_all, rm_all)
     thin = max(1, len(curve_d) // 300)
-    out = {"params": r["params"], "years": years, "hold": hold, "rebalances": len(reb),
+    ns = max(len(steps), 1)
+    goal = {"less_drop": stp["mdd"] <= sts["mdd"] and stp["cvar"] <= sts["cvar"], "more_earn": va > vb,
+            "win_ret": round(sum(1 for x in steps if x["seg_ret"] > x["seg_spy"]) / ns * 100),
+            "win_drop": round(sum(1 for x in steps if x["seg_mdd"] <= x["seg_mdd_spy"]) / ns * 100),
+            "win_down_months": round(sum(1 for x in steps if x["seg_spy"] < 0 and x["seg_ret"] > x["seg_spy"]) / max(sum(1 for x in steps if x["seg_spy"] < 0), 1) * 100)
+            if any(x["seg_spy"] < 0 for x in steps) else None}
+    out = {"goal": goal, "params": r["params"], "years": years, "hold": hold, "rebalances": len(reb),
            "port": {**stp, "total": round(va - 100, 2)}, "spy": {**sts, "total": round(vb - 100, 2)},
            "curve": {"dates": curve_d[::thin], "port": curve_a[::thin], "spy": curve_b[::thin]},
            "steps": steps, "at": _now(), "not_advice": NOT_ADVICE}

@@ -442,6 +442,9 @@ class OptParams(BaseModel):
     fund_max: Optional[float] = Field(None, ge=0.1, le=1.0)
     per_sector: Optional[int] = Field(None, ge=2, le=12)
     lookback: Optional[Literal["1y", "3y", "5y"]] = None
+    include_index: Optional[bool] = None   # v24.1 지수 펀드(SPY) 후보 포함/제외
+    mdd_check: Optional[bool] = None       # 최대 낙폭도 S&P 500 × down 이하로
+    pick: Optional[Literal["safe", "max"]] = None  # 조건 맞는 것 중 덜 흔들리게 / 더 많이 벌게
 
 
 @router.post("/optimizer/run")

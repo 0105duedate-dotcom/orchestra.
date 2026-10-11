@@ -40,6 +40,16 @@
     $("op-presets").innerHTML = Object.keys(st.presets).map(k => `<button type="button" data-preset="${esc(k)}" aria-pressed="${k === preset}">${esc(k)}</button>`).join("")
       + `<button type="button" data-preset="직접" aria-pressed="${preset === "직접"}" disabled>직접</button>`;
     $("op-presetnote").textContent = preset === "직접" ? "막대를 바꿔 '직접' 상태" : `${preset} 성향의 값`;
+    // v24.1 목표 = 지수보다 덜 빠지고 더 벌기. 지수 펀드를 후보에 넣을지 · 낙폭도 볼지 · 무엇을 우선할지
+    $("op-switches").innerHTML = `
+      <label class="opchk" title="SPY(S&P 500 지수 펀드)를 바구니 후보에 넣을지 — 비교 기준은 어느 쪽이든 S&P 500"><input type="checkbox" id="op-index" ${p.include_index ? "checked" : ""}>
+        <span><b>지수 펀드(SPY) 포함</b><span class="tiny">${p.include_index ? "SPY 도 담을 수 있음 — 지수를 바탕에 깔고 보태기" : "개별 종목 + 국채만으로 지수 이기기"}</span></span></label>
+      <label class="opchk"><input type="checkbox" id="op-mdd" ${p.mdd_check ? "checked" : ""}>
+        <span><b>최대 낙폭도 S&P 500 이하</b><span class="tiny">하방 한도를 CVaR(나쁜 날 평균 손실)에 더해 '고점 대비 가장 깊이 빠진 정도'에도 걸기</span></span></label>
+      <span class="opchk"><span><b>조건을 넘는 것 중</b>
+        <span class="seg pseg" id="op-pick" role="group" aria-label="고르는 방식">
+          <button type="button" data-pick="safe" aria-pressed="${p.pick !== "max"}">덜 흔들리게</button><button type="button" data-pick="max" aria-pressed="${p.pick === "max"}">더 많이 벌게</button></span>
+        <span class="tiny">${p.pick === "max" ? "하방 한도 안에서 기대 수익이 가장 큰 것" : "상단 목표를 넘는 것 중 변동성이 가장 작은 것"}</span></span></span>`;
     $("op-sliders").innerHTML = SLIDERS.map(s => `
       <label class="opsl"><span class="opsl-h"><b>${esc(s[1])}</b><output id="op-v-${s[0]}">${fmtVal(s, p[s[0]])}</output></span>
         <input type="range" data-k="${s[0]}" min="${s[2]}" max="${s[3]}" step="${s[4]}" value="${p[s[0]]}">
@@ -55,7 +65,8 @@
 
   function setPreset(k) {
     preset = k;
-    params = { ...st.defaults, ...st.presets[k], lookback: params?.lookback ?? st.defaults.lookback, per_sector: params?.per_sector ?? st.defaults.per_sector, erp: params?.erp ?? st.defaults.erp, vol_cap: null };
+    params = { ...st.defaults, ...st.presets[k], lookback: params?.lookback ?? st.defaults.lookback, per_sector: params?.per_sector ?? st.defaults.per_sector, erp: params?.erp ?? st.defaults.erp, vol_cap: null,
+               include_index: params?.include_index ?? st.defaults.include_index, mdd_check: params?.mdd_check ?? st.defaults.mdd_check, pick: params?.pick ?? st.defaults.pick };
     store.set("opt:preset", preset); store.set("opt:params", params);
     drawSliders();
   }
@@ -77,15 +88,23 @@
     if (!r) { $("op-cards").innerHTML = `<p class="tiny">아직 계산한 적이 없습니다. 후보 일봉을 받은 뒤 [구성하기]를 눌러 주세요.</p>`; return; }
     const v = r.verdict, cls = v === "목표 달성" ? "ok" : v === "상단 목표 미달" ? "mix" : "bad";
     $("op-verdict").className = `badge ${cls}`; $("op-verdict").textContent = v;
-    $("op-why").textContent = `${r.why} · ${r.window.start} ~ ${r.window.end} (${r.window.days}거래일) · 후보 ${r.universe.candidates} / ${r.universe.n} · ${r.rf_note}`;
+    $("op-why").textContent = `${r.why} · ${r.window.start} ~ ${r.window.end} (${r.window.days}거래일) · 후보 ${r.universe.candidates} / ${r.universe.n}${r.universe.stocks != null ? ` (일봉 있는 주식 ${r.universe.stocks}/${r.universe.stocks_total})` : ""} · ${r.rf_note}`;
     const R = r.result, S = r.spy, T = r.target;
+    $("op-warn").hidden = !r.warning; $("op-warn").textContent = r.warning ?? "";
+    const G = r.goal;
+    const chip = (ok, yes, no, note) => `<span class="opchip ${ok ? "ok" : "no"}" title="${esc(note)}">${ok ? "✓" : "✗"} ${esc(ok ? yes : no)}</span>`;
+    $("op-goal").innerHTML = !G ? "" : `<b>목표 — 지수보다 덜 빠지고 더 벌기</b>`
+      + chip(G.less_drop, "덜 빠짐", "덜 빠지지 못함", `CVaR ${pct(R.cvar, 2)} vs S&P 500 ${pct(S.cvar, 2)} · 최대 낙폭 ${pct(R.mdd)} vs ${pct(S.mdd)} (계산 기간)`)
+      + chip(G.more_earn, `더 범 (기대 +${(R.exp_ret - S.exp_ret).toFixed(1)}%p)`, `더 벌지 못함 (기대 ${sgn(R.exp_ret - S.exp_ret)})`, `기대 수익 ${pct(R.exp_ret)} vs S&P 500 ${pct(S.exp_ret)} + 목표 ${r.params.excess}%p`)
+      + chip(G.beat_index_hist, "계산 기간 실제로도 더 벎", "계산 기간 실제로는 덜 벎", `계산 기간 연 수익 ${pct(R.hist_ret)} vs ${pct(S.hist_ret)} — 과거에 맞춘 값`)
+      + `<span class="tiny">지수 펀드 ${r.universe.index_fund === false ? "미포함" : "포함"} · ${r.params.pick === "max" ? "더 많이 벌게" : "덜 흔들리게"} · 판단은 아래 백테스트로</span>`;
     const card = (name, a, b, note, good) => `<div class="opcard${good === true ? " good" : good === false ? " badc" : ""}"><div class="tiny">${name}</div>
       <div class="opv">${a}</div><div class="tiny">S&P 500 ${b}</div>${note ? `<div class="tiny">${note}</div>` : ""}</div>`;
     $("op-cards").innerHTML =
       card("기대 수익률 (추정)", pct(R.exp_ret), pct(S.exp_ret), `목표 ${pct(T.ret)} (S&P 500 + ${r.params.excess}%p)`, R.exp_ret >= T.ret - 1e-9)
       + card("변동성 (연, 과거)", pct(R.vol), pct(S.vol), r.target.vol ? `상한 ${r.target.vol}%` : "", r.target.vol ? R.vol <= r.target.vol : null)
       + card("CVaR 95% (하루)", pct(R.cvar, 2), pct(S.cvar, 2), `한도 ${pct(T.cvar, 2)} (S&P 500 × ${r.params.down})`, R.cvar <= T.cvar + 1e-9)
-      + card("최대 낙폭", pct(R.mdd), pct(S.mdd), R.mdd <= S.mdd ? "S&P 500 보다 덜 빠짐" : "S&P 500 보다 더 빠짐", R.mdd <= S.mdd)
+      + card("최대 낙폭", pct(R.mdd), pct(S.mdd), (T.mdd != null ? `한도 ${pct(T.mdd)} · ` : "") + (R.mdd <= S.mdd ? "S&P 500 보다 덜 빠짐" : "S&P 500 보다 더 빠짐"), R.mdd <= (T.mdd ?? S.mdd) + 1e-9)
       + card("하락 포착률", pct(R.down_cap, 0), "100%", "S&P 500 이 빠진 날 그 몇 %만큼 빠졌나 (작을수록 좋음)")
       + card("상승 포착률", pct(R.up_cap, 0), "100%", "S&P 500 이 오른 날 그 몇 %만큼 올랐나")
       + card("계산 기간 실제 연 수익", pct(R.hist_ret), pct(S.hist_ret), "이 비중으로 그 기간을 들고 있었다면 — 과거에 맞춘 값");
@@ -133,8 +152,15 @@
     if (!b) { $("op-btinfo").textContent = "아직 없음"; return; }
     if (b.error) { $("op-btinfo").innerHTML = `<span class="error">${esc(b.error)}</span>`; return; }
     $("op-btinfo").textContent = `${b.at.slice(5, 16)} · ${b.years}년 · ${b.rebalances}번 다시 정함 · 성향 ${b.params.preset ?? ""} · 계산 기간 ${b.params.lookback}`;
-    const P = b.port, S = b.spy;
-    const c = (n, a, s, good) => `<div class="opcard${good === true ? " good" : good === false ? " badc" : ""}"><div class="tiny">${n}</div><div class="opv">${a}</div><div class="tiny">S&P 500 ${s}</div></div>`;
+    const P = b.port, S = b.spy, G = b.goal;
+    const chip = (ok, yes, no, note) => `<span class="opchip ${ok ? "ok" : "no"}" title="${esc(note)}">${ok ? "✓" : "✗"} ${esc(ok ? yes : no)}</span>`;
+    $("op-btgoal").innerHTML = !G ? "" : `<b>목표 검증 — 그때 자료로만 정했을 때</b>`
+      + chip(G.less_drop, "덜 빠짐", "덜 빠지지 못함", `최대 낙폭 ${pct(P.mdd)} vs ${pct(S.mdd)} · CVaR ${pct(P.cvar, 2)} vs ${pct(S.cvar, 2)}`)
+      + chip(G.more_earn, `더 범 (누적 ${sgn(P.total - S.total)})`, `덜 벎 (누적 ${sgn(P.total - S.total)})`, `누적 ${pct(P.total)} vs ${pct(S.total)}`)
+      + `<span class="tiny">${b.steps.length}구간 중 수익이 지수보다 높았던 구간 <b>${G.win_ret}%</b> · 덜 빠진 구간 <b>${G.win_drop}%</b>`
+      + (G.win_down_months != null ? ` · 지수가 내린 구간에서 지수보다 나았던 비율 <b>${G.win_down_months}%</b>` : "") + `</span>`
+      + `<span class="tiny">지수 펀드 ${b.params.include_index === false ? "미포함" : "포함"}</span>`;
+    const c =(n, a, s, good) => `<div class="opcard${good === true ? " good" : good === false ? " badc" : ""}"><div class="tiny">${n}</div><div class="opv">${a}</div><div class="tiny">S&P 500 ${s}</div></div>`;
     $("op-btcards").innerHTML = c("누적 수익", pct(P.total), pct(S.total), P.total >= S.total) + c("연 수익", pct(P.hist_ret), pct(S.hist_ret), P.hist_ret >= S.hist_ret)
       + c("변동성", pct(P.vol), pct(S.vol), P.vol <= S.vol) + c("CVaR 95%", pct(P.cvar, 2), pct(S.cvar, 2), P.cvar <= S.cvar)
       + c("최대 낙폭", pct(P.mdd), pct(S.mdd), P.mdd <= S.mdd) + c("하락 포착률", pct(P.down_cap, 0), "100%", P.down_cap <= 100) + c("상승 포착률", pct(P.up_cap, 0), "100%");
@@ -146,8 +172,13 @@
       options: { animation: false, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
         scales: { x: { ticks: { maxTicksLimit: 8, maxRotation: 0 } } }, plugins: { legend: { labels: { boxWidth: 10 } } } },
     });
-    $("op-btsteps").innerHTML = `<thead><tr><th>다시 정한 날</th><th>판정</th><th class="num">종목 수</th><th class="num">국채</th><th class="num">기대 수익</th><th>큰 비중 다섯</th></tr></thead><tbody>`
-      + b.steps.map(s => `<tr><td>${esc(s.date)}</td><td>${esc(s.verdict)}</td><td class="num">${s.n}</td><td class="num">${pct(s.bond, 0)}</td><td class="num">${pct(s.exp_ret)}</td><td class="tiny">${esc(s.top.join(" · "))}</td></tr>`).join("") + "</tbody>";
+    const cl = (v, ok) => v == null ? "" : ok ? "opg" : "opb";   // 지수보다 나음 = 초록, 못함 = 흙색 (오름·내림 빨강/파랑과 헷갈리지 않게)
+    $("op-btsteps").innerHTML = `<thead><tr><th>다시 정한 날</th><th>판정</th><th class="num">종목 수</th><th class="num">국채</th><th class="num">기대 수익</th>`
+      + `<th class="num">그 뒤 3개월</th><th class="num">S&P 500</th><th class="num">낙폭</th><th class="num">S&P 500 낙폭</th><th>큰 비중 다섯</th></tr></thead><tbody>`
+      + b.steps.map(s => `<tr><td>${esc(s.date)}</td><td>${esc(s.verdict)}</td><td class="num">${s.n}</td><td class="num">${pct(s.bond, 0)}</td><td class="num">${pct(s.exp_ret)}</td>`
+        + `<td class="num ${s.seg_ret == null ? "" : cl(1, s.seg_ret >= s.seg_spy)}">${pct(s.seg_ret)}</td><td class="num">${pct(s.seg_spy)}</td>`
+        + `<td class="num ${s.seg_mdd == null ? "" : cl(1, s.seg_mdd <= s.seg_mdd_spy)}">${pct(s.seg_mdd)}</td><td class="num">${pct(s.seg_mdd_spy)}</td>`
+        + `<td class="tiny">${esc(s.top.join(" · "))}</td></tr>`).join("") + "</tbody>";
   }
 
   async function load() {
@@ -202,6 +233,16 @@
     $("op-sliders").addEventListener("change", (e) => {
       if (e.target.id === "op-volon") { params.vol_cap = e.target.checked ? +$("op-vol").value : null; $("op-vol").disabled = !e.target.checked; $("op-v-vol").textContent = params.vol_cap == null ? "없음" : `${params.vol_cap}%`; store.set("opt:params", params); }
       if (e.target.id === "op-lookback") { params.lookback = e.target.value; store.set("opt:params", params); }
+    });
+    $("op-switches").addEventListener("change", (e) => {
+      if (e.target.id === "op-index") params.include_index = e.target.checked;
+      else if (e.target.id === "op-mdd") params.mdd_check = e.target.checked;
+      else return;
+      store.set("opt:params", params); drawSliders();
+    });
+    $("op-switches").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-pick]"); if (!b) return;
+      params.pick = b.dataset.pick; store.set("opt:params", params); drawSliders();
     });
     $("op-run").addEventListener("click", run);
     $("op-getdata").addEventListener("click", async () => {

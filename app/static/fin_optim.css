@@ -17,3 +17,14 @@
 .oplegend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); margin-bottom: 8px; }
 .oplegend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
 #fv-optim .grid2 > div { min-width: 0; }
+/* v24.1 목표 스위치(지수 펀드 포함/미포함 · 낙폭 · 고르는 방식) + 목표 배지 */
+.opswitch { display: flex; flex-wrap: wrap; gap: 8px 12px; margin: 10px 0 0; }
+.opchk { display: flex; align-items: flex-start; gap: 6px; background: var(--paper); border: 1px solid var(--line); border-radius: 4px; padding: 7px 10px; font-size: 12.5px; min-width: 0; flex: 1 1 230px; }
+.opchk > span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.opchk input[type=checkbox] { accent-color: var(--pine); margin-top: 2px; }
+.opchk .seg { align-self: flex-start; }
+.opgoal { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 10px 0 0; font-size: 13px; }
+.opchip { display: inline-block; padding: 2px 9px; border-radius: 10px; font-size: 12.5px; font-weight: 700; border: 1px solid; }
+.opchip.ok { color: var(--pine); border-color: var(--pine); }
+.opchip.no { color: var(--clay); border-color: var(--clay); }
+.opg { color: var(--pine); font-weight: 700; } .opb { color: var(--clay); }

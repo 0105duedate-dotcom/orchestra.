@@ -90,6 +90,10 @@
     워크포워드 백테스트(뒤에서): 63거래일마다 그때까지의 lookback 만으로 다시 정하고 그대로 들고 감(값 따라 비중 흐름), 1~3년, fin_settings opt_backtest.
     고정 문구 optimizer.NOT_ADVICE(추천 아님·생존 편향·거래 비용 없음). [상관 실험실 바구니로 저장] = corr_baskets 에 큰 비중 20개 + weights.
     API GET /optimizer · POST /optimizer/data · POST /optimizer/run(OptParams) · POST /optimizer/backtest {params, years}. 계좌 정보는 쓰지 않음, MCP 도구 없음
+    v24.1(병철 2026-10-11 '지수펀드 포함/미포함 선택, 목표는 지수보다 덜 빠지고 더 버는 포트폴리오'): include_index(기본 켬, 끄면 SPY 를 후보에서만 뺌 — 비교 기준·rm 은 그대로 SPY),
+    mdd_check(기본 켬 — 하방 한도에 최대 낙폭 ≤ SPY 낙폭 × down 도), pick safe(목표 넘는 것 중 변동성 최소)/max(하방 안 & 목표 넘는 것 중 기대 최대). 세 값은 성향을 바꿔도 유지.
+    결과 goal {less_drop(CVaR·MDD 둘 다 ≤ SPY), more_earn(기대 ≥ SPY+excess), beat_index_hist} → 화면 배지. 백테스트 goal {less_drop, more_earn(누적), win_ret·win_drop(63일 구간 승률 %), win_down_months(지수 내린 구간에서 나았던 %)}
+    + 구간마다 seg_ret·seg_spy·seg_mdd·seg_mdd_spy. 일봉 있는 주식 < MIN_STOCKS(30) 이면 계산 거부, 80% 미만이면 warning 문구.
   - 6a: 변환(yoy 등) → ADF 단위근(-2.86) → 교차상관 ±12개월 → 네 관문 판정 → 그랜저(참고용). 6c 혁신 강도는 '대리지표일 뿐' 경고 고정
     네 관문(2026-09 병철 요청으로 보수적으로): ① 자기상관 보정 — 유효 표본 수(Pyper·Peterman 1998) + t 분포 + 본페로니(25개 시차)
     ② 사전 백색화 — A 에 AR(1~4, AIC) 맞춰 A·B 둘 다 걸러낸 뒤 같은 방향·기준 넘음(시차 ±1 허용) ③ 앞·뒤 절반 같은 방향·절반 이상 크기 ④ |r|≥0.3
