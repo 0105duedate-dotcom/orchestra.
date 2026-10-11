@@ -28,10 +28,10 @@ def run_day(force: bool = False) -> dict:
     if not _busy.acquire(blocking=False):
         return {"busy": True}
     try:
-        from app.modules.reference import essay_writer
+        from app.modules.reference import essay_writer, images
         out: dict = {}
         for step, fn in (("모으기", essays.collect), ("분류", essays.index), ("주제", essays.propose_themes),
-                         ("조합", essays.make_combos), ("초고", essay_writer.run)):
+                         ("조합", essays.make_combos), ("초고", essay_writer.run), ("이미지", images.daily)):
             if step == "분류" and not essays.can_classify():
                 out[step] = {"skipped": "Jev 키도 무료 LLM 도 없음"}
                 continue

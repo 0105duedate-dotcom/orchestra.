@@ -6,10 +6,12 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 import base64
+import threading
+import time
 import binascii
 
 from app.core.db import REF_TOPICS
-from app.modules.reference import collect, drafts, instagram, links, reading, store, style, themes, watcher
+from app.modules.reference import collect, drafts, images, instagram, links, reading, store, style, themes, watcher
 
 router = APIRouter(prefix="/api/references", tags=["레퍼런스"])
 
@@ -698,6 +700,96 @@ def add_ref(r: RefIn):
     """병철이 화면에서 올릴 때. 설명은 비어 있는 '설명 대기'로 시작한다."""
     return _guard(store.add_reference, r.image, created_by="byeong", permalink=r.permalink,
                   author=r.author, caption=r.caption, note=r.note, topic=r.topic, title=r.title)
+
+
+# ---------------------------------------------------------------- 이미지 모음 (v28)
+# 주의: '/{ref_id}' 보다 먼저 등록해야 '/images' 가 레퍼런스 번호로 읽히지 않는다.
+
+class ImgCollectIn(BaseModel):
+    topic: str = Field(min_length=1, max_length=300)
+    purpose: str = "내용"
+    aspect: str = "4:5"
+    detail: str = Field("", max_length=2000)
+    theme_id: Optional[int] = None
+
+
+class ImgPatch(BaseModel):
+    state: str
+
+
+_IMG_JOB: dict = {"running": False}
+_IMG_LOCK = threading.Lock()
+
+
+def _img(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except images.ImageNotFound as e:
+        raise HTTPException(404, str(e))
+    except images.ImageError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/images")
+def img_list(topic: str = "", purpose: str = "", state: str = "", limit: int = Query(120, ge=1, le=500)):
+    out = _img(images.listing, topic or None, purpose or None, state or None, limit)
+    out["job"] = dict(_IMG_JOB)
+    return out
+
+
+@router.post("/images/collect", status_code=202)
+def img_collect(b: ImgCollectIn):
+    """모으기는 1~3분 걸릴 수 있어(찾기 + 미리보기 받기 + Gemini 가 한 장씩 보기) 뒤에서 돌리고 바로 돌아온다. 화면은 /images/job 을 본다."""
+    if b.purpose not in images.PURPOSES or b.aspect not in images.ASPECTS:
+        raise HTTPException(400, "용도·비율 값이 틀렸습니다")
+    with _IMG_LOCK:
+        if _IMG_JOB.get("running"):
+            raise HTTPException(409, f"'{_IMG_JOB.get('topic')}' 이미지를 아직 모으는 중입니다.")
+        _IMG_JOB.clear()
+        _IMG_JOB.update({"running": True, "topic": b.topic, "purpose": b.purpose, "started": time.strftime("%H:%M:%S")})
+
+    def work():
+        try:
+            r = images.collect(b.topic, b.purpose, b.aspect, b.detail, b.theme_id)
+            _IMG_JOB.update({"result": r, "error": None})
+        except Exception as e:   # noqa: BLE001
+            _IMG_JOB.update({"result": None, "error": f"{type(e).__name__}: {e}"[:400]})
+        finally:
+            _IMG_JOB.update({"running": False, "ended": time.strftime("%H:%M:%S")})
+
+    threading.Thread(target=work, daemon=True, name="ref-images").start()
+    return dict(_IMG_JOB)
+
+
+@router.get("/images/job")
+def img_job():
+    return dict(_IMG_JOB)
+
+
+@router.patch("/images/{image_id}")
+def img_patch(image_id: int, p: ImgPatch):
+    return _img(images.set_state, image_id, p.state)
+
+
+@router.post("/images/{image_id}/judge")
+def img_judge(image_id: int):
+    return _img(images.rejudge, image_id)
+
+
+@router.get("/images/{image_id}/thumb", include_in_schema=False)
+def img_thumb(image_id: int):
+    p = _img(images.thumb_path, image_id)
+    if not p:
+        raise HTTPException(404, "미리보기가 없습니다.")
+    return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "max-age=31536000, immutable"})
+
+
+@router.get("/images/{image_id}/original", include_in_schema=False)
+def img_original(image_id: int):
+    p = _img(images.original_path, image_id)
+    if not p:
+        raise HTTPException(404, "원본은 '채택'한 그림만 받아 둡니다.")
+    return FileResponse(p, filename=p.name)
 
 
 @router.get("/{ref_id}")

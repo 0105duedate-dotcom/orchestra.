@@ -188,7 +188,7 @@
     // Meta 자료 가져오기·이미지 올리기 = 디자인 모음 안 / 찾기·거르기·주제 조합 = 게시물 안 (병철 요청 2026-10-11, 왼쪽 목록)
     $("r-import").hidden = $("r-drop").hidden = v !== "design";
     $("r-filter").hidden = $("r-combo").hidden = v !== "posts";
-    for (const k of ["themes", "saved", "map", "essays", "drafts", "style", "judgment"]) $(`r-${k}`).hidden = v !== k;
+    for (const k of ["themes", "saved", "map", "essays", "drafts", "style", "judgment", "images"]) $(`r-${k}`).hidden = v !== k;
     if (v === "judgment") window.judgmentUI?.mount($("r-judgment"), "레퍼런스");   // judgment.js (v18)
     if (v === "design") renderDesign();
     if (v === "content") renderLinks();

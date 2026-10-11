@@ -100,6 +100,15 @@
     종류 edit(C:\orchestra 안 파일 고치기) · bash(명령) · read(밖 파일 읽기), 대화마다 + 새 대화 기본값. 대화창 머리 아래 #ch-auto 칸, 허락 카드 [허락 + 이 대화에서 계속](POST /approvals/{id} always).
     켜도 묻는 것 = DANGER_CMD(지우기·git push/reset/commit/clean·설치·프로세스 끄기·레지스트리 등) · orchestra.db 를 mode=ro 없이 여는 명령 · record_my_decision · 다른 MCP. 막는 것(engine.policy deny)은 그대로.
     자동으로 허락한 것도 chat_approvals 에 state '허락' + reason '자동 허락 — …'(표의 state CHECK 때문) — 대화 칸에 건수. 노트북 Claude 의 도구 결과(~/.claude/projects/*/tool-results)·임시 폴더 읽기는 늘 묻지 않음.
+  - 답하다 끊길 때 다른 모델이 이어 답하기(v28, 병철 요청 2026-10-11 'Jev 혹은 OpenRouter 가 답하는 중에 토큰을 소진해 답을 못할 때, 그 기억을 넘겨받은 채로 다른 모델이'):
+    providers.switch_reason 이 잔액·키 한도 소진(402·credits·key limit → CREDIT_OUT, 6시간 쉼) · 대화가 너무 김(400/413 context → CONTEXT_OUT, 더 길게 읽는 모델만 후보 — autoroute.failover)도 바꿈.
+    ai_engine._run: 끊기면 지금까지 쓴 글(partial 6000자) · 쓴 도구와 결과(최근 10개, 결과 1500자) · 이미 한 쓰기(writes)를 make_handoff 로 묶어 _switch → dispatch.start_failover(…, handoff).
+    다음 모델은 마지막 사용자 말 뒤에 handoff_text('앞 모델이 여기까지 … 같은 도구를 다시 부르지 말고 이어서')를 받음. 쓰기를 이미 했어도 넘김(예전엔 writes==0 일 때만).
+    finish=length(답 길이 한도)면 같은 모델이 '이어 쓰세요'로 2번까지 이어 씀. Claude(engine.py): max_turns 에 걸리면 같은 세션 resume 로 CONT_TEXT 2번까지,
+    구독 사용량 한도면 이번 run 의 메시지로 handoff 를 만들어 OpenRouter/무료 모델로(after_fail). 넘긴 기억은 메시지 meta.failover.handoff 에 남음.
+  - 심층 분석 다 쓰면 바로 알림(v28, 병철 '기업심층분석이 완료된 후 웹사이트에 저장하는 작업이 완료 직후 바로'): dossier.finish_version → announce_finished:
+    그 종목을 적은 열린 우편함 요청(대기·처리 중)의 대화에 'cowork' 메시지(금융 ⑤ 링크 + 한눈에 요약 + 아직 쓰는 중인 종목). 요청한 종목이 다 끝나면 answer_mailbox 를 '(자동) …'으로
+    바로 답함(Cowork 가 나중에 자기 답으로 덮어쓸 수 있게 store.answer_mailbox 는 '(자동)' 답만 바꿔 쓰기 허용).
   - LLM 가격(v27 점검 2026-10-11): OpenRouter 100만 토큰당 = pricing × 1e6 (실제 값과 대조해 맞음), 답 비용 = usage.cost(실제), Claude 구독 run 의 total_cost_usd 는 API 환산값이라 화면·합계에 안 씀(auth=api 일 때만).
     고친 것: 1달러 아래 가격이 소수 둘째 자리에서 잘리던 것($0.042 → 0.04) → 유효숫자, 0 = '무료' / 목록을 새로 받을 때 '내 모델' 가격도 새로(refresh_prices) / Jev(대화 자동 고르기 · 에세이 분류) 비용을 이번 달 합계·한도에 넣음.
   - 자동 구성 = 옛 ⑦ 포트폴리오 구성기(v24 — v25 부터 ① 안, 병철 요청 2026-10-11 '포트폴리오 이론으로 적당한 변동성·하방·상단 수익률', optimizer.py · 화면 static/fin_optim.js·fin_optim.css):
@@ -194,7 +203,15 @@
   - v22(병철 요청 2026-10-11): 모듈 카드(접기 dash-cards) + 그 아래 AI 대화창(chat.js, 'AI 대화' 탭은 없앰 — #chat 주소는 대시보드 대화창으로).
     입력 칸은 Claude 화면처럼 맨 아래 둥근 상자(sticky, 쓰는 만큼 늘어남). 최근 기억 저장소 칸·기억 카드는 뺌 — 기억 저장소는 바닥에서 돌아가고, 머리 메뉴 오른쪽 '기억 저장소' 탭에서 봄
 - reference 화면 배치(병철 요청 2026-10-11): 왼쪽 목록(nav#r-views.rside, 무리: 영어 에세이 공장 = 영어 에세이·초고·문체 장부 / 인스타그램(Meta) = 게시물·디자인 모음 · 가져오기·내용 연결 /
-  엮기 = 주제 색인·저장한 조합·주제 지도 / 기록 = 판단 사슬) + 오른쪽 화면(.rmain). 처음 들어오면 '영어 에세이'(reference.js view 기본값).
+  카드뉴스 = 이미지 모음(v28) / 엮기 = 주제 색인·저장한 조합·주제 지도 / 기록 = 판단 사슬) + 오른쪽 화면(.rmain). 처음 들어오면 '영어 에세이'(reference.js view 기본값).
+- 이미지 모음(v28, 병철 요청 2026-10-11 '인스타그램·카드뉴스에 자주 쓰는 배경 이미지, 글 주제·내용과 맞아떨어지는 이미지를 모으는 파이프라인'):
+  app/modules/reference/images.py · 표 ref_images(스스로 만듦) · 미리보기 data/ref_images/(640px) · 채택한 원본 data/ref_images/picked/ · 화면 static/ref_images.js(#r-images).
+  순서: 주제(주제 색인 ref_themes 또는 직접 적은 글) → free_llm.ask_json 이 영어 검색어 3개(배경이면 BG_STYLES 같은 단순한 배경 모양) → 찾기 Openverse(키 없음,
+  license_type=commercial,modification 만) + Pexels(PEXELS_API_KEY)·Unsplash(UNSPLASH_ACCESS_KEY)·Pixabay(PIXABAY_API_KEY) 는 .env 에 키가 있을 때만 → 미리보기 받기 →
+  Gemini(무료 통로, 그림을 봄)가 6장씩 한 번에 0~10점 + 이유 + 글자 얹을 빈 자리(그림에 글자·로고 있으면 4점 이하, 429 면 25초 쉬고 한 번 더) → 후보/채택/버림.
+  인스타그램·페이스북 게시물 그림은 긁지 않는다. CC BY 류는 attribution(저작자 표시 문구)을 게시할 때 함께.
+  API /api/references/images(목록) · POST images/collect(뒤에서, 409=도는 중) · GET images/job · PATCH images/{id} {state} · POST images/{id}/judge · GET images/{id}/thumb|original
+  ('/{ref_id}' 보다 먼저 등록해야 함). 하루 한 번: essay_scheduler.run_day 마지막 단계 '이미지' = images.daily(이미지가 적은 주제 2개 × 내용·배경).
   Meta 자료 가져오기(#r-import)·이미지 올리기(#r-drop)는 '디자인 모음 · 가져오기' 화면에만, 찾기·거르기·수집 묶음(#r-filter)·주제 조합(#r-combo)은 '게시물' 화면에만(setView 가 숨김).
   Ctrl+V 이미지 붙여넣기도 #r-drop 이 보일 때만. 좁은 화면은 왼쪽 목록이 위 가로줄로
 - reference: 인스타 인기 게시물을 '디자인'과 '내용' 두 겹으로 저장하고, 디자인끼리 모으고, 다른 주제끼리 내용을 이어 새 게시물로 재조립한다

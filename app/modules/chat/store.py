@@ -303,7 +303,8 @@ def claim_mailbox(bid: int) -> dict:
 
 def answer_mailbox(bid: int, answer: str, sources: Optional[list] = None) -> dict:
     b = get_mailbox(bid)
-    if b["state"] in ("답함", "취소"):
+    auto = b["state"] == "답함" and (b.get("answer") or "").startswith("(자동)")   # v28: 심층 분석 완성 때 서버가 단 자동 답 → Cowork 의 답으로 바꿔 씀
+    if b["state"] in ("답함", "취소") and not auto:
         raise ChatError(f"우편함 #{bid} 는 이미 '{b['state']}' 입니다.")
     answer = (answer or "").strip()
     if len(answer) < 20:

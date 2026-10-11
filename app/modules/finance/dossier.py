@@ -620,7 +620,47 @@ def finish_version(ticker: str, summary: str, changes: Optional[str] = None) -> 
             conn.execute("UPDATE fin_dossiers SET updated_at = datetime('now', 'localtime') WHERE ticker = ?", (t,))
     finally:
         conn.close()
-    return {"ticker": t, "n": v["n"], "state": "완성", "rewritten": [k for k in SECTION_KEYS if not have[k]["carried"]]}
+    told = announce_finished(t, v["n"], summary)
+    return {"ticker": t, "n": v["n"], "state": "완성", "rewritten": [k for k in SECTION_KEYS if not have[k]["carried"]], "announced": told}
+
+
+def announce_finished(t: str, n: int, summary: str) -> list[int]:
+    """판이 완성되는 즉시(v28, 병철 요청 2026-10-11 '심층 분석이 끝나면 저장이 바로 이어지게') 그 회사를 부탁한 대화창 우편함을 찾아
+    그 대화에 요약·바로가기를 단다. 한 요청에 여러 회사면 회사마다 바로 달고, 모두 끝나면 우편함을 '답함'으로 닫는다
+    (Cowork 정기 작업이 나중에 answer_mailbox 를 부르면 자동 답을 그 답으로 바꿔 씀). 실패해도 판 마무리는 그대로."""
+    import re as _re
+    try:
+        from app.modules.chat import store as chat
+        name = store.company_names([t]).get(t) or t
+        told = []
+        all_t = list(dict.fromkeys([r["ticker"] for r in _q("SELECT ticker FROM fin_dossiers")] + [t]))
+        for b in chat.list_mailbox(limit=60):
+            if b["state"] not in ("대기", "처리 중") or not b.get("thread_id"):
+                continue
+            req = b["request"] or ""
+            wanted = [x for x in all_t if _re.search(rf"(?<![A-Z]){_re.escape(x)}(?![A-Z])", req)]
+            if t not in wanted:
+                continue
+            done, left = [], []
+            for x in wanted:
+                fin = _q("SELECT n, summary FROM fin_dossier_versions WHERE ticker = ? AND state = '완성' AND finished_at >= ? ORDER BY n DESC LIMIT 1",
+                         (x, b["created_at"]))
+                (done if fin else left).append((x, fin[0] if fin else None))
+            chat.add_message(b["thread_id"], "cowork",
+                             f"**{name}({t}) 심층 분석 {n}판이 완성됐습니다** — 금융 탭 ⑤ 기업 심층 분석 → {t} 에서 9칸 전체를 보세요.\n\n"
+                             f"**한눈에 요약**\n{summary}"
+                             + (f"\n\n_아직 쓰는 중: {', '.join(x for x, _ in left)} — 끝나는 대로 여기에 바로 알립니다._" if left else ""),
+                             meta={"mailbox": b["id"], "dossier": t, "progress": True})
+            if not left:
+                body = "(자동) 부탁하신 심층 분석이 모두 완성됐습니다.\n\n" + "\n".join(
+                    f"- **{store.company_names([x]).get(x) or x}({x}) {f['n']}판** — 금융 탭 ⑤ → {x}" for x, f in done)
+                chat.answer_mailbox(b["id"], body, [])
+            told.append(b["id"])
+        return told
+    except Exception as e:   # noqa: BLE001 — 알림이 실패해도 판은 이미 저장됨
+        import logging
+        logging.getLogger("orchestra").warning("심층 분석 완성 알림 실패: %s: %s", type(e).__name__, e)
+        return []
 
 
 def plan() -> dict:

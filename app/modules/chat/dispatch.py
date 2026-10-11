@@ -184,13 +184,15 @@ def db_preamble(db: dict) -> str:
     return digest.build(db.get("areas") or None) + "\n\n---\n"
 
 
-def start_failover(tid: int, turn_id: int, nxt: dict) -> int:
-    """막힌 모델 대신 Jev 가 고른 모델로 같은 병철 말에 다시 답하게 한다 (v22)."""
+def start_failover(tid: int, turn_id: int, nxt: dict, handoff: Optional[dict] = None) -> int:
+    """막힌 모델 대신 Jev 가 고른 모델로 같은 병철 말에 다시 답하게 한다 (v22).
+    v28: handoff = 앞 모델이 하던 일(부분 답·도구 결과·저장한 것) — 이어받아 끝내게 한다."""
     if nxt["key"] == M.CLAUDE_KEY:
         msg = next((m for m in store.messages(tid, 0, limit=5000) if m["id"] == turn_id), None)
         body = msg["body"] if msg else ""
         db = ((msg or {}).get("meta") or {}).get("route", {}).get("db") if msg else None
         pre = db_preamble(db) if db is not None else ""
-        return engine.start_claude(tid, pre + claude_text(tid, body, upto=turn_id), nxt.get("claude_model") or None, turn_id,
+        tail = ("\n\n" + ai_engine.handoff_text(handoff)) if handoff else ""
+        return engine.start_claude(tid, pre + claude_text(tid, body, upto=turn_id) + tail, nxt.get("claude_model") or None, turn_id,
                                    effort=nxt.get("effort"))
-    return ai_engine.start(tid, nxt["key"], turn_id)
+    return ai_engine.start(tid, nxt["key"], turn_id, handoff)

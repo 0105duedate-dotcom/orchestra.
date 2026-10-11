@@ -208,14 +208,15 @@ def _short(v: Any) -> Any:
 
 # ---------------------------------------------------------------- 시작 · 멈춤
 
-def start(tid: int, key: str, turn_id: int) -> int:
-    """병철 말(turn_id)은 이미 저장돼 있어야 함. 모델 하나의 답을 따로 스레드에서 시작 → run_id."""
+def start(tid: int, key: str, turn_id: int, handoff: Optional[dict] = None) -> int:
+    """병철 말(turn_id)은 이미 저장돼 있어야 함. 모델 하나의 답을 따로 스레드에서 시작 → run_id.
+    handoff(v28) = 앞 모델이 답하다 막혔을 때 넘겨받는 기억 (handoff_text 참고)."""
     m = M.get_model(key)
     prov, _mid = M.split_key(key)
     run_id = store.start_run(tid, prov, key, turn_id)
     with _LOCK:
         _RUNS[run_id] = {"stopping": False, "tid": tid, "key": key}
-    th = threading.Thread(target=_run_thread, args=(run_id, tid, m, turn_id), daemon=True, name=f"ai-run-{run_id}")
+    th = threading.Thread(target=_run_thread, args=(run_id, tid, m, turn_id, handoff), daemon=True, name=f"ai-run-{run_id}")
     th.start()
     return run_id
 
@@ -232,9 +233,9 @@ def running() -> list[int]:
     return sorted(_RUNS)
 
 
-def _run_thread(run_id: int, tid: int, m: dict, turn_id: int) -> None:
+def _run_thread(run_id: int, tid: int, m: dict, turn_id: int, handoff: Optional[dict] = None) -> None:
     try:
-        _run(run_id, tid, m, turn_id)
+        _run(run_id, tid, m, turn_id, handoff)
     except BaseException as e:   # noqa: BLE001 — 무엇이든 화면에 남긴다
         store.add_message(tid, "error", f"{m['label']}: 예상하지 못한 오류 — {type(e).__name__}: {str(e)[:400]}", run_id, meta={"model": m["key"]})
         store.finish_run(run_id, "실패", error=(traceback.format_exc()[-1500:]))
@@ -243,19 +244,77 @@ def _run_thread(run_id: int, tid: int, m: dict, turn_id: int) -> None:
             _RUNS.pop(run_id, None)
 
 
-def _switch(tid: int, turn_id: int, key: str, label: str, reason: str) -> None:
-    """막힌 모델 대신 Jev 가 다른 모델을 골라 같은 말에 다시 답하게 (v22, 병철 요청 2026-10-11)."""
+def _switch(tid: int, turn_id: int, key: str, label: str, reason: str, handoff: Optional[dict] = None) -> None:
+    """막힌 모델 대신 Jev 가 다른 모델을 골라 같은 말에 다시 답하게 (v22, 병철 요청 2026-10-11).
+    v28: handoff(앞 모델의 부분 답·도구 결과·저장한 것)를 넘겨 처음부터가 아니라 이어서 답하게 한다."""
     from app.modules.chat import autoroute, dispatch
     try:
         nxt = autoroute.failover(tid, turn_id, key, label, reason)
         if not nxt:
             store.add_message(tid, "system", f"{label} 이(가) 막혔는데({reason}) 바꿔 물을 다른 모델이 없습니다 — 조금 뒤 다시 보내 주세요.")
             return
-        store.add_message(tid, "system", f"{label} 이(가) 막혀({reason}) {nxt['label']} 로 바꿔 다시 묻습니다 — {nxt['why']}",
-                          meta={"failover": {"from": key, "to": nxt["key"], "reason": reason}})
-        dispatch.start_failover(tid, turn_id, nxt)
+        carried = handoff_summary(handoff)
+        store.add_message(tid, "system", f"{label} 이(가) 막혀({reason}) {nxt['label']} 로 바꿔 "
+                                         + (f"이어서 답하게 합니다 — 넘긴 기억: {carried} · " if carried else "다시 묻습니다 — ") + nxt["why"],
+                          meta={"failover": {"from": key, "to": nxt["key"], "reason": reason, "handoff": handoff}})
+        dispatch.start_failover(tid, turn_id, nxt, handoff)
     except Exception as ex:   # noqa: BLE001 — 바꾸기 실패도 화면에 남김
         store.add_message(tid, "system", f"다른 모델로 바꾸지 못했습니다: {type(ex).__name__} {str(ex)[:200]}")
+
+
+# ---------------------------------------------------------------- 이어받기 (v28)
+HANDOFF_PARTIAL = 6000      # 넘기는 부분 답 최대 글자
+HANDOFF_TOOL = 1500         # 도구 결과 하나 최대 글자
+HANDOFF_TOOLS = 10          # 넘기는 도구 결과 최대 개수 (최근 것부터)
+
+
+def make_handoff(label: str, reason: str, partial: str, convo: list[dict], writes: list[str]) -> Optional[dict]:
+    """막힌 모델이 이번 질문에 하던 일 → 다음 모델에게 넘길 기억. convo = 이번 답에서 새로 쌓인 assistant·tool 메시지."""
+    calls: dict[str, dict] = {}
+    tools: list[dict] = []
+    for msg in convo:
+        if msg.get("role") == "assistant":
+            for tc in msg.get("tool_calls") or []:
+                fn = tc.get("function") or {}
+                calls[tc.get("id") or ""] = {"name": fn.get("name") or "?", "args": (fn.get("arguments") or "")[:400]}
+        elif msg.get("role") == "tool":
+            c = calls.get(msg.get("tool_call_id") or "", {"name": "?", "args": ""})
+            out = str(msg.get("content") or "")
+            tools.append({**c, "result": out if len(out) <= HANDOFF_TOOL else out[:HANDOFF_TOOL] + " …(줄임)"})
+    partial = (partial or "").strip()
+    if not partial and not tools and not writes:
+        return None
+    return {"from": label, "reason": reason, "partial": partial[-HANDOFF_PARTIAL:], "tools": tools[-HANDOFF_TOOLS:],
+            "tools_total": len(tools), "writes": writes[:30]}
+
+
+def handoff_summary(h: Optional[dict]) -> str:
+    if not h:
+        return ""
+    bits = []
+    if h.get("partial"):
+        bits.append(f"쓰던 답 {len(h['partial']):,}자")
+    if h.get("tools_total"):
+        bits.append(f"도구 결과 {h['tools_total']}개" + (f"(최근 {len(h['tools'])}개)" if h["tools_total"] > len(h.get("tools") or []) else ""))
+    if h.get("writes"):
+        bits.append(f"이미 저장한 것 {len(h['writes'])}개")
+    return " · ".join(bits)
+
+
+def handoff_text(h: Optional[dict]) -> str:
+    """다음 모델의 이번 질문 뒤에 붙이는 글 — 앞 모델이 어디까지 했는지."""
+    if not h:
+        return ""
+    parts = [f"[orchestra: 앞 모델 {h.get('from')} 이(가) 이 질문에 답하다가 '{h.get('reason')}' 때문에 멈췄습니다. 아래는 그 모델이 하던 일입니다. "
+             "처음부터 다시 하지 말고 이어받아 답을 끝내세요. 이미 얻은 도구 결과는 다시 부르지 말고 쓰세요."]
+    if h.get("writes"):
+        parts.append("이미 orchestra 에 저장한 것(다시 저장하지 마세요): " + "; ".join(h["writes"]))
+    for t in h.get("tools") or []:
+        parts.append(f"— 도구 {t['name']}({t['args']}) 결과:\n{t['result']}")
+    if h.get("partial"):
+        parts.append("— 앞 모델이 쓰던 답(여기서 끊김 — 되풀이하지 말고 이어서 완성하세요. 병철에게는 이미 이 부분이 보입니다):\n" + h["partial"])
+    parts.append("]")
+    return "\n\n".join(parts)
 
 
 def _estimate(m: dict, tin: int, tout: int) -> float:
@@ -265,7 +324,7 @@ def _estimate(m: dict, tin: int, tout: int) -> float:
     return (tin * float(pi or 0) + tout * float(po or 0)) / 1_000_000
 
 
-def _run(run_id: int, tid: int, m: dict, turn_id: int) -> None:
+def _run(run_id: int, tid: int, m: dict, turn_id: int, handoff: Optional[dict] = None) -> None:
     key, who, label = m["key"], m["who"], m["label"]
     prov, mid = M.split_key(key)
     info = _RUNS.setdefault(run_id, {"stopping": False, "tid": tid, "key": key})
@@ -298,6 +357,17 @@ def _run(run_id: int, tid: int, m: dict, turn_id: int) -> None:
         sp = system_prompt(tid, m) + "\n" + digest.build((db or {}).get("areas") or None)
         messages = [{"role": "system", "content": sp}] + history(tid, key, turn_id)
         tool_specs = T.openai_tools()
+    if handoff:   # v28 앞 모델이 하던 일을 이번 질문 뒤에 붙여 이어받음
+        if handoff.get("reason") == P.CONTEXT_OUT:   # 대화가 길어서 막힌 경우: 앞 대화는 줄이고 이번 질문 + 넘긴 기억만
+            messages = [messages[0]] + messages[-1:]
+        if messages[-1]["role"] == "user":
+            messages[-1] = {**messages[-1], "content": messages[-1]["content"] + "\n\n" + handoff_text(handoff)}
+        else:
+            messages.append({"role": "user", "content": handoff_text(handoff)})
+    base = len(messages)            # 여기부터가 이번 답에서 새로 쌓이는 것 (막히면 넘김)
+    spoken: list[str] = []          # 이번 답에서 병철에게 이미 보인 글
+    writes: list[str] = []          # 이번 답에서 저장한 것 (넘길 때 '다시 저장하지 말 것')
+    conts = 0                       # 길이 한도에서 잘려 이어 쓴 횟수
     max_tokens = P.get(prov).get("max_tokens") or 8000
     finish = None
     for step in range(MAX_STEPS):
@@ -307,9 +377,10 @@ def _run(run_id: int, tid: int, m: dict, turn_id: int) -> None:
         last_step = step == MAX_STEPS - 1
         if last_step:
             messages.append({"role": "user", "content": "(orchestra: 도구 부르기 횟수가 다 찼습니다. 더 부르지 말고 지금까지 얻은 결과로 병철에게 답하세요.)"})
-        box: dict[str, Any] = {"mid": None, "t": 0.0}
+        box: dict[str, Any] = {"mid": None, "t": 0.0, "txt": ""}
 
         def on_text(txt: str) -> None:
+            box["txt"] = txt
             if box["mid"] is None:
                 box["mid"] = store.add_message(tid, "assistant", txt, run_id, meta={"streaming": True, "model": key})
                 box["t"] = time.monotonic()
@@ -321,8 +392,12 @@ def _run(run_id: int, tid: int, m: dict, turn_id: int) -> None:
             r = P.stream(prov, mid, messages, tool_specs, on_text=on_text, stop_check=lambda: info["stopping"],
                          max_tokens=max_tokens, tool_choice="none" if last_step else "auto")
         except P.ProviderError as e:
-            if box["mid"] is not None:
-                store.set_message(box["mid"], "", {"empty": True, "model": key})
+            if box["mid"] is not None:   # v28: 쓰다 만 글도 지우지 않고 남김(다음 모델이 이어 씀)
+                if box["txt"].strip():
+                    store.set_message(box["mid"], box["txt"] + "\n\n_(여기서 끊김)_", {"cut": True, "model": key})
+                    spoken.append(box["txt"])
+                else:
+                    store.set_message(box["mid"], "", {"empty": True, "model": key})
             msg = f"{label}: {e}"
             if P.is_app_only(str(e)):   # 특정 앱 전용 모델 → 끄고, 남은 모델이 없으면 다른 무료 모델을 대신 넣음 (v22)
                 try:
@@ -331,13 +406,20 @@ def _run(run_id: int, tid: int, m: dict, turn_id: int) -> None:
                         msg += f" 대신 '{rep['label']}' 을(를) 내 모델에 넣었습니다 — 같은 질문을 다시 보내 보세요."
                 except Exception as ex:   # 끄기에 실패해도 답 실패 기록은 남김
                     msg += f" (자동으로 끄지 못함: {ex})"
-            sw = P.switch_reason(e.status, str(e)) if res["writes"] == 0 else None   # 이미 저장한 게 있으면 바꿔 묻지 않음(두 번 저장 방지)
-            if sw:
+            # v28: 이미 저장한 게 있어도 바꿔 묻는다 — 저장한 것 목록을 넘겨 다시 저장하지 않게 함 (전에는 두 번 저장이 걱정돼 아예 안 바꿈)
+            sw = P.switch_reason(e.status, str(e))
+            if sw and sw[1] > 60:
                 M.cool(mid, sw[1], sw[0])
             store.add_message(tid, "error", msg, run_id, meta={"model": key, "status": e.status})
             save("실패", f"{e.status or ''} {e}"[:800])
             if sw and not info["stopping"]:
-                _switch(tid, turn_id, key, label, sw[0])
+                prev = (handoff or {}).get("partial") or ""
+                ho = make_handoff(label, sw[0], (prev + "\n\n" if prev else "") + "\n\n".join(spoken), messages[base:],
+                                  ((handoff or {}).get("writes") or []) + writes)
+                if ho and handoff:   # 앞앞 모델에게 받은 도구 결과도 함께 (되풀이되지 않게 앞에)
+                    ho["tools"] = ((handoff.get("tools") or []) + ho["tools"])[-HANDOFF_TOOLS:]
+                    ho["tools_total"] = (handoff.get("tools_total") or 0) + ho["tools_total"]
+                _switch(tid, turn_id, key, label, sw[0], ho or handoff)
             return
         u = r.get("usage") or {}
         if not u:   # 멈춰서 끝 덩어리(usage)를 못 받으면 글자 수로 어림 (한국어 ≈ 2자/토큰, 지시문·도구 ≈ 3자/토큰)
@@ -354,13 +436,17 @@ def _run(run_id: int, tid: int, m: dict, turn_id: int) -> None:
         meta = {"model": key}
         if r.get("stopped"):
             meta["cut"] = True
+        cont_now = r.get("finish") == "length" and not r.get("tool_calls") and conts < 2 and not info["stopping"]
         if r.get("finish") == "length":
             meta["length"] = True
-            text += "\n\n_(답이 최대 길이에 닿아 잘렸습니다)_"
+            if not cont_now:
+                text += "\n\n_(답이 최대 길이에 닿아 잘렸습니다)_"
         if box["mid"] is not None:
             store.set_message(box["mid"], text, meta if text.strip() else {**meta, "empty": True})
         elif text.strip():
             store.add_message(tid, "assistant", text, run_id, meta=meta)
+        if (r.get("text") or "").strip():
+            spoken.append(r.get("text") or "")
         a: dict[str, Any] = {"role": "assistant", "content": r.get("text") or None}
         if r.get("tool_calls"):
             a["tool_calls"] = r["tool_calls"]
@@ -374,6 +460,10 @@ def _run(run_id: int, tid: int, m: dict, turn_id: int) -> None:
         if finish == "content_filter":
             store.add_message(tid, "error", f"{label}: 제공사의 내용 검사로 답이 멈췄습니다.", run_id, meta={"model": key})
             break
+        if cont_now:   # v28: 길이 한도에서 잘림 → 같은 모델이 (같은 기억 그대로) 끊긴 곳부터 이어 씀, 두 번까지
+            conts += 1
+            messages.append({"role": "user", "content": "(orchestra: 답이 길이 한도에서 잘렸습니다. 앞 글을 되풀이하지 말고 끊긴 곳 바로 다음부터 이어 쓰세요.)"})
+            continue
         if not r.get("tool_calls"):
             break
         for tc in r["tool_calls"]:
@@ -397,6 +487,7 @@ def _run(run_id: int, tid: int, m: dict, turn_id: int) -> None:
             res["tool_calls"] += 1
             if ok and T.is_write(real):
                 res["writes"] += 1
+                writes.append(f"{real}({', '.join(f'{k}={str(v)[:30]}' for k, v in list((args.get('arguments') if isinstance(args.get('arguments'), dict) else args).items())[:3])})")
             if not ok:
                 store.set_message(lid, f"안 됨 · {line} — {out[:200]}", {"name": real, "input": _short(args), "model": key, "error": True})
             elif T.is_write(real):

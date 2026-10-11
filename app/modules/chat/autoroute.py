@@ -404,6 +404,12 @@ def failover(tid: int, turn_id: int, failed_key: str, failed_label: str, reason:
     text = msgs[0]["body"] if msgs else ""
     route = ((msgs[0].get("meta") or {}).get("route") or {}) if msgs else {}
     cands = _free_candidates(used, c)
+    if reason == P.CONTEXT_OUT:   # v28 대화가 길어 막힘 → 더 길게 읽는 모델만 (앞 대화는 줄여서 넘김)
+        try:
+            need = (M.get_model(failed_key).get("context_length") or 0) if failed_key != M.CLAUDE_KEY else 0
+        except M.ModelError:
+            need = 0
+        cands = [x for x in cands if (x.get("ctx") or 0) > need] or cands
     opts: dict[str, dict] = {f"f{i}": x for i, x in enumerate(cands)}
     if "claude" in c["allow"] and not claude_used:
         sub = claude_sub(route.get("target") or "") if kind_of(route.get("target") or "") == "claude" else "haiku"

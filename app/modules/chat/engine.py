@@ -399,6 +399,40 @@ def stop(tid: int) -> dict:
     return {"stopped": True, "runs": [r["id"] for r in rs]}
 
 
+# ---------------------------------------------------------------- 막혔을 때 이어받기 (v28, 병철 요청 2026-10-11)
+CLAUDE_LIMIT = re.compile(r"rate limit|usage limit|limit reached|429|overloaded|out of extra usage|weekly limit|사용 한도", re.I)
+MAX_AUTO_CONT = 2   # 도구 횟수 한도(max_turns)에 닿으면 같은 기억으로 이어 하게 하는 최대 횟수 (한 질문에)
+CONT_TEXT = ("(orchestra: 앞 답이 한 번에 부를 수 있는 도구 횟수 한도에 닿아 멈췄습니다. 지금까지 한 일은 이 대화 기억에 그대로 있습니다 — "
+             "처음부터 다시 하지 말고, 이미 한 것은 되풀이하지 말고, 남은 일을 이어서 끝낸 뒤 병철에게 결과를 알려 주세요.)")
+
+
+def after_fail(run_id: int, tid: int, err: str, model: Optional[str]) -> None:
+    """Claude 답이 실패했을 때: 도구 횟수 한도면 같은 세션(기억)으로 이어 하게, 구독 사용량 한도면 무료 모델에게 넘김(하던 일 기억과 함께)."""
+    try:
+        run = store.get_run(run_id)
+        turn_id = run.get("turn_id")
+        if not turn_id or _RUNS.get(run_id, {}).get("stopping"):
+            return
+        same = [r for r in store.runs(tid) if r.get("turn_id") == turn_id and (r.get("engine") or "claude") == "claude"]
+        if "max_turns" in err:
+            if len(same) <= MAX_AUTO_CONT:
+                store.add_message(tid, "system", "도구를 부를 수 있는 횟수(한 번에 60번)를 다 써서 멈췄습니다 — 같은 대화 기억 그대로 이어서 하게 합니다 "
+                                                 f"({len(same)}/{MAX_AUTO_CONT + 1}).", run_id)
+                start_claude(tid, CONT_TEXT, model or None, turn_id)
+            return
+        if CLAUDE_LIMIT.search(err):
+            from app.modules.chat import ai_engine
+            msgs = [m for m in store.messages(tid, 0, limit=5000) if m.get("run_id") == run_id]
+            partial = "\n\n".join(m["body"] for m in msgs if m["role"] == "assistant" and (m["body"] or "").strip())
+            lines = [m["body"] for m in msgs if m["role"] == "tool"]
+            ho = {"from": "Claude (노트북 구독)", "reason": "구독 사용량 한도", "partial": partial[-ai_engine.HANDOFF_PARTIAL:],
+                  "tools": [{"name": "Claude 가 한 일", "args": "", "result": x[:400]} for x in lines[-ai_engine.HANDOFF_TOOLS:]],
+                  "tools_total": len(lines), "writes": [x[:200] for x in lines if x.startswith("씀 ·")][:30]}
+            ai_engine._switch(tid, turn_id, "claude", "Claude", "구독 사용량 한도", ho if (partial or lines) else None)
+    except Exception as ex:   # noqa: BLE001 — 이어받기 실패는 화면에만
+        store.add_message(tid, "system", f"이어받기를 하지 못했습니다: {type(ex).__name__} {str(ex)[:200]}")
+
+
 def _run_thread(run_id: int, tid: int, text: str, model: Optional[str]) -> None:
     loop = asyncio.ProactorEventLoop() if WIN else asyncio.new_event_loop()   # 하위 프로세스를 띄우려면 윈도우는 Proactor
     asyncio.set_event_loop(loop)
@@ -409,6 +443,7 @@ def _run_thread(run_id: int, tid: int, text: str, model: Optional[str]) -> None:
         tail = "\n".join(_RUNS.get(run_id, {}).get("stderr", [])[-8:])
         store.add_message(tid, "error", friendly_error(e, tail), run_id)
         store.finish_run(run_id, "실패", error=f"{type(e).__name__}: {e}"[:800])
+        after_fail(run_id, tid, f"{e} {tail}", model)
     finally:
         _RUNS.pop(run_id, None)
         try:
@@ -579,6 +614,8 @@ async def _run(run_id: int, tid: int, text: str, model: Optional[str], retry_fre
             store.add_message(tid, "error", friendly_error(Exception(str(result.result or result.subtype or "오류")),
                                                           "\n".join(info["stderr"][-8:])), run_id)
     store.finish_run(run_id, "멈춤" if stopped else ("실패" if (result is None or result.is_error) else "끝"), result=res)
+    if result is not None and result.is_error and not stopped:
+        after_fail(run_id, tid, f"{result.subtype or ''} {result.result or ''}", model)
 
 
 def _short(inp: Any) -> Any:

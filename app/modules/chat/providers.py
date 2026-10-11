@@ -99,7 +99,8 @@ def is_app_only(message: str) -> bool:
 
 
 def switch_reason(status: Optional[int], message: str) -> Optional[tuple[str, float]]:
-    """다른 모델로 바꿔 다시 물을 만한 오류면 (이유, 그 모델을 쉬게 할 초). 키·잔액·월 한도·대화가 너무 김 은 바꿔도 같으므로 None."""
+    """다른 모델로 바꿔 다시 물을 만한 오류면 (이유, 그 모델을 쉬게 할 초). 키가 틀림·월 한도는 바꿔도 같으므로 None.
+    v28: 잔액·키 한도 소진(→ 무료 모델·구독 Claude 로) · 대화가 너무 김(→ 더 길게 읽는 모델로)도 바꾼다."""
     low = (message or "").lower()
     if is_app_only(message):
         return "앱 전용 모델", 10 ** 9
@@ -111,7 +112,19 @@ def switch_reason(status: Optional[int], message: str) -> Optional[tuple[str, fl
         return "서비스하는 곳이 없음", 3600
     if status == 403 and ("moderation" in low or "flagged" in low or "거절" in low):
         return "제공사가 거절", 30 * 60
+    # v28(병철 요청 2026-10-11 '토큰을 소진해서 답을 못 하면 기억을 넘겨 다른 모델이 이어서'): 잔액·키 한도·대화 길이도 바꿔 묻는다.
+    # 바뀐 모델이 같은 잔액을 쓰지 않도록 후보는 무료 모델·구독 Claude 뿐이고(autoroute._free_candidates),
+    # 대화가 모델 한도보다 길면 더 큰 모델로 + 앞 기억은 줄여서 넘긴다.
+    if status == 402 or "insufficient" in low or ("credits" in low and "limit" not in low) or "key limit" in low \
+            or ("limit exceeded" in low and status in (402, 403)):
+        return CREDIT_OUT, 6 * 3600
+    if status in (400, 413) and ("context" in low or "too long" in low or "too many tokens" in low or "maximum" in low and "token" in low):
+        return CONTEXT_OUT, 60
     return None
+
+
+CREDIT_OUT = "잔액·키 한도 소진"
+CONTEXT_OUT = "대화가 모델이 읽을 수 있는 길이보다 김"
 
 
 def friendly(status: Optional[int], message: str, label: str = "OpenRouter") -> str:
