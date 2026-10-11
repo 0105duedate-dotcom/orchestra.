@@ -126,6 +126,8 @@ def search_catalog(prov: str = "openrouter", q: str = "", company: str = "", too
     words = [w for w in (q or "").lower().split() if w]
     mine = {m["key"] for m in my_models(include_off=True)}
     blocked = app_only()
+    from app.modules.chat import probe
+    hidden = 0
     out = []
     for m in cat.get("models", []):
         if tools_only and not m["tools"]:
@@ -135,10 +137,14 @@ def search_catalog(prov: str = "openrouter", q: str = "", company: str = "", too
         hay = f"{m['model_id']} {m['name']} {m['company']}".lower()
         if words and not all(w in hay for w in words):
             continue
-        out.append({**m, "mine": m["key"] in mine, "app_only": m["model_id"] in blocked})
-    out.sort(key=lambda m: (m["app_only"], -m["created"]))
+        bad = "앱 전용" if m["model_id"] in blocked else probe.is_bad(m["model_id"])
+        if bad:   # v22 병철: 안 되는 모델은 아예 드러냄
+            hidden += 1
+            continue
+        out.append({**m, "mine": m["key"] in mine, "app_only": False, "unusable": None})
+    out.sort(key=lambda m: (bool(m["unusable"]), -m["created"]))
     vendors = sorted({m["vendor"] for m in cat.get("models", []) if m["tools"] and m["vendor"]})
-    return {"models": out[:limit], "total": len(out), "fetched_at": cat.get("fetched_at"), "error": cat.get("error"),
+    return {"models": out[:limit], "total": len(out), "hidden_unusable": hidden, "fetched_at": cat.get("fetched_at"), "error": cat.get("error"),
             "vendors": [{"vendor": v, "company": authors.company_of(v + "/x")} for v in vendors]}
 
 
@@ -178,6 +184,8 @@ def add_model(key: str, label: Optional[str] = None) -> dict:
     m = next((x for x in catalog(prov).get("models", []) if x["model_id"] == mid), None)
     if m and not m["tools"]:
         raise ModelError(f"{mid} 는 도구 부르기를 지원하지 않아 orchestra 자료를 읽고 쓸 수 없습니다 — 다른 모델을 고르세요.")
+    if unusable(mid):
+        raise ModelError(f"{mid} 는 지금 orchestra 에서 쓸 수 없습니다 ({unusable(mid)}).")
     if mid in app_only():
         raise ModelError(f"{mid} 는 OpenRouter 가 특정 코딩 에이전트 앱에서만 쓰게 막아 둔 모델이라 orchestra 에서는 쓸 수 없습니다.")
     who_for(key)   # 이름표로 바꿀 수 있는지 확인
@@ -271,6 +279,19 @@ def mark_app_only(model_id: str) -> None:
     p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
 
 
+def unusable(model_id: str) -> Optional[str]:
+    """대화창에서 못 쓰는 모델이면 이유: 앱 전용 · 미리 시험(probe)에서 도구 부르기가 안 됨."""
+    if model_id in app_only():
+        return "앱 전용"
+    from app.modules.chat import probe
+    return probe.is_bad(model_id)
+
+
+def hide_everywhere(model_id: str, why: str) -> None:
+    """시험에서 안 된 모델: 내 모델에 켜져 있으면 끈다(지우지 않음 — 다시 되면 병철이 켤 수 있게)."""
+    _x("UPDATE ai_models SET enabled = 0, note = ? WHERE model_id = ? AND enabled = 1", (f"자동으로 끔: {why}"[:200], model_id))
+
+
 def block_app_only(key: str) -> Optional[dict]:
     """그 모델을 '앱 전용'으로 적고 내 모델에서 끈다. 켜진 다른 회사 모델이 하나도 안 남으면
     도구를 지원하는 가장 최근 무료 모델(다른 회사) 하나를 대신 넣는다 — 넣은 모델을 돌려줌."""
@@ -282,7 +303,7 @@ def block_app_only(key: str) -> Optional[dict]:
         return None
     blocked, vendor = app_only(), mid.split("/")[0]
     for m in sorted(catalog(prov).get("models", []), key=lambda m: -(m.get("created") or 0)):
-        if (m["tools"] and m["model_id"] not in blocked and m["vendor"] != vendor and (m.get("context_length") or 0) >= 32000
+        if (m["tools"] and m["model_id"] not in blocked and not unusable(m["model_id"]) and m["vendor"] != vendor and (m.get("context_length") or 0) >= 32000
                 and (m.get("price_in") or 0) == 0 and (m.get("price_out") or 0) == 0 and m["model_id"] != "openrouter/free"
                 and not any(w in m["model_id"] for w in ("guard", "safety", "embed", "audio", "image", "lyria", "omni"))):
             try:

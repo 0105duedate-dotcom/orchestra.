@@ -211,13 +211,13 @@ def _free_model(c: dict, want: str = "free") -> Optional[str]:
     if pref != "auto":
         return pref if pref.endswith(":free") else None
     mine = [m for m in M.my_models() if m["model_id"].endswith(":free") and m.get("tools") and m.get("enabled")
-            and not M.cooling(m["model_id"])]
+            and not M.cooling(m["model_id"]) and not M.unusable(m["model_id"])]
     if mine:
         return mine[0]["key"]
     try:
         blocked = M.app_only()
         cat = [m for m in M.catalog("openrouter").get("models", []) if m["model_id"].endswith(":free") and m["tools"]
-               and m["model_id"] not in blocked and not M.cooling(m["model_id"])]
+               and m["model_id"] not in blocked and not M.cooling(m["model_id"]) and not M.unusable(m["model_id"])]
     except P.ProviderError:
         return None
     cat.sort(key=lambda m: (-(m.get("context_length") or 0), -(m.get("created") or 0)))
@@ -253,7 +253,7 @@ def _resolve(target: str, c: dict) -> Optional[tuple[str, Optional[str], str]]:
             prov, _ = M.split_key(key)
         except (M.ModelError, P.ProviderError):
             return None
-    if not (P.has_key(prov) and m.get("enabled")) or M.cooling(M.split_key(key)[1]):
+    if not (P.has_key(prov) and m.get("enabled")) or M.cooling(M.split_key(key)[1]) or M.unusable(M.split_key(key)[1]):
         return None
     lab = m["label"]
     if k == "free" and "free" not in lab.lower() and "무료" not in lab:
@@ -352,19 +352,22 @@ def _free_candidates(exclude: set[str], c: dict) -> list[dict]:
     out, seen = [], set(exclude)
     for m in M.my_models():
         if (m["key"] not in seen and m.get("tools") and not any(w in m["model_id"] for w in _BAD_WORDS) and (m.get("price_in") or 0) == 0 and (m.get("price_out") or 0) == 0
-                and m["model_id"] not in blocked and not M.cooling(m["model_id"]) and P.has_key(M.split_key(m["key"])[0])):
+                and m["model_id"] not in blocked and not M.cooling(m["model_id"]) and not M.unusable(m["model_id"])
+                and P.has_key(M.split_key(m["key"])[0])):
             out.append({"key": m["key"], "label": m["label"], "ctx": m.get("context_length"), "company": m.get("company"), "mine": True})
             seen.add(m["key"])
     try:
         cat = M.catalog("openrouter").get("models", [])
     except P.ProviderError:
         cat = []
-    cat = sorted(cat, key=lambda m: -(m.get("created") or 0))
+    from app.modules.chat import probe
+    pt = probe.table()
+    cat = sorted(cat, key=lambda m: ((pt.get(m["model_id"]) or {}).get("state") not in ("ok", "loose"), -(m.get("created") or 0)))
     for m in cat:
         if len(out) >= FREE_CANDIDATES:
             break
         if (m["key"] in seen or not m["tools"] or (m.get("price_in") or 0) or (m.get("price_out") or 0) or m["model_id"] == "openrouter/free"
-                or m["model_id"] in blocked or M.cooling(m["model_id"]) or (m.get("context_length") or 0) < 32000
+                or m["model_id"] in blocked or M.cooling(m["model_id"]) or M.unusable(m["model_id"]) or (m.get("context_length") or 0) < 32000
                 or any(w in m["model_id"] for w in _BAD_WORDS)):
             continue
         out.append({"key": m["key"], "label": m["name"], "ctx": m.get("context_length"), "company": m.get("company"), "mine": False})

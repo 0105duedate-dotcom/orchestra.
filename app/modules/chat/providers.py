@@ -125,8 +125,10 @@ def friendly(status: Optional[int], message: str, label: str = "OpenRouter") -> 
     if "key limit" in low or ("limit exceeded" in low and status in (402, 403)):
         return f"{label} 키에 걸어 둔 사용 한도를 다 썼습니다 — 사이트의 Keys 에서 한도를 올리거나 다음 달까지 기다리세요."
     if status == 404 and ("tool" in low or "endpoints" in low or "data policy" in low):
-        return ("이 모델을 '도구 부르기 + 자료를 저장·학습하지 않는 제공사' 조건으로 서비스하는 곳이 지금 없습니다 — 다른 모델을 고르거나 "
-                ".env 에 ORCHESTRA_AI_DATA_COLLECTION=allow 를 넣으세요(대신 제공사가 대화를 저장할 수 있음).")
+        if (os.environ.get("ORCHESTRA_AI_DATA_COLLECTION") or "").strip().lower() != "allow" and "data policy" in low:
+            return ("이 모델을 '자료를 저장·학습하지 않는 제공사' 조건으로 서비스하는 곳이 없습니다 — 다른 모델을 고르거나 "
+                    ".env 에 ORCHESTRA_AI_DATA_COLLECTION=allow 를 넣으세요(대신 제공사가 대화를 저장할 수 있음).")
+        return "이 모델은 지금 orchestra 가 쓰는 조건(도구 부르기 등)을 받아 주는 제공사가 없습니다 — 다른 모델을 고르세요."
     if status == 404:
         return "모델을 찾을 수 없습니다 — 이름이 바뀌었을 수 있으니 '모델 찾기'에서 다시 고르세요."
     if status == 429 or "rate limit" in low:
@@ -159,7 +161,35 @@ def _merge_reasoning(acc: list, items: list) -> None:
 def stream(name: str, model: str, messages: list[dict], tools: Optional[list[dict]] = None,
            on_text: Optional[Callable[[str], None]] = None, stop_check: Optional[Callable[[], bool]] = None,
            max_tokens: Optional[int] = None, timeout_s: float = 180.0, tool_choice: str = "auto",
-           body_override: Optional[dict] = None) -> dict:
+           body_override: Optional[dict] = None, _probe: bool = False, _no_tool_choice: bool = False) -> dict:
+    """v22: 도구를 줬는데 404(조건에 맞는 제공사 없음)면 tool_choice 를 빼고 한 번 더 — 되면 그 모델은 앞으로 늘 빼고(probe 'loose'),
+    그래도 안 되면 probe 'bad' 로 적어 자동 고르기·후보에서 드러낸다."""
+    from app.modules.chat import probe as PR
+    no_tc = _no_tool_choice or (bool(tools) and PR.loose(model))
+    try:
+        return _stream(name, model, messages, tools, on_text, stop_check, max_tokens, timeout_s, tool_choice, body_override, no_tc)
+    except ProviderError as e:
+        if _probe or not tools or e.status != 404:
+            raise
+        if not no_tc:
+            try:
+                r = _stream(name, model, messages, tools, on_text, stop_check, max_tokens, timeout_s, tool_choice, body_override, True)
+                PR.record(model, "loose", "tool_choice 없이만 됨 (대화 중 알아냄)")
+                return r
+            except ProviderError as e2:
+                if e2.status != 404:
+                    raise
+                e = e2
+        PR.record(model, "bad", "도구 부르기를 받아 주는 제공사가 없음 (대화 중 알아냄)")
+        raise ProviderError(NO_TOOLS_MSG, 404, e.raw if hasattr(e, "raw") else None)
+
+
+NO_TOOLS_MSG = ("이 모델은 지금 orchestra 자료를 읽고 쓰는 '도구 부르기'를 받아 주는 제공사가 없습니다 — 자동 고르기·후보에서 뺐습니다 "
+                "(사흘 뒤 다시 시험). 다른 모델로 바꿔 묻습니다.")
+
+
+def _stream(name: str, model: str, messages: list[dict], tools: Optional[list[dict]], on_text, stop_check, max_tokens,
+            timeout_s: float, tool_choice: str, body_override: Optional[dict], no_tool_choice: bool) -> dict:
     """한 번 묻고 답 받기 (스트리밍). 도구를 부르겠다는 답이면 tool_calls 가 채워진다.
     tool_choice='none' = 도구 목록은 보여 주되 이번에는 부르지 말고 답하라 (도구 기록이 있는 대화는 목록을 빼면 거절하는 제공사가 있음)."""
     import httpx
@@ -168,7 +198,8 @@ def stream(name: str, model: str, messages: list[dict], tools: Optional[list[dic
     body: dict[str, Any] = {"model": model, "messages": messages, "stream": True}
     if tools:
         body["tools"] = tools
-        body["tool_choice"] = tool_choice
+        if not no_tool_choice:
+            body["tool_choice"] = tool_choice
     if max_tokens:
         body["max_tokens"] = max_tokens
     body.update(_body_extra(name))
