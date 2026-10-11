@@ -255,6 +255,32 @@ def _scen_stats(rp: list[float], rm: list[float]) -> dict:
             "down_cap": round(d, 1) if d is not None else None, "up_cap": round(u, 1) if u is not None else None}
 
 
+TOLERANCE_BAND = 1.2   # 경계 = S&P 500 의 1.2배까지 (병철 2026-10-11: 기준은 S&P 500 이하)
+
+
+def tolerance(rp: list[float], rm: list[float]) -> dict:
+    """감당 가능한 변동성 판정 (v26, 병철 요청 2026-10-11 '기준은 S&P 500'). rp = 바구니 일간 수익률, rm = SPY 같은 날 수익률.
+    상한 = S&P 500 의 연 변동성·최대 낙폭 (배수 1.0). 안 = 둘 다 이하, 경계 = 둘 다 TOLERANCE_BAND 배 이하, 초과 = 그 밖.
+    샤프·칼마는 무위험 0 으로 단순 계산(참고용). 추천 아님."""
+    p, m = _scen_stats(rp, rm), _scen_stats(rm, rm)
+    ann_ret = p["hist_ret"]
+    sharpe = round(ann_ret / p["vol"], 2) if p["vol"] else None
+    calmar = round(ann_ret / p["mdd"], 2) if p["mdd"] else None
+    v_r = p["vol"] / m["vol"] if m["vol"] else None
+    d_r = p["mdd"] / m["mdd"] if m["mdd"] else None
+    if v_r is not None and d_r is not None and v_r <= 1.0 and d_r <= 1.0:
+        verdict = "안"
+    elif v_r is not None and d_r is not None and v_r <= TOLERANCE_BAND and d_r <= TOLERANCE_BAND:
+        verdict = "경계"
+    else:
+        verdict = "초과"
+    return {"vol": p["vol"], "mdd": p["mdd"], "cvar": p["cvar"], "hist_ret": ann_ret,
+            "sharpe": sharpe, "calmar": calmar,
+            "spy_vol": m["vol"], "spy_mdd": m["mdd"], "vol_ratio": round(v_r, 2) if v_r else None,
+            "mdd_ratio": round(d_r, 2) if d_r else None, "verdict": verdict,
+            "verdict_text": f"연 변동성 {p['vol']:.1f}% (S&P 500 {m['vol']:.1f}%), 최대 낙폭 {p['mdd']:.1f}% (S&P 500 {m['mdd']:.1f}%) → {verdict}"}
+
+
 # ---------------------------------------------------------------- 최적화
 
 def _project(v: list[float], caps: list[float]) -> list[float]:
