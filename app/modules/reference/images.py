@@ -272,7 +272,10 @@ def judge_many(items: list[dict], topic: str, detail: str, purpose: str, notes: 
                     M.cool(mid, sw[1], sw[0])
                 notes.append(f"Gemini 오류: {str(e)[:200]}")
                 return out
-            except Exception as e:   # noqa: BLE001 — 연결 끊김 등: 점수 없이 저장하고 나중에 [다시 보기]
+            except Exception as e:   # noqa: BLE001 — 연결 끊김 등: 한 번 쉬고 다시, 그래도 안 되면 점수 없이 저장하고 나중에 [다시 보기]
+                if attempt == 1:
+                    time.sleep(25)
+                    continue
                 notes.append(f"Gemini 연결 오류: {type(e).__name__}: {str(e)[:160]}")
                 return out
         try:
@@ -296,7 +299,7 @@ def judge_many(items: list[dict], topic: str, detail: str, purpose: str, notes: 
             out[part[j]] = {"fit": max(0.0, min(fit, 10.0)), "reason": str(row.get("reason") or "")[:300],
                             "space": str(row.get("space") or "")[:20], "by": M.who_for(f"gemini:{mid}")}
         if k + JUDGE_BATCH < len(idx):
-            time.sleep(4)
+            time.sleep(12)   # 무료 한도(분당 요청·토큰)를 넘지 않게
     return out
 
 
