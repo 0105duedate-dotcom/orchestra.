@@ -761,6 +761,32 @@ def img_collect(b: ImgCollectIn):
     return dict(_IMG_JOB)
 
 
+class ImgJudgeIn(BaseModel):
+    topic: str = Field(min_length=1)
+    purpose: str = "내용"
+
+
+@router.post("/images/judge-missing", status_code=202)
+def img_judge_missing(b: ImgJudgeIn):
+    """점수 없는 그림을 Gemini 가 다시 보게 (뒤에서)."""
+    with _IMG_LOCK:
+        if _IMG_JOB.get("running"):
+            raise HTTPException(409, f"'{_IMG_JOB.get('topic')}' 작업이 아직 도는 중입니다.")
+        _IMG_JOB.clear()
+        _IMG_JOB.update({"running": True, "topic": b.topic, "purpose": b.purpose, "started": time.strftime("%H:%M:%S"), "kind": "다시 보기"})
+
+    def work():
+        try:
+            _IMG_JOB.update({"result": images.judge_missing(b.topic, b.purpose), "error": None})
+        except Exception as e:   # noqa: BLE001
+            _IMG_JOB.update({"result": None, "error": f"{type(e).__name__}: {e}"[:400]})
+        finally:
+            _IMG_JOB.update({"running": False, "ended": time.strftime("%H:%M:%S")})
+
+    threading.Thread(target=work, daemon=True, name="ref-images-judge").start()
+    return dict(_IMG_JOB)
+
+
 @router.get("/images/job")
 def img_job():
     return dict(_IMG_JOB)

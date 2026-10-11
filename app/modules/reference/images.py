@@ -200,7 +200,7 @@ def make_queries(topic: str, detail: str, purpose: str) -> dict:
     else:
         system += " The images should SHOW the theme's content or a strong visual metaphor for it."
     try:
-        d, who = FL.ask_json(system, f"Theme: {topic}\nAbout: {detail or '-'}", max_tokens=600)
+        d, who = FL.ask_json(system, f"Theme: {topic}\nAbout: {detail or '-'}", max_tokens=3000)   # Gemini 2.5 는 생각하는 데도 토큰을 씀 → 넉넉히
         qs = [str(q).strip() for q in (d.get("queries") or []) if str(q).strip()][:3]
         if qs:
             return {"queries": qs, "mood": d.get("mood"), "colors": d.get("colors") or [], "why": d.get("why_ko"), "by": who}
@@ -231,7 +231,7 @@ def _gemini() -> Optional[str]:
     return None if not mid or M.cooling(mid) else mid
 
 
-def judge_many(items: list[dict], topic: str, detail: str, purpose: str) -> list[Optional[dict]]:
+def judge_many(items: list[dict], topic: str, detail: str, purpose: str, notes: Optional[list] = None) -> list[Optional[dict]]:
     """Gemini(그림을 보는 무료 모델)에게 미리보기 여러 장(번호 1..n)과 주제를 함께 보여 주고 각각 이 글에 맞는지 묻는다.
     → 그림마다 {fit, reason, space, by} 또는 None(못 봄). 너무 잦다(429)고 하면 25초 쉬고 한 번 더."""
     from app.modules.reference import free_llm as FL
@@ -239,8 +239,11 @@ def judge_many(items: list[dict], topic: str, detail: str, purpose: str) -> list
     out: list[Optional[dict]] = [None] * len(items)
     paths = [DIR / (it.get("thumb_file") or "") for it in items]
     idx = [i for i, (it, p) in enumerate(zip(items, paths)) if it.get("thumb_file") and p.exists()]
+    notes = notes if notes is not None else []
     mid = _gemini()
     if not idx or not mid:
+        if idx:
+            notes.append("Gemini 를 쓸 수 없음 (키가 없거나 그 모델이 쉬는 중)")
         return out
     use = "배경(위에 한국어 글자를 얹음)" if purpose == "배경" else "글의 내용을 보여 주는 그림"
     for k in range(0, len(idx), JUDGE_BATCH):
@@ -258,7 +261,7 @@ def judge_many(items: list[dict], topic: str, detail: str, purpose: str) -> list
         r = None
         for attempt in (1, 2):
             try:
-                r = FL.chat("gemini", mid, msgs, 250 + 120 * len(part), timeout_s=90, json_mode=True)
+                r = FL.chat("gemini", mid, msgs, 2500 + 300 * len(part), timeout_s=120, json_mode=True)   # 생각 토큰 몫까지
                 break
             except P.ProviderError as e:
                 sw = P.switch_reason(e.status, str(e))
@@ -267,14 +270,19 @@ def judge_many(items: list[dict], topic: str, detail: str, purpose: str) -> list
                     continue
                 if sw:
                     M.cool(mid, sw[1], sw[0])
+                notes.append(f"Gemini 오류: {str(e)[:200]}")
+                return out
+            except Exception as e:   # noqa: BLE001 — 연결 끊김 등: 점수 없이 저장하고 나중에 [다시 보기]
+                notes.append(f"Gemini 연결 오류: {type(e).__name__}: {str(e)[:160]}")
                 return out
         try:
             d = FL._json_from((r or {}).get("text") or "")
             rows = d.get("items") if isinstance(d, dict) else None
             if rows is None and isinstance(d, dict) and "fit" in d:
                 rows = [{**d, "n": 1}]
-        except ValueError:
+        except ValueError as e:
             rows = None
+            notes.append(f"Gemini 답이 JSON 이 아님 ({e}): {((r or {}).get('text') or '')[:120]}")
         for row in rows or []:
             try:
                 j = int(row.get("n")) - 1
@@ -292,8 +300,8 @@ def judge_many(items: list[dict], topic: str, detail: str, purpose: str) -> list
     return out
 
 
-def judge(item: dict, topic: str, detail: str, purpose: str) -> Optional[dict]:
-    return judge_many([item], topic, detail, purpose)[0]
+def judge(item: dict, topic: str, detail: str, purpose: str, notes: Optional[list] = None) -> Optional[dict]:
+    return judge_many([item], topic, detail, purpose, notes)[0]
 
 
 # ---------------------------------------------------------------- 모으기
@@ -360,7 +368,7 @@ def collect(topic: str, purpose: str = "내용", aspect: str = "4:5", detail: st
         it["thumb_file"] = _save_thumb(it["thumb_url"])
         if it["thumb_file"]:
             keep.append(it)
-    js = judge_many(keep[:judge_top], topic, detail, purpose) + [None] * max(0, len(keep) - judge_top)
+    js = judge_many(keep[:judge_top], topic, detail, purpose, errors) + [None] * max(0, len(keep) - judge_top)
     saved = judged = 0
     for it, j in zip(keep, js):
         if j:
@@ -383,11 +391,30 @@ def rejudge(image_id: int) -> dict:
     if r.get("theme_id"):
         th = _q("SELECT description FROM ref_themes WHERE id = ?", (r["theme_id"],))
         detail = (th[0].get("description") or "") if th else ""
-    j = judge(r, r["topic"], detail, r["purpose"])
+    notes: list = []
+    j = judge(r, r["topic"], detail, r["purpose"], notes)
     if not j:
-        raise ImageError("Gemini(무료) 를 부르지 못했습니다 — .env 의 GEMINI_API_KEY 와 하루 한도를 확인하세요")
+        raise ImageError("Gemini(무료) 가 이 그림을 보지 못했습니다 — " + ("; ".join(notes) or "답에 점수가 없음"))
     _x("UPDATE ref_images SET fit = ?, fit_reason = ?, fit_space = ?, fit_by = ? WHERE id = ?", (j["fit"], j["reason"], j["space"], j["by"], image_id))
     return get(image_id)
+
+
+def judge_missing(topic: str, purpose: str, limit: int = 18) -> dict:
+    """점수가 없는 그림(Gemini 가 그때 못 봤던 것)을 다시 보게 한다 — 6장씩."""
+    rows = _q("SELECT * FROM ref_images WHERE topic = ? AND purpose = ? AND fit IS NULL AND state != '버림' ORDER BY id LIMIT ?", (topic, purpose, limit))
+    detail = ""
+    tid = next((r["theme_id"] for r in rows if r.get("theme_id")), None)
+    if tid:
+        th = _q("SELECT description FROM ref_themes WHERE id = ?", (tid,))
+        detail = (th[0].get("description") or "") if th else ""
+    notes: list = []
+    js = judge_many(rows, topic, detail, purpose, notes)
+    n = 0
+    for r, j in zip(rows, js):
+        if j:
+            n += 1
+            _x("UPDATE ref_images SET fit = ?, fit_reason = ?, fit_space = ?, fit_by = ? WHERE id = ?", (j["fit"], j["reason"], j["space"], j["by"], r["id"]))
+    return {"topic": topic, "purpose": purpose, "queries": {}, "found": len(rows), "saved": 0, "judged": n, "errors": notes[:10], "kind": "다시 보기"}
 
 
 # ---------------------------------------------------------------- 읽기 · 고르기

@@ -44,6 +44,7 @@
           <div class="filters" id="im-fpurpose" role="group" aria-label="용도"></div>
           <div class="filters" id="im-fstate" role="group" aria-label="상태"></div>
           <span class="tiny" id="im-count"></span>
+          <button type="button" class="mini" id="im-rejudge" hidden title="그때 Gemini 가 못 본 그림(점수 없음)을 다시 보게">점수 없는 것 다시 보기</button>
         </div>
         <div id="im-grid" class="imgrid"></div>
       </div>`;
@@ -67,6 +68,12 @@
     $("im-fpurpose").addEventListener("click", (e) => { const b = e.target.closest("[data-p]"); if (b) { fPurpose = b.dataset.p; load(); } });
     $("im-fstate").addEventListener("click", (e) => { const b = e.target.closest("[data-s]"); if (b) { fState = b.dataset.s; load(); } });
     $("im-grid").addEventListener("click", onGrid);
+    $("im-rejudge").addEventListener("click", async () => {
+      const it = (data?.items || []).find(x => x.fit == null);
+      if (!it) return;
+      try { await api(`${BASE}/judge-missing`, { method: "POST", body: { topic: it.topic, purpose: it.purpose } }); poll(); }
+      catch (err) { $("im-job").textContent = err.message; }
+    });
   }
 
   async function collect() {
@@ -83,6 +90,8 @@
 
   function jobLine(j) {
     if (!j || (!j.running && !j.result && !j.error)) return "";
+    if (j.running && j.kind === "다시 보기") return `⏳ '${esc(j.topic)}' ${esc(j.purpose)} — 점수 없는 그림을 Gemini 가 다시 보는 중 (${esc(j.started)} 시작)`;
+    if (!j.running && j.result?.kind === "다시 보기") return `✓ '${esc(j.topic)}' ${esc(j.purpose)} — ${j.result.found}장 중 ${j.result.judged}장 점수 매김 (${esc(j.ended)})${(j.result.errors || []).length ? `<br><span class="error">${j.result.errors.map(esc).join(" / ")}</span>` : ""}`;
     if (j.running) return `⏳ '${esc(j.topic)}' ${esc(j.purpose)} 그림을 모으는 중 (${esc(j.started)} 시작) — 찾기 → 미리보기 → Gemini 가 한 장씩 봅니다. 1~3분.`;
     if (j.error) return `<span class="error">'${esc(j.topic)}' 모으기 실패: ${esc(j.error)}</span>`;
     const r = j.result;
@@ -166,7 +175,9 @@
     }).join("");
     chips($("im-fpurpose"), [["", "용도 전부"], ["내용", "내용"], ["배경", "배경"]], fPurpose, "p");
     chips($("im-fstate"), [["", "후보+채택"], ["채택", "채택만"], ["버림", "버린 것"]], fState, "s");
-    $("im-count").textContent = `${data.items.length}장`;
+    const unscored = data.items.filter(x => x.fit == null);
+    $("im-count").textContent = `${data.items.length}장${unscored.length ? ` (점수 없음 ${unscored.length})` : ""}`;
+    $("im-rejudge").hidden = !(unscored.length && fTopic);
     $("im-grid").innerHTML = data.items.length ? data.items.map(card).join("")
       : `<p class="tiny">아직 모은 그림이 없습니다. 위에서 주제를 고르고 [모으기]를 누르세요.</p>`;
     if (data.job?.running) { $("im-job").innerHTML = jobLine(data.job); $("im-go").disabled = true; clearTimeout(timer); if (shown) timer = setTimeout(poll, 4000); }
