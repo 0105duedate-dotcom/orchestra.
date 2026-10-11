@@ -739,17 +739,28 @@ def correlation(symbols: list[str], period: str = "1y", weights: Optional[dict] 
     pairs = sorted(((corr[i][j], use[i], use[j]) for i in range(n) for j in range(i + 1, n) if corr[i][j] is not None))
     avg_corr_each = [round(sum(corr[i][j] for j in range(n) if j != i and corr[i][j] is not None) / (n - 1), 3) for i in range(n)]
 
-    sets = {"equal": {"label": "같은 비중", **_port_stats([1 / n] * n, cov, vol)}}
+    sets, wvec = {"equal": {"label": "같은 비중", **_port_stats([1 / n] * n, cov, vol)}}, {"equal": [1 / n] * n}
     acct = _account_weights(use)
     if acct:
         sets["account"] = {"label": "내 계좌 비중", "held": acct["held"], **_port_stats(acct["w"], cov, vol)}
+        wvec["account"] = acct["w"]
     if weights:
         raw = [max(_f(weights.get(s)) or 0.0, 0.0) for s in use]
         if sum(raw) > 0:
-            sets["custom"] = {"label": "직접 정한 비중", **_port_stats([x / sum(raw) for x in raw], cov, vol)}
+            wvec["custom"] = [x / sum(raw) for x in raw]
+            sets["custom"] = {"label": "직접 정한 비중", **_port_stats(wvec["custom"], cov, vol)}
     cap = min(max(_f(cap) or 1.0, 0.05), 1.0)
+    wvec["minvar"] = min_variance(cov, cap)
     sets["minvar"] = {"label": "최소 분산 (계산)" + (f" · 한 종목 최대 {round(cap * 100)}%" if cap < 1 else ""),
-                      **_port_stats(min_variance(cov, cap), cov, vol)}
+                      **_port_stats(wvec["minvar"], cov, vol)}
+    # v26: 감당 가능한 변동성 판정(S&P 500 기준) — 비중마다 같은 기간 SPY 와 비교
+    try:
+        spy, _e = _closes(BASKET_BENCH, years)
+        for k, w in wvec.items():
+            sets[k]["tolerance"] = _tolerance(w, [got[s][0] for s in use], dates, spy)
+    except Exception as e:   # 판정은 덤 — 실패해도 상관 결과는 그대로
+        for k in sets:
+            sets[k].setdefault("tolerance", {"verdict": None, "verdict_text": f"S&P 500 비교를 못 했습니다 — {e}"})
     names = _names(use)
     bench_ret = {b: round((bclose[b][dates[-1]] / bclose[b][dates[0]] - 1) * 100, 2) for b in bm["used"]}
     idio = [round(math.sqrt(max(_cov([e])[0][0], 0) * 252) * 100, 2) for e in
@@ -779,6 +790,22 @@ def correlation(symbols: list[str], period: str = "1y", weights: Optional[dict] 
         "mixed_markets": len({collect.is_kr_symbol(s) for s in use}) > 1,
         "not_advice": NOT_ADVICE,
     }
+
+
+def _tolerance(w: list[float], closes: list[dict], dates: list[str], spy: dict) -> dict:
+    """비중 w 로 매일 다시 맞춘 바구니의 일간 수익률을 SPY 와 같은 날끼리 비교해 감당 가능한 변동성을 판정(optimizer.tolerance).
+    SPY 가 쉬는 날은 빼고, 연속한 두 거래일이 모두 SPY 에 있을 때만 하루 수익률로 쓴다."""
+    from app.modules.finance import optimizer
+    ds = [d for d in dates if d in spy]
+    rp, rm = [], []
+    for a, b in zip(ds, ds[1:]):
+        rp.append(sum(wi * (c[b] / c[a] - 1) for wi, c in zip(w, closes)))
+        rm.append(spy[b] / spy[a] - 1)
+    if len(rp) < 20:
+        return {"verdict": None, "verdict_text": "S&P 500 과 함께 거래된 날이 20일이 안 돼 판정하지 않습니다"}
+    t = optimizer.tolerance(rp, rm)
+    t["basis"] = "매일 비중을 다시 맞춘 수익률 · S&P 500 은 SPY ETF 로 대신 · 거래 비용·세금 없음"
+    return t
 
 
 def _account_weights(symbols: list[str]) -> Optional[dict]:

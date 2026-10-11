@@ -611,6 +611,13 @@
     const ok = rows.filter(r => r.ret != null);
     const nUp = ok.filter(r => r.diff > 0).length, nDn = ok.filter(r => r.mdd <= r.bmdd).length;
     const badge = (good, yes, no) => `<span class="opchip ${good ? "ok" : "no"}">${good ? yes : no}</span>`;
+    // 감당 가능한 변동성(v26, 병철 기준 = S&P 500): 변동성·최대 낙폭 모두 이하 = 안, 1.2배 이하 = 경계, 그 밖 = 초과 (서버 optimizer.tolerance 와 같은 규칙)
+    const tolOf = (r) => {
+      if (!(r.bvol > 0) || !(r.bmdd > 0)) return null;
+      const m = Math.max(r.vol / r.bvol, r.mdd / r.bmdd);
+      return m <= 1 ? "안" : m <= 1.2 ? "경계" : "초과";
+    };
+    const tolBadge = (r) => { const t = tolOf(r); return t ? ` <span class="opchip ${t === "안" ? "ok" : "no"}" title="S&P 500 의 변동성·최대 낙폭과 비교 (안: 모두 이하 · 경계: 1.2배 이하 · 초과)">${t}</span>` : ""; };
     const dfmt = (d) => { const t = d.toFixed(1); return `${t === "-0.0" ? "0.0" : (d > 0 ? "+" : "") + t}%p`; };
     $("c-periods").innerHTML = `<thead><tr><th>기간</th><th>시작</th><th class="num">바구니</th><th class="num">S&amp;P 500</th><th>차이</th><th>최대 낙폭 <span class="vs">바구니 / S&amp;P</span></th><th class="num">변동성 <span class="vs">바구니 / S&amp;P</span></th></tr></thead><tbody>`
       + rows.map(r => r.ret == null
@@ -619,8 +626,8 @@
             <td class="num ${updn(r.ret)}"><b>${sgn(r.ret, 1)}</b></td><td class="num ${updn(r.bret)}">${sgn(r.bret, 1)}</td>
             <td><b>${dfmt(r.diff)}</b>${badge(r.diff > 0, "상회", "하회")}</td>
             <td>${pctf(r.mdd)} <span class="vs">/ ${pctf(r.bmdd)}</span>${badge(r.mdd <= r.bmdd, "덜 빠짐", "더 빠짐")}</td>
-            <td class="num">${pctf(r.vol)} <span class="vs">/ ${pctf(r.bvol)}</span></td></tr>`).join("") + "</tbody>";
-    $("c-perfnote").innerHTML = `${ok.length}개 기간 중 S&amp;P 500 <b>상회 ${nUp}</b> · <b>덜 빠짐 ${nDn}</b> — 줄을 누르면 그 기간 그래프. ${esc(P.note)}.`
+            <td class="num">${pctf(r.vol)} <span class="vs">/ ${pctf(r.bvol)}</span>${tolBadge(r)}</td></tr>`).join("") + "</tbody>";
+    $("c-perfnote").innerHTML = `${ok.length}개 기간 중 S&amp;P 500 <b>상회 ${nUp}</b> · <b>덜 빠짐 ${nDn}</b> · <b>감당 가능(변동성·낙폭 모두 S&amp;P 500 이하) ${ok.filter(r => tolOf(r) === "안").length}</b> — 줄을 누르면 그 기간 그래프. ${esc(P.note)}.`
       + (Object.keys(P.errors ?? {}).length ? ` <span class="error">새로 받기 실패(있는 값으로 계산): ${esc(Object.entries(P.errors).map(([s, e]) => `${s}: ${e}`).join(" / "))}</span>` : "")
       + ` ${esc(P.not_advice)}`;
     // 그래프

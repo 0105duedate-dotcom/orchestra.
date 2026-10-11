@@ -894,6 +894,8 @@ def price_correlation(
 ) -> dict:
     """종목 간 일간 수익률 상관계수 행렬, 연 변동성, 같은 비중·최소 분산(계산) 포트폴리오의 변동성·위험 기여도.
     adjust 가 지수 기준이면 matrix 는 공유 지수를 뺀 상관, matrix_raw 는 원래 상관, beta·r2(%)·idio_vol(고유 변동성 %) 도 함께.
+    sets 의 비중마다 tolerance(v26) = 같은 기간 S&P 500(SPY)과 견준 감당 가능한 변동성 판정: verdict 안(연 변동성·최대 낙폭 모두 S&P 500 이하)
+    / 경계(1.2배 이하) / 초과, vol·mdd·cvar·sharpe·calmar·vol_ratio·mdd_ratio, verdict_text 한 줄.
     과거 자료 계산일 뿐 사라·팔라는 판단이 아니다 — 답할 때도 추천으로 쓰지 말 것. 병철의 계좌 비중은 여기서 돌려주지 않는다."""
     r = _fin(fin_pf.correlation, symbols, period, None, cap, adjust, bench)
     r["sets"].pop("account", None)   # 계좌 정보는 MCP 로 내보내지 않음 (다른 회사 모델도 이 도구를 씀)
