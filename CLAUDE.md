@@ -210,6 +210,10 @@
     인증 기본 = 병철의 Claude 구독 로그인(%USERPROFILE%\.claude\.credentials.json 또는 .env CLAUDE_CODE_OAUTH_TOKEN). 구독 모드에선 ANTHROPIC_API_KEY 를
     빈 값으로 넘겨 API 요금이 나가지 않게 함. .env ORCHESTRA_CHAT_AUTH=api 면 ANTHROPIC_API_KEY(종량제). 로그인: tools\claude_login.bat
     (Anthropic 도움말 2026-06: 본인 프로젝트에서 본인 구독으로 Agent SDK 사용 가능, 남에게 제공하는 제품에 구독 로그인은 금지 — 정책 바뀌면 api 로)
+  - Claude 실행 파일(v22, 2026-10-11): 윈도우 .venv 의 claude-agent-sdk 0.2.160 은 claude.exe 가 빠진 py3-none-any 판이라 대화창 Claude 가 한 번도 돌지 못했음(CLINotFoundError).
+    engine.find_cli: .env ORCHESTRA_CLAUDE_CLI → SDK _bundled → PATH claude.exe → %USERPROFILE%\.local\bin\claude.exe(공식 설치) → %APPDATA%\Claude\claude-code\<판>\claude.exe
+    (데스크톱 앱이 받아 둔 것, 가장 새 판) 순으로 찾아 ClaudeAgentOptions(cli_path=…)로 넘김. 없으면 tools\claude_install.bat(공식 install.ps1 → 로그인) 안내.
+    status 의 cli_from 이 어디서 찾았는지 알려 줌
   - 한 번 답 = 따로 스레드(윈도우는 ProactorEventLoop) + ClaudeSDKClient. cwd=C:\orchestra, setting_sources=['project'](CLAUDE.md 읽음),
     MCP 는 orchestra-memory 를 이름 'orchestra' 로(strict), system_prompt = claude_code 프리셋 + engine.system_append(병철 소개·규칙·thread_id).
     이어 말하기 = chat_threads.session_id 로 resume (세션을 못 찾으면 새로 시작하고 알림). 답은 글자가 오는 대로(StreamEvent) DB 에 쌓고 화면이 1초마다 가져감.

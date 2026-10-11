@@ -76,6 +76,39 @@ def _bundled_cli() -> Optional[Path]:
     return p if p.exists() else None
 
 
+def find_cli() -> tuple[Optional[Path], str]:
+    """Claude Code 실행 파일 찾기 (v22, 2026-10-11: 윈도우에 깔린 claude-agent-sdk 가 claude.exe 없는 판이라 대화창 Claude 가 한 번도 못 돌았음).
+    순서: .env ORCHESTRA_CLAUDE_CLI -> SDK 에 든 것 -> PATH 의 claude.exe -> 공식 설치 위치(USERPROFILE/.local/bin)
+          -> Claude 데스크톱 앱이 받아 둔 Claude Code(APPDATA/Claude/claude-code/<판>/claude.exe, 가장 새 판)."""
+    import shutil
+    env = (os.environ.get("ORCHESTRA_CLAUDE_CLI") or "").strip().strip('"')
+    if env and Path(env).exists():
+        return Path(env), ".env ORCHESTRA_CLAUDE_CLI"
+    b = _bundled_cli()
+    if b:
+        return b, "claude-agent-sdk 에 든 것"
+    exe = "claude.exe" if WIN else "claude"
+    w = shutil.which(exe)
+    if w and (not WIN or w.lower().endswith(".exe")):
+        return Path(w), "PATH"
+    home = Path.home()
+    cands = [home / ".local" / "bin" / exe]
+    if WIN:
+        appdata = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+        local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+        for base in (appdata / "Claude" / "claude-code", local / "Claude" / "claude-code", local / "AnthropicClaude" / "claude-code"):
+            try:
+                vers = sorted((d for d in base.iterdir() if (d / exe).exists()), key=lambda d: d.stat().st_mtime, reverse=True)
+            except OSError:
+                vers = []
+            cands += [d / exe for d in vers]
+        cands.append(local / "Programs" / "claude" / exe)
+    for c in cands:
+        if c.exists():
+            return c, ("공식 설치(.local/bin)" if ".local" in str(c) else "Claude 데스크톱 앱이 받아 둔 Claude Code" if "claude-code" in str(c) else "설치 폴더")
+    return None, ""
+
+
 def status() -> dict:
     out: dict[str, Any] = {"auth": auth_mode(), "models": MODELS, "root": str(ROOT)}
     try:
@@ -83,14 +116,17 @@ def status() -> dict:
         out["sdk"] = getattr(claude_agent_sdk, "__version__", "?")
     except ImportError:
         out["sdk"] = None
-    cli = _bundled_cli()
+    cli, where = find_cli()
     out["cli"] = bool(cli)
+    out["cli_from"] = where or None
     creds = Path.home() / ".claude" / ".credentials.json"
     out["logged_in"] = (creds.exists() or bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"))) if auth_mode() == "subscription" else None
     out["api_key_in_env"] = bool(os.environ.get("ANTHROPIC_API_KEY"))
     hints = []
     if not out["sdk"]:
         hints.append("Claude 엔진 패키지(claude-agent-sdk)가 아직 없습니다 — '업데이트 적용'이 requirements 를 설치합니다.")
+    elif not cli:
+        hints.append(CLI_MISSING)
     elif auth_mode() == "subscription" and not out["logged_in"]:
         hints.append("구독 로그인이 필요할 수 있습니다 — C:\\orchestra\\tools\\claude_login.bat 을 한 번 실행해 로그인하세요.")
     if auth_mode() == "api" and not out["api_key_in_env"]:
@@ -266,12 +302,16 @@ def _mcp_servers() -> dict:
     return {MCP: {"type": "stdio", "command": str(py), "args": [str(ROOT / "app" / "mcp_server.py")]}}
 
 
+CLI_MISSING = ("Claude 엔진(claude.exe)이 이 노트북에 없습니다 — 설치된 claude-agent-sdk 가 실행 파일이 빠진 판입니다. "
+               "C:\\orchestra\\tools\\claude_install.bat 을 한 번 더블클릭하면 Claude Code 를 설치하고 로그인까지 이어집니다 (끝나면 F5).")
+
+
 def friendly_error(e: BaseException, stderr_tail: str = "") -> str:
     name = type(e).__name__
     text = f"{e} {stderr_tail}"
     low = text.lower()
     if name == "CLINotFoundError":
-        return "Claude 엔진(claude.exe)을 찾지 못했습니다 — [업데이트 적용]으로 claude-agent-sdk 를 설치하세요."
+        return CLI_MISSING
     if any(w in low for w in ("/login", "not logged in", "invalid api key", "authentication", "401", "oauth")):
         return ("로그인이 필요합니다 — C:\\orchestra\\tools\\claude_login.bat 을 실행해 Claude 구독 계정으로 로그인한 뒤 다시 보내 주세요."
                 if auth_mode() == "subscription" else "API 키 인증에 실패했습니다 — .env 의 ANTHROPIC_API_KEY 를 확인하세요.")
@@ -419,6 +459,9 @@ async def _run(run_id: int, tid: int, text: str, model: Optional[str], retry_fre
     extra = {}
     if info.get("effort") and effort_supported():
         extra["effort"] = info["effort"]
+    cli, _where = find_cli()
+    if cli:
+        extra["cli_path"] = str(cli)
     opts = ClaudeAgentOptions(
         **extra,
         cwd=str(ROOT),

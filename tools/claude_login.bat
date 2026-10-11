@@ -5,8 +5,9 @@ rem (이미 이 컴퓨터의 Claude Code 명령줄에 로그인해 두었다면 
 setlocal
 cd /d "%~dp0.."
 set "CLI=.venv\Lib\site-packages\claude_agent_sdk\_bundled\claude.exe"
+if not exist "%CLI%" set "CLI=%USERPROFILE%\.local\bin\claude.exe"
 if not exist "%CLI%" (
-  echo Claude 엔진이 아직 설치되지 않았습니다. 먼저 업데이트.bat 을 실행하세요.
+  echo Claude 엔진이 아직 설치되지 않았습니다. tools\claude_install.bat 을 실행하세요.
   pause
   exit /b 1
 )
