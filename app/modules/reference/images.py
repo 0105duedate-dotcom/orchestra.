@@ -199,20 +199,25 @@ def make_queries(topic: str, detail: str, purpose: str) -> dict:
                    "scenes or textures with empty space (e.g. " + ", ".join(BG_STYLES[:8]) + "), matching the theme's mood. No people's faces.")
     else:
         system += " The images should SHOW the theme's content or a strong visual metaphor for it."
-    try:
-        d, who = FL.ask_json(system, f"Theme: {topic}\nAbout: {detail or '-'}", max_tokens=3000)   # Gemini 2.5 는 생각하는 데도 토큰을 씀 → 넉넉히
-        qs = [str(q).strip() for q in (d.get("queries") or []) if str(q).strip()][:3]
-        if qs:
-            return {"queries": qs, "mood": d.get("mood"), "colors": d.get("colors") or [], "why": d.get("why_ko"), "by": who}
-    except Exception as e:   # noqa: BLE001 — 무료 LLM 이 없거나 막히면 아래 간단한 방법
-        err = str(e)[:200]
-    else:
-        err = "검색어가 비어 있음"
+    err = ""
+    for attempt in (1, 2):   # Gemini 가 잠깐 바쁘면(503·429) 30초 쉬고 한 번 더
+        try:
+            d, who = FL.ask_json(system, f"Theme: {topic}\nAbout: {detail or '-'}", max_tokens=3000)   # Gemini 2.5+ 는 생각에도 토큰을 씀 → 넉넉히
+            qs = [str(q).strip() for q in (d.get("queries") or []) if str(q).strip()][:3] if isinstance(d, dict) else []
+            if qs:
+                return {"queries": qs, "mood": d.get("mood"), "colors": d.get("colors") or [], "why": d.get("why_ko"), "by": who}
+            err = "검색어가 비어 있음"
+        except Exception as e:   # noqa: BLE001
+            err = str(e)[:240]
+        if attempt == 1:
+            time.sleep(30)
     ascii_words = " ".join(re.findall(r"[A-Za-z]{3,}", f"{topic} {detail}"))[:60]
-    base = [ascii_words] if ascii_words else []
-    if purpose == "배경":
-        base += BG_STYLES[:3]
-    return {"queries": (base or BG_STYLES[:3])[:3], "mood": None, "colors": [], "why": None, "by": None, "note": f"무료 LLM 없이 기본 검색어 ({err})"}
+    if purpose == "배경":   # 배경은 흔한 배경 모양만으로도 쓸 만함
+        base = ([ascii_words] if ascii_words else []) + BG_STYLES[:3]
+        return {"queries": base[:3], "mood": None, "colors": [], "why": None, "by": None, "note": f"무료 LLM 없이 기본 배경 검색어 ({err})"}
+    if ascii_words:
+        return {"queries": [ascii_words], "mood": None, "colors": [], "why": None, "by": None, "note": f"무료 LLM 없이 적힌 영어 낱말로 ({err})"}
+    raise ImageError("검색어를 만들 무료 LLM(Gemini 등)이 지금 응답하지 않습니다 — 몇 분 뒤 다시 누르거나, 주제에 영어 낱말을 함께 적어 주세요. (" + err + ")")
 
 
 def _thumb_b64(path: Path) -> str:
@@ -241,6 +246,9 @@ def judge_many(items: list[dict], topic: str, detail: str, purpose: str, notes: 
     idx = [i for i, (it, p) in enumerate(zip(items, paths)) if it.get("thumb_file") and p.exists()]
     notes = notes if notes is not None else []
     mid = _gemini()
+    if idx and not mid and "gemini" in FL.channels() and FL.usable("gemini")[0]:   # 잠깐 쉬는 중이면(바쁨·잦음) 한 번 기다려 봄
+        time.sleep(45)
+        mid = _gemini()
     if not idx or not mid:
         if idx:
             notes.append("Gemini 를 쓸 수 없음 (키가 없거나 그 모델이 쉬는 중)")
