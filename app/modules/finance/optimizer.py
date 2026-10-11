@@ -487,20 +487,34 @@ def optimize(params: Optional[dict] = None, d: Optional[dict] = None, frontier_p
     else:
         best, verdict = min(pts, key=lambda x: x["cvar"]), "하방 한도 초과"
         why = "제약 안에서 만들 수 있는 가장 덜 빠지는 비중도 하방 한도를 넘습니다 — 국채 최소·하방 배수를 바꿔 보세요"
-    # 아주 작은 비중은 빼고 다시 나눔
-    wb = [x if x >= p["min_hold"] else 0.0 for x in best["w"]]
-    s = sum(wb)
-    wb = [x / s for x in wb]
-    on = [i for i in range(n) if wb[i] > 0]                     # 남긴 종목 안에서만 상한을 다시 맞춤(뺀 종목이 되살아나지 않게)
-    sub = _project([wb[i] for i in on], [caps[i] for i in on])
-    wb = [0.0] * n
-    for k, i in enumerate(on):
-        wb[i] = sub[k]
-    wb = _repair(wb, caps, groups, p["sector_max"], bond_idx, p["min_bond"])
-    wb = [x if x >= 1e-4 else 0.0 for x in wb]
-    s = sum(wb)
-    wb = [x / s for x in wb]
+    def tidy(w0):
+        """아주 작은 비중은 빼고 다시 나눔 → 상한·섹터·국채 다시 맞춤."""
+        wb = [x if x >= p["min_hold"] else 0.0 for x in w0]
+        s = sum(wb)
+        wb = [x / s for x in wb]
+        on = [i for i in range(n) if wb[i] > 0]                 # 남긴 종목 안에서만 상한을 다시 맞춤(뺀 종목이 되살아나지 않게)
+        sub = _project([wb[i] for i in on], [caps[i] for i in on])
+        wb = [0.0] * n
+        for k, i in enumerate(on):
+            wb[i] = sub[k]
+        wb = _repair(wb, caps, groups, p["sector_max"], bond_idx, p["min_bond"])
+        wb = [x if x >= 1e-4 else 0.0 for x in wb]
+        s = sum(wb)
+        return [x / s for x in wb]
+
+    wb = tidy(best["w"])
     ev = _evaluate(wb, d)
+    if verdict != "하방 한도 초과" and not ok_down(ev):
+        # 정리하다 하방 한도를 살짝 넘으면(경계에 붙은 점일 때) 한 칸씩 덜 공격적인 점으로 물러남
+        pool = hit if verdict == "목표 달성" else feas
+        lower = sorted((x for x in pool if x is not best and x["exp_ret"] < best["exp_ret"]), key=lambda x: -x["exp_ret"])
+        rest = sorted((x for x in pool if x is not best and x not in lower), key=lambda x: x["cvar"])
+        for x in lower + rest:
+            w2 = tidy(x["w"])
+            e2 = _evaluate(w2, d)
+            if ok_down(e2):
+                wb, ev = w2, e2
+                break
     rp = ev.pop("_rp")
     var = ev["exp_vol"] ** 2 / 1e4
     S = d["S"]
