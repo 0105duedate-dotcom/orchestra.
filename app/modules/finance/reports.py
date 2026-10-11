@@ -434,6 +434,17 @@ def av_income(js: Optional[dict]) -> list[dict]:
     return out
 
 
+def av_rnd(js: Optional[dict]) -> list[tuple[str, float]]:
+    """INCOME_STATEMENT 의 분기별 연구개발비 (분기 끝, 값). SEC 표준 태그에 연구개발비가 없는 회사의 빈칸 메우기용(v26) —
+    아마존은 '기술·인프라 비용'을 자기 회사 태그로만 적어 SEC 요약 자료(companyfacts)에 없고, 자료 회사는 이것을 연구개발비 칸에 넣는다."""
+    out = []
+    for q in (js or {}).get("quarterlyReports") or []:
+        v = _f(q.get("researchAndDevelopment"))
+        if q.get("fiscalDateEnding") and v and v > 0:
+            out.append((q["fiscalDateEnding"], v))
+    return out
+
+
 def av_calendar(text: Optional[str]) -> list[dict]:
     """EARNINGS_CALENDAR 는 CSV (symbol,name,reportDate,fiscalDateEnding,estimate,currency,timeOfTheDay)."""
     out = []
@@ -672,6 +683,11 @@ def apply_av(conn, ticker: str) -> dict:
                       r.get("rev_tag"), ",".join(r.get("derived") or []) or None,
                       " / ".join(dict.fromkeys(r.get("notes") or [])) or None,
                       json.dumps(r["prov"]) if r.get("prov") else None, _now(), ticker, r["fy"], r["fq"]))
+    # 연구개발비(AV)는 따로 'rnd_av' 로 둔다 — SEC 값(rnd)을 덮지 않고, store.company_quarters 가 SEC 값이 없는 분기에만 쓴다
+    conn.execute("DELETE FROM fin_quarters WHERE ticker = ? AND metric = 'rnd_av'", (ticker,))
+    if conn.execute("SELECT 1 FROM fin_companies WHERE ticker = ?", (ticker,)).fetchone():
+        conn.executemany("INSERT OR REPLACE INTO fin_quarters (ticker, metric, period_end, value, derived) VALUES (?, 'rnd_av', ?, ?, 0)",
+                         [(ticker, end, v) for end, v in av_rnd(parsed["INCOME_STATEMENT"])])
     conn.execute("DELETE FROM fin_reports WHERE ticker = ? AND status = '예정'", (ticker,))
     conn.execute("DELETE FROM fin_estimates WHERE ticker = ?", (ticker,))
     for e in forward:

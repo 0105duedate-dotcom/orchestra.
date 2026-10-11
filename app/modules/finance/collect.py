@@ -579,15 +579,24 @@ METRIC_TAGS = {
     "sga": ["SellingGeneralAndAdministrativeExpense"],
     "sbc": ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],
     "da": ["DepreciationDepletionAndAmortization", "DepreciationAndAmortization", "DepreciationAmortizationAndAccretionNet"],
-    "buyback": ["PaymentsForRepurchaseOfCommonStock"],
-    "dividends": ["PaymentsOfDividendsCommonStock", "PaymentsOfDividends"],
+    "buyback": ["PaymentsForRepurchaseOfCommonStock", "PaymentsForRepurchaseOfEquity"],
+    # 구글은 2026년 2분기부터 PaymentsOfOrdinaryDividends 로 바꿔 적는다
+    "dividends": ["PaymentsOfDividendsCommonStock", "PaymentsOfDividends", "PaymentsOfOrdinaryDividends"],
     "cash": ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"],
     "st_invest": ["ShortTermInvestments", "MarketableSecuritiesCurrent", "AvailableForSaleSecuritiesDebtSecuritiesCurrent"],
     "debt": ["LongTermDebt", "LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations"],
     "equity": ["StockholdersEquity"],
     "receivables": ["AccountsReceivableNetCurrent"],
+    # ---- 빈칸 메우기(v26)용 재료: 합계 줄을 따로 적지 않는 회사(아마존·구글·MS 등)는 store.company_quarters 가 이것으로 계산한다
+    "cogs": ["CostOfRevenue", "CostOfGoodsAndServicesSold"],                        # 매출원가 → 매출총이익 = 매출 − 매출원가
+    "sell": ["SellingAndMarketingExpense", "MarketingExpense", "SellingExpense"],   # 판매·마케팅비 ┐ 판관비 = 두 줄의 합
+    "gna": ["GeneralAndAdministrativeExpense"],                                     # 일반관리비     ┘
+    "dep": ["Depreciation"],                                                        # 유형자산 감가상각 ┐ 감가상각 = 두 줄의 합
+    "amort": ["AmortizationOfIntangibleAssets"],                                    # 무형자산 상각     ┘ (현금흐름표 합계 태그가 없을 때만)
 }
 INSTANT = {"inventory", "cash", "st_invest", "debt", "equity", "receivables"}  # 특정 날짜의 잔액 (나머지는 기간 동안의 흐름)
+NIL_OK = {"buyback", "dividends"}   # 나간 돈(0 이상)뿐인 지표 — 누적값이 0 이면 그 안의 분기도 0 이라고 말할 수 있다
+METRICS_V = 26                      # 받는 지표가 늘면 올린다 → dossier.ensure_company 가 옛 판으로 받은 회사를 한 번 다시 받음
 
 
 def _days(a: str, b: str) -> int:
@@ -597,6 +606,28 @@ def _days(a: str, b: str) -> int:
 def _neg(s: str) -> tuple:
     """문자열 내림차순 정렬용 (나중 날짜가 먼저)."""
     return tuple(-ord(ch) for ch in s)
+
+
+def _fill_nil(rows: dict, spans: dict, quarters: dict) -> None:
+    """자사주 매입·배당처럼 '나간 돈'은 음수가 없다 → 0 이라고 공시한 기간 안의 분기는 0 이다 (v26, 아마존 자사주 매입).
+    quarters = 이 회사의 분기 끝 날짜들(매출이 있는 분기). 이미 값이 있는 분기는 건드리지 않는다.
+      ④ 누적값(반기·9개월·1년)이 0 → 그 안의 분기도 0 (derived=1, 정확한 값)
+      ⑤ 마지막으로 공시한 값이 0 이고 그 뒤 서류에서는 줄 자체가 사라짐 → 그 뒤 분기도 0 으로 이어 적음
+         (derived=2, 추정 — 회사가 다시 사거나 주면 그 분기부터 공시 값이 들어와 덮어쓴다)"""
+    def zero(pe, mark):
+        q = quarters[pe]
+        rows[pe] = {"period_end": pe, "value": 0.0, "fy": q["fy"], "fp": q["fp"], "derived": mark}
+
+    for (s, e), v in spans.items():
+        if v["val"] == 0 and _days(s, e) > 100:
+            for pe in quarters:
+                if s < pe <= e and pe not in rows:
+                    zero(pe, 1)
+    last = max(e for _, e in spans)
+    if all(v["val"] == 0 for (_, e), v in spans.items() if e == last):
+        for pe in quarters:
+            if pe > last and pe not in rows:
+                zero(pe, 2)
 
 
 def quarters_from_facts(facts: dict) -> dict[str, list[dict]]:
@@ -677,6 +708,8 @@ def quarters_from_facts(facts: dict) -> dict[str, list[dict]]:
                     if len(inside) == 3:
                         rows[e] = {"period_end": e, "value": v["val"] - sum(r["value"] for r in inside),
                                    "fy": v["_fy"], "fp": "Q4", "derived": 1}
+            if metric in NIL_OK and spans:
+                _fill_nil(rows, spans, {r["period_end"]: r for r in out.get("revenue", [])})
         out[metric] = sorted(rows.values(), key=lambda r: r["period_end"])
     # 발행 주식 수(dei, 표지에 적는 날짜 기준). 주식 종류가 여럿이면(GOOGL A·B·C) 같은 서류의 값을 더한다
     dei = ((facts.get("facts") or {}).get("dei") or {}).get("EntityCommonStockSharesOutstanding") or {}
@@ -971,6 +1004,8 @@ def refresh_company(ticker: str, cik: Optional[str] = None, name: Optional[str] 
                     [(ticker, metric, r["period_end"], r["fy"], r["fp"], r["value"], r["derived"]) for r in rows])
     finally:
         conn.close()
+    from app.modules.finance.store import get_setting, set_setting
+    set_setting("metrics_v", {**(get_setting("metrics_v") or {}), ticker: METRICS_V})   # 어느 판의 지표 목록으로 받았나
     return {"ticker": ticker, "metrics": {k: len(v) for k, v in q.items()}, "reports": summary}
 
 

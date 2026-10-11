@@ -948,7 +948,10 @@ def company_quarters(
     ticker: Annotated[str, Field(description="미국 공시 기업 티커 (예: NVDA)")],
     n: Annotated[int, Field(ge=4, le=20, description="최근 몇 분기")] = 8,
 ) -> dict:
-    """분기 실적 궤적: 매출·매출총이익·영업이익·순이익·연구개발비·설비투자·재고·영업현금흐름, 이익률, FCF, 가이던스 대비 차이."""
+    """분기 실적 궤적: 매출·매출총이익·영업이익·순이익·연구개발비·설비투자·재고·영업현금흐름, 이익률, FCF, 가이던스 대비 차이.
+    회사가 합계를 따로 적지 않아 비는 칸은 구성 항목으로 메운다(v26): 매출총이익 = 매출 − 매출원가(cogs), 판관비 = 판매·마케팅비(sell) +
+    일반관리비(gna), 감가상각 = 유형자산 감가상각(dep) + 무형자산 상각(amort), 연구개발비 = Alpha Vantage 값(분기의 av 에 표시).
+    분기마다 derived = 계산한 지표, notes = 메운 방법(정의가 다르다는 뜻 — 답할 때 밝힐 것), blanks = 그래도 비어 있는 지표."""
     return _fin(fin.company_quarters, ticker, n)
 
 
@@ -1181,6 +1184,7 @@ def dossier_facts(ticker: Annotated[str, Field(description="티커")]) -> dict:
     """쓰기 전에 읽는 숫자와 자료 한 묶음: financials(분기 흐름·TTM·회계연도·signals), valuation(PER·선행 PER·PSR·EV/EBITDA·
     FCF 수익률, 과거 범위, 동종 회사), estimates(컨센서스), next_announce, relations(관계도), market_views(저장된 견해),
     previous(지난 판의 칸), sections(칸마다 무엇을 쓰나), rules. 숫자는 여기 값을 쓰고, 그 밖의 숫자는 출처를 단다.
+    financials.notes = 계산·다른 출처로 메운 지표의 정의(재무 칸에 밝힐 것), financials.blanks = 비어 있는 지표(원문에서 찾아 채울 것).
     주가·동종 회사 자료를 받느라 몇십 초 걸릴 수 있다."""
     return _fin(fin_dossier.facts, ticker)
 

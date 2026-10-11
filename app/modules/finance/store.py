@@ -24,6 +24,20 @@ METRIC_LABEL = {
     "revenue": "매출", "gross_profit": "매출총이익", "op_income": "영업이익", "net_income": "순이익",
     "rnd": "연구개발비", "capex": "설비투자(CAPEX)", "ocf": "영업현금흐름", "inventory": "재고",
 }
+# 빈칸 메우기(v26): 회사가 합계 줄을 따로 적지 않을 때 company_quarters 가 구성 항목으로 메우고, 어떻게 메웠는지 notes 에 적는다
+FILL_NOTE = {
+    "gross_profit": "매출총이익 = 매출 − 매출원가 (회사가 매출총이익을 따로 적지 않아 계산한 값)",
+    "sga": "판관비 = 판매·마케팅비 + 일반관리비 (회사가 합계를 따로 적지 않아 더한 값 — 물류·기술 비용처럼 회사가 따로 적는 줄은 들어 있지 않음)",
+    "da": "감가상각 = 유형자산 감가상각 + 무형자산 상각 (현금흐름표 합계가 SEC 표준 태그에 없어 주석 값을 더함 — 리스 자산 상각 등이 빠져 "
+          "실제보다 작을 수 있고, EBITDA·EV/EBITDA 도 그만큼 근사)",
+    "da_dep": "감가상각 = 유형자산 감가상각 (무형자산 상각은 분기 값이 공시된 분기에만 더함 — 실제보다 작을 수 있고, EBITDA·EV/EBITDA 도 근사)",
+    "rnd": "연구개발비 = Alpha Vantage 재무제표 값 (SEC 표준 자료에 연구개발비가 없음 — 아마존의 '기술·인프라 비용'처럼 "
+           "연구개발보다 넓은 항목일 수 있음)",
+    "nil": "자사주 매입·배당: 회사가 0 으로 공시한 뒤 서류에서 줄을 없앤 분기는 0 으로 이어 적음 (추정)",
+}
+BLANK_LABEL = {"gross_profit": "매출총이익", "op_income": "영업이익", "rnd": "연구개발비", "sga": "판관비", "da": "감가상각",
+               "capex": "설비투자", "ocf": "영업현금흐름", "sbc": "주식보상", "buyback": "자사주 매입", "dividends": "배당",
+               "cash": "현금", "debt": "장기부채", "inventory": "재고", "receivables": "매출채권"}
 DEFAULT_WEIGHTS = {"rnd_growth": 0.4, "capex_growth": 0.3, "rnd_intensity": 0.3}
 WEIGHT_LABEL = {"rnd_growth": "연구개발비 증가율", "capex_growth": "설비투자 증가율", "rnd_intensity": "매출 대비 연구개발비"}
 
@@ -251,9 +265,33 @@ def _report_rows(ticker: str) -> list[dict]:
               "ORDER BY period_end", (ticker,))
 
 
+def _fill_gaps(t: dict, used: set) -> None:
+    """한 분기의 빈칸을 구성 항목으로 메운다 (v26). 회사가 적은 값이 있으면 건드리지 않는다.
+    계산해 메운 지표는 derived 에(화면의 *), Alpha Vantage 값으로 메운 지표는 av 에, 메운 방법은 used 에 남긴다."""
+    def calc(metric, value, how=None):
+        t[metric] = value
+        t.setdefault("derived", []).append(metric)
+        used.add(how or metric)
+
+    rev = t.get("revenue")
+    if t.get("gross_profit") is None and rev is not None and (t.get("cogs") or 0) > 0:
+        calc("gross_profit", rev - t["cogs"])
+    if t.get("sga") is None and t.get("sell") is not None and t.get("gna") is not None:
+        calc("sga", t["sell"] + t["gna"])
+    if t.get("da") is None and (t.get("dep") or 0) > 0:
+        calc("da", t["dep"] + (t.get("amort") or 0), "da" if t.get("amort") is not None else "da_dep")
+    av = t.pop("rnd_av", None)   # 재료로만 쓰고 내보내지 않는다
+    if t.get("rnd") is None and av is not None:
+        t["rnd"] = av
+        t.setdefault("av", []).append("rnd")
+        used.add("rnd")
+
+
 def company_quarters(ticker: str, n: int = 8) -> dict:
     """분기 실적 궤적. 분기 기준은 실적 발표 표(fin_reports: 회사의 회계연도·분기)이고,
-    매출·매출총이익·영업이익·순이익은 발표 당시 값(SEC 원본), 나머지(연구개발비·설비투자 등)는 fin_quarters 에서."""
+    매출·매출총이익·영업이익·순이익은 발표 당시 값(SEC 원본), 나머지(연구개발비·설비투자 등)는 fin_quarters 에서.
+    회사가 합계를 따로 적지 않아 빈 칸(매출총이익·판관비·감가상각·연구개발비)은 구성 항목으로 메운다(_fill_gaps) —
+    notes = 메운 방법(정의가 다른 값이라는 표시), blanks = 그래도 비어 있는 지표."""
     ticker = ticker.upper()
     comp = _q("SELECT * FROM fin_companies WHERE ticker = ?", (ticker,))
     if not comp:
@@ -281,6 +319,7 @@ def company_quarters(ticker: str, n: int = 8) -> dict:
         periods = base[-n:]
         table = {p: {"period_end": p} for p in periods}
         core = set()
+    used: set = set()
     for r in rows:
         if r["metric"] in core:
             continue
@@ -289,11 +328,14 @@ def company_quarters(ticker: str, n: int = 8) -> dict:
                 table[p][r["metric"]] = r["value"]
                 if r["derived"]:
                     table[p].setdefault("derived", []).append(r["metric"])
+                    if r["derived"] == 2:   # 0 으로 이어 적은 자사주 매입·배당 (collect._fill_nil ⑤)
+                        used.add("nil")
                 if r["metric"] == "revenue" and "label" not in table[p]:
                     table[p]["label"] = f"FY{str(r['fy'])[-2:]} {r['fp']}" if r["fy"] else p[:7]
     out = []
     for p in periods:
         t = table[p]
+        _fill_gaps(t, used)
         rev = t.get("revenue")
         if rev:
             if t.get("gross_profit") is not None:
@@ -306,7 +348,11 @@ def company_quarters(ticker: str, n: int = 8) -> dict:
             t["fcf"] = t["ocf"] - t["capex"]
         t.setdefault("label", p[:7])
         out.append(t)
-    return {"company": comp[0], "quarters": out, "labels": METRIC_LABEL, "guidance": list_guidance(ticker)}
+    if "da_dep" in used:   # 무형자산 상각이 있는 분기와 없는 분기가 섞였으면 넓은 쪽 설명 하나만
+        used.discard("da")
+    return {"company": comp[0], "quarters": out, "labels": METRIC_LABEL, "guidance": list_guidance(ticker),
+            "notes": [FILL_NOTE[k] for k in FILL_NOTE if k in used],
+            "blanks": {m: l for m, l in BLANK_LABEL.items() if all(q.get(m) is None for q in out)}}
 
 
 def _pct(a: Optional[float], b: Optional[float]) -> Optional[float]:

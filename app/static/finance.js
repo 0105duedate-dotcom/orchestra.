@@ -342,13 +342,18 @@
       });
     }
     const cols = [["revenue", "매출"], ["gross_profit", "매출총이익"], ["gross_margin", "총이익률"], ["op_income", "영업이익"], ["op_margin", "영업이익률"],
-                  ["net_income", "순이익"], ["rnd", "연구개발비"], ["capex", "설비투자"], ["ocf", "영업현금흐름"], ["fcf", "FCF"], ["inventory", "재고"]];
+                  ["net_income", "순이익"], ["rnd", "연구개발비"], ["sga", "판관비"], ["da", "감가상각"], ["capex", "설비투자"], ["ocf", "영업현금흐름"],
+                  ["fcf", "FCF"], ["inventory", "재고"]];
     const cell = (q, k) => {
       const v = q[k];
       if (v == null) return "–";
-      const star = (q.derived ?? []).includes(k) ? "*" : "";
+      const star = (q.derived ?? []).includes(k) ? "*" : (q.av ?? []).includes(k) ? " (AV)" : "";
       return k.endsWith("margin") ? v.toFixed(1) + "%" : B(v) + star;
     };
+    // v26: 계산하거나 다른 출처로 메운 지표의 정의, 그래도 비어 있는 지표
+    const blank = Object.values(d.blanks ?? {});
+    $("co-notes").innerHTML = [...(d.notes ?? []).map(n => `· ${esc(n)}`),
+                               blank.length ? `· 공시 숫자에 없어 비어 있는 지표: ${esc(blank.join(", "))}` : ""].filter(Boolean).join("<br>");
     $("co-table").innerHTML = `<thead><tr><th></th>${Q.map(q => `<th class="num">${esc(q.label)}<div class="tiny">${esc(q.period_end)} 끝</div>${q.announce_date ? `<div class="tiny">${esc(q.announce_date)} 발표</div>` : ""}</th>`).join("")}</tr></thead><tbody>`
       + cols.map(([k, l]) => `<tr><td>${l}</td>${Q.map(q => `<td class="num">${cell(q, k)}</td>`).join("")}</tr>`).join("") + "</tbody>";
     drawGuidance(d.guidance);

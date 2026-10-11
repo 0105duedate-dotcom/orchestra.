@@ -146,8 +146,12 @@
   function drawNumbers(F) {
     const Q = F.quarters || [], t = F.ttm || {}, p = F.ttm_prev || {};
     $("dz-numinfo").textContent = Q.length ? `${Q[0].label} ~ ${Q.at(-1).label} · ${Q.length}분기` : "";
-    $("dz-signals").innerHTML = (F.signals || []).length
-      ? `<b class="tiny">설명이 필요한 변화</b><ul>${F.signals.map(s => `<li>${esc(s.text)}</li>`).join("")}</ul>` : "";
+    // v26: 계산하거나 다른 출처로 메운 지표의 정의(notes)와 그래도 비어 있는 지표(blanks)를 숫자 위에 밝힌다
+    const fills = [...(F.notes || []),
+                   ...(Object.keys(F.blanks || {}).length ? [`공시 숫자에 없어 비어 있는 지표: ${Object.values(F.blanks).join(", ")} — 아래 '재무제표 흐름' 칸에서 다룸`] : [])];
+    $("dz-signals").innerHTML = ((F.signals || []).length
+      ? `<b class="tiny">설명이 필요한 변화</b><ul>${F.signals.map(s => `<li>${esc(s.text)}</li>`).join("")}</ul>` : "")
+      + (fills.length ? `<b class="tiny">계산해서 메운 값 · 빈칸</b><ul>${fills.map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : "");
     const SM = [
       { key: "rev", title: "매출(B$)과 전년 같은 분기 대비 성장률", bars: [["revenue", "매출", "--indigo"]], lines: [["yoy", "성장률 %", "--gold"]], y2: true },
       { key: "mg", title: "이익률 — 총이익 · 영업 · 순이익 · FCF (%)", lines: [["gross_margin", "총이익률", "--muted"], ["op_margin", "영업이익률", "--pine"], ["net_margin", "순이익률", "--indigo"], ["fcf_margin", "FCF 마진", "--gold"]] },

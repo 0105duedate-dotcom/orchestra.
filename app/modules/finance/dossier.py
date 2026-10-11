@@ -11,6 +11,7 @@
 """
 import bisect
 import json
+import time
 from datetime import date, timedelta
 from typing import Optional
 
@@ -25,7 +26,9 @@ SECTIONS = [
     ("financials", "재무제표 흐름",
      "facts.financials 의 숫자로: 매출 성장(가속·감속), 마진(총이익·영업·순이익), 비용 구조(연구개발·판관비), 현금 전환(영업현금흐름 vs 순이익), "
      "설비투자와 잉여현금흐름, 재고·매출채권, 주식보상, 재무 상태(순현금·순부채). 숫자만 늘어놓지 말고 무엇이 그 흐름을 만들었는지 설명. "
-     "facts.financials.signals 를 확인하고 설명한다."),
+     "facts.financials.signals 를 확인하고 설명한다. 빈칸을 남기지 않는다(병철 요청 2026-10-11): facts.financials.notes(계산하거나 다른 출처로 "
+     "메운 지표 — 정의가 어떻게 다른지 한 줄씩 밝힘)와 blanks(비어 있는 지표 — 10-Q·10-K 원문에서 찾아 출처와 함께 채우거나, "
+     "회사가 그 항목을 적지 않는 이유를 적음)를 본문에 다룬다. 부문별 매출·이익처럼 facts 에 없는 표도 원문에서 가져와 채운다."),
     ("industry", "업종 특성",
      "이 업종이 돈을 버는 구조, 경기에 얼마나 민감한가(사이클), 경쟁 구도와 점유율, 진입 장벽, 규제, 기술 변화, 공급망 병목, 업종 성장률."),
     ("moat", "기술적 해자",
@@ -210,7 +213,9 @@ def financials(ticker: str, n: int = 12) -> dict:
             annual[i]["revenue_growth"] = round((b / a - 1) * 100, 1)
     shown = Q[-n:]
     return {"ticker": ticker, "company": cq["company"], "quarters": shown, "ttm": ttm, "ttm_prev": ttm_prev,
-            "annual": annual, "signals": signals(Q, ttm, ttm_prev), "guidance": cq["guidance"], "unit": "USD"}
+            "annual": annual, "signals": signals(Q, ttm, ttm_prev), "guidance": cq["guidance"], "unit": "USD",
+            # v26: notes = 계산·다른 출처로 메운 지표의 정의, blanks = 그래도 비어 있는 지표 (글에서 밝히고 원문으로 채울 것)
+            "notes": cq.get("notes") or [], "blanks": cq.get("blanks") or {}}
 
 
 def signals(Q: list[dict], ttm: Optional[dict], ttm_prev: Optional[dict]) -> list[dict]:
@@ -354,18 +359,24 @@ def _dossier(ticker: str) -> dict:
 
 
 NEW_METRICS = ("cash", "sga", "sbc", "da", "shares_out")   # v16 에서 새로 받는 지표
+_retried: dict[str, float] = {}   # 지표 판(METRICS_V)을 맞추려다 실패한 때 — 같은 회사를 연달아 다시 받지 않게
 
 
 def ensure_company(t: str, required: bool = True) -> None:
     """SEC 자료가 없거나 v16 새 지표(현금·판관비·주식보상·감가상각·발행 주식 수)가 아직 없으면 지금 받는다 (몇 초).
+    지표 목록이 늘어난 뒤(collect.METRICS_V) 아직 다시 받지 않은 회사도 한 번 받는다 — 빈칸 메우기 재료(v26)가 들어오게.
     required=False 면 실패해도 넘어간다 (있는 숫자로 계산)."""
     have = _q("SELECT 1 FROM fin_companies WHERE ticker = ?", (t,))
     newm = _q(f"SELECT 1 FROM fin_quarters WHERE ticker = ? AND metric IN ({','.join('?' * len(NEW_METRICS))}) LIMIT 1", (t, *NEW_METRICS))
-    if have and newm:
+    fresh = (store.get_setting("metrics_v") or {}).get(t, 0) >= collect.METRICS_V
+    if have and newm and fresh:
+        return
+    if have and newm and time.time() - _retried.get(t, 0) < 600:   # 방금 받다 실패했으면(네트워크 등) 10분은 있는 숫자로
         return
     try:
         collect.refresh_company(t)
     except Exception:
+        _retried[t] = time.time()
         if required and not have:
             raise
 
@@ -525,8 +536,8 @@ def start_version(ticker: str, trigger: str = "요청", created_by: str = "claud
     fin = financials(t, n=12)
     val = valuation(t, d["peers"])
     lr = _latest_report(t)
-    snap = {"financials": {k: fin[k] for k in ("quarters", "ttm", "ttm_prev", "annual", "signals")}, "valuation": val,
-            "taken_at": date.today().isoformat()}
+    snap = {"financials": {k: fin[k] for k in ("quarters", "ttm", "ttm_prev", "annual", "signals", "notes", "blanks")},
+            "valuation": val, "taken_at": date.today().isoformat()}
     prev = next((v for v in reversed(vs) if v["state"] == "완성"), None)
     conn = get_conn()
     try:
