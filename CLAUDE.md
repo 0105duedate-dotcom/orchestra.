@@ -186,6 +186,13 @@
     동종 회사 바꾸기 · 관계 · 9칸(접기). 등록·글쓰기는 채팅(MCP)으로만, 화면은 멈춤·동종 회사·지우기(두 번 누름)
     API GET /dossiers, GET/PATCH/DELETE /dossiers/{t}. MCP add_dossier, set_dossier, list_dossiers, dossier_plan, dossier_facts,
     start_dossier_version, save_dossier_section, finish_dossier_version, get_dossier. 사라·팔라 판단은 쓰지 않음(dossier.RULES)
+    미루기 금지(v29.4, 병철 2026-10-12 '다음 판 같은 소리 하지 말고 매번 다 채워'): dossier.DEFER_WORDS('다음 판'·'확인하지 못'·'채울 것' 등)가
+    든 칸은 save_section 이 거절. 출처가 막히면 다른 출처로 끝까지, 회사가 공시하지 않으면 '공시하지 않음'과 이유.
+    고친 버그(v29.4, SPCX): ① 주식 종류(A·B주)를 '종류 축'으로만 적은 회사는 companyfacts 에 표지 발행 주식 수(dei)가 없어 2분기 가중평균
+    58.6억 주로 시가총액이 절반 아래(9,533억)로 나옴 → collect.cover_shares 가 최근 10-Q·10-K 본문(inline XBRL)의
+    dei:EntityCommonStockSharesOutstanding 을 종류마다 더함(parse_cover_shares, 최근 2건, 이미 있으면 안 받음), METRICS_V 27 로 올려 한 번씩 다시 받음
+    ② 1년치(TTM)가 없으면 EV 가 시가총액과 같던 것 → 최근 분기 말 잔액으로 ③ TTM 없을 때 valuation.run_rate(최근 분기 × 4: PSR·EV/EBITDA, 화면에 '연환산' 줄)
+    ④ 실적 표에 지난해 분기가 없으면 같은 서류의 비교 기간 값으로 YoY(yoy_from) ⑤ ETF 자료의 이름 'n/a' 는 이름으로 안 씀(store.company_names·_save_universe)
   - 혁신 가중치 변경도 화면에서만, 근거 필수 → byeong 결정 note
   - MCP: finance_status, refresh_finance, list_finance_series, macro_lead_lag(_table), company_quarters, company_reports, verify_company, add_finance_company,
     add_guidance, sector_strength, add_edge_candidate(항상 후보, why 필수), update_edge_candidate, set_pair_summary, company_relations, list_edges,

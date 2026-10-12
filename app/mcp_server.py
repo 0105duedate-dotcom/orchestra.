@@ -1213,7 +1213,9 @@ def save_dossier_section(
     sources: Annotated[Optional[list[DossierSource]], Field(description="이 칸에 쓴 자료 (문서 이름·주소·날짜)")] = None,
     delta: Annotated[Optional[str], Field(description="갱신 판에서: 지난 판과 달라진 점 한두 문장")] = None,
 ) -> dict:
-    """작성 중인 판에 칸 하나를 쓴다 (같은 칸을 다시 쓰면 바뀜). 남은 칸(missing)·가져온 칸(carried)을 돌려준다."""
+    """작성 중인 판에 칸 하나를 쓴다 (같은 칸을 다시 쓰면 바뀜). 남은 칸(missing)·가져온 칸(carried)을 돌려준다.
+    미루지 않는다: '다음 판에서'·'확인하지 못함' 같은 말이 들어간 본문은 거절된다 — 다른 출처까지 찾아 지금 채우고,
+    회사가 공시하지 않는 항목이면 '회사가 공시하지 않음'과 이유를 적는다 (병철 2026-10-12)."""
     return _fin(fin_dossier.save_section, ticker, key, body, [x.model_dump() for x in sources or []], delta)
 
 

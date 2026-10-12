@@ -220,6 +220,8 @@
       "PER = 시가총액 ÷ 최근 1년 순이익 · 선행 PER = 주가 ÷ 다음 회계연도 EPS 컨센서스 · PSR = 시가총액 ÷ 최근 1년 매출 · "
       + "EV/EBITDA = (시가총액 − 현금 + 부채) ÷ (영업이익 + 감가상각) · FCF 수익률 = 최근 1년 잉여현금흐름 ÷ 시가총액. 비교용 숫자이지 판단이 아닙니다.",
       c.shares_kind === "희석" ? "주식 수는 희석 주식 수로 계산(표지 발행 주식 수가 없음)." : "",
+      c.run_rate ? `1년 실적이 아직 없어 연환산(${c.run_rate.label}) 기준: 매출 ${B(c.run_rate.revenue)}B · PSR ${X(c.run_rate.ps, 2)}`
+        + ` · EV/EBITDA ${X(c.run_rate.ev_ebitda)} · 순이익 ${B(c.run_rate.net_income)}B — 성장 중인 회사는 실제 1년 값과 다름` : "",
       c.price_error ? `주가 새로 받기 실패: ${c.price_error}` : "",
     ].filter(Boolean).map(esc).join("<br>");
     const H = c.history || [];

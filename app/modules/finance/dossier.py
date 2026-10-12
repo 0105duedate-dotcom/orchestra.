@@ -59,7 +59,12 @@ RULES = [
     "쉬운 말로. 전문 용어는 처음 나올 때 한 번 풀어 쓴다(예: EV/EBITDA = 회사를 통째로 살 때 값이 한 해 현금 이익의 몇 배인가).",
     "Bigdata.com 을 쓰면 그 이름 그대로 쓰고 https://bigdata.com 을 sources 에 넣는다.",
     "갱신(실적) 판에서는 바뀐 칸만 다시 쓰고 delta 에 '지난 판과 달라진 점'을 적는다. 재무·애널리스트·밸류에이션·리스크는 매번 다시 본다.",
+    "미루지 않는다(병철 2026-10-12 '다음 판 같은 소리 하지 말고 매번 다 채워'): '다음 판에서 채울 것'·'확인하지 못함' 같은 빈칸을 남기지 않는다. "
+    "facts 에 없거나 한 출처가 막히면 다른 출처(10-Q·10-K·S-1·DEF 14A 원문, 실적 발표문·주주 서한, 통화, 보도, 애널리스트 자료)로 끝까지 찾아 채운다. "
+    "회사가 정말 공시하지 않는 항목이면 '회사가 공시하지 않음'과 그 이유를 적는다. 미루는 말이 들어간 칸은 저장이 거절된다.",
 ]
+DEFER_WORDS = ("다음 판", "다음에 채", "채울 것", "채울 거리", "확인하지 못", "확인 못", "읽지 못", "못 읽", "찾지 못", "못 찾",
+               "추후 보완", "나중에 채", "이번 판에서는")
 FLOWS = ("revenue", "gross_profit", "op_income", "net_income", "rnd", "sga", "capex", "ocf", "fcf", "sbc", "da", "buyback",
          "dividends", "ebitda")
 INSTANTS = ("cash", "st_invest", "debt", "equity", "inventory", "receivables", "shares_out")
@@ -136,12 +141,22 @@ def _shares_near(rows: list, day: str) -> Optional[float]:
     return before[-1] if before else None
 
 
+def _near_value(vals: dict, day: str, back: int, tol: int = 10) -> Optional[float]:
+    """day 에서 back 일 전(±tol 일)의 값."""
+    target = date.fromisoformat(day) - timedelta(days=back)
+    best = [(abs((date.fromisoformat(d) - target).days), v) for d, v in vals.items()]
+    best = [b for b in best if b[0] <= tol]
+    return min(best)[1] if best else None
+
+
 def financials(ticker: str, n: int = 12) -> dict:
     """분기 흐름(최근 n분기) + TTM(최근 4분기 합) + 회계연도 합 + 눈에 띄는 신호. 금액 단위 달러."""
     ticker = store.norm_ticker(ticker)
     cq = store.company_quarters(ticker, n=n + 8)
     Q = cq["quarters"]
     sh = _shares_rows(ticker)
+    revq = {r["period_end"]: r["value"] for r in
+            _q("SELECT period_end, value FROM fin_quarters WHERE ticker = ? AND metric = 'revenue'", (ticker,)) if r["value"]}
     dil = {r["period_end"]: r["diluted_shares"] for r in
            _q("SELECT period_end, diluted_shares FROM fin_reports WHERE ticker = ? AND diluted_shares IS NOT NULL", (ticker,))}
     for i, q in enumerate(Q):
@@ -155,6 +170,11 @@ def financials(ticker: str, n: int = 12) -> dict:
         prev = Q[i - 4] if i >= 4 else None
         if prev and rev and prev.get("revenue"):
             q["yoy"] = round((rev / prev["revenue"] - 1) * 100, 1)
+        elif rev and q.get("period_end"):   # 지난해 같은 분기가 실적 표에 없으면(상장 직후) 같은 서류의 비교 기간 값으로
+            py = _near_value(revq, q["period_end"], 365)
+            if py:
+                q["yoy"] = round((rev / py - 1) * 100, 1)
+                q["yoy_from"] = "같은 서류의 지난해 비교 기간 값"
         q["rnd_pct"] = _ratio(q.get("rnd"), rev)
         q["sga_pct"] = _ratio(q.get("sga"), rev)
         q["capex_pct"] = _ratio(q.get("capex"), rev)
@@ -296,7 +316,8 @@ def valuation_one(ticker: str, with_history: bool = False) -> dict:
         return out
     price_date, price = rows[-1]
     mcap = price * shares
-    ev = mcap - (ttm.get("cash") or 0) - (ttm.get("st_invest") or 0) + (ttm.get("debt") or 0)
+    bal = ttm or (Q[-1] if Q else {})   # 잔액은 TTM 이 없어도(상장 직후 — 분기 하나뿐) 최근 분기 말 값으로 (2026-10 SPCX: EV = 시가총액이던 버그)
+    ev = mcap - (bal.get("cash") or 0) - (bal.get("st_invest") or 0) + (bal.get("debt") or 0)
     fwd = _forward_eps(ticker)
     out.update({
         "price": price, "price_date": price_date, "shares": shares, "market_cap": mcap, "ev": ev,
@@ -310,6 +331,16 @@ def valuation_one(ticker: str, with_history: bool = False) -> dict:
         "revenue_growth": ttm.get("revenue_growth"), "op_margin": ttm.get("op_margin"), "fcf_margin": ttm.get("fcf_margin"),
         "ttm_label": ttm.get("label"),
     })
+    if not ttm and Q:   # 1년치가 없으면 '연환산'(최근 분기 × 4)을 따로 — 성장 중인 회사는 1년 실적보다 크게 나옴을 밝힘
+        last = Q[-1]
+        rr = {k: last[k] * 4 for k in ("revenue", "op_income", "net_income", "ebitda") if last.get(k) is not None}
+        out["run_rate"] = {
+            "label": f"{last.get('label')} × 4", "basis": "최근 분기 × 4 (1년 실적이 아직 없음)", **rr,
+            "ps": round(mcap / rr["revenue"], 2) if rr.get("revenue") else None,
+            "pe": round(mcap / rr["net_income"], 1) if (rr.get("net_income") or 0) > 0 else None,
+            "ev_ebitda": round(ev / rr["ebitda"], 1) if (rr.get("ebitda") or 0) > 0 else None,
+            "revenue_growth": last.get("yoy"),
+        }
     if with_history:
         hist = []
         for i in range(3, len(Q)):
@@ -578,6 +609,10 @@ def save_section(ticker: str, key: str, body: str, sources=None, delta: Optional
     body = (body or "").strip()
     if len(body) < 150:
         raise FinanceError("칸 본문이 너무 짧습니다 (150자 이상, 철저히).")
+    hit = [w for w in DEFER_WORDS if w in body]
+    if hit:
+        raise FinanceError(f"미루는 말이 있습니다({', '.join(hit)}). 다음 판으로 미루지 말고 지금 다른 출처까지 찾아 채우세요 — "
+                           "회사가 공시하지 않는 항목이면 '회사가 공시하지 않음'과 이유를 적습니다 (병철 2026-10-12).")
     v = _draft(t)
     conn = get_conn()
     try:

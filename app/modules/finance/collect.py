@@ -14,6 +14,7 @@ import http.client
 import io
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -407,7 +408,7 @@ def fetch_index_members() -> dict:
                     raise FinanceError(f"{key}: {etf} 보유 종목이 {len(names)}개뿐")
                 out[key] = sorted(names)
                 for t, n in names.items():
-                    if n:
+                    if n and n.lower() not in ("n/a", "na", "-"):   # 새로 들어온 종목은 설명이 'n/a' (2026-10 SPCX)
                         out["info"].setdefault(t, {}).setdefault("name", n)
             except (FinanceError, ValueError) as e2:
                 out["errors"].append(f"{e} / {e2}" if e2 is not e else str(e))
@@ -596,7 +597,7 @@ METRIC_TAGS = {
 }
 INSTANT = {"inventory", "cash", "st_invest", "debt", "equity", "receivables"}  # 특정 날짜의 잔액 (나머지는 기간 동안의 흐름)
 NIL_OK = {"buyback", "dividends"}   # 나간 돈(0 이상)뿐인 지표 — 누적값이 0 이면 그 안의 분기도 0 이라고 말할 수 있다
-METRICS_V = 26                      # 받는 지표가 늘면 올린다 → dossier.ensure_company 가 옛 판으로 받은 회사를 한 번 다시 받음
+METRICS_V = 27                      # 받는 지표가 늘면 올린다 → dossier.ensure_company 가 옛 판으로 받은 회사를 한 번 다시 받음
 
 
 def _days(a: str, b: str) -> int:
@@ -950,6 +951,78 @@ def _remember_prior_cik(ticker: str, new_cik: str) -> None:
         set_setting("prior_ciks", cur)
 
 
+# ---- 표지 발행 주식 수: companyfacts 에 없을 때 서류 본문(inline XBRL)에서 ----
+
+_IX_RE = re.compile(r"<ix:nonFraction\b([^>]*)>(.*?)</ix:nonFraction>", re.S | re.I)
+_CTX_RE = re.compile(r"<xbrli:context\b[^>]*\bid=\"([^\"]+)\"[^>]*>(.*?)</xbrli:context>", re.S | re.I)
+_INSTANT_RE = re.compile(r"<xbrli:instant>\s*(\d{4}-\d{2}-\d{2})\s*</xbrli:instant>", re.I)
+
+
+def _attr(attrs: str, name: str) -> Optional[str]:
+    m = re.search(rf'\b{name}="([^"]*)"', attrs, re.I)
+    return m.group(1) if m else None
+
+
+def parse_cover_shares(html: str) -> Optional[dict]:
+    """10-Q·10-K 본문의 dei:EntityCommonStockSharesOutstanding(주식 종류마다 한 줄)을 모두 더한다.
+    주식 종류(A·B주)를 '종류 축'으로만 적은 회사는 SEC companyfacts 에 이 값이 아예 없다 (2026-10 SPCX: 가중평균 58.6억 주로
+    시가총액이 절반 아래로 계산되던 버그). 돌려주는 값 = {value, period_end(표지 날짜), classes(줄 수)} 또는 None."""
+    ctx = {}
+    for cid, body in _CTX_RE.findall(html):
+        m = _INSTANT_RE.search(body)
+        if m:
+            ctx[cid] = m.group(1)
+    vals, dates = {}, []
+    for attrs, inner in _IX_RE.findall(html):
+        if (_attr(attrs, "name") or "").lower() != "dei:entitycommonstocksharesoutstanding":
+            continue
+        txt = re.sub(r"<[^>]+>", "", inner).strip().replace(",", "").replace(" ", "")
+        if not re.fullmatch(r"\d+(\.\d+)?", txt or ""):
+            continue
+        v = float(txt) * (10 ** int(_attr(attrs, "scale") or 0))
+        if (_attr(attrs, "sign") or "") == "-":
+            v = -v
+        cref = _attr(attrs, "contextRef") or str(len(vals))
+        vals[cref] = v   # 같은 줄이 본문에 두 번 나와도(표지·주석) 한 번만
+        if ctx.get(cref):
+            dates.append(ctx[cref])
+    if not vals:
+        return None
+    return {"value": sum(vals.values()), "period_end": max(dates) if dates else None, "classes": len(vals)}
+
+
+def cover_shares(cik: str, chunks: list[dict], have: list[dict], limit: int = 2) -> list[dict]:
+    """companyfacts 의 발행 주식 수가 비었거나 최근 10-Q·10-K 것이 없으면, 그 서류 본문을 받아 표지 값을 읽는다(최근 limit 건)."""
+    www = _base("FIN_SEC_WWW", "https://www.sec.gov")
+    files = []
+    for c in chunks:
+        n = len(c.get("form") or [])
+        for i in range(n):
+            if c["form"][i] in ("10-Q", "10-K"):
+                files.append({"accn": c["accessionNumber"][i], "filed": c["filingDate"][i],
+                              "report_date": (c.get("reportDate") or [""] * n)[i] or "",
+                              "doc": (c.get("primaryDocument") or [""] * n)[i] or ""})
+    files.sort(key=lambda f: f["filed"], reverse=True)
+    dates = [r["period_end"] for r in have]
+    out = []
+    for f in files[:limit]:
+        rep = f["report_date"] or f["filed"]
+        if any(0 <= (date.fromisoformat(d) - date.fromisoformat(rep)).days <= 75 for d in dates):
+            continue   # 이 서류의 표지 값은 이미 있음
+        if not f["doc"]:
+            continue
+        url = f"{www}/Archives/edgar/data/{int(cik)}/{f['accn'].replace('-', '')}/{f['doc']}"
+        try:
+            time.sleep(0.15)
+            got = parse_cover_shares(_get(url, ua=_sec_ua(), timeout=60).decode("utf-8", "replace"))
+        except FinanceError:
+            continue
+        if got:
+            out.append({"period_end": got["period_end"] or f["filed"], "value": got["value"], "fy": None, "fp": None,
+                        "derived": 0})
+    return out
+
+
 def refresh_company(ticker: str, cik: Optional[str] = None, name: Optional[str] = None,
                     sector: Optional[str] = None) -> dict:
     ticker = ticker.upper().strip()
@@ -966,6 +1039,10 @@ def refresh_company(ticker: str, cik: Optional[str] = None, name: Optional[str] 
     time.sleep(0.15)
     sub = sec_submissions(cik, since)
     rows = reports.build_reports(reports.filings_from_submissions(sub["chunks"]), facts, since)
+    extra = cover_shares(cik, sub["chunks"], q.get("shares_out") or [])   # 표지 주식 수가 companyfacts 에 없을 때 (SPCX)
+    if extra:
+        q["shares_out"] = sorted({r["period_end"]: r for r in [*(q.get("shares_out") or []), *extra]}.values(),
+                                 key=lambda r: r["period_end"])
     for old in _prior_ciks(ticker, cik):  # 옛 법인의 공시를 앞에 이어 붙인다
         try:
             time.sleep(0.15)

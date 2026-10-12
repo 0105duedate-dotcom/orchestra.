@@ -620,7 +620,8 @@ def research_coverage(uni: Optional[dict] = None) -> dict:
 def company_names(tickers=None) -> dict:
     names = {t: n for t, n in KNOWN_NAMES.items()}
     for r in _q("SELECT ticker, name FROM fin_universe WHERE name IS NOT NULL"):
-        names.setdefault(r["ticker"], r["name"])
+        if (r["name"] or "").strip().lower() not in ("", "n/a", "na", "-"):   # 새 종목은 ETF 자료에 'n/a' (2026-10 SPCX)
+            names.setdefault(r["ticker"], r["name"])
     for r in _q("SELECT ticker, name FROM fin_companies"):
         if r["ticker"] not in names and r.get("name"):
             names[r["ticker"]] = r["name"]
