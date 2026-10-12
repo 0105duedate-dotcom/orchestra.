@@ -37,6 +37,8 @@
       <div class="row"><b class="ptitle">모듈마다 쌓인 것과 결정할 것</b><span class="tiny">카드를 누르면 그 메뉴로</span></div>
       <div id="d-cards" class="dcards"></div>
     </div>
+    <details class="panel" data-yt-area="" id="d-youtube"><summary><b>유튜브 요약</b> <span class="tiny">모든 분야 — 주소를 넣으면 Gemini 가 영상을 보고 정리해 저장</span></summary>
+      <div class="ytmount"></div></details>
     <div class="dashchat" id="dash-chat">
       <p class="sub chsub">AI 대화 — <b>한 모델</b> 또는 <b>여럿 함께</b>(최대 4). 모든 모델이 orchestra 자료를 도구로 읽고, 후보·메모·판단을 <b>자기 이름표</b>로 저장합니다(결정은 병철만).
         코드 수정은 Claude 만, <b>[허락]</b>을 눌러야 실행. 오래 걸리는 조사는 <b>Cowork 우편함</b>으로.</p>
@@ -156,6 +158,8 @@
       <button type="button" data-view="dossier" aria-selected="false">⑤ 기업 심층 분석</button>
       <span class="rside-g">기록</span>
       <button type="button" data-view="judgment" aria-selected="false">⑥ 판단 사슬</button>
+      <span class="rside-g">자료</span>
+      <button type="button" data-view="youtube" aria-selected="false">⑦ 유튜브 요약</button>
     </nav>
     <div class="rmain">
 
@@ -449,6 +453,7 @@
     </div>
 
     <div id="fv-judgment" class="fview" hidden></div>
+    <div id="fv-youtube" class="fview" hidden><div class="panel"><div class="row"><b class="ptitle">유튜브 요약 · 금융</b><span class="tiny">투자·경제 영상을 Gemini 가 보고 사실·의견·전망, 숫자, 티커로 정리</span></div><div class="ytmount" id="f-youtube"></div></div></div>
     <div id="fv-dossier" class="fview" hidden>
       <div class="panel" id="dz-listpanel">
         <div class="row"><b class="ptitle">심층 분석한 회사</b><span class="tiny" id="dz-info"></span></div>
@@ -526,10 +531,11 @@
       <button type="button" data-view="style" aria-selected="false">문체 장부</button>
       <span class="rside-g">인스타그램 (Meta)</span>
       <button type="button" data-view="posts" aria-selected="false">게시물</button>
-      <button type="button" data-view="design" aria-selected="false">디자인 모음 · 가져오기</button>
       <button type="button" data-view="content" aria-selected="false">내용 연결</button>
       <span class="rside-g">카드뉴스</span>
       <button type="button" data-view="images" aria-selected="false">이미지 모음</button>
+      <span class="rside-g">자료</span>
+      <button type="button" data-view="youtube" aria-selected="false">유튜브 요약</button>
       <span class="rside-g">엮기</span>
       <button type="button" data-view="themes" aria-selected="false">주제 색인</button>
       <button type="button" data-view="saved" aria-selected="false">저장한 조합</button>
@@ -538,30 +544,7 @@
       <button type="button" data-view="judgment" aria-selected="false">판단 사슬</button>
     </nav>
     <div class="rmain">
-      <div class="panel" id="r-import" hidden>
-        <div class="row">
-          <b class="ptitle">Meta 자료 가져오기</b>
-          <button type="button" class="send" id="r-inbox-btn">inbox 확인</button>
-          <label class="mini filebtn">파일로 고르기 (JSON + 이미지들, 또는 .xlsx)<input id="r-xlsx" type="file" accept=".json,.xlsx,image/*" multiple hidden></label>
-        </div>
-        <p class="tiny" style="margin:8px 0 0">권장: <code>C:\orchestra\inbox\&lt;묶음 이름&gt;\</code> 폴더에 <code>목록.json</code> 1개와 이미지 파일들을 넣고 'inbox 확인'. JSON 의 "이미지" 칸에는 같은 폴더의 파일 이름을 적습니다. 가져온 묶음은 <code>inbox\_가져옴\</code> 으로 옮겨집니다.</p>
-        <details id="r-fetch">
-          <summary class="tiny">Meta가 다운로드 링크를 줬다면: 링크로 받기</summary>
-          <textarea id="r-fetch-urls" placeholder="링크를 한 줄에 하나씩 (주제별 4개면 4줄)"></textarea>
-          <div class="row">
-            <label class="field">묶음 <input type="text" id="r-fetch-batch" placeholder="오늘 날짜" style="width:110px"></label>
-            <button type="button" class="send" id="r-fetch-go">받아서 가져오기</button>
-          </div>
-        </details>
-        <details id="r-paste">
-          <summary class="tiny">Meta가 채팅에 JSON 을 글로 보여 줬다면: 여기에 붙여넣기</summary>
-          <textarea id="r-paste-text" placeholder='[ {"주제":"철학","순위":1,"제목":"…","링크":"…","디자인":"…","내용":"…","키워드":["…"]} ]'></textarea>
-          <div class="row">
-            <label class="field">주제(항목에 없을 때) <select id="r-paste-topic"><option value="">자동</option><option>영화</option><option>철학</option><option>음악</option><option>책</option></select></label>
-            <label class="field">묶음 <input type="text" id="r-paste-batch" placeholder="오늘 날짜" style="width:110px"></label>
-            <button type="button" class="send" id="r-paste-go">붙여넣은 JSON 가져오기</button>
-          </div>
-        </details>
+      <div class="panel" id="r-readqp" hidden>
         <details id="r-readq">
           <summary class="tiny">Claude에게 읽힐 글 주소 넣기 (인문학·철학 글 → 요약·주제를 달아 '글'로 저장)</summary>
           <div class="row">
@@ -571,23 +554,6 @@
           </div>
           <div id="rq-list" class="tiny"></div>
         </details>
-        <div id="r-inbox"></div>
-        <div id="r-import-result" class="tiny"></div>
-        <div id="r-watch" class="tiny"></div>
-      </div>
-
-      <div class="panel" id="r-drop" tabindex="0" hidden>
-        <div class="drop-hint">
-          <b>이미지를 끌어다 놓거나, 복사한 뒤 여기서 Ctrl+V</b>
-          <span class="tiny">스크린샷·저장한 이미지 모두 됩니다 (jpg · png · webp, 여러 장 가능)</span>
-          <label class="mini filebtn">파일 고르기<input id="r-file" type="file" accept="image/*" multiple hidden></label>
-        </div>
-        <div id="r-queue"></div>
-        <div class="row" id="r-queue-actions" hidden>
-          <button type="button" class="send" id="r-save-all">모두 저장</button>
-          <button type="button" class="mini" id="r-clear">비우기</button>
-          <span id="r-queue-msg" class="tiny"></span>
-        </div>
       </div>
 
       <div class="panel" id="r-filter" hidden>
@@ -622,7 +588,6 @@
 
     <div id="r-grid" class="rgrid" hidden></div>
     <div id="r-judgment" hidden></div>
-    <div id="r-design" hidden></div>
     <div id="r-links" hidden></div>
 
     <div id="r-themes" hidden>
@@ -679,6 +644,7 @@
     </div>
 
     <div id="r-images" hidden></div>
+    <div id="r-youtube" hidden><div class="panel"><div class="row"><b class="ptitle">유튜브 요약 · 레퍼런스</b><span class="tiny">영화·철학·음악·책 영상 — 사유의 흐름, 작품, 이어질 주제, 카드뉴스 흐름</span></div><div class="ytmount" id="r-youtube-m"></div></div></div>
 
     <div id="r-style" hidden>
       <div class="panel">
@@ -714,6 +680,8 @@
     <p class="sub">Claude가 후보를 올리고 보험가능성을 1차 판정합니다. 채택·보류·기각은 병철만, 근거와 함께 버튼으로 정합니다.</p>
     <details class="panel jdwrapdet" id="p-judgment-det" open><summary><b>판단 사슬</b> <span class="tiny">Claude 의 권고·이유 ↔ 병철의 결정·근거, 시간에 따른 일치율</span></summary>
       <div id="p-judgment"></div></details>
+    <details class="panel jdwrapdet" data-yt-area="문제 정의"><summary><b>유튜브 요약</b> <span class="tiny">사회 문제 영상 — 누가·무엇을 잃나, 빈도·심도, 보험으로 다룰 단서</span></summary>
+      <div class="ytmount"></div></details>
 
     <div class="panel">
       <div class="filterbar">
@@ -746,6 +714,7 @@
   <section class="tab" id="tab-insurance" hidden>
     <h2>04 · 보험 개발 학습<small>기한 없음 · 단계 기반</small></h2>
     <p class="sub">상품기획 → 위험률 산출 → 요율 산출 → 책임준비금 → 수익성 분석 → 상품심사, 실무 순서대로 배웁니다.</p>
+    <div class="panel" data-yt-area="보험"><div class="row"><b class="ptitle">유튜브 요약 · 보험</b><span class="tiny">보험·계리 영상 — 개념을 기초부터, 실무 단계, 나온 식, 연습 문제</span></div><div class="ytmount"></div></div>
     <div class="panel empty"><b>준비 중</b>8단계 · 4개월차부터</div>
   </section>
 
@@ -799,6 +768,7 @@
 <script src="/static/ref_essays.js"></script>
 <script src="/static/ref_images.js"></script>
 <script src="/static/judgment.js"></script>
+<script src="/static/youtube.js"></script>
 <script src="/static/finance.js"></script>
 <script src="/static/fin_dossier.js"></script>
 <script src="/static/fin_portfolio.js"></script>

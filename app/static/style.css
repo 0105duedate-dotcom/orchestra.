@@ -1160,3 +1160,60 @@ nav a.memtab { margin-left: auto; }
 .imcard .btns button[data-act=채택] { border-color: var(--pine); color: var(--pine); }
 .imcard .btns button:disabled { opacity: .5; }
 @media (max-width: 600px) { .imgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
+
+/* 유튜브 요약 (v29) — 금융 ⑦ · 레퍼런스 · 문제 정의 · 보험 · 대시보드 */
+.yt { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.ytadd { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.ytadd .yturl { flex: 2 1 260px; min-width: 0; }
+.ytadd .ytaddnote { flex: 1 1 180px; min-width: 0; }
+.ytfilter { flex-wrap: wrap; gap: 8px; }
+.ytfilter .ytq { flex: 1 1 200px; min-width: 0; }
+.ythow p { margin: 6px 0 0; line-height: 1.6; }
+.ytlist { display: flex; flex-direction: column; gap: 8px; }
+.ytcard { border: 1px solid var(--line); border-radius: 4px; background: var(--paper); }
+.ytcard.open { border-color: var(--pine); }
+.ythead { display: flex; gap: 10px; padding: 8px; cursor: pointer; align-items: flex-start; }
+.ythead:focus-visible { outline: 2px solid var(--pine); outline-offset: -2px; }
+.ythead img { width: 132px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 3px; background: var(--sunk); flex: none; }
+.ytmeta { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ytt1 { font-weight: 600; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.yt1 { font-size: 12.5px; line-height: 1.5; }
+.ytarea { color: var(--indigo); }
+.ytstate { padding: 0 5px; border-radius: 3px; border: 1px solid var(--line); }
+.ytstate.s-run { color: var(--gold); border-color: var(--gold); }
+.ytstate.s-done { color: var(--pine); border-color: var(--pine); }
+.ytstate.s-fail { color: var(--clay); border-color: var(--clay); }
+.ytchips { display: flex; gap: 4px; flex-wrap: wrap; }
+.ytchip { font-size: 10.5px; padding: 0 5px; border-radius: 3px; background: var(--sunk); color: var(--ink); }
+.ytbody { padding: 0 10px 10px; border-top: 1px solid var(--line); font-size: 12.5px; line-height: 1.65; }
+.ytbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 8px 0; }
+.ytbar a.mini { text-decoration: none; }
+.ytsum p { margin: 0 0 6px; }
+.ytsec { margin: 6px 0; }
+.ytsec > summary { cursor: pointer; font-weight: 600; font-size: 12.5px; padding: 3px 0; }
+.ytdl dt { font-weight: 600; margin-top: 6px; }
+.ytdl dd { margin: 2px 0 0 0; color: var(--ink); }
+.ytsecs { padding-left: 18px; margin: 4px 0; }
+.ytsecs li { margin-bottom: 6px; }
+.ytsh { margin-bottom: 1px; }
+.ytt { font-variant-numeric: tabular-nums; color: var(--indigo); text-decoration: none; margin-right: 4px; }
+.ytkind { font-size: 10.5px; padding: 0 5px; border-radius: 3px; border: 1px solid var(--line); white-space: nowrap; }
+.ytkind.fact { color: var(--pine); border-color: var(--pine); }
+.ytkind.opin { color: var(--gold); border-color: var(--gold); }
+.ytkind.fore { color: var(--indigo); border-color: var(--indigo); }
+.ytex h5, .ytbody h5 { margin: 8px 0 2px; font-size: 12px; }
+.ytex ul, .ytex ol { margin: 2px 0; padding-left: 18px; }
+.ytk { font-size: 10.5px; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; }
+.ytcaution { border-left: 3px solid var(--clay); padding: 4px 8px; background: var(--sunk); }
+.ytnote, .ytask { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.ytnote textarea, .ytask textarea { width: 100%; }
+.ytnote .mini { align-self: flex-start; }
+.ytqa { border-top: 1px dashed var(--line); padding: 6px 0; }
+.ytqa .q { font-weight: 600; }
+.ytqa .a p { margin: 2px 0 4px; }
+.ytask .row { flex-wrap: wrap; gap: 8px; }
+@media (max-width: 600px) {
+  .ythead img { width: 96px; }
+  .ytadd > * { flex: 1 1 100%; }
+}
+.ytbar .danger { padding: 3px 8px; font-size: 11px; }

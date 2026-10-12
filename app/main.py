@@ -25,6 +25,8 @@ from app.modules.problem.router import router as problem_router
 from app.modules.reference import essay_scheduler
 from app.modules.reference import watcher as inbox_watcher
 from app.modules.reference.router import router as reference_router
+from app.modules.youtube import worker as yt_worker
+from app.modules.youtube.router import router as youtube_router
 
 load_dotenv(ROOT_DIR / ".env")
 
@@ -40,7 +42,9 @@ async def lifespan(app: FastAPI):
     from app.modules.chat import probe as ai_probe
     ai_probe.start_background()  # v22 무료 모델 미리 시험 (켤 때 + 6시간마다, 모델마다 하루 한 번) → 안 되는 모델은 드러냄
     essay_scheduler.start()  # 영어 에세이 공장 하루 한 번 (v21, .env ORCHESTRA_ESSAY_AUTO=0 이면 꺼짐)
+    yt_worker.start()  # 유튜브 요약 일꾼 (v29, .env ORCHESTRA_YT_AUTO=0 이면 꺼짐)
     yield
+    yt_worker.stop()
     essay_scheduler.stop()
     finance_scheduler.stop()
     inbox_watcher.stop()
@@ -54,6 +58,7 @@ app.include_router(finance_router)  # 6단계 금융
 app.include_router(dashboard_router)  # 대시보드
 app.include_router(chat_router)  # Claude 대화창 (v17)
 app.include_router(judgment_router)  # 판단 사슬 (v18)
+app.include_router(youtube_router)  # 유튜브 요약 (v29)
 
 
 @app.middleware("http")

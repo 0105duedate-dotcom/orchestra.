@@ -202,8 +202,8 @@
 - dashboard: app/modules/dashboard/router.py (/api/dashboard, 읽기만) + static/dashboard.js. 첫 화면
   - v22(병철 요청 2026-10-11): 모듈 카드(접기 dash-cards) + 그 아래 AI 대화창(chat.js, 'AI 대화' 탭은 없앰 — #chat 주소는 대시보드 대화창으로).
     입력 칸은 Claude 화면처럼 맨 아래 둥근 상자(sticky, 쓰는 만큼 늘어남). 최근 기억 저장소 칸·기억 카드는 뺌 — 기억 저장소는 바닥에서 돌아가고, 머리 메뉴 오른쪽 '기억 저장소' 탭에서 봄
-- reference 화면 배치(병철 요청 2026-10-11): 왼쪽 목록(nav#r-views.rside, 무리: 영어 에세이 공장 = 영어 에세이·초고·문체 장부 / 인스타그램(Meta) = 게시물·디자인 모음 · 가져오기·내용 연결 /
-  카드뉴스 = 이미지 모음(v28) / 엮기 = 주제 색인·저장한 조합·주제 지도 / 기록 = 판단 사슬) + 오른쪽 화면(.rmain). 처음 들어오면 '영어 에세이'(reference.js view 기본값).
+- reference 화면 배치(병철 요청 2026-10-11): 왼쪽 목록(nav#r-views.rside, 무리: 영어 에세이 공장 = 영어 에세이·초고·문체 장부 / 인스타그램(Meta) = 게시물·내용 연결 /
+  카드뉴스 = 이미지 모음(v28) / 자료 = 유튜브 요약(v29) / 엮기 = 주제 색인·저장한 조합·주제 지도 / 기록 = 판단 사슬) + 오른쪽 화면(.rmain). 처음 들어오면 '영어 에세이'(reference.js view 기본값).
 - 이미지 모음(v28, 병철 요청 2026-10-11 '인스타그램·카드뉴스에 자주 쓰는 배경 이미지, 글 주제·내용과 맞아떨어지는 이미지를 모으는 파이프라인'):
   app/modules/reference/images.py · 표 ref_images(스스로 만듦) · 미리보기 data/ref_images/(640px) · 채택한 원본 data/ref_images/picked/ · 화면 static/ref_images.js(#r-images).
   순서: 주제(주제 색인 ref_themes 또는 직접 적은 글) → free_llm.ask_json 이 영어 검색어 3개(배경이면 BG_STYLES 같은 단순한 배경 모양) → 찾기 Openverse(키 없음,
@@ -212,8 +212,9 @@
   인스타그램·페이스북 게시물 그림은 긁지 않는다. CC BY 류는 attribution(저작자 표시 문구)을 게시할 때 함께.
   API /api/references/images(목록) · POST images/collect(뒤에서, 409=도는 중) · GET images/job · PATCH images/{id} {state} · POST images/{id}/judge · GET images/{id}/thumb|original
   ('/{ref_id}' 보다 먼저 등록해야 함). 하루 한 번: essay_scheduler.run_day 마지막 단계 '이미지' = images.daily(이미지가 적은 주제 2개 × 내용·배경).
-  Meta 자료 가져오기(#r-import)·이미지 올리기(#r-drop)는 '디자인 모음 · 가져오기' 화면에만, 찾기·거르기·수집 묶음(#r-filter)·주제 조합(#r-combo)은 '게시물' 화면에만(setView 가 숨김).
-  Ctrl+V 이미지 붙여넣기도 #r-drop 이 보일 때만. 좁은 화면은 왼쪽 목록이 위 가로줄로
+  v29(병철 2026-10-12 '인스타그램의 디자인 모음 및 가져오기는 메타가 활용 불가능하니 지워도 될 듯'): '디자인 모음 · 가져오기' 화면(#r-design·#r-import·#r-drop, 이미지 올리기·Ctrl+V)을 화면에서 뺌.
+  서버 API(/import·/fetch·/inbox·/design-groups·/watcher)·inbox 자동 가져오기·MCP 도구는 그대로(지운 화면은 커밋 a23f7f9 의 index.html·reference.js).
+  '읽어 줘 대기열'(#r-readq)은 영어 에세이 화면 위 칸(#r-readqp)으로 옮김. 찾기·거르기·수집 묶음(#r-filter)·주제 조합(#r-combo)은 '게시물' 화면에만. 좁은 화면은 왼쪽 목록이 위 가로줄로
 - reference: 인스타 인기 게시물을 '디자인'과 '내용' 두 겹으로 저장하고, 디자인끼리 모으고, 다른 주제끼리 내용을 이어 새 게시물로 재조립한다
   - 주제: 영화 · 철학 · 음악 · 책 (db.REF_TOPICS). Meta가 3일마다 주제별 인기순 10개(총 40개)를 JSON 으로 준다
   - 코드: app/modules/reference/ — collect.py(JSON·엑셀 수집), store.py(저장·검색·무작위 조합), links.py(디자인 모음·내용 연결·연결 조합),
@@ -430,6 +431,21 @@
   - 노트북 리눅스 셸(device_bash)에서 data/orchestra.db 에 쓰면 'disk I/O error'(마운트된 윈도 폴더의 잠금) — DB 쓰기는 반드시 서버·MCP 도구로
   - 화면: 금융 ⑥ 판단 사슬 · ④ 맨 위 '확인할 관계 검토' · 레퍼런스 '판단 사슬' · 문제 정의 맨 위. 일치율·주별 막대, 확인할 판단 카드, 두 줄 타임라인(SVG: Claude 줄/병철 줄,
     같은 대상의 판을 곡선으로 이음, 초고 판=네모·심층 분석 판=마름모도 함께), 점을 누르면 사슬, 판단 장부. API /api/judgment/(overview·pending·timeline·chain·decide·rules)
+
+- 유튜브 요약(v29, 병철 요청 2026-10-12 '유튜브만 제미나이로 요약 및 DB 저장 — 금융, 레퍼런스, 보험 등 전반적으로 모두'): app/modules/youtube/(store.py · worker.py · router.py) · 화면 static/youtube.js
+  - Gemini 원래 API generateContent(GEMINI_BASE/models/{모델}:generateContent, 머리말 x-goog-api-key = .env GEMINI_API_KEY)에 parts [{file_data:{file_uri: 유튜브 주소}}, {text}] —
+    Gemini 가 공개 영상을 직접 봄(자막·영상 저장 안 함). 무료 하루 8시간 분량, 비공개·일부 공개 안 됨. generationConfig: responseMimeType JSON, mediaResolution LOW(1초≈100토큰, 모르는 모델이면 빼고 다시), maxOutputTokens 24000(생각 토큰 몫까지).
+    모델 = free_llm.choose('gemini')(config free_channels.gemini prefer, 쉬는 중이면 기다림). 너무 긴 영상(입력 토큰 초과 400) = 1시간씩 video_metadata start/end_offset 으로 나눠 보고(최대 6) 글로 합침.
+  - 표 yt_notes(스스로 만듦, UNIQUE video_id+area): area 금융·레퍼런스·보험·문제 정의·기타 · note(병철 메모) · state 대기/도는 중/완료/실패 · tries·next_try ·
+    title_ko·one_line·summary · data JSON(concepts·sections(t,heading,detail)·claims(kind 사실/의견/전망)·numbers·tickers·tags·extra(분야별 칸: AREA_GUIDE)·questions·caution·qa) · model·tokens·chunks.
+    제목·채널·썸네일 = YouTube oEmbed(키 없음, 401/403 = 비공개 → 실패). 완료되면 기억 저장소에 '수집' 한 줄(who = ai:google/<모델>, stage 유튜브).
+  - 일꾼(worker.py): 서버 안 스레드 하나, 15초마다(넣으면 바로 깨움) '대기'를 하나씩. 429·바쁨·연결 오류는 10분 뒤 다시(최대 3번), 모델이 쉬는 중이면 횟수로 세지 않고 풀릴 때까지.
+    429·5xx 만 모델을 쉬게 함(너무 긴 영상 400 은 아님). 서버가 켜질 때 '도는 중' → '대기'. 끄기 .env ORCHESTRA_YT_AUTO=0. MCP 프로세스에서는 돌리지 않음(넣기만)
+  - 질문(ask): 기본 = 저장한 정리본만 주고 답(빠름, 영상 한도 안 씀) / rewatch = 영상을 다시 보고. data.qa 에 쌓임
+  - API /api/youtube(목록 ?area&q&ticker) · POST(url·area·note·redo) · GET/PATCH(note·area)/DELETE /{id} · POST /{id}/redo · POST /{id}/ask {question, rewatch}
+  - 화면: window.ytUI.mount(el, 분야|null). 금융 ⑦ 유튜브 요약(#fv-youtube) · 레퍼런스 '자료 → 유튜브 요약'(#r-youtube) · 문제 정의 접는 칸 · 보험 탭 칸 · 대시보드 '유튜브 요약'(모든 분야, 접힘) —
+    data-yt-area 를 단 칸은 youtube.js 가 저절로(details 는 처음 열 때). 카드 → 요약·개념 풀이·구간별 내용(시각 링크 &t=)·주장과 근거·숫자·분야 칸·메모·질문
+  - MCP add_youtube_video(url, area, note, wait_s) · get_youtube_note · search_youtube_notes(query, area, ticker) · ask_youtube_note — AI 대화 CORE 에 add_youtube_video·search_youtube_notes
 
 ## 기억 저장소 (모든 모듈의 바닥)
 - notes 테이블. 반드시 app/core/memory.py 함수로만 읽고 쓴다

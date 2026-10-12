@@ -67,6 +67,8 @@ mcp = MCPServer(
         "기업 관계는 pair_review_plan → propose_relation_review(7칸 모두)로. 올린 판에서 사실·숫자 잘못을 찾으면 병철이 답하기 전에 amend_judgment 로 고친다(고친 기록이 남음). "
         "영어 에세이 공장(v21): 모으기·Jev 분류·조합·무료 모델 초고는 서버가 하루 한 번 스스로 한다. Claude 는 검토만 — "
         "essay_review_plan 으로 주제 없는 글(새 주제 제안 set_theme → essay_reclassify)과 문체 정리(draft_plan.reviews)를 본다. Claude 는 초고를 쓰지 않는다(병철이 직접 부탁할 때만)."
+        " 유튜브(v29): 병철이 유튜브 주소를 주며 정리를 부탁하면 add_youtube_video(분야 고르기) — Gemini 가 영상을 직접 보고 요약해 yt_notes 에 저장한다. "
+        "금융·레퍼런스·보험·문제 정의 일을 할 때 search_youtube_notes 로 저장한 영상 요약도 자료로 찾는다(영상의 주장은 출처와 함께, 사실 확인은 따로)."
     ),
 )
 
@@ -1471,6 +1473,76 @@ def propose_relation_review(
     r = _jd(jd_rel.propose, x, y, [s.model_dump() for s in slots], overall, [st.model_dump() for st in steps], confidence)
     return {"round_id": r["id"], "pair": r["subject_key"], "n": r["n"], "label": r["subject_label"],
             "slots": [{"slot": s["slot"], "label": s["label"], "verdict": s["verdict"], "edge_ids": s.get("edge_ids")} for s in r["body"]["slots"]]}
+
+
+# ---- 유튜브 요약 (v29, 병철 요청 2026-10-12): Gemini 가 공개 유튜브 영상을 보고 분야별로 정리 → yt_notes
+
+YtArea = Literal["금융", "레퍼런스", "보험", "문제 정의", "기타"]
+
+
+def _yt(fn, *a, **k):
+    from app.modules.youtube import store as yt
+    try:
+        return fn(*a, **k)
+    except yt.YtError as e:
+        raise ToolError(str(e)) from None
+
+
+@mcp.tool()
+def add_youtube_video(
+    url: Annotated[str, Field(description="공개 유튜브 영상 주소 (watch?v=… · youtu.be/… · shorts/…)")],
+    area: Annotated[YtArea, Field(description="어느 분야 자료로 정리할까 — 분야마다 뽑는 칸이 다름(금융: 사실/의견/전망·숫자·티커, 보험: 계리 개념, 레퍼런스: 글감, 문제 정의: 피해·손실·빈도)")],
+    note: Annotated[Optional[str], Field(description="이 영상에서 특히 볼 것 (병철이 말한 관심사)")] = None,
+    wait_s: Annotated[int, Field(ge=0, le=300, description="끝날 때까지 기다릴 초 (0 이면 넣기만). 영상 길이에 따라 1~5분")] = 180,
+) -> dict:
+    """유튜브 영상을 Gemini 요약 대기열에 넣는다(같은 영상·분야는 다시 만들지 않음). 실제 요약은 orchestra 서버의 일꾼이 하므로 서버가 켜져 있어야 한다.
+    병철이 영상 주소를 주며 정리·요약·저장을 부탁할 때 쓴다. 결과는 get_youtube_note 로도 볼 수 있다."""
+    import time as _t
+    from app.modules.youtube import store as yt
+    r = _yt(yt.add, url, area, note, authors.current())
+    end = _t.time() + wait_s
+    while r["state"] in ("대기", "도는 중") and _t.time() < end:
+        _t.sleep(5)
+        r = yt.get(r["id"], full=False)
+    out = yt.brief(yt.get(r["id"]))
+    if out["state"] in ("대기", "도는 중"):
+        out["hint"] = "아직 요약 중 — 조금 뒤 get_youtube_note(id). 서버가 꺼져 있으면 켜질 때 처리됨"
+    return out
+
+
+@mcp.tool()
+def get_youtube_note(note_id: Annotated[int, Field(description="유튜브 요약 번호")]) -> dict:
+    """유튜브 요약 하나 전부(요약·개념·구간별 내용·주장과 근거·숫자·티커·분야별 칸·질문과 답)."""
+    from app.modules.youtube import store as yt
+    return _yt(lambda: yt.brief(yt.get(note_id)))
+
+
+@mcp.tool()
+def search_youtube_notes(
+    query: Annotated[Optional[str], Field(description="찾을 말 (제목·요약·내용·메모에서)")] = None,
+    area: Annotated[Optional[YtArea], Field(description="분야로 거르기")] = None,
+    ticker: Annotated[Optional[str], Field(description="이 티커가 나온 영상만 (금융)")] = None,
+    limit: Annotated[int, Field(ge=1, le=50)] = 15,
+) -> dict:
+    """저장한 유튜브 요약 찾기 — 금융·레퍼런스·보험·문제 정의 자료로 함께 쓰기."""
+    from app.modules.youtube import store as yt
+    r = _yt(yt.listing, area, query, ticker, limit)
+    return {"items": [{"id": x["id"], "state": x["state"], "area": x["area"], "title": x.get("title"), "channel": x.get("channel"),
+                       "one_line": x.get("one_line"), "tickers": x["tickers"], "tags": x["tags"], "url": x["watch_url"], "done_at": x.get("done_at")}
+                      for x in r["items"]], "counts": r["counts"], "ready": r["ready"], "why": r["why"]}
+
+
+@mcp.tool()
+def ask_youtube_note(
+    note_id: Annotated[int, Field(description="유튜브 요약 번호")],
+    question: Annotated[str, Field(description="그 영상에 대한 질문")],
+    rewatch: Annotated[bool, Field(description="true = Gemini 가 영상을 다시 보고 답(1~3분, 하루 영상 한도를 씀). false = 저장한 정리본으로 답(빠름)")] = False,
+) -> dict:
+    """저장한 유튜브 요약에 질문하고 답을 그 요약에 남긴다."""
+    from app.modules.youtube import store as yt
+    r = _yt(yt.ask, note_id, question, rewatch)
+    return {"id": note_id, "answer": (r["data"].get("qa") or [{}])[-1]}
+
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-// 레퍼런스 탭: Meta 자료(JSON+이미지·엑셀·inbox) 가져오기, 이미지 올리기(끌어놓기·붙여넣기·파일), 주제·문장 검색, 주제 조합, 상세 편집, 분류축 편집.
+// 레퍼런스 탭: 주제·문장 검색, 주제 조합, 상세 편집, 분류축 편집. (v29: Meta 자료 가져오기·이미지 올리기·디자인 모음 화면은 뺌 — 서버 API·inbox 자동 가져오기는 그대로)
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
@@ -14,8 +14,6 @@
   const topicOptions = (cur) => `<option value="">(주제 없음)</option>` + topicDefaults
     .map(t => `<option${t === cur ? " selected" : ""}>${esc(t)}</option>`).join("")
     + (cur && !topicDefaults.includes(cur) ? `<option selected>${esc(cur)}</option>` : "");
-  let queue = [];          // 올리기 전 이미지들 {id, dataUrl, name}
-  let qid = 0;
   let started = false;
   let timer = null;
 
@@ -33,105 +31,6 @@
       throw err;
     }
     return body;
-  }
-
-  // ── 올리기 ─────────────────────────────────────────────
-  function readFile(file) {
-    return new Promise((ok, bad) => {
-      const r = new FileReader();
-      r.onload = () => ok(r.result);
-      r.onerror = bad;
-      r.readAsDataURL(file);
-    });
-  }
-
-  async function addFiles(files) {
-    for (const f of files) {
-      if (!f.type.startsWith("image/")) continue;
-      queue.push({ id: ++qid, dataUrl: await readFile(f), name: f.name || "붙여넣은 이미지" });
-    }
-    renderQueue();
-  }
-
-  function renderQueue() {
-    $("r-queue").innerHTML = queue.map(q => `
-      <div class="qrow" data-q="${q.id}">
-        <img src="${q.dataUrl}" alt="">
-        <div class="qf">
-          <div class="row"><select class="q-topic">${topicOptions(topic)}</select>
-            <input type="text" class="q-title" placeholder="작품·사상가·곡·책 이름 (선택)" style="flex:1"></div>
-          <input type="url" class="q-link" placeholder="인스타그램 게시물 링크 (권장)">
-          <input type="text" class="q-author" placeholder="게시자 ID (선택)">
-          <textarea class="q-note" placeholder="메모 — 어디가 좋았는지 (선택, 검색에도 쓰임)"></textarea>
-          <div class="row"><span class="qs">${esc(q.name)}</span><button type="button" class="mini q-rm">빼기</button></div>
-        </div>
-      </div>`).join("");
-    $("r-queue-actions").hidden = !queue.length;
-  }
-
-  async function saveAll() {
-    const btn = $("r-save-all");
-    btn.disabled = true;
-    let saved = 0, failed = 0;
-    for (const q of [...queue]) {
-      const row = $("r-queue").querySelector(`[data-q="${q.id}"]`);
-      const st = row.querySelector(".qs");
-      st.className = "qs";
-      st.textContent = "저장 중…";
-      try {
-        await api("/api/references", {
-          method: "POST",
-          body: JSON.stringify({
-            image: q.dataUrl,
-            topic: row.querySelector(".q-topic").value || null,
-            title: row.querySelector(".q-title").value.trim() || null,
-            permalink: row.querySelector(".q-link").value.trim() || null,
-            author: row.querySelector(".q-author").value.trim() || null,
-            note: row.querySelector(".q-note").value.trim() || null,
-          }),
-        });
-        queue = queue.filter(x => x.id !== q.id);
-        row.remove();
-        saved++;
-      } catch (e) {
-        st.className = "qs err";
-        st.textContent = "실패: " + e.message;
-        failed++;
-      }
-    }
-    btn.disabled = false;
-    $("r-queue-actions").hidden = !queue.length;
-    $("r-queue-msg").textContent = failed ? `${saved}장 저장, ${failed}장 실패` : "";
-    if (saved) {
-      status = "";
-      $("r-q").value = "";
-      await load();
-    }
-  }
-
-  function initDrop() {
-    const drop = $("r-drop");
-    drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
-    drop.addEventListener("dragleave", () => drop.classList.remove("over"));
-    drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles([...e.dataTransfer.files]); });
-    $("r-file").addEventListener("change", (e) => { addFiles([...e.target.files]); e.target.value = ""; });
-    // 레퍼런스 탭이 보일 때 어디서든 Ctrl+V 로 이미지를 받는다 (입력칸에 글을 붙여넣을 때는 제외).
-    document.addEventListener("paste", (e) => {
-      if ($("tab-reference").hidden || $("r-drop").hidden) return;   // 이미지 올리기는 '디자인 모음 · 가져오기' 화면에서만
-      const files = [...(e.clipboardData?.files ?? [])].filter(f => f.type.startsWith("image/"));
-      if (!files.length) return;
-      e.preventDefault();
-      addFiles(files);
-    });
-    $("r-queue").addEventListener("click", (e) => {
-      const rm = e.target.closest(".q-rm");
-      if (!rm) return;
-      const id = Number(rm.closest("[data-q]").dataset.q);
-      queue = queue.filter(q => q.id !== id);
-      renderQueue();
-    });
-    $("r-save-all").addEventListener("click", saveAll);
-    $("r-clear").addEventListener("click", () => { queue = []; renderQueue(); $("r-queue-msg").textContent = ""; });
   }
 
   // ── 목록·검색 ──────────────────────────────────────────
@@ -183,28 +82,16 @@
     view = v;
     document.querySelectorAll("#r-views [data-view]").forEach(b => b.setAttribute("aria-selected", b.dataset.view === v));
     $("r-grid").hidden = v !== "posts";
-    $("r-design").hidden = v !== "design";
     $("r-links").hidden = v !== "content";
-    // Meta 자료 가져오기·이미지 올리기 = 디자인 모음 안 / 찾기·거르기·주제 조합 = 게시물 안 (병철 요청 2026-10-11, 왼쪽 목록)
-    $("r-import").hidden = $("r-drop").hidden = v !== "design";
+    // 찾기·거르기·주제 조합 = 게시물 안. '디자인 모음 · 가져오기' 화면은 v29 에서 뺌 (병철 2026-10-12 — Meta 가 활용 불가)
     $("r-filter").hidden = $("r-combo").hidden = v !== "posts";
-    for (const k of ["themes", "saved", "map", "essays", "drafts", "style", "judgment", "images"]) $(`r-${k}`).hidden = v !== k;
+    $("r-readqp").hidden = v !== "essays";   // 읽어 줘 대기열 (예전엔 '가져오기' 안, v29 에서 영어 에세이 화면으로)
+    for (const k of ["themes", "saved", "map", "essays", "drafts", "style", "judgment", "images", "youtube"]) $(`r-${k}`).hidden = v !== k;
     if (v === "judgment") window.judgmentUI?.mount($("r-judgment"), "레퍼런스");   // judgment.js (v18)
-    if (v === "design") renderDesign();
+    if (v === "youtube") window.ytUI?.mount($("r-youtube-m"), "레퍼런스");   // youtube.js (v29)
     if (v === "content") renderLinks();
     // 주제 색인 · 저장한 조합 · 주제 지도는 ref_index.js, 초고 · 문체 장부는 ref_drafts.js 가 그린다
     document.dispatchEvent(new CustomEvent("refview", { detail: v }));
-  }
-
-  async function renderDesign() {
-    const groups = await api("/api/references/design-groups");
-    $("r-design").innerHTML = groups.length ? groups.map((g, i) => `
-      <div class="panel dgroup">
-        <div class="dh"><b>디자인 모음 ${i + 1}</b><span class="tiny">${esc(g.label)}</span>
-          <span class="tiny">${g.size}개 · ${Object.entries(g.topics).map(([t, n]) => `${esc(t)} ${n}`).join(" · ")}</span></div>
-        <div class="strip">${g.members.map(m => mini(m)).join("")}</div>
-      </div>`).join("")
-      : `<div class="panel empty"><b>아직 디자인 모음이 없습니다</b>디자인 설명이 붙은 게시물이 쌓이면 닮은 것끼리 자동으로 묶입니다.</div>`;
   }
 
   function side(x) {
@@ -424,127 +311,6 @@
     });
   }
 
-  // ── Meta 자료 가져오기 (JSON + 이미지 / 엑셀 / inbox) ────────────
-  function showImportResult(r) {
-    const topics = Object.entries(r.by_topic).map(([t, n]) => `${t} ${n}`).join(", ") || "없음";
-    const im = r.images;
-    const probs = [...r.errors.map(e => `${e.where}: ${e.reason}`), ...(r.warnings ?? []),
-                   ...r.sheets.filter(s => s.note).map(s => `시트 '${s.name}': ${s.note}`)];
-    $("r-import-result").innerHTML = `<b>${esc(r.file)}</b> — 새로 ${r.added.length}건 (${esc(topics)}) · 이미 있어 건너뜀 ${r.skipped.length}건`
-      + ` · 이미지: 파일 ${im.file}, 엑셀 안 그림 ${im.embedded}, 내려받음 ${im.downloaded}, 실패 ${im.failed}, 없음 ${im.none}`
-      + (r.note_id ? ` · 기억 저장소 #${r.note_id}` : "")
-      + (r.moved_to ? ` · ${esc(r.moved_to)} 로 옮김` : "")
-      + (probs.length ? `<br><span class="error">${probs.map(esc).join("<br>")}</span>` : "");
-  }
-
-  async function afterImport(r) {
-    showImportResult(r);
-    topic = ""; status = ""; $("r-q").value = "";
-    await load();
-    document.dispatchEvent(new Event("notes-changed"));
-  }
-
-  async function importFiles(files) {
-    const out = $("r-import-result");
-    const data = files.find(f => /\.(json|xlsx)$/i.test(f.name));
-    if (!data) { out.innerHTML = `<span class="error">.json 또는 .xlsx 파일을 함께 골라 주세요.</span>`; return; }
-    const imgs = files.filter(f => f !== data && f.type.startsWith("image/"));
-    out.textContent = `${data.name}${imgs.length ? ` + 이미지 ${imgs.length}장` : ""} 가져오는 중…`;
-    try {
-      const images = {};
-      for (const f of imgs) images[f.name] = await readFile(f);
-      const r = await api("/api/references/import", {
-        method: "POST", body: JSON.stringify({ file: await readFile(data), name: data.name, images }),
-      });
-      await afterImport(r);
-    } catch (e) { out.innerHTML = `<span class="error">실패: ${esc(e.message)}</span>`; }
-  }
-
-  const todayStr = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-
-  async function fetchLinks() {
-    const urls = $("r-fetch-urls").value.split(/\s+/).map(x => x.trim()).filter(Boolean);
-    const out = $("r-import-result");
-    if (!urls.length) { out.innerHTML = `<span class="error">링크가 없습니다.</span>`; return; }
-    out.textContent = `링크 ${urls.length}개 받는 중…`;
-    try {
-      const r = await api("/api/references/fetch", { method: "POST", body: JSON.stringify({
-        urls, batch: $("r-fetch-batch").value.trim() || todayStr() }) });
-      const bad = r.failed.map(f => `${esc(f.url)} — ${esc(f.reason)}`).join("<br>");
-      if (r.import) {
-        await afterImport(r.import);
-        if (bad) out.innerHTML += `<br><span class="error">받지 못한 링크:<br>${bad}</span>`;
-        $("r-fetch-urls").value = "";
-      } else {
-        out.innerHTML = `<span class="error">받은 파일이 없습니다.<br>${bad}</span>`;
-      }
-    } catch (e) { out.innerHTML = `<span class="error">실패: ${esc(e.message)}</span>`; }
-  }
-
-  async function showWatcher() {
-    try {
-      const w = await api("/api/references/watcher");
-      const last = w.last_imports?.[0];
-      $("r-watch").innerHTML = w.enabled
-        ? `inbox 자동 가져오기 <b>켜짐</b> · ${w.interval_min}분마다 확인${w.last_scan ? ` · 마지막 확인 ${esc(w.last_scan.slice(5, 16))}` : ""}`
-          + (last ? ` · 최근: ${esc(last.name)} (${last.failed ? "실패" : `새로 ${last.added}건`}, ${esc(last.at)})` : "")
-          + (w.last_error ? ` · <span class="error">${esc(w.last_error)}</span>` : "")
-          + `<br>Google Drive: ${w.drive_dir ? `<b>${esc(w.drive_dir)}</b> 에서 복사 중 (Drive 에서는 지우지 않음)` : "orchestra_meta 폴더를 못 찾음 — .env 의 ORCHESTRA_DRIVE_DIR 로 지정"}`
-          + (w.instagram?.configured
-              ? `<br>인스타그램 자동 수집 <b>켜짐</b> · ${w.instagram.every_days}일마다${w.instagram.last_run ? ` · 마지막 ${esc(w.instagram.last_run.slice(5, 16).replace("T", " "))}` : ""}`
-                + (w.instagram.last_error ? ` · <span class="error">${esc(w.instagram.last_error)}</span>` : "")
-                + ` <button type="button" class="mini" id="ig-check">설정 확인</button> <button type="button" class="mini" id="ig-go">지금 모으기</button>`
-              : `<br>인스타그램 자동 수집 꺼짐 — config\\인스타그램_API_설정방법.txt 참고`)
-          + (w.watch_dirs?.length ? `<br>받은 파일 옮기기: ${w.watch_dirs.map(esc).join(", ")} 의 Meta JSON → inbox` : "")
-          + (w.last_moved?.[0]?.to ? ` · 최근: ${esc(w.last_moved[0].to)} (${esc(w.last_moved[0].at)})` : "")
-        : `inbox 자동 가져오기 꺼짐 (.env 의 ORCHESTRA_AUTO_IMPORT)`;
-    } catch (e) { /* 무시 */ }
-  }
-
-  async function importPasted() {
-    const text = $("r-paste-text").value.trim();
-    const out = $("r-import-result");
-    if (!text) { out.innerHTML = `<span class="error">붙여넣은 JSON 이 없습니다.</span>`; return; }
-    try { JSON.parse(text); } catch (e) { out.innerHTML = `<span class="error">JSON 문법 오류: ${esc(e.message)}</span>`; return; }
-    const today = todayStr();
-    const bytes = new TextEncoder().encode(text);
-    let bin = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    const b64 = btoa(bin);
-    out.textContent = "가져오는 중…";
-    try {
-      const r = await api("/api/references/import", { method: "POST", body: JSON.stringify({
-        file: b64, name: "붙여넣기.json", batch: $("r-paste-batch").value.trim() || today,
-        topic: $("r-paste-topic").value || null }) });
-      $("r-paste-text").value = "";
-      await afterImport(r);
-    } catch (e) { out.innerHTML = `<span class="error">실패: ${esc(e.message)}</span>`; }
-  }
-
-  async function showInbox() {
-    const box = $("r-inbox");
-    try {
-      const r = await api("/api/references/inbox");
-      box.innerHTML = r.items.length ? `<div class="inbox">${r.items.map(i => `
-        <div class="row inrow">
-          <span class="badge">${esc(i.kind)}</span><b>${esc(i.name)}</b>
-          <span class="tiny">${i.kind === "폴더" ? `${esc(i.json.join(", ") || "json 없음")} · 이미지 ${i.images}장` : ""}</span>
-          ${i.ok ? `<button type="button" class="mini" data-inbox="${esc(i.name)}">가져오기</button>` : `<span class="error">${esc(i.note)}</span>`}
-          ${i.error_note ? `<span class="error" title="${esc(i.error_note)}">지난번 오류 있음 (마우스를 올려 확인)</span>` : ""}
-        </div>`).join("")}</div>`
-        : `<p class="tiny">inbox 가 비어 있습니다 — <code>${esc(r.path)}</code></p>`;
-    } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
-  }
-
-  async function importInbox(btn) {
-    btn.disabled = true;
-    btn.textContent = "가져오는 중…";
-    try {
-      await afterImport(await api(`/api/references/inbox/${encodeURIComponent(btn.dataset.inbox)}`, { method: "POST" }));
-    } catch (e) { $("r-import-result").innerHTML = `<span class="error">실패: ${esc(e.message)}</span>`; }
-    showInbox();
-  }
-
   // ── 주제 조합 ──────────────────────────────────────────
   async function makeCombos() {
     const mode = $("c-mode").value;
@@ -592,33 +358,9 @@
   async function init() {
     setView(view);   // 기본 화면(영어 에세이)을 바로 보여 줌
     axes = await api("/api/references/axes");
-    $("r-xlsx").addEventListener("change", (e) => { if (e.target.files.length) importFiles([...e.target.files]); e.target.value = ""; });
-    $("r-inbox-btn").addEventListener("click", showInbox);
-    $("r-paste-go").addEventListener("click", importPasted);
-    $("r-fetch-go").addEventListener("click", fetchLinks);
-    $("r-watch").addEventListener("click", async (e) => {
-      const out = $("r-import-result");
-      if (e.target.id === "ig-check") {
-        try { const r = await api("/api/references/instagram/check", { method: "POST" });
-              out.innerHTML = `인스타그램 연결 OK — 계정 <b>${esc(r.username)}</b>`; }
-        catch (err) { out.innerHTML = `<span class="error">${esc(err.message)}</span>`; }
-      }
-      if (e.target.id === "ig-go") {
-        e.target.disabled = true; out.textContent = "인스타그램에서 모으는 중… (1~2분)";
-        try { const r = await api("/api/references/instagram/collect", { method: "POST" });
-              out.innerHTML = `인스타그램 ${esc(r.batch)} — ${Object.entries(r.topics).map(([t, n]) => `${esc(t)} ${n}`).join(", ")}`
-                + (r.import ? ` · 새로 ${r.import.added}건, 다시 보인 것 ${r.import.seen_again}건` : "")
-                + (r.errors.length ? `<br><span class="error">${r.errors.map(esc).join("<br>")}</span>` : "");
-              await load(); showWatcher(); }
-        catch (err) { out.innerHTML = `<span class="error">${esc(err.message)}</span>`; e.target.disabled = false; }
-      }
-    });
-    showWatcher();
-    $("r-inbox").addEventListener("click", (e) => { const b = e.target.closest("[data-inbox]"); if (b) importInbox(b); });
     $("c-go").addEventListener("click", makeCombos);
     $("r-views").addEventListener("click", (e) => { const b = e.target.closest("[data-view]"); if (b) setView(b.dataset.view); });
     $("r-batch").addEventListener("change", () => { batch = $("r-batch").value; load(); });
-    $("r-design").addEventListener("click", (e) => { const c = e.target.closest(".citem"); if (c) openDetail(Number(c.dataset.id)); });
     $("r-links").addEventListener("click", async (e) => {
       const un = e.target.closest("[data-unlink]");
       if (un) {
@@ -655,7 +397,6 @@
       topic = b.dataset.v;
       load();
     });
-    initDrop();
     initAxes();
     $("r-q").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(load, 300); });
     $("r-medium").addEventListener("click", (e) => {
