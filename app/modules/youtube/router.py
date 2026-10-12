@@ -4,14 +4,14 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
-from app.modules.youtube import channels, store, worker
+from app.modules.youtube import channels, lenses, store, worker
 
 router = APIRouter(prefix="/api/youtube", tags=["유튜브 요약"])
 
 
 class AddIn(BaseModel):
     url: str = Field(min_length=5, max_length=500)
-    area: str = "기타"
+    area: str = "자동"
     note: Optional[str] = Field(None, max_length=2000)
     redo: bool = False
 
@@ -52,8 +52,11 @@ def add_note(b: AddIn):
 # ---- 채널 구독 (v29.1) — '/{nid}' 보다 먼저
 
 class ChannelIn(BaseModel):
-    url: str = Field(min_length=2, max_length=300, description="@핸들 · 채널 주소 · 그 채널의 영상 주소")
-    area: str = "기타"
+    url: str = Field("", max_length=300, description="@핸들 · 채널 주소 · 재생목록 주소 · 그 채널의 영상 주소")
+    area: str = "자동"
+    source: str = "videos"
+    playlist: Optional[str] = Field(None, max_length=200)
+    max_min: int = Field(0, ge=0, le=1000)
     note: Optional[str] = Field(None, max_length=2000)
     keywords: Optional[str] = Field(None, max_length=300)
     skip_shorts: bool = True
@@ -63,6 +66,7 @@ class ChannelIn(BaseModel):
 
 class ChannelPatch(BaseModel):
     area: Optional[str] = None
+    max_min: Optional[int] = Field(None, ge=0, le=1000)
     note: Optional[str] = Field(None, max_length=2000)
     keywords: Optional[str] = Field(None, max_length=300)
     skip_shorts: Optional[bool] = None
@@ -79,9 +83,15 @@ def list_channels(area: str = ""):
 
 @router.post("/channels", status_code=201)
 def add_channel(b: ChannelIn):
-    r = _g(channels.add, b.url, b.area, b.note, b.keywords, b.skip_shorts, b.per_check, b.backfill)
+    r = _g(channels.add, b.url, b.area, b.note, b.keywords, b.skip_shorts, b.per_check, b.backfill, b.source, b.playlist, b.max_min)
     worker.wake()
     return r
+
+
+@router.get("/channels/playlists")
+def channel_playlists(url: str = Query(..., min_length=2)):
+    """채널의 재생목록 목록 (구독할 때 고르기)."""
+    return _g(channels.playlists, url)
 
 
 @router.patch("/channels/{cid}")
@@ -121,9 +131,33 @@ def patch_note(nid: int, p: PatchIn):
 @router.post("/{nid}/redo", status_code=202)
 def redo(nid: int):
     r = _g(store.get, nid, False)
-    out = _g(store.add, r["url"], r["area"], None, r.get("created_by") or "byeong", True)
+    out = _g(store.add, r["url"], store.AUTO, None, r.get("created_by") or "byeong", True)   # 다시 볼 때도 분야는 영상을 보고 (병철이 고른 분야는 want 에 남음)
     worker.wake()
     return out
+
+
+class LensIn(BaseModel):
+    area: str
+
+
+class DeepenIn(BaseModel):
+    focus: Optional[str] = Field(None, max_length=1000)
+
+
+@router.post("/{nid}/lens", status_code=202)
+def add_lens(nid: int, b: LensIn):
+    """'이 분야로도 보기' — 관련도와 상관없이 그 분야 렌즈를 만든다(글만 읽고 생각 — 영상 한도 안 씀)."""
+    r = _g(lenses.ensure, nid, b.area)
+    worker.wake()
+    return r
+
+
+@router.post("/{nid}/lens/{area}/deepen", status_code=202)
+def deepen_lens(nid: int, area: str, b: DeepenIn):
+    """[더 깊게] — 앞 층을 받아 한 층 더 (초점을 적으면 그것을)."""
+    r = _g(lenses.deepen, nid, area, b.focus)
+    worker.wake()
+    return r
 
 
 @router.post("/{nid}/ask")

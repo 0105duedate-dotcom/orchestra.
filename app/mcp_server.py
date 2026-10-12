@@ -69,7 +69,8 @@ mcp = MCPServer(
         "essay_review_plan 으로 주제 없는 글(새 주제 제안 set_theme → essay_reclassify)과 문체 정리(draft_plan.reviews)를 본다. Claude 는 초고를 쓰지 않는다(병철이 직접 부탁할 때만)."
         " 유튜브(v29): 병철이 유튜브 주소를 주며 정리를 부탁하면 add_youtube_video(분야 고르기) — Gemini 가 영상을 직접 보고 요약해 yt_notes 에 저장한다. "
         "금융·레퍼런스·보험·문제 정의 일을 할 때 search_youtube_notes 로 저장한 영상 요약도 자료로 찾는다(영상의 주장은 출처와 함께, 사실 확인은 따로). "
-        "채널을 지정해 자동 정리를 부탁하면 add_youtube_channel(서버가 3시간마다 새 영상을 요약)."
+        "채널을 지정해 자동 정리를 부탁하면 add_youtube_channel(서버가 3시간마다 새 영상을 요약 — 동영상·생방송 다시보기·재생목록 갈래, list_youtube_playlists). "
+        "영상 하나는 분야 렌즈 여러 개로 나뉘어 깊게 정리된다(add_youtube_lens · deepen_youtube_lens)."
     ),
 )
 
@@ -1479,6 +1480,7 @@ def propose_relation_review(
 # ---- 유튜브 요약 (v29, 병철 요청 2026-10-12): Gemini 가 공개 유튜브 영상을 보고 분야별로 정리 → yt_notes
 
 YtArea = Literal["금융", "레퍼런스", "보험", "문제 정의", "기타"]
+YtAreaAuto = Literal["자동", "금융", "레퍼런스", "보험", "문제 정의", "기타"]
 
 
 def _yt(fn, *a, **k):
@@ -1492,7 +1494,8 @@ def _yt(fn, *a, **k):
 @mcp.tool()
 def add_youtube_video(
     url: Annotated[str, Field(description="공개 유튜브 영상 주소 (watch?v=… · youtu.be/… · shorts/…)")],
-    area: Annotated[YtArea, Field(description="어느 분야 자료로 정리할까 — 분야마다 뽑는 칸이 다름(금융: 사실/의견/전망·숫자·티커, 보험: 계리 개념, 레퍼런스: 글감, 문제 정의: 피해·손실·빈도)")],
+    area: Annotated[YtAreaAuto, Field(description="'자동'(기본) = Gemini 가 영상을 보고 분야마다 관련도를 매겨 닿는 분야마다 렌즈(깊은 분석)를 만듦. "
+                                                  "분야를 고르면 그 분야 렌즈는 늘 만듦(+ 자동으로 닿는 분야). 한 영상이 여러 분야에 들어갈 수 있음")] = "자동",
     note: Annotated[Optional[str], Field(description="이 영상에서 특히 볼 것 (병철이 말한 관심사)")] = None,
     wait_s: Annotated[int, Field(ge=0, le=300, description="끝날 때까지 기다릴 초 (0 이면 넣기만). 영상 길이에 따라 1~5분")] = 180,
 ) -> dict:
@@ -1528,7 +1531,7 @@ def search_youtube_notes(
     """저장한 유튜브 요약 찾기 — 금융·레퍼런스·보험·문제 정의 자료로 함께 쓰기."""
     from app.modules.youtube import store as yt
     r = _yt(yt.listing, area, query, ticker, limit)
-    return {"items": [{"id": x["id"], "state": x["state"], "area": x["area"], "title": x.get("title"), "channel": x.get("channel"),
+    return {"items": [{"id": x["id"], "state": x["state"], "area": x["area"], "lenses": x.get("lenses"), "title": x.get("title"), "channel": x.get("channel"),
                        "one_line": x.get("one_line"), "tickers": x["tickers"], "tags": x["tags"], "url": x["watch_url"], "done_at": x.get("done_at")}
                       for x in r["items"]], "counts": r["counts"], "ready": r["ready"], "why": r["why"]}
 
@@ -1548,8 +1551,11 @@ def ask_youtube_note(
 
 @mcp.tool()
 def add_youtube_channel(
-    channel: Annotated[str, Field(description="채널 주소(youtube.com/@이름 · /channel/UC…) · @핸들 · 또는 그 채널의 영상 주소")],
-    area: Annotated[YtArea, Field(description="이 채널의 새 영상을 어느 분야로 정리할까")],
+    channel: Annotated[str, Field(description="채널 주소(youtube.com/@이름 · /channel/UC…) · @핸들 · 재생목록 주소 · 또는 그 채널의 영상 주소")],
+    area: Annotated[YtAreaAuto, Field(description="'자동'(기본, 영상마다 닿는 분야로) 또는 늘 볼 분야")] = "자동",
+    source: Annotated[Literal["videos", "streams", "all", "playlist"], Field(description="읽을 곳: videos 올린 동영상 · streams 생방송 다시보기(풀버전) · all 둘 다 · playlist 재생목록 하나")] = "videos",
+    playlist: Annotated[Optional[str], Field(description="source=playlist 일 때 재생목록 번호나 주소 (list_youtube_playlists 로 찾기)")] = None,
+    max_min: Annotated[int, Field(ge=0, le=1000, description="이보다 긴 영상(분)은 건너뜀, 0 = 제한 없음 (풀버전 생방송은 길어 무료 하루 8시간을 많이 씀)")] = 0,
     note: Annotated[Optional[str], Field(description="이 채널에서 특히 볼 것 (영상마다 메모로 넘어감)")] = None,
     keywords: Annotated[Optional[str], Field(description="제목에 이 말(쉼표로 여럿) 중 하나가 있을 때만 — 비우면 모두")] = None,
     skip_shorts: Annotated[bool, Field(description="쇼츠는 빼기")] = True,
@@ -1558,8 +1564,39 @@ def add_youtube_channel(
 ) -> dict:
     """유튜브 채널 구독 — 서버가 3시간마다 채널 피드를 보고 새 영상을 Gemini 요약 대기열에 넣는다. 병철이 채널을 지정해 자동 정리를 부탁할 때."""
     from app.modules.youtube import channels as ych
-    r = _yt(ych.add, channel, area, note, keywords, skip_shorts, per_check, backfill)
-    return {k: r.get(k) for k in ("id", "title", "channel_id", "url", "area", "note", "keywords", "skip_shorts", "per_check", "counts")}
+    r = _yt(ych.add, channel, area, note, keywords, skip_shorts, per_check, backfill, source, playlist, max_min)
+    return {k: r.get(k) for k in ("id", "title", "channel_id", "url", "source_label", "playlist_title", "area", "note", "keywords", "skip_shorts",
+                                  "max_min", "per_check", "counts", "down")}
+
+
+@mcp.tool()
+def list_youtube_playlists(channel: Annotated[str, Field(description="채널 주소 · @핸들")]) -> dict:
+    """채널의 재생목록 목록 — 특정 재생목록만 구독할 때(add_youtube_channel source=playlist)."""
+    from app.modules.youtube import channels as ych
+    return _yt(ych.playlists, channel)
+
+
+@mcp.tool()
+def add_youtube_lens(
+    note_id: Annotated[int, Field(description="유튜브 요약 번호")],
+    area: Annotated[YtArea, Field(description="이 분야의 눈으로도 깊게 보기")],
+) -> dict:
+    """영상 하나를 다른 분야 렌즈로도 보게 한다 (글만 읽고 생각 — 영상 한도 안 씀, 서버 일꾼이 1분 안팎)."""
+    from app.modules.youtube import lenses as yl
+    r = _yt(yl.ensure, note_id, area)
+    return {"lens_id": r["id"], "area": r["area"], "state": r["state"], "depth": r["depth"]}
+
+
+@mcp.tool()
+def deepen_youtube_lens(
+    note_id: Annotated[int, Field(description="유튜브 요약 번호")],
+    area: Annotated[YtArea, Field(description="어느 분야 렌즈를")],
+    focus: Annotated[Optional[str], Field(description="이번 층에서 파고들 물음 (비우면 앞 층의 가장 약하거나 중요한 고리)")] = None,
+) -> dict:
+    """분야 렌즈를 한 층 더 깊게 (전제 의심 → 2·3차 효과 → 증거 → 다른 분야와 연결 → 다음 질문). 최대 6층."""
+    from app.modules.youtube import lenses as yl
+    r = _yt(yl.deepen, note_id, area, focus)
+    return {"lens_id": r["id"], "area": r["area"], "state": r["state"], "next_depth": r["depth"] + 1}
 
 
 @mcp.tool()
@@ -1568,7 +1605,8 @@ def list_youtube_channels(area: Annotated[Optional[YtArea], Field(description="�
     from app.modules.youtube import channels as ych
     r = _yt(ych.listing, area)
     return {"every_h": r["every_h"], "daily_max": r["daily_max"], "today": r["today"],
-            "items": [{k: x.get(k) for k in ("id", "title", "url", "area", "note", "keywords", "enabled", "last_check", "last_error", "counts", "done")}
+            "items": [{k: x.get(k) for k in ("id", "title", "url", "source_label", "playlist_title", "area", "note", "keywords", "max_min", "enabled",
+                                             "last_check", "last_error", "counts", "done")}
                       for x in r["items"]]}
 
 

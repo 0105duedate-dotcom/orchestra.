@@ -11,6 +11,8 @@
       oEmbed 로 제목·채널(키 없음) → Gemini generateContent(file_data.file_uri = 유튜브 주소, JSON 답) → '완료'.
       429(잦음·하루 한도)·바쁨이면 10분 뒤 다시(최대 3번). 질문은 저장한 요약으로 답(빠르고 쌈) 또는 '영상 다시 보고' 답.
 저장하는 것: 요약·개념·구간별 내용·주장과 근거·숫자·티커 등 Gemini 가 쓴 글과 병철 메모. 영상·자막 원문은 저장하지 않음.
+v29.3 (병철 2026-10-12 '분야로 나눠 정리, 종류마다 생각의 깊이, 한 영상에 여러 분야'): 영상을 볼 때 분야를 하나 정해 두지 않고
+      공통 정리 + 분야마다 관련도(areas)를 받은 뒤, 분야별 렌즈(lenses.py)가 따로 깊게 생각한다. area 칸 = '주 분야'(관련도 가장 높은 것).
 """
 from __future__ import annotations
 
@@ -25,10 +27,13 @@ from typing import Any, Optional
 from app.core.db import get_conn
 
 AREAS = ["금융", "레퍼런스", "보험", "문제 정의", "기타"]
+AUTO = "자동"            # 넣을 때 분야를 정하지 않음 → 영상을 보고 Gemini 가 분야마다 관련도를 매김
 STATES = ("대기", "도는 중", "완료", "실패")
 MAX_TRIES = 3
 RETRY_MIN = 10
 CHUNK_S = 3600            # 너무 긴 영상은 1시간씩
+LONG_S = 150 * 60         # 이보다 긴 영상(생방송 풀버전 등)은 처음부터 1시간씩 나눠 봄 (한 번에 보면 입력 토큰 초과)
+LIVE_WAIT_MIN = 30        # 생방송 중·예정이면 30분마다 다시 확인
 MAX_CHUNKS = 6
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
@@ -61,40 +66,32 @@ CREATE TABLE IF NOT EXISTS yt_notes (
 CREATE INDEX IF NOT EXISTS yt_notes_area ON yt_notes(area, created_at);
 """
 
-AREA_GUIDE = {
-    "금융": ("투자·경제 영상입니다. 말하는 사람이 누구인지(직함·소속·이해관계)를 먼저 밝히고, 사실(발표된 숫자·사건)과 의견(해석)과 전망(앞으로)을 "
-            "claims 의 kind 로 나누세요. 회사·지표 숫자는 언제 기준인지 함께. 종목 티커는 tickers 에(미국은 영문 티커, 한국은 6자리 코드). "
-            "영상이 '사라/팔라'고 하면 그 말을 영상의 주장으로만 옮기고 당신의 추천으로 쓰지 마세요. 광고·협찬·보유 종목 언급은 caution 에. "
-            "extra = {\"views\": [{\"subject\": 회사·업종·지표, \"stance\": \"긍정|중립|부정|혼합\", \"why\": 한 문장}], \"macro\": [거시 이야기 한 줄씩]}"),
-    "보험": ("보험·계리 영상입니다. 계리 개념(위험률·요율·책임준비금·IFRS17·K-ICS·GLM·IBNR·Chain-Ladder 등)이 나오면 concepts 에서 기초부터 "
-            "(무엇을 재는가 → 왜 필요한가 → 어떻게 계산하나 순서로) 풀어 주세요. 영상에 나온 식·예시 숫자는 그대로. "
-            "extra = {\"stage\": 상품개발 실무 단계(상품기획·위험률 산출·요율 산출·책임준비금·수익성 분석·상품심사) 중 해당하는 것 목록, "
-            "\"formulas\": [{\"name\", \"formula\", \"meaning\"}], \"practice\": [혼자 해 볼 연습 문제 1~3개]}"),
-    "레퍼런스": ("영화·철학·음악·책 같은 인문 영상입니다. 핵심 주장과 그 생각이 펼쳐지는 순서, 예로 든 작품, 남기는 질문을 정리하세요. "
-               "원문 문장을 길게 옮기지 말고 짧게(한 문장 이하) 인용. "
-               "extra = {\"media\": \"영화|철학|음악|책|기타\", \"works\": [언급한 작품·사상가], \"themes\": [다른 매체와 이어질 내용 주제 2~4개], "
-               "\"card_news\": {\"title\": 카드뉴스 제목, \"cards\": [카드 4~6장의 한 줄씩 흐름]}}"),
-    "문제 정의": ("사회 문제 영상입니다. 보험으로 풀 수 있는 문제인지 보려는 것이라, "
-               "extra = {\"victim\": 누가 피해를 입나, \"loss\": 무엇을 잃나, \"freq_severity\": 얼마나 자주·크게, \"cost_bearer\": 지금 누가 비용을 내나, "
-               "\"why_unsolved\": 왜 시장이 아직 못 풀었나, \"insurable_hint\": 보험으로 다룰 단서와 걸림돌} 를 채우세요."),
-    "기타": "일반 영상입니다. 무엇을 말하는지, 왜 그런지, 무엇을 배울 수 있는지 정리하세요. extra = {} 여도 됩니다.",
+AREA_HINT = {   # 영상을 볼 때 분야마다 눈여겨볼 것 (깊은 생각은 lenses.py 의 렌즈가 따로)
+    "금융": "투자·경제·기업·시장·거시 — 말하는 사람의 직함·이해관계, 사실/의견/전망 구분, 숫자는 언제 기준인지, 회사 티커",
+    "레퍼런스": "영화·철학·음악·책·인문 — 생각이 펼쳐지는 순서, 예로 든 작품, 남기는 질문",
+    "보험": "위험·보험·계리·건강·재해·책임 — 무엇이 사고인가, 얼마나 자주·크게, 계리 개념",
+    "문제 정의": "누군가 손해를 보는데 아직 풀리지 않은 사회 문제 — 누가·무엇을 잃나, 빈도·심도",
 }
 
 OUT_SHAPE = """JSON 하나로만 답하세요 (한국어, 쉬운 말):
 {"title_ko": 영상 제목의 한국어 뜻(이미 한국어면 그대로),
- "speaker": 말하는 사람·채널이 어떤 곳인지 한 줄,
+ "speaker": 말하는 사람·채널이 어떤 곳인지 한 줄 (직함·소속·이해관계),
  "duration_min": 영상 길이(분, 숫자),
  "one_line": 한 줄 요약,
  "summary": 5~10문장 요약 — 낯선 개념을 먼저 풀고, 영상의 논리를 순서대로 따라가 큰 그림으로 마무리,
  "concepts": [{"term": 용어, "explain": 기초부터 2~4문장}],
- "sections": [{"t": "mm:ss" 또는 "h:mm:ss" (영상 전체 기준 시작 시각), "heading": 소제목, "detail": 3~6문장}] — 영상 흐름 전체를 덮게,
+ "sections": [{"t": "mm:ss" 또는 "h:mm:ss" (영상 전체 기준 시작 시각), "heading": 소제목, "detail": 4~8문장 — 숫자·이름·논리를 빠뜨리지 말고}] — 영상 흐름 전체를 덮게 (나중에 영상을 다시 보지 않고 이 정리만으로 분야별로 깊게 생각합니다),
  "claims": [{"claim": 주장, "evidence": 영상이 든 근거(없으면 '근거 없음'), "kind": "사실|의견|전망", "t": "mm:ss"}],
  "numbers": [{"what": 무엇의 숫자, "value": 값과 단위, "when": 기준 시점, "t": "mm:ss"}],
- "tickers": [회사 티커],
+ "tickers": [나온 회사 티커 (미국은 영문, 한국은 6자리 코드)],
  "tags": [주제어 3~8개],
- "extra": 분야별 칸(아래 안내),
+ "areas": {"금융": {"score": 0~1, "why": 왜 닿나 한 줄, "focus": 이 분야로 볼 대목(시각 포함)}, "레퍼런스": {...}, "보험": {...}, "문제 정의": {...}},
  "questions": [영상만으로는 확인되지 않아 더 찾아볼 것],
- "caution": 광고·과장·틀렸을 수 있는 대목(없으면 빈 글자)}"""
+ "caution": 광고·협찬·과장·틀렸을 수 있는 대목(없으면 빈 글자)}"""
+
+AREAS_RULE = ("areas: 한 영상이 여러 분야에 닿을 수 있습니다(예: 엔비디아 리스크 → 금융 0.9, 보험 0.4). 분야마다 이 영상이 그 분야 공부·글쓰기·조사에 "
+              "얼마나 쓸모 있는지 0~1 로, 억지로 높이지 말고 거의 안 닿으면 0.1 이하. 분야 뜻: "
+              + " / ".join(f"{a} = {h}" for a, h in AREA_HINT.items()))
 
 
 class YtError(Exception):
@@ -352,6 +349,22 @@ def _rest_left() -> float:
         return 0
 
 
+def _resting(msg: str) -> bool:
+    """시도 횟수로 세지 않을 오류: 모델이 잠시 쉬는 중 / 무료 하루 한도(quota — 미국 서부 자정에 풀림, 한국 오후 4~5시)."""
+    return "쉬는 중" in msg or "exceeded your current quota" in msg.lower()
+
+
+def revive_quota_failures() -> int:
+    """v29.3: 예전엔 무료 하루 한도(quota)도 3번 만에 '실패'로 끝냈음 → 다시 '대기'로 (한도가 풀리면 처리)."""
+    c = _conn()
+    try:
+        with c:
+            return c.execute("UPDATE yt_notes SET state = '대기', tries = 0, next_try = NULL WHERE state = '실패' AND "
+                             "(error LIKE '%exceeded your current quota%' OR error LIKE '%한도에 걸렸습니다%')").rowcount
+    finally:
+        c.close()
+
+
 def _retryable(msg: str) -> bool:
     return any(k in msg for k in ("한도에 걸렸", "바쁩니다", "연결하지 못함", "쉬는 중", "끊겼습니다"))
 
@@ -374,9 +387,15 @@ def _too_long(msg: str) -> Optional[int]:
 def _prompt(area: str, note: Optional[str], meta: dict, part: Optional[tuple[int, int]] = None) -> str:
     who = f"제목: {meta.get('title') or '?'} / 채널: {meta.get('channel') or '?'}"
     seg = f"\n이번에는 영상의 {_hms(part[0])}~{_hms(part[1])} 구간만 봅니다(타임스탬프는 영상 전체 기준으로)." if part else ""
+    want = [a for a in (area if isinstance(area, list) else [area]) if a in AREA_HINT]
+    if meta.get("live"):
+        seg += ("\n이 영상은 생방송 다시보기(풀버전)입니다 — 시작 전 대기·잡담·광고·채팅 읽기 시간은 건너뛰고, 내용이 있는 구간을 촘촘히"
+                "(30분마다 적어도 2~3개) sections 로. 방송 중 화면에 띄운 차트·표의 숫자도 numbers 에.")
     return ("당신은 병철(응용통계학과, 보험 계리·상품개발 지망, 개념을 먼저 자세히 풀고 논리 순서대로 큰 그림으로 설명하는 것을 좋아함)을 위해 "
-            "이 유튜브 영상을 보고 정리합니다. 영상 화면의 글자·표·그래프도 함께 읽으세요. 지어내지 말고 영상에 나온 것만, 모르면 모른다고.\n"
-            f"{who}{seg}\n분야: {area} — {AREA_GUIDE.get(area, AREA_GUIDE['기타'])}\n"
+            "이 유튜브 영상을 보고 정리합니다. 영상 화면의 글자·표·그래프도 함께 읽으세요. 지어내지 말고 영상에 나온 것만, 모르면 모른다고. "
+            "말하는 사람이 '사라/팔라'고 해도 그 말은 영상의 주장으로만 옮기세요.\n"
+            f"{who}{seg}\n{AREAS_RULE}\n"
+            + (f"병철이 특히 이 분야로 보고 싶어 합니다: {', '.join(want)} — 그 분야 대목을 빠짐없이.\n" if want else "")
             + (f"병철 메모(특히 볼 것): {note}\n" if note else "") + OUT_SHAPE)
 
 
@@ -392,23 +411,25 @@ def _video_part(vid: str, start: Optional[int] = None, end: Optional[int] = None
     return p
 
 
-def summarize(vid: str, area: str, note: Optional[str], meta: dict) -> tuple[dict, dict]:
-    """→ (요약 dict, {in, out, model, chunks})."""
-    try:
-        d, use = gemini([_video_part(vid), {"text": _prompt(area, note, meta)}])
-        use["chunks"] = 1
-        return _clean(d), use
-    except YtError as e:
-        secs = _too_long(str(e))
-        if not secs:
-            raise
+def summarize(vid: str, area, note: Optional[str], meta: dict) -> tuple[dict, dict]:
+    """→ (요약 dict, {in, out, model, chunks}). meta.secs(영상 길이)가 LONG_S 보다 길면 처음부터 1시간씩 나눠 봄."""
+    secs = int(meta.get("secs") or 0)
+    if secs <= LONG_S:
+        try:
+            d, use = gemini([_video_part(vid), {"text": _prompt(area, note, meta)}])
+            use["chunks"] = 1
+            return _clean(d), use
+        except YtError as e:
+            secs = _too_long(str(e))
+            if not secs:
+                raise
     # 너무 긴 영상: 1시간씩 잘라 보고 합침
     n = min(MAX_CHUNKS, max(2, -(-secs // CHUNK_S)))
     parts, tin, tout, model = [], 0, 0, None
     for i in range(n):
         a, b = i * CHUNK_S, (i + 1) * CHUNK_S
         try:
-            d, use = gemini([_video_part(vid, a, b), {"text": _prompt(area, note, meta, (a, b))}])
+            d, use = gemini([_video_part(vid, a, min(b, secs + 60)), {"text": _prompt(area, note, meta, (a, min(b, secs)))}])
         except YtError as e:
             if parts and ("offset" in str(e).lower() or "invalid" in str(e).lower()):
                 break            # 영상이 끝났음
@@ -419,10 +440,55 @@ def summarize(vid: str, area: str, note: Optional[str], meta: dict) -> tuple[dic
             break
         time.sleep(3)
     merged, use = gemini([{"text": "아래는 한 유튜브 영상을 1시간씩 나눠 정리한 JSON 들입니다. 겹치는 것을 합쳐 영상 전체 하나로 다시 정리하세요. "
-                                   "sections 는 모두 이어 붙이고(시각 순서), summary·one_line·concepts 는 전체 기준으로 새로.\n"
+                                   "sections 는 모두 이어 붙이고(시각 순서), summary·one_line·concepts·areas 는 전체 기준으로 새로.\n"
                                    + _prompt(area, note, meta) + "\n\n" + json.dumps(parts, ensure_ascii=False)[:400000]}],
                          low_res=False)
     return _clean(merged), {"in": tin + use["in"], "out": tout + use["out"], "model": model or use["model"], "chunks": len(parts)}
+
+
+def _areas(a: Any) -> dict:
+    """{'금융': {'score': 0.9, 'why', 'focus'}, …} 모양으로 다듬기 (숫자만 와도 받음)."""
+    out = {}
+    if not isinstance(a, dict):
+        return out
+    for k, v in a.items():
+        if k not in AREA_HINT:
+            continue
+        if isinstance(v, (int, float, str)):
+            v = {"score": v}
+        if not isinstance(v, dict):
+            continue
+        try:
+            sc = max(0.0, min(float(v.get("score")), 1.0))
+        except (TypeError, ValueError):
+            continue
+        out[k] = {"score": round(sc, 2), "why": str(v.get("why") or "")[:300], "focus": str(v.get("focus") or "")[:500]}
+    return out
+
+
+def video_info(vid: str) -> dict:
+    """영상 페이지에서 길이·생방송 여부·올린 날 (키 없음). 못 읽으면 빈 dict — 요약은 그래도 진행.
+    2026-10-12 실제 페이지로 확인: "lengthSeconds" · "isLiveContent"(생방송이었던 영상) · "isLiveNow"(지금 방송 중) · "isUpcoming"(예정) · "publishDate"."""
+    import httpx
+    try:
+        r = httpx.get(watch_url(vid), headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) orchestra/1.0",
+                                               "Accept-Language": "ko-KR,ko;q=0.9", "Cookie": "CONSENT=YES+1; SOCS=CAI"}, timeout=20, follow_redirects=True)
+        h = r.text if r.status_code < 400 else ""
+    except httpx.HTTPError:
+        return {}
+    if not h:
+        return {}
+
+    def g(pat: str) -> Optional[str]:
+        m = re.search(pat, h)
+        return m.group(1) if m else None
+    secs = g(r'"lengthSeconds":"(\d+)"')
+    out = {"secs": int(secs) if secs else None, "live": g(r'"isLiveContent":(true|false)') == "true",
+           "live_now": g(r'"isLiveNow":(true|false)') == "true", "upcoming": g(r'"isUpcoming":(true|false)') == "true",
+           "published": g(r'"publishDate":"([^"]+)"')}
+    if out["live_now"] or out["upcoming"] or not out["secs"]:
+        out["secs"] = None              # 생방송 중엔 길이가 0
+    return out
 
 
 def _clean(d: Any) -> dict:
@@ -433,6 +499,7 @@ def _clean(d: Any) -> dict:
     out["tickers"] = sorted({str(t).strip().upper() for t in lst("tickers") if str(t).strip()})[:30]
     out["tags"] = [str(t).strip() for t in lst("tags") if str(t).strip()][:12]
     out["extra"] = d.get("extra") if isinstance(d.get("extra"), dict) else {}
+    out["areas"] = _areas(d.get("areas"))
     for k in ("title_ko", "speaker", "one_line", "summary", "caution"):
         out[k] = str(d.get(k) or "").strip()
     try:
@@ -448,21 +515,30 @@ def _clean(d: Any) -> dict:
 
 def add(url: str, area: str, note: Optional[str] = None, created_by: str = "byeong", redo: bool = False,
         channel_ref: Optional[int] = None) -> dict:
-    """대기열에 넣음 (같은 영상·같은 분야가 있으면 그것을 돌려주고, redo 면 다시 요약)."""
-    if area not in AREAS:
-        raise YtError(f"분야는 {AREAS} 중 하나")
+    """대기열에 넣음. area = '자동'(Gemini 가 분야마다 관련도) 또는 분야 하나(그 분야 렌즈는 꼭 만듦).
+    같은 영상이 이미 있으면 새로 보지 않고, 고른 분야 렌즈만 더함(redo 면 다시 봄)."""
+    area = area or AUTO
+    if area not in AREAS and area != AUTO:
+        raise YtError(f"분야는 {[AUTO] + AREAS} 중 하나")
     vid = video_id(url)
-    have = _q("SELECT * FROM yt_notes WHERE video_id = ? AND area = ?", (vid, area))
+    from app.modules.youtube import lenses as L
+    L._conn()   # want 칸 마련
+    have = _q("SELECT * FROM yt_notes WHERE video_id = ? ORDER BY (state = '완료') DESC, id LIMIT 1", (vid,))
     if have:
         h = have[0]
+        if area != AUTO:
+            L.add_want(h["id"], area)
+            if h["state"] == "완료" and not redo:
+                L.ensure(h["id"], area)
         if redo or h["state"] == "실패":
             _x("UPDATE yt_notes SET state = '대기', error = NULL, tries = 0, next_try = NULL, note = COALESCE(?, note), updated_at = ? WHERE id = ?",
                (note or None, _now(), h["id"]))
         elif note and note != h.get("note"):
             _x("UPDATE yt_notes SET note = ?, updated_at = ? WHERE id = ?", (note, _now(), h["id"]))
         return {**get(h["id"], full=False), "existed": True}
-    nid = _x("INSERT INTO yt_notes (video_id, url, area, note, created_by, channel_ref) VALUES (?, ?, ?, ?, ?, ?)",
-             (vid, watch_url(vid), area, (note or "").strip() or None, created_by, channel_ref))
+    nid = _x("INSERT INTO yt_notes (video_id, url, area, note, created_by, channel_ref, want) VALUES (?, ?, ?, ?, ?, ?, ?)",
+             (vid, watch_url(vid), area, (note or "").strip() or None, created_by, channel_ref,
+              json.dumps([area], ensure_ascii=False) if area != AUTO else None))
     return {**get(nid, full=False), "existed": False}
 
 
@@ -490,22 +566,37 @@ def process(r: dict) -> dict:
             raise YtError(meta["error"])
         if meta.get("title"):
             _x("UPDATE yt_notes SET title = ?, channel = ?, thumb_url = ? WHERE id = ?", (meta["title"], meta.get("channel"), meta.get("thumb_url"), nid))
-        d, use = summarize(vid, r["area"], r.get("note"), meta)
+        info = video_info(vid)
+        if info.get("live_now") or info.get("upcoming"):   # 방송 중·예정 — 끝나서 다시보기가 생기면 풀버전으로 (시도 횟수로 세지 않음)
+            _x("UPDATE yt_notes SET state = '대기', error = ?, tries = ?, next_try = ?, updated_at = ? WHERE id = ?",
+               ("생방송 중 — 끝나면 풀버전으로 정리합니다" if info.get("live_now") else "생방송 예정 — 끝나면 풀버전으로 정리합니다",
+                max(0, int(r.get("tries") or 0)), (datetime.now() + timedelta(minutes=LIVE_WAIT_MIN)).strftime("%Y-%m-%d %H:%M:%S"), _now(), nid))
+            return get(nid, full=False)
+        meta.update({"secs": info.get("secs"), "live": info.get("live")})
+        from app.modules.youtube import lenses as L
+        d, use = summarize(vid, L.want_of(r) or [], r.get("note"), meta)
+        if not d.get("duration_min") and info.get("secs"):
+            d["duration_min"] = round(info["secs"] / 60, 1)
+        if info.get("live"):
+            d["live"] = True
         old = _q("SELECT data FROM yt_notes WHERE id = ?", (nid,))
         qa = (json.loads(old[0]["data"] or "{}").get("qa") if old else None) or []
         body = {k: v for k, v in d.items() if k not in ("title_ko", "one_line", "summary", "duration_min")}
+        if info.get("published"):
+            body["published"] = info["published"]
         body["qa"] = qa
         _x("UPDATE yt_notes SET state = '완료', error = NULL, next_try = NULL, title_ko = ?, one_line = ?, summary = ?, data = ?, duration_min = ?, "
            "model = ?, tokens_in = ?, tokens_out = ?, chunks = ?, updated_at = ?, done_at = ? WHERE id = ?",
            (d["title_ko"], d["one_line"], d["summary"], json.dumps(body, ensure_ascii=False), d["duration_min"], use["model"], use["in"], use["out"],
             use.get("chunks"), _now(), _now(), nid))
+        L.plan(nid)              # 분야별 렌즈를 대기열에 (영상 한도는 더 쓰지 않음)
         _remember(nid)
     except Exception as e:   # noqa: BLE001 — 한 영상이 망가져도 일꾼은 계속
         msg = str(e) if isinstance(e, YtError) else f"{type(e).__name__}: {e}"
-        resting = "쉬는 중" in msg            # 모델이 쉬는 중이면 시도 횟수로 세지 않고 풀릴 때까지 기다림
+        resting = _resting(msg)            # 모델이 쉬는 중·무료 하루 한도면 시도 횟수로 세지 않고 풀릴 때까지 기다림
         tries = int(r.get("tries") or 0) + (0 if resting else 1)
         again = resting or (_retryable(msg) and tries < MAX_TRIES)
-        wait = max(RETRY_MIN * 60, _rest_left()) if resting else RETRY_MIN * 60
+        wait = (3600 if "quota" in msg.lower() else max(RETRY_MIN * 60, _rest_left())) if resting else RETRY_MIN * 60
         _x("UPDATE yt_notes SET state = ?, error = ?, tries = ?, next_try = ?, updated_at = ? WHERE id = ?",
            ("대기" if again else "실패", msg[:600], tries,
             (datetime.now() + timedelta(seconds=wait)).strftime("%Y-%m-%d %H:%M:%S") if again else None, _now(), nid))
@@ -519,23 +610,37 @@ def _remember(nid: int) -> None:
         from app.modules.chat import models as M
         r = get(nid, full=False)
         memory.add_note(who=M.who_for(f"gemini:{r.get('model')}") if r.get("model") else "claude", kind="수집",   # 요약을 쓴 것은 Gemini
-                        stage="유튜브", body=f"[유튜브 · {r['area']}] {r.get('title') or r['video_id']} — {r.get('one_line') or ''}"[:900],
+                        stage="유튜브", body=f"[유튜브 · {_area_label(r)}] {r.get('title') or r['video_id']} — {r.get('one_line') or ''}"[:900],
                         basis=f"{r['watch_url']} (Gemini 요약 #{nid})")
     except Exception:   # noqa: BLE001 — 기억 저장소 규칙에 막혀도 요약은 저장됨
         pass
+
+
+def _area_label(r: dict) -> str:
+    try:
+        from app.modules.youtube import lenses as L
+        ls = L.brief_of_note(r["id"])
+        return " · ".join(x["area"] for x in ls) or r["area"]
+    except Exception:   # noqa: BLE001
+        return r["area"]
 
 
 def get(nid: int, full: bool = True) -> dict:
     r = _q("SELECT * FROM yt_notes WHERE id = ?", (nid,))
     if not r:
         raise YtNotFound(f"유튜브 요약 #{nid} 가 없습니다")
-    return _row(r[0], full)
+    out = _row(r[0], full)
+    from app.modules.youtube import lenses as L
+    out["lenses"] = L.of_note(nid) if full else L.brief_of_note(nid)
+    return out
 
 
 def listing(area: Optional[str] = None, q: Optional[str] = None, ticker: Optional[str] = None, limit: int = 60) -> dict:
+    from app.modules.youtube import lenses as L
+    L._conn()
     where, params = [], []
-    if area:
-        where.append("area = ?"); params.append(area)
+    if area:   # 그 분야가 주 분야이거나 그 분야 렌즈가 있는 영상 (한 영상이 여러 탭에 나옴)
+        where.append("(area = ? OR EXISTS (SELECT 1 FROM yt_lenses l WHERE l.note_id = yt_notes.id AND l.area = ?))"); params += [area, area]
     if q:
         where.append("(title LIKE ? OR title_ko LIKE ? OR one_line LIKE ? OR summary LIKE ? OR data LIKE ? OR note LIKE ? OR channel LIKE ?)")
         params += [f"%{q}%"] * 7
@@ -543,25 +648,37 @@ def listing(area: Optional[str] = None, q: Optional[str] = None, ticker: Optiona
         where.append("data LIKE ?"); params.append(f'%"{ticker.upper()}"%')
     rows = _q("SELECT * FROM yt_notes" + (" WHERE " + " AND ".join(where) if where else "")
               + " ORDER BY (state IN ('대기', '도는 중')) DESC, COALESCE(done_at, created_at) DESC LIMIT ?", (*params, limit))
-    counts = {r["area"]: r["n"] for r in _q("SELECT area, COUNT(*) AS n FROM yt_notes GROUP BY area")}
+    counts = L.counts()
     ok, why = ready()
-    return {"items": [_row(r, full=False) for r in rows], "areas": AREAS, "counts": counts, "ready": ok, "why": why,
-            "busy": any(r["state"] in ("대기", "도는 중") for r in rows)}
+    items = []
+    for r in rows:
+        x = _row(r, full=False)
+        x["lenses"] = L.brief_of_note(r["id"])
+        items.append(x)
+    busy = any(r["state"] in ("대기", "도는 중") or any(l["state"] in ("대기", "도는 중") for l in r["lenses"]) for r in items)
+    return {"items": items, "areas": AREAS, "counts": counts, "ready": ok, "why": why, "busy": busy}
 
 
 def set_note(nid: int, note: Optional[str] = None, area: Optional[str] = None) -> dict:
-    get(nid, full=False)
-    if area is not None and area not in AREAS:
-        raise YtError(f"분야는 {AREAS} 중 하나")
-    try:
-        _x("UPDATE yt_notes SET note = COALESCE(?, note), area = COALESCE(?, area), updated_at = ? WHERE id = ?", (note, area, _now(), nid))
-    except Exception as e:   # noqa: BLE001 — 같은 영상이 그 분야에 이미 있음
-        raise YtError("그 분야에 이미 같은 영상 요약이 있습니다") from e
+    """메모 고치기 · area = '이 분야로도 보기'(v29.3 — 분야를 바꾸는 대신 그 분야 렌즈를 더함)."""
+    from app.modules.youtube import lenses as L
+    r = get(nid, full=False)
+    if note is not None:
+        _x("UPDATE yt_notes SET note = ?, updated_at = ? WHERE id = ?", (note, _now(), nid))
+    if area is not None:
+        if area not in AREAS:
+            raise YtError(f"분야는 {AREAS} 중 하나")
+        if r["state"] == "완료":
+            L.ensure(nid, area)
+        else:
+            L.add_want(nid, area)
     return get(nid)
 
 
 def delete(nid: int) -> None:
     get(nid, full=False)
+    from app.modules.youtube import lenses as L
+    L.delete_of_note(nid)
     _x("DELETE FROM yt_notes WHERE id = ?", (nid,))
 
 
@@ -574,8 +691,9 @@ def ask(nid: int, question: str, rewatch: bool = False) -> dict:
     if r["state"] != "완료" and not rewatch:
         raise YtError("아직 요약이 끝나지 않았습니다")
     d = r["data"] or {}
-    known = json.dumps({"title": r.get("title"), "summary": r.get("summary"), **{k: d.get(k) for k in ("concepts", "sections", "claims", "numbers", "extra")}},
-                       ensure_ascii=False)[:60000]
+    lens_txt = {l["area"]: [x.get("body") for x in l["layers"]] for l in (r.get("lenses") or []) if l.get("layers")}
+    known = json.dumps({"title": r.get("title"), "summary": r.get("summary"), **{k: d.get(k) for k in ("concepts", "sections", "claims", "numbers", "extra")},
+                        "lenses": lens_txt}, ensure_ascii=False)[:80000]
     guide = ("병철의 질문에 한국어로 답하세요. 낯선 개념은 먼저 풀고, 논리 순서대로, 마지막에 한두 문장으로 큰 그림. "
              "영상에 나온 것과 당신이 덧붙이는 일반 지식을 구분해서('영상에서는 …', '일반적으로는 …'), 영상 시각(mm:ss)을 함께. 마크다운 가능.")
     if rewatch:
@@ -597,13 +715,15 @@ def ask(nid: int, question: str, rewatch: bool = False) -> dict:
 
 
 def reset_running() -> int:
-    """서버가 켜질 때: 끊긴 '도는 중' → '대기'."""
+    """서버가 켜질 때: 끊긴 '도는 중' → '대기' (렌즈도)."""
     c = _conn()
     try:
         with c:
-            return c.execute("UPDATE yt_notes SET state = '대기' WHERE state = '도는 중'").rowcount
+            n = c.execute("UPDATE yt_notes SET state = '대기' WHERE state = '도는 중'").rowcount
     finally:
         c.close()
+    from app.modules.youtube import lenses as L
+    return n + L.reset_running()
 
 
 def brief(r: dict) -> dict:
@@ -613,4 +733,7 @@ def brief(r: dict) -> dict:
             "title_ko": r.get("title_ko"), "one_line": r.get("one_line"), "summary": r.get("summary"), "duration_min": r.get("duration_min"),
             "concepts": d.get("concepts"), "sections": d.get("sections"), "claims": d.get("claims"), "numbers": d.get("numbers"),
             "tickers": d.get("tickers"), "tags": d.get("tags"), "extra": d.get("extra"), "questions": d.get("questions"),
-            "caution": d.get("caution"), "note": r.get("note"), "error": r.get("error"), "qa": d.get("qa")}
+            "caution": d.get("caution"), "note": r.get("note"), "error": r.get("error"), "qa": d.get("qa"), "areas": d.get("areas"),
+            "lenses": [{"area": l["area"], "relevance": l.get("relevance"), "why": l.get("why"), "state": l["state"], "depth": l.get("depth"),
+                        "layers": [{"depth": x.get("depth"), "focus": x.get("focus"), "body": x.get("body")} for x in (l.get("layers") or [])]}
+                       for l in (r.get("lenses") or []) if isinstance(l, dict) and "layers" in l]}

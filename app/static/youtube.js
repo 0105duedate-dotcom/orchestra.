@@ -1,17 +1,30 @@
 // 유튜브 요약 (v29): 금융 ⑦ · 레퍼런스 '유튜브 요약' · 문제 정의 · 보험 · 대시보드(모든 분야)에 같은 칸을 붙인다.
-// window.ytUI.mount(el, area|null) — area 를 주면 그 분야만, null 이면 모든 분야(고르기 칩).
-// 주소를 넣으면 서버 일꾼이 Gemini 로 영상을 '보고' 정리 → 요약 · 개념 · 구간별 내용 · 주장과 근거 · 숫자 · 분야별 칸 → 질문하기.
+// window.ytUI.mount(el, area|null) — area 를 주면 그 분야 렌즈가 있는 영상, null 이면 모든 분야(고르기 칩).
+// v29.3: 영상은 한 번 보고(공통 정리 + 분야마다 관련도) → 분야 렌즈(금융·레퍼런스·보험·문제 정의)가 따로 깊게 → [더 깊게]로 층을 쌓음.
+//        구독은 채널의 '갈래'(올린 동영상 · 생방송 다시보기 · 둘 다 · 재생목록) — 재생목록은 불러와서 고름.
 (() => {
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
   const BASE = "/api/youtube";
   const AREAS = ["금융", "레퍼런스", "보험", "문제 정의", "기타"];
-  const EXTRA = {
-    views: "회사·업종 견해", macro: "거시 이야기", stage: "상품개발 실무 단계", formulas: "나온 식", practice: "혼자 해 볼 연습",
-    media: "매체", works: "언급한 작품·사상가", themes: "다른 매체와 이어질 주제", card_news: "카드뉴스 흐름",
-    victim: "누가 피해를 입나", loss: "무엇을 잃나", freq_severity: "얼마나 자주·크게", cost_bearer: "지금 누가 비용을 내나",
-    why_unsolved: "왜 아직 못 풀었나", insurable_hint: "보험으로 다룰 단서와 걸림돌",
-  };
+  const LENS_AREAS = ["금융", "레퍼런스", "보험", "문제 정의"];
+  const SOURCES = { videos: "올린 동영상", streams: "생방송 다시보기(풀버전)", all: "동영상 + 생방송", playlist: "재생목록 하나" };
   const KIND_CLS = { "사실": "fact", "의견": "opin", "전망": "fore" };
+  // 렌즈 칸 이름 (lenses.py FRAMES · DEEPER 의 열쇠)
+  const L = {
+    thesis: "핵심 논리", concepts: "먼저 알 개념", chain: "논리 사슬", facts: "사실", opinions: "의견", forecasts: "전망", companies: "회사",
+    macro: "거시 고리", second_order: "맞다면 따라오는 것 (2·3차 효과)", counter: "반대 논리 · 약점", checkpoints: "맞았는지 확인할 지표",
+    orchestra: "orchestra 자료와 비교", risk_story: "이 영상 속 위험", concept_ladder: "개념 사다리 (기초 → 실무)", risk_view: "위험으로 보기",
+    pricing: "위험률 · 요율", reserving_capital: "책임준비금 · 자본 (IFRS17 · K-ICS)", stages: "상품개발 실무 단계", formulas: "나온 식",
+    practice: "혼자 해 볼 연습", product_idea: "상품 아이디어", core_idea: "핵심 생각", flow: "사유의 흐름", works: "작품 · 사례",
+    themes: "다른 매체로 이어질 주제", orchestra_themes: "orchestra 주제 색인", quotes: "짧은 인용", questions_left: "남기는 질문",
+    essay_angles: "글 방향", card_news: "카드뉴스 흐름", problem: "문제", victim: "누가 피해를 입나", loss: "무엇을 잃나",
+    freq_severity: "얼마나 자주 · 크게", cost_bearer: "지금 누가 비용을 내나", why_unsolved: "왜 아직 못 풀었나", insurability: "보험가능성 따져 보기",
+    similar: "겹치는 문제 후보", evidence_needed: "더 찾아볼 자료", candidate: "문제 후보로 올릴까", lessons: "배울 점", links: "다른 분야와 이어짐",
+    restated: "이번 층의 물음", assumptions: "의심할 전제", deeper: "한 층 더", evidence: "받치거나 무너뜨리는 증거", connections: "다른 분야의 눈으로",
+    next_questions: "다음에 물을 것", big_picture: "큰 그림",
+    insured_event: "무엇을 사고로 볼까", exposure: "무엇을 단위로 셀까", frequency: "얼마나 자주", severity: "얼마나 크게", correlation: "한꺼번에 터질 위험(집적)",
+  };
+  const LEAD = new Set(["thesis", "risk_story", "core_idea", "problem", "restated"]);
 
   async function api(url, opts = {}) {
     const res = await fetch(url, { ...opts, headers: opts.body ? { "Content-Type": "application/json" } : undefined,
@@ -46,7 +59,7 @@
 
   const secs = (t) => {
     const p = String(t || "").trim().split(":").map(Number);
-    if (!p.length || p.some(isNaN)) return null;
+    if (!p.length || p.length > 3 || p.some(isNaN)) return null;
     return p.reduce((a, b) => a * 60 + b, 0);
   };
   const tlink = (vid, t) => {
@@ -55,54 +68,110 @@
   };
   const when = (s) => (s && s.length >= 16 ? s.slice(5, 16) : s ?? "");
   const stateBadge = (s) => `<span class="ytstate s-${{ "대기": "wait", "도는 중": "run", "완료": "done", "실패": "fail" }[s] || "wait"}">${esc(s === "도는 중" ? "Gemini 가 보는 중" : s)}</span>`;
+  const pct = (x) => x == null ? "" : `${Math.round(x * 100)}`;
+  const txt = (v) => typeof v === "object" && v ? Object.values(v).filter(x => typeof x !== "object").join(" — ") : String(v ?? "");
 
-  function extraHtml(x) {
-    const val = (v) => {
-      if (v == null || v === "") return "";
-      if (Array.isArray(v)) {
-        if (!v.length) return "";
-        if (typeof v[0] === "object") return `<ul>${v.map(o => `<li>${Object.entries(o).map(([k, w]) =>
-          k === "stance" ? `<span class="ytk">${esc(w)}</span>` : k === "subject" || k === "name" ? `<b>${esc(w)}</b>` : esc(typeof w === "object" ? JSON.stringify(w) : w)).join(" — ")}</li>`).join("")}</ul>`;
-        return `<ul>${v.map(w => `<li>${esc(w)}</li>`).join("")}</ul>`;
-      }
-      if (typeof v === "object") {
-        if (v.cards) return `${v.title ? `<b>${esc(v.title)}</b>` : ""}<ol>${(v.cards || []).map(c => `<li>${esc(c)}</li>`).join("")}</ol>`;
-        return `<ul>${Object.entries(v).map(([k, w]) => `<li><b>${esc(EXTRA[k] || k)}</b> ${esc(typeof w === "object" ? JSON.stringify(w) : w)}</li>`).join("")}</ul>`;
-      }
-      return `<p>${esc(v)}</p>`;
-    };
-    const rows = Object.entries(x || {}).map(([k, v]) => { const h = val(v); return h ? `<div class="ytex"><h5>${esc(EXTRA[k] || k)}</h5>${h}</div>` : ""; }).join("");
-    return rows;
+  // ---------------------------------------------------------------- 렌즈 한 층 그리기
+  function valHtml(k, v, vid) {
+    if (v == null || v === "" || (Array.isArray(v) && !v.length)) return "";
+    if (typeof v === "string" || typeof v === "number") return `<p>${inline(esc(String(v)))}</p>`;
+    if (Array.isArray(v)) {
+      if (typeof v[0] !== "object") return `<ul>${v.map(x => `<li>${inline(esc(String(x)))}</li>`).join("")}</ul>`;
+      if (k === "concepts" || k === "concept_ladder") return `<dl class="ytdl">${v.map(c => `<dt>${esc(c.term)}</dt><dd>${esc(c.explain)}</dd>`).join("")}</dl>`;
+      if (k === "chain" || k === "flow") return `<ol class="ytchain">${v.map(c => `<li>${c.step ? `<span class="ytk">${esc(c.step)}</span> ` : ""}${esc(c.text)} ${tlink(vid, c.t)}</li>`).join("")}</ol>`;
+      if (k === "companies") return `<div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>회사</th><th>논리에서 맡은 역할</th><th>보는 쪽</th><th>확인할 것</th></tr></thead><tbody>${
+        v.map(c => `<tr><td><b>${esc(c.ticker || "")}</b> ${esc(c.name || "")}</td><td>${esc(c.role || "")}</td><td>${esc(c.stance || "")}</td><td>${esc(c.check || "")}</td></tr>`).join("")}</tbody></table></div>`;
+      if (k === "checkpoints") return `<div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>무엇을 보면</th><th>언제</th><th>그게 무슨 뜻</th></tr></thead><tbody>${
+        v.map(c => `<tr><td>${esc(c.what || "")}</td><td>${esc(c.when || "")}</td><td>${esc(c.means || "")}</td></tr>`).join("")}</tbody></table></div>`;
+      if (k === "insurability") return `<div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>조건</th><th>판정</th><th>왜</th></tr></thead><tbody>${
+        v.map(c => `<tr><td>${esc(c.test || "")}</td><td><span class="ytk v-${esc(c.verdict || "")}">${esc(c.verdict || "")}</span></td><td>${esc(c.why || "")}</td></tr>`).join("")}</tbody></table></div>`;
+      if (k === "essay_angles") return v.map(c => `<div class="ytangle"><b>${esc(c.title || "")}</b><p>${esc(c.angle || "")}</p></div>`).join("");
+      if (k === "practice") return `<ol>${v.map(c => `<li>${esc(c.q || txt(c))}${c.hint ? `<details class="tiny"><summary>풀이 방향</summary>${esc(c.hint)}</details>` : ""}</li>`).join("")}</ol>`;
+      if (k === "assumptions") return `<ul>${v.map(c => `<li><b>${esc(c.assumption || "")}</b> → ${esc(c.doubt || "")}</li>`).join("")}</ul>`;
+      if (k === "deeper") return v.map(c => `<div class="ytdeep"><b>${esc(c.point || "")}</b><p>${esc(c.reasoning || "")}</p></div>`).join("");
+      if (k === "evidence") return `<ul>${v.map(c => `<li><span class="ytk ${c.for_or_against === "반대" ? "v-걸림" : "v-통과"}">${esc(c.for_or_against || "")}</span> ${esc(c.what || "")}</li>`).join("")}</ul>`;
+      if (k === "connections" || k === "links") return `<ul>${v.map(c => `<li><span class="ytarea">${esc(c.area || "")}</span> ${esc(c.link || "")}</li>`).join("")}</ul>`;
+      if (k === "quotes") return `<ul>${v.map(c => `<li>“${esc(c.text || "")}” ${tlink(vid, c.t)}</li>`).join("")}</ul>`;
+      if (k === "formulas") return `<ul>${v.map(c => `<li><b>${esc(c.name || "")}</b> <code>${esc(c.formula || "")}</code> — ${esc(c.meaning || "")}</li>`).join("")}</ul>`;
+      if (k === "works") return `<ul>${v.map(c => `<li><b>${esc(c.name || "")}</b> ${esc(c.why || "")}</li>`).join("")}</ul>`;
+      return `<ul>${v.map(c => `<li>${esc(txt(c))}</li>`).join("")}</ul>`;
+    }
+    if (typeof v === "object") {
+      if (v.cards) return `${v.title ? `<b>${esc(v.title)}</b>` : ""}<ol>${(v.cards || []).map(c => `<li>${esc(c)}</li>`).join("")}</ol>`;
+      return `<dl class="ytdl">${Object.entries(v).filter(([, w]) => w).map(([kk, w]) => `<dt>${esc(L[kk] || kk)}</dt><dd>${esc(txt(w))}</dd>`).join("")}</dl>`;
+    }
+    return "";
   }
 
-  function detailHtml(r) {
+  function layerHtml(layer, vid) {
+    const b = layer.body || {};
+    const keys = Object.keys(b).filter(k => k !== "big_picture");
+    const lead = keys.filter(k => LEAD.has(k)).map(k => `<div class="ytlead">${valHtml(k, b[k], vid)}</div>`).join("");
+    const rest = keys.filter(k => !LEAD.has(k)).map(k => { const h = valHtml(k, b[k], vid); return h ? `<div class="ytex"><h5>${esc(L[k] || k)}</h5>${h}</div>` : ""; }).join("");
+    return `${lead}${rest}${b.big_picture ? `<div class="ytbig"><b>큰 그림</b> ${inline(esc(b.big_picture))}</div>` : ""}`;
+  }
+
+  function lensHtml(l, vid) {
+    const busy = l.state === "대기" || l.state === "도는 중";
+    const layers = (l.layers || []).map((x, i) => `<details class="ytlayer"${i === l.layers.length - 1 ? " open" : ""}>
+        <summary><b>${x.depth}층</b> ${x.depth === 1 ? `${esc(l.area)}의 눈으로` : `더 깊게${x.focus ? ` — ${esc(x.focus)}` : ""}`} <span class="tiny">${esc(when(x.at))}</span></summary>
+        ${layerHtml(x, vid)}</details>`).join("");
+    return `<div class="ytlens" data-lens="${esc(l.area)}">
+      <div class="tiny ytlenswhy">${l.relevance != null ? `관련도 ${pct(l.relevance)} · ` : ""}${l.forced ? "병철이 고른 분야 · " : ""}${esc(l.why || "")}${l.focus ? ` · 볼 대목: ${esc(l.focus)}` : ""}</div>
+      ${layers || (busy ? "" : `<p class="tiny">아직 생각한 층이 없습니다.</p>`)}
+      ${busy ? `<p class="tiny ytthink">⏳ ${l.depth ? `${l.depth + 1}층을` : "렌즈를"} 생각하는 중 — 영상은 다시 보지 않고 정리본으로 (1분 안팎)</p>` : ""}
+      ${l.state === "실패" ? `<p class="error">${esc(l.error || "")}</p>` : ""}
+      <div class="ytdeepen">
+        <input type="text" data-act="focus" placeholder="(선택) 더 파고들 물음 — 예) 이 논리가 틀린다면 무엇 때문일까?">
+        <button type="button" class="mini" data-act="deepen" data-area="${esc(l.area)}"${busy || (l.depth || 0) >= 6 ? " disabled" : ""}>더 깊게 (${(l.depth || 0) + 1}층)</button>
+      </div>
+    </div>`;
+  }
+
+  function baseHtml(r) {
     const d = r.data || {};
     const vid = r.video_id;
-    const sec = (title, body, open = true) => body ? `<details class="ytsec"${open ? " open" : ""}><summary>${title}</summary>${body}</details>` : "";
+    const sec = (title, body, open = false) => body ? `<details class="ytsec"${open ? " open" : ""}><summary>${title}</summary>${body}</details>` : "";
     const concepts = (d.concepts || []).map(c => `<dt>${esc(c.term)}</dt><dd>${esc(c.explain)}</dd>`).join("");
     const sections = (d.sections || []).map(s => `<li><div class="ytsh">${tlink(vid, s.t)} <b>${esc(s.heading)}</b></div><div>${esc(s.detail)}</div></li>`).join("");
     const claims = (d.claims || []).map(c => `<tr><td><span class="ytkind ${KIND_CLS[c.kind] || ""}">${esc(c.kind || "")}</span></td><td>${esc(c.claim)}</td><td>${esc(c.evidence)}</td><td>${tlink(vid, c.t)}</td></tr>`).join("");
     const nums = (d.numbers || []).map(n => `<tr><td>${esc(n.what)}</td><td><b>${esc(n.value)}</b></td><td>${esc(n.when || "")}</td><td>${tlink(vid, n.t)}</td></tr>`).join("");
+    const old = d.extra && Object.keys(d.extra).length ? `<div class="ytex">${Object.entries(d.extra).map(([k, v]) => `<h5>${esc(L[k] || k)}</h5>${valHtml(k, v, vid)}`).join("")}</div>` : "";
+    return `${d.speaker ? `<p class="tiny">말하는 사람: ${esc(d.speaker)}</p>` : ""}
+      ${r.summary ? `<div class="ytsum">${md(r.summary)}</div>` : ""}
+      ${sec("개념 풀이", concepts ? `<dl class="ytdl">${concepts}</dl>` : "", true)}
+      ${sec("구간별 내용", sections ? `<ol class="ytsecs">${sections}</ol>` : "")}
+      ${sec("주장과 근거", claims ? `<div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>종류</th><th>주장</th><th>영상이 든 근거</th><th>시각</th></tr></thead><tbody>${claims}</tbody></table></div>` : "")}
+      ${sec("나온 숫자", nums ? `<div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>무엇</th><th>값</th><th>기준</th><th>시각</th></tr></thead><tbody>${nums}</tbody></table></div>` : "")}
+      ${sec("예전 분야 칸", old)}
+      ${sec("더 확인할 것", (d.questions || []).length ? `<ul>${d.questions.map(q => `<li>${esc(q)}</li>`).join("")}</ul>` : "")}
+      ${d.caution ? `<p class="ytcaution"><b>주의</b> ${esc(d.caution)}</p>` : ""}`;
+  }
+
+  function detailHtml(r, pick) {
+    const d = r.data || {};
+    const lenses = r.lenses || [];
+    const cur = lenses.find(l => l.area === pick) ? pick : (lenses[0]?.area || "공통");
+    const missing = LENS_AREAS.concat(["기타"]).filter(a => !lenses.some(l => l.area === a));
     const qa = (d.qa || []).map(q => `<div class="ytqa"><div class="q">Q. ${esc(q.q)} <span class="tiny">${esc(when(q.at))}${q.rewatch ? " · 영상 다시 봄" : ""}</span></div><div class="a">${md(q.a)}</div></div>`).join("");
+    const areas = d.areas || {};
+    const tabs = lenses.map(l => `<button type="button" data-tab="${esc(l.area)}" aria-pressed="${l.area === cur}">${esc(l.area)}${l.relevance != null ? ` ${pct(l.relevance)}` : ""}${(l.depth || 0) > 1 ? ` · ${l.depth}층` : ""}${l.state === "대기" || l.state === "도는 중" ? " ⏳" : ""}</button>`).join("")
+      + `<button type="button" data-tab="공통" aria-pressed="${cur === "공통"}">공통 정리</button>`;
     return `
       <div class="ytbar">
         <a class="mini" href="${esc(r.watch_url)}" target="_blank" rel="noopener">유튜브에서 보기</a>
-        <label class="field">분야 <select data-act="area">${AREAS.map(a => `<option${a === r.area ? " selected" : ""}>${a}</option>`).join("")}</select></label>
         <button type="button" class="mini" data-act="redo" title="Gemini 가 영상을 처음부터 다시 봅니다 (하루 영상 한도를 씀)">다시 요약</button>
         <button type="button" class="mini danger" data-act="del">지우기</button>
         <span class="tiny">${esc(r.model || "")}${r.tokens_in ? ` · 읽은 양 ${Math.round(r.tokens_in / 1000)}k 토큰` : ""}${r.chunks > 1 ? ` · ${r.chunks}토막으로 나눠 봄` : ""}</span>
       </div>
       ${r.error && r.state !== "완료" ? `<p class="error">${esc(r.error)}</p>` : ""}
-      ${d.speaker ? `<p class="tiny">말하는 사람: ${esc(d.speaker)}</p>` : ""}
-      ${r.summary ? `<div class="ytsum">${md(r.summary)}</div>` : ""}
-      ${sec("개념 풀이", concepts ? `<dl class="ytdl">${concepts}</dl>` : "")}
-      ${sec("구간별 내용", sections ? `<ol class="ytsecs">${sections}</ol>` : "", false)}
-      ${sec("주장과 근거", claims ? `<div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>종류</th><th>주장</th><th>영상이 든 근거</th><th>시각</th></tr></thead><tbody>${claims}</tbody></table></div>` : "")}
-      ${sec("나온 숫자", nums ? `<div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>무엇</th><th>값</th><th>기준</th><th>시각</th></tr></thead><tbody>${nums}</tbody></table></div>` : "", false)}
-      ${sec(`${esc(r.area)} 칸`, extraHtml(d.extra))}
-      ${sec("더 확인할 것", (d.questions || []).length ? `<ul>${d.questions.map(q => `<li>${esc(q)}</li>`).join("")}</ul>` : "", false)}
-      ${d.caution ? `<p class="ytcaution"><b>주의</b> ${esc(d.caution)}</p>` : ""}
-      <div class="ytnote"><label class="tiny">내 메모 (다음 요약·질문에도 쓰임)</label>
+      ${Object.keys(areas).length ? `<div class="ytareabar tiny">분야마다 닿는 정도: ${LENS_AREAS.map(a => `<span class="ytrel" title="${esc(areas[a]?.why || "")}"><span class="ytrelbar"><i style="width:${Math.round((areas[a]?.score || 0) * 100)}%"></i></span>${esc(a)} ${pct(areas[a]?.score ?? 0)}</span>`).join("")}</div>` : ""}
+      ${r.state === "완료" ? `<div class="filters yttabs" role="tablist">${tabs}</div>` : ""}
+      <div class="ytpane">${cur === "공통" ? baseHtml(r) : lensHtml(lenses.find(l => l.area === cur), r.video_id)}</div>
+      ${r.state === "완료" && missing.length ? `<div class="row ytaddlens"><span class="tiny">이 분야의 눈으로도 보기</span>
+        <select data-act="lensarea">${missing.map(a => `<option>${a}</option>`).join("")}</select>
+        <button type="button" class="mini" data-act="addlens">렌즈 더하기</button></div>` : ""}
+      <div class="ytnote"><label class="tiny">내 메모 (다음 요약·렌즈·질문에도 쓰임)</label>
         <textarea data-act="note" rows="2" placeholder="이 영상에서 특히 볼 것, 생각한 것">${esc(r.note || "")}</textarea>
         <button type="button" class="mini" data-act="savenote">메모 저장</button></div>
       <div class="ytask"><b class="tiny">질문하기</b>${qa}
@@ -111,15 +180,22 @@
           <button type="button" class="send" data-act="ask">물어보기</button><span class="tiny" data-act="askmsg"></span></div></div>`;
   }
 
-  function cardHtml(r, open) {
+  function lensChips(r, here) {
+    const ls = r.lenses || [];
+    if (!ls.length) return "";
+    return `<div class="ytchips">${ls.map(l => `<span class="ytlenschip${l.area === here ? " here" : ""}${l.state === "대기" || l.state === "도는 중" ? " busy" : ""}" title="${l.state}${l.depth ? ` · ${l.depth}층` : ""}">${esc(l.area)}${l.relevance != null ? ` ${pct(l.relevance)}` : ""}${(l.depth || 0) > 1 ? ` ·${l.depth}층` : ""}</span>`).join("")}</div>`;
+  }
+
+  function cardHtml(r, open, here) {
     const title = r.title_ko && r.title_ko !== r.title ? `${esc(r.title_ko)} <span class="tiny">${esc(r.title || "")}</span>` : esc(r.title || r.url);
     return `<article class="ytcard${open ? " open" : ""}" data-id="${r.id}">
       <div class="ythead" data-act="toggle" role="button" tabindex="0" aria-expanded="${open}">
         <img loading="lazy" alt="" src="${esc(r.thumb_url || `https://i.ytimg.com/vi/${r.video_id}/mqdefault.jpg`)}">
         <div class="ytmeta">
           <div class="ytt1">${title}</div>
-          <div class="tiny">${esc(r.channel || "")}${r.duration_min ? ` · ${Math.round(r.duration_min)}분` : ""} · <span class="ytarea">${esc(r.area)}</span> · ${stateBadge(r.state)} · ${esc(when(r.done_at || r.created_at))}${r.n_qa ? ` · 질문 ${r.n_qa}` : ""}${r.channel_ref ? ` · <span class="ytauto" title="구독 채널에서 저절로">채널 자동</span>` : ""}</div>
+          <div class="tiny">${esc(r.channel || "")}${r.duration_min ? ` · ${Math.round(r.duration_min)}분` : ""} · ${stateBadge(r.state)} · ${esc(when(r.done_at || r.created_at))}${r.n_qa ? ` · 질문 ${r.n_qa}` : ""}${r.channel_ref ? ` · <span class="ytauto" title="구독에서 저절로">채널 자동</span>` : ""}</div>
           ${r.one_line ? `<div class="yt1">${esc(r.one_line)}</div>` : r.state === "실패" ? `<div class="error">${esc(r.error || "")}</div>` : r.state === "대기" && r.error ? `<div class="tiny">다시 할 차례 기다림 — ${esc(r.error)}</div>` : ""}
+          ${lensChips(r, here)}
           ${(r.tickers || []).length ? `<div class="ytchips">${r.tickers.map(t => `<span class="ytchip">${esc(t)}</span>`).join("")}</div>` : ""}
         </div>
       </div>
@@ -127,36 +203,43 @@
     </article>`;
   }
 
+  // ---------------------------------------------------------------- 칸 하나
   function mount(el, area, opts = {}) {
     if (!el) return;
     if (el._yt) { el._yt.load(); return el._yt; }
     const all = !area;
     let fArea = area || "", q = "", items = [], openId = null, timer = null;
+    const picks = {};      // 카드마다 고른 렌즈 탭
+    const areaOpts = (def) => ["자동", ...AREAS].map(a => `<option value="${a}"${a === def ? " selected" : ""}>${a === "자동" ? "자동 (영상을 보고 닿는 분야마다)" : `${a} + 자동`}</option>`).join("");
     el.innerHTML = `
       <div class="yt">
         <div class="ytadd">
-          <input type="url" class="yturl" placeholder="유튜브 영상 주소 — youtube.com/watch?v=… · youtu.be/… · shorts/…">
-          ${all ? `<select class="ytaddarea" aria-label="분야">${AREAS.map(a => `<option${a === "기타" ? " selected" : ""}>${a}</option>`).join("")}</select>` : ""}
+          <input type="url" class="yturl" placeholder="유튜브 영상 주소 — youtube.com/watch?v=… · youtu.be/… · shorts/… · live/…">
+          <select class="ytaddarea" aria-label="분야">${areaOpts(area || "자동")}</select>
           <input type="text" class="ytaddnote" placeholder="(선택) 특히 볼 것 — 예) 손해율 개선 이유">
           <button type="button" class="send ytgo">요약하기</button>
         </div>
         <div class="tiny ytmsg"></div>
         <details class="ythow"><summary class="tiny">어떻게 돌아가나</summary><p class="tiny">
-          <b>① 보기</b> Gemini 는 공개 유튜브 영상을 주소만 받아 화면과 소리를 직접 봅니다(자막을 따로 받지 않음, 영상도 저장하지 않음).
-          무료 키는 <b>하루 8시간 분량</b>까지, 비공개·일부 공개 영상은 안 됩니다. 영상 1초 ≈ 100토큰이라 2시간 반이 넘는 영상은 1시간씩 나눠 보고 합칩니다.
-          <b>② 정리</b> 분야마다 뽑는 칸이 다릅니다 — 금융: 사실·의견·전망을 나누고 숫자·티커(사라·팔라는 영상의 주장으로만) /
-          보험: 계리 개념을 기초부터, 실무 단계·식·연습 문제 / 레퍼런스: 사유의 흐름·작품·이어질 주제·카드뉴스 흐름 / 문제 정의: 피해·손실·빈도·심도·보험 단서.
-          <b>③ 저장</b> 요약은 orchestra DB(yt_notes)와 기억 저장소에 한 줄. AI 대화의 모든 모델과 Cowork 도 <code>search_youtube_notes</code> 로 찾아 씁니다.
-          <b>④ 질문</b> 보통은 저장한 정리본으로 답(몇 초), 정리본에 없으면 '영상 다시 보고'.
-          <b>⑤ 채널 구독</b> 채널마다 공개 RSS 피드(키 없음)를 3시간마다 읽어 새 영상만 저절로 ①~③. 구독할 때 이미 있던 영상은 건너뛰고(원하면 최근 몇 편만),
-          한 번 확인에 채널당 최대 몇 편·하루 합계 한도·쇼츠 빼기·제목 거르기 말로 무료 한도를 아낍니다.</p></details>
-        <details class="ytchan"><summary><b class="tiny">구독 채널</b> <span class="tiny ytchsum"></span></summary>
+          <b>① 한 번 보기</b> Gemini 가 공개 영상을 주소만 받아 화면과 소리를 직접 봅니다(자막·영상은 저장하지 않음, 무료 하루 8시간 분량, 2시간 반이 넘으면 1시간씩 나눠 봄).
+          이때 공통 정리(요약·개념·구간별 내용·주장과 근거·숫자)와 함께 <b>분야마다 닿는 정도</b>(0~100)를 매깁니다 — 한 영상이 금융 90 · 보험 40 처럼 여러 분야에 닿을 수 있습니다.
+          <b>② 분야 렌즈</b> 닿는 정도가 35 넘는 분야(최대 3개)와 병철이 고른 분야마다, 그 분야의 눈으로 따로 깊게 생각합니다 — 영상을 다시 보지 않고 정리본으로(영상 한도를 안 씀).
+          금융 = 논리 사슬·사실/의견/전망·2·3차 효과·반대 논리·확인할 지표 / 보험 = 개념 사다리·위험으로 보기·요율·준비금·자본·연습 문제 /
+          레퍼런스 = 사유의 흐름·이어질 주제·글 방향·카드뉴스 / 문제 정의 = 피해·손실·빈도·심도·보험가능성 다섯 조건. 같은 종목을 다룬 다른 영상·심층 분석·주제 색인·문제 후보와도 비교합니다.
+          <b>③ 더 깊게</b> 렌즈마다 [더 깊게]를 누르면(물음을 적어도 됨) 앞 층을 받아 한 층 더 — 당연하게 여긴 전제 의심 → 2·3차 효과 → 증거 → 다른 분야의 눈 → 다음 질문. 6층까지.
+          <b>④ 칸마다</b> 금융 탭엔 금융 렌즈가 있는 영상, 보험 탭엔 보험 렌즈가 있는 영상 — 한 영상이 여러 탭에 나옵니다.
+          <b>⑤ 구독</b> 채널의 갈래(올린 동영상 · 생방송 다시보기 풀버전 · 재생목록 하나)를 3시간마다 읽어 새 영상만. 방송 중인 생방송은 끝날 때까지 기다립니다.</p></details>
+        <details class="ytchan"><summary><b class="tiny">구독</b> <span class="tiny ytchsum"></span></summary>
           <div class="ytchadd">
-            <input type="text" class="ytchurl" placeholder="채널 주소(youtube.com/@이름) · @핸들 · 그 채널의 영상 주소">
-            ${all ? `<select class="ytcharea" aria-label="분야">${AREAS.map(a => `<option${a === "기타" ? " selected" : ""}>${a}</option>`).join("")}</select>` : ""}
-            <input type="text" class="ytchnote" placeholder="(선택) 이 채널에서 특히 볼 것">
-            <input type="text" class="ytchkw" placeholder="(선택) 제목 거르기 말 — 쉼표로, 예) 실적, 금리">
+            <input type="text" class="ytchurl" placeholder="채널 주소(youtube.com/@이름) · @핸들 · 재생목록 주소 · 그 채널의 영상 주소">
+            <select class="ytchsrc" aria-label="읽을 곳">${Object.entries(SOURCES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
+            <span class="ytplwrap" hidden><button type="button" class="mini ytplload">재생목록 불러오기</button>
+              <select class="ytplsel" aria-label="재생목록"><option value="">(먼저 불러오기)</option></select></span>
+            <select class="ytcharea" aria-label="분야">${areaOpts("자동")}</select>
+            <input type="text" class="ytchnote" placeholder="(선택) 이 갈래에서 특히 볼 것 — 예) 내용 전개 구조">
+            <input type="text" class="ytchkw" placeholder="(선택) 제목 거르기 말 — 쉼표로">
             <label class="tiny"><input type="checkbox" class="ytchshorts" checked> 쇼츠 빼기</label>
+            <label class="tiny">최대 <input type="number" class="ytchmax" value="0" min="0" max="1000" style="width:56px">분 (0 = 제한 없음)</label>
             <label class="tiny">한 번에 <input type="number" class="ytchper" value="2" min="1" max="5" style="width:46px">편</label>
             <label class="tiny">지금 최근 <input type="number" class="ytchback" value="1" min="0" max="5" style="width:46px">편도</label>
             <button type="button" class="send ytchgo">구독</button>
@@ -182,14 +265,13 @@
       if (!d.ready) $(".ytmsg").innerHTML = `<span class="error">${esc(d.why)}</span>`;
       if (all) {
         const n = d.counts || {};
-        const tot = Object.values(n).reduce((a, b) => a + b, 0);
-        $(".ytareas").innerHTML = [["", `전체 ${tot}`], ...AREAS.map(a => [a, `${a} ${n[a] || 0}`])]
+        $(".ytareas").innerHTML = [["", "전체"], ...AREAS.map(a => [a, `${a} ${n[a] || 0}`])]
           .map(([v, l]) => `<button type="button" data-area="${esc(v)}" aria-pressed="${v === fArea}">${esc(l)}</button>`).join("");
       }
       $(".ytcount").textContent = `${items.length}개`;
       const list = $(".ytlist");
-      list.innerHTML = items.length ? items.map(r => cardHtml(r, r.id === openId)).join("")
-        : `<p class="tiny">아직 저장한 영상 요약이 없습니다. 위에 주소를 넣고 [요약하기].</p>`;
+      list.innerHTML = items.length ? items.map(r => cardHtml(r, r.id === openId, fArea)).join("")
+        : `<p class="tiny">아직 ${fArea ? `${esc(fArea)} 렌즈가 있는 ` : ""}영상이 없습니다. 위에 주소를 넣고 [요약하기].</p>`;
       if (openId && items.some(r => r.id === openId)) openDetail(openId, false);
       if (d.busy && el.offsetParent !== null) timer = setTimeout(load, 6000);
     }
@@ -197,10 +279,12 @@
     function chanHtml(c) {
       const n = c.counts || {};
       return `<div class="ytch${c.enabled ? "" : " off"}" data-ch="${c.id}">
-        <div class="row"><a href="${esc(c.url)}" target="_blank" rel="noopener"><b>${esc(c.title || c.handle || c.channel_id)}</b></a>
-          ${all ? `<span class="ytarea tiny">${esc(c.area)}</span>` : ""}
+        <div class="row"><a href="${esc(c.source === "playlist" ? `https://www.youtube.com/playlist?list=${c.playlist_id}` : c.url)}" target="_blank" rel="noopener"><b>${esc(c.title || c.handle || c.channel_id)}</b></a>
+          <span class="ytsrc tiny">${esc(c.source_label || "")}</span>
+          <label class="tiny">분야 <select data-chact="area">${["자동", ...AREAS].map(a => `<option${a === c.area ? " selected" : ""}>${a}</option>`).join("")}</select></label>
           <span class="tiny">넣음 ${n["넣음"] || 0} · 요약 ${c.done} · 건너뜀 ${n["건너뜀"] || 0}${c.last_check ? ` · 마지막 확인 ${esc(when(c.last_check))}` : ""}${c.enabled ? "" : " · <b>꺼짐</b>"}</span></div>
-        ${c.note || c.keywords ? `<div class="tiny">${c.note ? `볼 것: ${esc(c.note)}` : ""}${c.note && c.keywords ? " · " : ""}${c.keywords ? `거르기 말: ${esc(c.keywords)}` : ""}${c.skip_shorts ? " · 쇼츠 뺌" : ""} · 한 번에 ${c.per_check}편</div>` : `<div class="tiny">${c.skip_shorts ? "쇼츠 뺌 · " : ""}한 번에 ${c.per_check}편</div>`}
+        <div class="tiny">${[c.note ? `볼 것: ${esc(c.note)}` : "", c.keywords ? `거르기 말: ${esc(c.keywords)}` : "", c.skip_shorts ? "쇼츠 뺌" : "",
+                             c.max_min ? `최대 ${c.max_min}분` : "", `한 번에 ${c.per_check}편`].filter(Boolean).join(" · ")}</div>
         ${c.last_error ? `<div class="tiny error">${esc(c.last_error)}</div>` : ""}
         <div class="btns"><button type="button" class="mini" data-chact="check">지금 확인</button>
           <button type="button" class="mini" data-chact="toggle">${c.enabled ? "끄기" : "켜기"}</button>
@@ -214,21 +298,37 @@
       try {
         const d = await api(`${BASE}/channels?${new URLSearchParams({ area: area || "" })}`);
         $(".ytchsum").textContent = `${d.items.length}개 · ${d.every_h}시간마다 확인 · 오늘 채널 영상 ${d.today}/${d.daily_max}편`;
-        $(".ytchlist").innerHTML = d.items.length ? d.items.map(chanHtml).join("") : `<p class="tiny">아직 구독한 채널이 없습니다.</p>`;
+        $(".ytchlist").innerHTML = d.items.length ? d.items.map(chanHtml).join("") : `<p class="tiny">아직 구독이 없습니다.</p>`;
       } catch (err) { $(".ytchlist").innerHTML = `<p class="error">${esc(err.message)}</p>`; }
     }
 
-    async function addChannel() {
+    async function loadPlaylists() {
       const url = $(".ytchurl").value.trim();
+      if (!url) { $(".ytchmsg").textContent = "먼저 채널 주소나 @핸들을 적어 주세요."; return; }
+      $(".ytplload").disabled = true; $(".ytchmsg").textContent = "재생목록을 불러오는 중…";
+      try {
+        const d = await api(`${BASE}/channels/playlists?${new URLSearchParams({ url })}`);
+        $(".ytplsel").innerHTML = d.playlists.length ? d.playlists.map(p => `<option value="${esc(p.playlist_id)}">${esc(p.title)}${p.count ? ` (${esc(p.count)}편)` : ""}</option>`).join("")
+          : `<option value="">재생목록이 없음</option>`;
+        $(".ytchmsg").textContent = `${d.title || ""} — 재생목록 ${d.playlists.length}개`;
+      } catch (err) { $(".ytchmsg").innerHTML = `<span class="error">${esc(err.message)}</span>`; }
+      finally { $(".ytplload").disabled = false; }
+    }
+
+    async function addChannel() {
+      const url = $(".ytchurl").value.trim(), source = $(".ytchsrc").value;
       if (!url) { $(".ytchmsg").textContent = "채널 주소나 @핸들을 적어 주세요."; return; }
+      const playlist = source === "playlist" ? ($(".ytplsel").value || (url.includes("list=") ? url : "")) : null;
+      if (source === "playlist" && !playlist) { $(".ytchmsg").textContent = "[재생목록 불러오기]로 하나를 고르거나 재생목록 주소를 넣어 주세요."; return; }
       $(".ytchgo").disabled = true; $(".ytchmsg").textContent = "채널을 찾는 중…";
       try {
         const c = await api(`${BASE}/channels`, { method: "POST", body: {
-          url, area: all ? $(".ytcharea").value : area, note: $(".ytchnote").value.trim() || null, keywords: $(".ytchkw").value.trim() || null,
-          skip_shorts: $(".ytchshorts").checked, per_check: Number($(".ytchper").value) || 2, backfill: Number($(".ytchback").value) || 0 } });
+          url, source, playlist, area: $(".ytcharea").value, note: $(".ytchnote").value.trim() || null, keywords: $(".ytchkw").value.trim() || null,
+          skip_shorts: $(".ytchshorts").checked, max_min: Number($(".ytchmax").value) || 0,
+          per_check: Number($(".ytchper").value) || 2, backfill: Number($(".ytchback").value) || 0 } });
         $(".ytchmsg").innerHTML = c.down
-          ? `<b>${esc(c.title || "")}</b> 구독은 됐습니다 — 유튜브가 지금 영상 목록을 안 보여 줘서(잠깐씩 막히는 일이 잦음) 다음 확인 때 기준을 잡습니다.`
-          : `<b>${esc(c.title || "")}</b> 구독 — 최근 ${(c.counts || {})["넣음"] || 0}편은 바로 요약 대기열에, 나머지 ${(c.counts || {})["건너뜀"] || 0}편은 이미 있던 영상이라 건너뜀.`;
+          ? `<b>${esc(c.title || "")}</b> · ${esc(c.source_label)} 구독은 됐습니다 — 유튜브가 지금 영상 목록을 안 보여 줘서(잠깐씩 막히는 일이 잦음) 다음 확인 때 기준을 잡습니다.`
+          : `<b>${esc(c.title || "")}</b> · ${esc(c.source_label)} 구독 — 최근 ${(c.counts || {})["넣음"] || 0}편은 바로 요약 대기열에, 나머지 ${(c.counts || {})["건너뜀"] || 0}편은 이미 있던 영상이라 건너뜀.`;
         for (const k of [".ytchurl", ".ytchnote", ".ytchkw"]) $(k).value = "";
         await loadChannels(); await load();
       } catch (err) { $(".ytchmsg").innerHTML = `<span class="error">${esc(err.message)}</span>`; }
@@ -236,7 +336,7 @@
     }
 
     async function onChannel(e) {
-      const b = e.target.closest("[data-chact]"); if (!b) return;
+      const b = e.target.closest("[data-chact]"); if (!b || b.tagName === "SELECT") return;
       const box = b.closest("[data-ch]"), id = box.dataset.ch, act = b.dataset.chact;
       try {
         if (act === "check") {
@@ -244,12 +344,12 @@
           const r = await api(`${BASE}/channels/${id}/check`, { method: "POST" });
           $(".ytchmsg").innerHTML = r.error ? `<span class="error">${esc(r.error)}</span>`
             : r.primed ? `${esc(r.title || "")}: 영상 목록을 처음 읽어 기준을 잡았습니다 (대기열 ${r.queued}편, 구독 전 영상 ${r.skipped}편은 건너뜀)`
-            : `${esc(r.title || "")}: 새 영상 ${r.new}편 → 요약 대기열 ${r.queued}편${r.skipped ? ` · 건너뜀 ${r.skipped}` : ""}${r.held ? ` · 오늘 한도로 내일 ${r.held}` : ""}${r.via === "page" ? " · (피드가 막혀 동영상 페이지로 읽음)" : ""}`;
+            : `${esc(r.title || "")}: 새 영상 ${r.new}편 → 요약 대기열 ${r.queued}편${r.skipped ? ` · 건너뜀 ${r.skipped}` : ""}${r.held ? ` · 오늘 한도로 내일 ${r.held}` : ""}${r.live ? ` · 방송 중·예정 ${r.live}편은 끝나면` : ""}${r.via === "page" ? " · (탭 페이지로 읽음)" : ""}`;
           await loadChannels(); await load();
         } else if (act === "toggle") {
           await api(`${BASE}/channels/${id}`, { method: "PATCH", body: { enabled: b.textContent === "켜기" } }); await loadChannels();
         } else if (act === "del") {
-          if (!confirm("이 채널 구독을 끊을까요? (이미 만든 요약은 남습니다)")) return;
+          if (!confirm("이 구독을 끊을까요? (이미 만든 요약은 남습니다)")) return;
           await api(`${BASE}/channels/${id}`, { method: "DELETE" }); await loadChannels();
         } else if (act === "videos") {
           const v = box.querySelector(".ytchvids");
@@ -267,25 +367,29 @@
       if (!card) return;
       const body = card.querySelector(".ytbody");
       if (toggle && !body.hidden) { body.hidden = true; card.classList.remove("open"); openId = null; card.querySelector(".ythead").setAttribute("aria-expanded", "false"); return; }
+      // 저절로 새로 고칠 때, 병철이 무언가 적는 중이면 건드리지 않음
+      if (!toggle && body.innerHTML && [...body.querySelectorAll("textarea, input[type=text]")].some(x => x.value !== x.defaultValue || x === document.activeElement)) return;
       openId = id;
       card.classList.add("open");
       card.querySelector(".ythead").setAttribute("aria-expanded", "true");
       body.hidden = false;
       if (!body.innerHTML) body.innerHTML = `<p class="tiny">불러오는 중…</p>`;
-      try { body.innerHTML = detailHtml(await api(`${BASE}/${id}`)); }
-      catch (err) { body.innerHTML = `<p class="error">${esc(err.message)}</p>`; }
+      try {
+        const r = await api(`${BASE}/${id}`);
+        card._data = r;
+        body.innerHTML = detailHtml(r, picks[id] ?? (fArea && r.lenses?.some(l => l.area === fArea) ? fArea : undefined));
+      } catch (err) { body.innerHTML = `<p class="error">${esc(err.message)}</p>`; }
     }
 
     async function add() {
       const url = $(".yturl").value.trim();
       if (!url) { $(".ytmsg").textContent = "유튜브 주소를 넣어 주세요."; return; }
-      const a = all ? $(".ytaddarea").value : area;
       $(".ytgo").disabled = true;
       try {
-        const r = await api(BASE, { method: "POST", body: { url, area: a, note: $(".ytaddnote").value.trim() || null } });
-        $(".ytmsg").innerHTML = r.existed ? `이미 ${esc(r.area)} 에 있는 영상입니다 — 아래 목록에서 엽니다.` : `대기열에 넣었습니다 — Gemini 가 보는 데 영상 길이에 따라 1~5분.`;
+        const r = await api(BASE, { method: "POST", body: { url, area: $(".ytaddarea").value, note: $(".ytaddnote").value.trim() || null } });
+        $(".ytmsg").innerHTML = r.existed ? `이미 있는 영상입니다 — 고른 분야 렌즈를 더했고, 아래 목록에서 엽니다.` : `대기열에 넣었습니다 — Gemini 가 보는 데 영상 길이에 따라 1~5분, 그 뒤 분야 렌즈가 1분 안팎씩.`;
         $(".yturl").value = ""; $(".ytaddnote").value = "";
-        if (!all || !fArea || fArea === r.area) openId = r.existed ? r.id : openId;
+        openId = r.existed ? r.id : openId;
         await load();
       } catch (err) { $(".ytmsg").innerHTML = `<span class="error">${esc(err.message)}</span>`; }
       finally { $(".ytgo").disabled = false; }
@@ -293,22 +397,31 @@
 
     $(".ytgo").addEventListener("click", add);
     $(".ytchgo").addEventListener("click", addChannel);
+    $(".ytplload").addEventListener("click", loadPlaylists);
+    $(".ytchsrc").addEventListener("change", () => { $(".ytplwrap").hidden = $(".ytchsrc").value !== "playlist"; });
     $(".ytchlist").addEventListener("click", onChannel);
+    $(".ytchlist").addEventListener("change", async (e) => {
+      if (!e.target.matches('[data-chact="area"]')) return;
+      const id = e.target.closest("[data-ch]").dataset.ch;
+      try { await api(`${BASE}/channels/${id}`, { method: "PATCH", body: { area: e.target.value } }); $(".ytchmsg").textContent = `분야를 '${e.target.value}'로 — 앞으로 들어오는 영상부터`; }
+      catch (err) { $(".ytchmsg").innerHTML = `<span class="error">${esc(err.message)}</span>`; }
+    });
     $(".ytchan").addEventListener("toggle", () => { if ($(".ytchan").open) loadChannels(); });
     $(".yturl").addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
     let qt = null;
     $(".ytq").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(() => { q = $(".ytq").value.trim(); load(); }, 300); });
     if (all) $(".ytareas").addEventListener("click", (e) => { const b = e.target.closest("[data-area]"); if (b) { fArea = b.dataset.area; load(); } });
     el.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches(".ythead")) { e.preventDefault(); e.target.click(); } });
-    el.addEventListener("change", async (e) => {
-      if (!e.target.matches('[data-act="area"]')) return;
-      const id = Number(e.target.closest(".ytcard").dataset.id);
-      try { await api(`${BASE}/${id}`, { method: "PATCH", body: { area: e.target.value } }); await load(); }
-      catch (err) { alert(err.message); }
-    });
     el.addEventListener("click", async (e) => {
+      const tab = e.target.closest("[data-tab]");
+      if (tab) {
+        const card = tab.closest(".ytcard"), id = Number(card.dataset.id);
+        picks[id] = tab.dataset.tab;
+        if (card._data) card.querySelector(".ytbody").innerHTML = detailHtml(card._data, picks[id]);
+        return;
+      }
       const b = e.target.closest("[data-act]");
-      if (!b || b.tagName === "SELECT" || b.tagName === "TEXTAREA" || b.type === "checkbox") return;
+      if (!b || b.tagName === "SELECT" || b.tagName === "TEXTAREA" || b.tagName === "INPUT") return;
       const card = b.closest(".ytcard"); if (!card) return;
       const id = Number(card.dataset.id), act = b.dataset.act;
       if (act === "toggle") { openDetail(id); return; }
@@ -317,13 +430,25 @@
         try { await api(`${BASE}/${id}/redo`, { method: "POST" }); await load(); } catch (err) { alert(err.message); b.disabled = false; }
       }
       if (act === "del") {
-        if (!confirm("이 영상 요약(질문과 답 포함)을 지울까요?")) return;
+        if (!confirm("이 영상 요약(렌즈·질문과 답 포함)을 지울까요?")) return;
         try { await api(`${BASE}/${id}`, { method: "DELETE" }); openId = null; await load(); } catch (err) { alert(err.message); }
       }
       if (act === "savenote") {
         b.disabled = true;
         try { await api(`${BASE}/${id}`, { method: "PATCH", body: { note: card.querySelector('[data-act="note"]').value } }); b.textContent = "저장함"; }
         catch (err) { alert(err.message); } finally { b.disabled = false; }
+      }
+      if (act === "addlens") {
+        const a = card.querySelector('[data-act="lensarea"]').value;
+        b.disabled = true;
+        try { await api(`${BASE}/${id}/lens`, { method: "POST", body: { area: a } }); picks[id] = a; card.querySelector(".ytbody").innerHTML = ""; await openDetail(id, false); load(); }
+        catch (err) { alert(err.message); b.disabled = false; }
+      }
+      if (act === "deepen") {
+        const a = b.dataset.area, focus = card.querySelector('[data-act="focus"]')?.value.trim() || null;
+        b.disabled = true;
+        try { await api(`${BASE}/${id}/lens/${encodeURIComponent(a)}/deepen`, { method: "POST", body: { focus } }); picks[id] = a; card.querySelector(".ytbody").innerHTML = ""; await openDetail(id, false); load(); }
+        catch (err) { alert(err.message); b.disabled = false; }
       }
       if (act === "ask") {
         const ta = card.querySelector('[data-act="q"]'), msg = card.querySelector('[data-act="askmsg"]');
@@ -332,7 +457,8 @@
         b.disabled = true; msg.textContent = rewatch ? "Gemini 가 영상을 다시 보는 중… (1~3분)" : "답을 쓰는 중…";
         try {
           const r = await api(`${BASE}/${id}/ask`, { method: "POST", body: { question, rewatch } });
-          card.querySelector(".ytbody").innerHTML = detailHtml(r);
+          card._data = r;
+          card.querySelector(".ytbody").innerHTML = detailHtml(r, picks[id]);
         } catch (err) { msg.innerHTML = `<span class="error">${esc(err.message)}</span>`; b.disabled = false; }
       }
     });

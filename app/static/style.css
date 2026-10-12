@@ -1232,3 +1232,31 @@ nav a.memtab { margin-left: auto; }
 .ytch .btns .danger { padding: 3px 8px; font-size: 11px; }
 .ytchvids ul { margin: 4px 0; padding-left: 16px; font-size: 12px; }
 .ytauto { color: var(--gold); }
+/* 유튜브 분야 렌즈 (v29.3) */
+.ytlenschip { font-size: 10.5px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--line); color: var(--muted); }
+.ytlenschip.here { border-color: var(--pine); color: var(--pine); font-weight: 600; }
+.ytlenschip.busy { border-style: dashed; }
+.ytareabar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 2px 0 6px; }
+.ytrel { display: inline-flex; align-items: center; gap: 4px; }
+.ytrelbar { display: inline-block; width: 46px; height: 5px; border-radius: 3px; background: var(--sunk); overflow: hidden; }
+.ytrelbar i { display: block; height: 100%; background: var(--pine); }
+.yttabs { margin: 4px 0 6px; flex-wrap: wrap; }
+.ytpane { border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; background: var(--card); }
+.ytlenswhy { margin-bottom: 4px; }
+.ytlead p { font-size: 13px; line-height: 1.7; margin: 2px 0 8px; }
+.ytbig { margin: 8px 0 2px; padding: 6px 8px; border-left: 3px solid var(--pine); background: var(--sunk); }
+.ytlayer { margin: 4px 0; }
+.ytlayer > summary { cursor: pointer; padding: 3px 0; }
+.ytlayer + .ytlayer { border-top: 1px dashed var(--line); padding-top: 4px; }
+.ytchain { padding-left: 18px; margin: 4px 0; }
+.ytchain li { margin-bottom: 4px; }
+.ytangle p, .ytdeep p { margin: 2px 0 6px; }
+.ytk.v-통과 { color: var(--pine); border-color: var(--pine); }
+.ytk.v-걸림 { color: var(--clay); border-color: var(--clay); }
+.ytthink { color: var(--gold); }
+.ytdeepen { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.ytdeepen input { flex: 1 1 220px; min-width: 0; }
+.ytaddlens { gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.ytsrc { color: var(--indigo); }
+.ytplwrap { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.ytplsel { max-width: 260px; }

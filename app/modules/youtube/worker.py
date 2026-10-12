@@ -36,6 +36,42 @@ def _channels() -> None:
         STATE["channel_error"] = f"{type(e).__name__}: {e}"[:300]
 
 
+_failed_areas: dict[int, int] = {}
+
+
+def _lens_step() -> bool:
+    """분야 렌즈 하나 (글만 읽고 생각 — 영상 한도를 쓰지 않음, v29.3)."""
+    from app.modules.youtube import lenses
+    l = lenses.claim_next()
+    if not l:
+        return False
+    STATE["running"] = f"렌즈 {l['area']} #{l['note_id']}"
+    lenses.process(l)
+    STATE["running"] = None
+    return True
+
+
+def _backfill_step() -> bool:
+    """분야 판정 없이 저장된 예전 영상: 저장한 정리로 판정(영상 다시 안 봄) → 렌즈. 실패가 3번이면 빈 판정으로 넘어감."""
+    from app.modules.youtube import lenses
+    nid = lenses.needs_areas()
+    if not nid:
+        return False
+    STATE["running"] = f"분야 판정 #{nid}"
+    try:
+        lenses.classify_saved(nid)
+    except Exception as e:   # noqa: BLE001
+        _failed_areas[nid] = _failed_areas.get(nid, 0) + 1
+        STATE["error"] = f"분야 판정 #{nid}: {e}"[:300]
+        if _failed_areas[nid] >= 3 or "쉬는 중" not in str(e) and "바쁩니다" not in str(e) and "한도" not in str(e):
+            lenses.mark_areas_failed(nid, str(e))
+        else:
+            STATE["running"] = None
+            return False      # 잠시 쉬었다 다음 바퀴에
+    STATE["running"] = None
+    return True
+
+
 def _loop() -> None:
     time.sleep(20)   # 서버가 다 뜬 뒤
     while not _stop.is_set():
@@ -47,6 +83,8 @@ def _loop() -> None:
                 STATE["last"] = store.process(r)["id"]
                 STATE["running"] = None
                 continue          # 다음 것 바로
+            if _lens_step() or _backfill_step():
+                continue
         except Exception as e:   # noqa: BLE001
             STATE["error"] = f"{type(e).__name__}: {e}"[:300]
             STATE["running"] = None
@@ -60,6 +98,7 @@ def start() -> None:
         return
     try:
         store.reset_running()
+        store.revive_quota_failures()   # v29.3: 하루 한도로 '실패'가 된 것을 되살림
     except Exception:   # noqa: BLE001
         pass
     _stop.clear()

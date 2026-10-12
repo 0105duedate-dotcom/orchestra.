@@ -457,7 +457,23 @@
     "lockupViewModel" 덩어리마다 videoId·lockupMetadataViewModel 제목(위에서부터 = 최신, 쇼츠는 따로 탭이라 안 들어옴, 올린 날짜 없음)을 읽음(via page, 예전 videoRenderer·videoId 순서도 예비).
     둘 다 막히면 _Down — 구독은 해 두고 primed=0, 처음 읽힐 때 _prime(구독 전 영상 건너뜀 + backfill 편). 제목 없는 새 영상은 oEmbed 로 제목.
     화면: youtube.js 칸마다 '구독 채널'(접힘) — 구독 칸·채널 카드(지금 확인·끄기·본 영상·구독 끊기, 끊어도 요약은 남음), 영상 카드에 '채널 자동'. MCP add_youtube_channel · list_youtube_channels
-
+  - 분야 렌즈(v29.3, 병철 요청 2026-10-12 '영상 요약을 금융·레퍼런스·보험 등으로 분할해 정리, 종류마다 생각의 깊이를, 한 영상에 여러 분야'): lenses.py · 표 yt_lenses
+    (note_id·area UNIQUE, relevance·why·focus·forced, state, pending=더 깊게 초점, layers JSON [{depth, focus, at, model, body}]).
+    영상은 한 번만 봄(store.summarize, 영상 한도) → 공통 정리 + data.areas {분야: score 0~1, why, focus} → lenses.plan: 병철이 고른 분야(yt_notes.want JSON) + score ≥ LENS_MIN(0.35)
+    최대 3 → 렌즈마다 FRAMES(금융 논리 사슬·사실/의견/전망·2차 효과·반대 논리·확인 지표 / 보험 개념 사다리·위험으로 보기·요율·준비금·자본·연습 /
+    레퍼런스 사유의 흐름·이어질 주제·글 방향·카드뉴스 / 문제 정의 다섯 조건 / 기타) 로 글만 읽고 생각(영상 한도 안 씀). orchestra 맥락: 금융 = 같은 종목 다른 영상 thesis·
+    심층 분석 요약·fin_views, 레퍼런스 = ref_themes, 보험·문제 = problems. [더 깊게] = 층(DEEPER: 전제 의심 → 깊게 → 증거 → 다른 분야 → 다음 질문), 최대 6층.
+    yt_notes 는 이제 한 영상 = 한 줄(같은 영상을 다른 분야로 넣으면 렌즈만 더함). area 열 = 주 분야(관련도 최고), '자동' = 아직 안 봄. 목록 ?area = 주 분야이거나 그 분야 렌즈가 있는 영상.
+    예전 영상(areas 없음)은 일꾼이 저장한 정리로 분야 판정(classify_saved, 영상 다시 안 봄). PATCH area = 렌즈 더하기, redo 는 자동으로.
+    무료 하루 한도(429 quota)는 시도 횟수로 세지 않고 1시간마다 다시(_resting), 예전 한도 실패는 서버 켤 때 revive_quota_failures 로 '대기'.
+    API POST /{nid}/lens {area} · POST /{nid}/lens/{area}/deepen {focus}. MCP add_youtube_lens · deepen_youtube_lens, add_youtube_video area '자동' 기본.
+  - 구독 갈래(v29.3, 병철 '채널의 특정 재생목록만 읽고 정리하거나 생방송 풀버전을 정리할 수 있게 구체적으로'): yt_channels 를 다시 만듦(id 유지) —
+    UNIQUE(channel_id, source, playlist_id), source videos(동영상 탭 → RSS) · streams(라이브 탭 = 생방송 다시보기) · all(RSS → 두 탭) · playlist(재생목록 페이지 → RSS),
+    playlist_id·playlist_title, max_min(이보다 긴 영상 건너뜀, 길이 배지를 알 때), area '자동' 기본. 탭·재생목록 페이지 = lockupViewModel(videoId·제목·길이 배지 'h:mm:ss'),
+    길이 배지 없는 라이브 = 방송 중·예정 → '본 것'으로 안 적고 끝난 뒤. 같은 채널의 다른 갈래가 넣은 영상·재생목록 갈래가 맡는 영상은 겹쳐 넣지 않음(_siblings, 재생목록 갈래 먼저 확인).
+    채널 재생목록 목록 = /channel/UC…/playlists 의 contentId(PL…, 2026 은 13자처럼 짧은 것도 있음) · GET /api/youtube/channels/playlists?url · MCP list_youtube_playlists.
+    영상 처리 전 store.video_info(영상 페이지: lengthSeconds·isLiveContent·isLiveNow·isUpcoming·publishDate): 방송 중·예정이면 30분 뒤 다시(횟수 안 셈),
+    LONG_S(150분)보다 길면 처음부터 1시간씩 나눠 보고 합침(생방송 풀버전), 생방송이었던 영상은 잡담·대기를 건너뛰고 촘촘히 구간을 나누라고 지시.
 ## 기억 저장소 (모든 모듈의 바닥)
 - notes 테이블. 반드시 app/core/memory.py 함수로만 읽고 쓴다
 - who: byeong | claude | meta | ai:<회사>/<모델>   (meta는 수집 전용, 판단하지 않음. ai: = AI 대화 탭의 다른 회사 모델, v19 — app/core/authors.py)
