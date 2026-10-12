@@ -453,6 +453,9 @@
     확인(check): 처음 보는 영상 → 거르기 → 최근 것부터 per_check 편, 나머지 '한 번 확인에 n편까지' 건너뜀. 하루 채널 영상 합계 DAILY_MAX(.env ORCHESTRA_YT_DAILY_MAX, 기본 12)를 넘으면
     '본 것'으로 적지 않고 내일. 일꾼이 5분마다 due(마지막 확인이 CHECK_EVERY_H(.env ORCHESTRA_YT_CHANNEL_HOURS, 기본 3)시간 넘은 켜진 채널)를 확인. yt_notes.channel_ref(ALTER 로 더함),
     대기열은 병철이 직접 넣은 것 먼저. API /api/youtube/channels(GET ?area · POST · PATCH/DELETE /{cid} · POST /{cid}/check · GET /{cid}/videos — '/{nid}' 보다 먼저).
+    RSS 는 2025-12부터 몇 시간씩 404 를 주는 일이 잦음(Google 포럼, 2026-10-12 실제로 404 확인) → feed() 가 막히면 채널 /channel/UC…/videos 페이지에서
+    "lockupViewModel" 덩어리마다 videoId·lockupMetadataViewModel 제목(위에서부터 = 최신, 쇼츠는 따로 탭이라 안 들어옴, 올린 날짜 없음)을 읽음(via page, 예전 videoRenderer·videoId 순서도 예비).
+    둘 다 막히면 _Down — 구독은 해 두고 primed=0, 처음 읽힐 때 _prime(구독 전 영상 건너뜀 + backfill 편). 제목 없는 새 영상은 oEmbed 로 제목.
     화면: youtube.js 칸마다 '구독 채널'(접힘) — 구독 칸·채널 카드(지금 확인·끄기·본 영상·구독 끊기, 끊어도 요약은 남음), 영상 카드에 '채널 자동'. MCP add_youtube_channel · list_youtube_channels
 
 ## 기억 저장소 (모든 모듈의 바닥)

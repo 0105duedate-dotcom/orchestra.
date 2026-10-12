@@ -226,7 +226,9 @@
         const c = await api(`${BASE}/channels`, { method: "POST", body: {
           url, area: all ? $(".ytcharea").value : area, note: $(".ytchnote").value.trim() || null, keywords: $(".ytchkw").value.trim() || null,
           skip_shorts: $(".ytchshorts").checked, per_check: Number($(".ytchper").value) || 2, backfill: Number($(".ytchback").value) || 0 } });
-        $(".ytchmsg").innerHTML = `<b>${esc(c.title || "")}</b> 구독 — 최근 ${(c.counts || {})["넣음"] || 0}편은 바로 요약 대기열에, 나머지 ${(c.counts || {})["건너뜀"] || 0}편은 이미 있던 영상이라 건너뜀.`;
+        $(".ytchmsg").innerHTML = c.down
+          ? `<b>${esc(c.title || "")}</b> 구독은 됐습니다 — 유튜브가 지금 영상 목록을 안 보여 줘서(잠깐씩 막히는 일이 잦음) 다음 확인 때 기준을 잡습니다.`
+          : `<b>${esc(c.title || "")}</b> 구독 — 최근 ${(c.counts || {})["넣음"] || 0}편은 바로 요약 대기열에, 나머지 ${(c.counts || {})["건너뜀"] || 0}편은 이미 있던 영상이라 건너뜀.`;
         for (const k of [".ytchurl", ".ytchnote", ".ytchkw"]) $(k).value = "";
         await loadChannels(); await load();
       } catch (err) { $(".ytchmsg").innerHTML = `<span class="error">${esc(err.message)}</span>`; }
@@ -240,7 +242,9 @@
         if (act === "check") {
           b.disabled = true; b.textContent = "확인 중…";
           const r = await api(`${BASE}/channels/${id}/check`, { method: "POST" });
-          $(".ytchmsg").innerHTML = r.error ? `<span class="error">${esc(r.error)}</span>` : `${esc(r.title || "")}: 새 영상 ${r.new}편 → 요약 대기열 ${r.queued}편${r.skipped ? ` · 건너뜀 ${r.skipped}` : ""}${r.held ? ` · 오늘 한도로 내일 ${r.held}` : ""}`;
+          $(".ytchmsg").innerHTML = r.error ? `<span class="error">${esc(r.error)}</span>`
+            : r.primed ? `${esc(r.title || "")}: 영상 목록을 처음 읽어 기준을 잡았습니다 (대기열 ${r.queued}편, 구독 전 영상 ${r.skipped}편은 건너뜀)`
+            : `${esc(r.title || "")}: 새 영상 ${r.new}편 → 요약 대기열 ${r.queued}편${r.skipped ? ` · 건너뜀 ${r.skipped}` : ""}${r.held ? ` · 오늘 한도로 내일 ${r.held}` : ""}${r.via === "page" ? " · (피드가 막혀 동영상 페이지로 읽음)" : ""}`;
           await loadChannels(); await load();
         } else if (act === "toggle") {
           await api(`${BASE}/channels/${id}`, { method: "PATCH", body: { enabled: b.textContent === "켜기" } }); await loadChannels();

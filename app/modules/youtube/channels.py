@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS yt_channels (
     per_check   INTEGER NOT NULL DEFAULT 2,
     enabled     INTEGER NOT NULL DEFAULT 1,
     last_check  TEXT, last_error TEXT, last_new INTEGER,
+    primed      INTEGER NOT NULL DEFAULT 1,    -- 0 = 구독할 때 영상 목록을 못 읽음 → 처음 읽을 때 '구독 전' 기준을 잡음
+    backfill    INTEGER NOT NULL DEFAULT 0,
+    via         TEXT,                          -- 마지막으로 읽은 곳: rss · page
     created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 CREATE TABLE IF NOT EXISTS yt_channel_videos (
@@ -54,9 +57,20 @@ CREATE TABLE IF NOT EXISTS yt_channel_videos (
 """
 
 
+_MIG = False
+
+
 def _conn():
+    global _MIG
     c = store._conn()
     c.executescript(SCHEMA)
+    if not _MIG:
+        cols = {r[1] for r in c.execute("PRAGMA table_info(yt_channels)")}
+        for col, ddl in (("primed", "INTEGER NOT NULL DEFAULT 1"), ("backfill", "INTEGER NOT NULL DEFAULT 0"), ("via", "TEXT")):
+            if col not in cols:
+                c.execute(f"ALTER TABLE yt_channels ADD COLUMN {col} {ddl}")
+        c.commit()
+        _MIG = True
     return c
 
 
@@ -77,14 +91,20 @@ def _x(sql, params=()):
         c.close()
 
 
-def _get(url: str, timeout: float = 20) -> str:
+class _Down(store.YtError):
+    """유튜브가 잠시 응답하지 않음(피드 404·5xx·연결 오류) — 채널이 없다는 뜻이 아님."""
+
+
+def _get(url: str, timeout: float = 20, missing: str = "없는 채널(또는 주소)입니다") -> str:
     import httpx
     try:
         r = httpx.get(url, headers=UA, timeout=timeout, follow_redirects=True)
     except httpx.HTTPError as e:
-        raise store.YtError(f"유튜브에 연결하지 못함: {e}") from None
+        raise _Down(f"유튜브에 연결하지 못함: {e}") from None
     if r.status_code == 404:
-        raise store.YtError("없는 채널(또는 주소)입니다")
+        raise store.YtError(missing) if missing else _Down("유튜브가 404 를 돌려줌")
+    if r.status_code >= 500 or r.status_code == 429:
+        raise _Down(f"유튜브 {r.status_code}")
     if r.status_code >= 400:
         raise store.YtError(f"유튜브 {r.status_code}")
     return r.text
@@ -123,7 +143,7 @@ def resolve(text: str) -> dict:
         m = re.search(r"/channel/(UC[A-Za-z0-9_-]{22})", page)
         if m:
             return {"channel_id": m.group(1), "handle": None, "url": page}
-    html = _get(page)
+    html = _get(page, missing="없는 채널입니다 — 주소나 @핸들을 확인해 주세요")
     cid = None
     for pat in (r'<link rel="canonical" href="https://www\.youtube\.com/channel/(UC[A-Za-z0-9_-]{22})"',
                 r'<meta itemprop="(?:identifier|channelId)" content="(UC[A-Za-z0-9_-]{22})"',
@@ -142,11 +162,23 @@ def resolve(text: str) -> dict:
 # ---------------------------------------------------------------- 피드
 
 def feed(channel_id: str) -> dict:
-    xml = _get(f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}")
+    """채널의 최근 영상 (최신 먼저). RSS 피드가 먼저, 피드가 막혀 있으면(2025-12부터 몇 시간씩 404 가 잦음) 채널 '동영상' 페이지."""
+    try:
+        return _rss(channel_id)
+    except store.YtError as e:
+        first = str(e)
+    try:
+        return _videos_page(channel_id)
+    except store.YtError as e:
+        raise _Down(f"피드({first})와 채널 동영상 페이지({e}) 모두 못 읽음 — 다음 확인 때 다시") from None
+
+
+def _rss(channel_id: str) -> dict:
+    xml = _get(f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}", missing="")
     try:
         root = ET.fromstring(xml)
     except ET.ParseError as e:
-        raise store.YtError(f"채널 피드를 읽지 못함: {e}") from None
+        raise _Down(f"채널 피드를 읽지 못함: {e}") from None
     title = (root.findtext("a:title", default="", namespaces=NS) or "").strip()
     out = []
     for e in root.findall("a:entry", NS):
@@ -158,7 +190,52 @@ def feed(channel_id: str) -> dict:
                     "published": e.findtext("a:published", default="", namespaces=NS), "link": link,
                     "shorts": "/shorts/" in link})
     out.sort(key=lambda x: x["published"], reverse=True)
-    return {"title": title, "items": out}
+    return {"title": title, "items": out, "via": "rss"}
+
+
+_VR = re.compile(r'"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"')
+_ANY = re.compile(r'"videoId":"([A-Za-z0-9_-]{11})"')
+_TITLE = re.compile(r'"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"')
+_LOCK_TITLE = re.compile(r'"lockupMetadataViewModel":\{"title":\{"content":"((?:[^"\\]|\\.)*)"')
+
+
+def _page_item(vid: str, raw_title: str) -> dict:
+    try:
+        t = json.loads(f'"{raw_title}"') if raw_title else ""
+    except ValueError:
+        t = raw_title
+    return {"video_id": vid, "title": t, "published": "", "link": store.watch_url(vid), "shorts": False}
+
+
+def _videos_page(channel_id: str) -> dict:
+    """채널 '동영상' 탭(쇼츠는 따로 있어서 안 들어옴)의 화면 자료에서 영상 번호를 위에서부터(= 최신 먼저)."""
+    html = _get(f"https://www.youtube.com/channel/{channel_id}/videos", missing="채널 동영상 페이지가 없음")
+    m = re.search(r'<meta property="og:title" content="([^"]*)"', html) or re.search(r"<title>([^<]*?)(?: - YouTube)?</title>", html)
+    title = (m.group(1) if m else "").strip()
+    items, seen = [], set()
+    # 2026 화면: 영상 하나 = "lockupViewModel" 덩어리 (안에 videoId 와 lockupMetadataViewModel 제목) — 2026-10-12 실제 페이지로 확인
+    for seg in html.split('"lockupViewModel":{"contentImage"')[1:]:
+        m = _ANY.search(seg)
+        if not m or m.group(1) in seen:
+            continue
+        mt = _LOCK_TITLE.search(seg)
+        items.append(_page_item(m.group(1), mt.group(1) if mt else ""))
+        seen.add(m.group(1))
+        if len(items) >= 15:
+            break
+    if not items:   # 예전 화면(videoRenderer) 또는 그냥 videoId 순서
+        for vid in (_VR.findall(html) or _ANY.findall(html)):
+            if vid in seen:
+                continue
+            seen.add(vid)
+            i = html.find(f'"videoId":"{vid}"')
+            mt = _TITLE.search(html, i, i + 4000) if i >= 0 else None
+            items.append(_page_item(vid, mt.group(1) if mt else ""))
+            if len(items) >= 15:
+                break
+    if not items:
+        raise store.YtError("동영상 페이지에서 영상을 찾지 못함")
+    return {"title": title, "items": items, "via": "page"}
 
 
 # ---------------------------------------------------------------- 구독 관리
@@ -192,21 +269,38 @@ def add(text: str, area: str, note: Optional[str] = None, keywords: Optional[str
     have = _q("SELECT id FROM yt_channels WHERE channel_id = ?", (info["channel_id"],))
     if have:
         raise store.YtError(f"이미 구독한 채널입니다 (#{have[0]['id']})")
-    f = feed(info["channel_id"])
-    cid = _x("INSERT INTO yt_channels (channel_id, title, handle, url, area, note, keywords, skip_shorts, per_check) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    backfill = max(0, min(int(backfill or 0), 5))
+    try:
+        f, down = feed(info["channel_id"]), None
+    except _Down as e:          # 유튜브가 잠시 막혀도 구독은 해 두고, 처음 읽힐 때 기준을 잡음
+        f, down = {"title": None, "items": [], "via": None}, str(e)
+    cid = _x("INSERT INTO yt_channels (channel_id, title, handle, url, area, note, keywords, skip_shorts, per_check, primed, backfill, via, last_error) "
+             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
              (info["channel_id"], f["title"] or info.get("handle"), info.get("handle"), info["url"], area, (note or "").strip() or None,
-              (keywords or "").strip() or None, 1 if skip_shorts else 0, max(1, min(int(per_check or 2), 5))))
-    ch = get(cid)
+              (keywords or "").strip() or None, 1 if skip_shorts else 0, max(1, min(int(per_check or 2), 5)), 0 if down else 1, backfill, f["via"],
+              f"구독은 됨 — 지금은 영상 목록을 못 읽어 다음 확인 때 기준을 잡음 ({down[:160]})" if down else None))
+    if not down:
+        _prime(get(cid), f)
+    out = get(cid)
+    out["down"] = down
+    return out
+
+
+def _prime(ch: dict, f: dict) -> int:
+    """구독 기준 잡기: 지금 목록의 영상은 '구독하기 전'으로 건너뛰고, 가장 최근 backfill 편만 대기열에."""
     queued = 0
     for it in f["items"]:
+        if not it.get("title") and ch.get("keywords") and queued < int(ch.get("backfill") or 0):
+            it["title"] = store.oembed(it["video_id"]).get("title") or ""
         ok, why = _wanted(ch, it)
-        if ok and queued < max(0, min(int(backfill or 0), 5)):
+        if ok and queued < int(ch.get("backfill") or 0):
             _queue(ch, it)
             queued += 1
         else:
-            _seen(cid, it, "건너뜀", why if not ok else "구독하기 전에 올라온 영상")
-    _x("UPDATE yt_channels SET last_check = ?, last_new = ? WHERE id = ?", (store._now(), queued, cid))
-    return get(cid)
+            _seen(ch["id"], it, "건너뜀", why if not ok else "구독하기 전에 올라온 영상")
+    _x("UPDATE yt_channels SET primed = 1, last_check = ?, last_new = ?, last_error = NULL, via = ?, title = COALESCE(?, title) WHERE id = ?",
+       (store._now(), queued, f.get("via"), f.get("title") or None, ch["id"]))
+    return queued
 
 
 def update(cid: int, **kw) -> dict:
@@ -237,7 +331,7 @@ def delete(cid: int) -> None:
 
 def recent(cid: int, limit: int = 20) -> list[dict]:
     return _q("SELECT v.*, n.state AS note_state, n.one_line FROM yt_channel_videos v LEFT JOIN yt_notes n ON n.id = v.note_id "
-              "WHERE v.channel_ref = ? ORDER BY v.published DESC LIMIT ?", (cid, limit))
+              "WHERE v.channel_ref = ? ORDER BY v.seen_at DESC, v.published DESC, v.rowid LIMIT ?", (cid, limit))
 
 
 # ---------------------------------------------------------------- 확인
@@ -275,8 +369,15 @@ def check(cid: int) -> dict:
     except store.YtError as e:
         _x("UPDATE yt_channels SET last_check = ?, last_error = ? WHERE id = ?", (store._now(), str(e)[:300], cid))
         return {"id": cid, "error": str(e)}
+    if not ch.get("primed"):
+        q = _prime(ch, f)
+        return {"id": cid, "title": f["title"], "new": 0, "queued": q, "skipped": len(f["items"]) - q, "held": 0, "via": f["via"], "primed": True}
     seen = {r["video_id"] for r in _q("SELECT video_id FROM yt_channel_videos WHERE channel_ref = ?", (cid,))}
     new = [it for it in f["items"] if it["video_id"] not in seen]
+    for it in new:                 # 동영상 페이지에서 읽었으면 제목이 빈 것이 있음 → oEmbed (거르기 말에 필요)
+        if not it.get("title"):
+            meta = store.oembed(it["video_id"])
+            it["title"] = meta.get("title") or ""
     queued, skipped, held = 0, 0, 0
     for it in new:
         ok, why = _wanted(ch, it)
@@ -290,9 +391,9 @@ def check(cid: int) -> dict:
             held += 1          # 오늘 한도 — '본 것'으로 적지 않아 다음 확인(내일)에 다시
             continue
         _queue(ch, it); queued += 1
-    _x("UPDATE yt_channels SET last_check = ?, last_error = ?, last_new = ?, title = COALESCE(?, title) WHERE id = ?",
-       (store._now(), f"오늘 한도({DAILY_MAX}편)에 걸려 {held}편은 내일" if held else None, queued, f["title"] or None, cid))
-    return {"id": cid, "title": f["title"], "new": len(new), "queued": queued, "skipped": skipped, "held": held}
+    _x("UPDATE yt_channels SET last_check = ?, last_error = ?, last_new = ?, via = ?, title = COALESCE(?, title) WHERE id = ?",
+       (store._now(), f"오늘 한도({DAILY_MAX}편)에 걸려 {held}편은 내일" if held else None, queued, f["via"], f["title"] or None, cid))
+    return {"id": cid, "title": f["title"], "new": len(new), "queued": queued, "skipped": skipped, "held": held, "via": f["via"]}
 
 
 def due() -> list[int]:
