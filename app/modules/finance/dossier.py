@@ -521,11 +521,25 @@ def list_dossiers() -> list[dict]:
     return out
 
 
+def ensure_consensus(t: str) -> None:
+    """심층 분석 회사의 연간 컨센서스(이번·다음 회계연도 EPS)가 아직 없으면 지금 받는다 (Alpha Vantage 최대 3번, 예산 안).
+    새로 등록한 회사는 하루 한 번 받기 전까지 선행 PER 이 비어 있던 것을 막는다 (2026-10 NFLX·SPCX)."""
+    if _q("SELECT 1 FROM fin_estimates WHERE ticker = ? AND horizon != '분기' LIMIT 1", (t,)):
+        return
+    if _q("SELECT 1 FROM fin_av_cache WHERE ticker = ? AND fn = 'EARNINGS_ESTIMATES' AND fetched_at >= date('now', 'localtime')", (t,)):
+        return   # 오늘 이미 받았는데도 없으면(추정치 없는 회사) 다시 부르지 않음
+    try:
+        collect.refresh_consensus([t], max_calls=3)
+    except Exception:   # 키 없음·예산·네트워크 — 있는 숫자로
+        pass
+
+
 def facts(ticker: str) -> dict:
     """Claude 가 쓰기 전에 읽는 숫자와 자료 한 묶음."""
     t = store.norm_ticker(ticker)
     d = _dossier(t)
     ensure_company(t, required=False)
+    ensure_consensus(t)
     fin = financials(t, n=12)
     val = valuation(t, d["peers"])
     est = _q("SELECT * FROM fin_estimates WHERE ticker = ? ORDER BY CASE horizon WHEN '분기' THEN 0 ELSE 1 END, period_end", (t,))

@@ -193,6 +193,7 @@
     dei:EntityCommonStockSharesOutstanding 을 종류마다 더함(parse_cover_shares, 최근 2건, 이미 있으면 안 받음), METRICS_V 27 로 올려 한 번씩 다시 받음
     ② 1년치(TTM)가 없으면 EV 가 시가총액과 같던 것 → 최근 분기 말 잔액으로 ③ TTM 없을 때 valuation.run_rate(최근 분기 × 4: PSR·EV/EBITDA, 화면에 '연환산' 줄)
     ④ 실적 표에 지난해 분기가 없으면 같은 서류의 비교 기간 값으로 YoY(yoy_from) ⑤ ETF 자료의 이름 'n/a' 는 이름으로 안 씀(store.company_names·_save_universe)
+    ⑥ 새로 등록한 회사는 연간 컨센서스가 없어 선행 PER 이 비던 것 → dossier.ensure_consensus(facts 때, 없으면 Alpha Vantage 최대 3번, 같은 날 두 번 안 부름)
   - 혁신 가중치 변경도 화면에서만, 근거 필수 → byeong 결정 note
   - MCP: finance_status, refresh_finance, list_finance_series, macro_lead_lag(_table), company_quarters, company_reports, verify_company, add_finance_company,
     add_guidance, sector_strength, add_edge_candidate(항상 후보, why 필수), update_edge_candidate, set_pair_summary, company_relations, list_edges,
