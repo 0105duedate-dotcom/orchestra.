@@ -221,16 +221,29 @@ def ready() -> tuple[bool, str]:
     return True, ""
 
 
+def _ranked() -> list[str]:
+    """쓸 수 있는 Gemini 모델을 좋은 순서로: 무료 통로 설정(free_channels.gemini prefer 정규식 순서, 같은 칸 안에서는 판 숫자 큰 것) → 나머지.
+    예: gemini-3.8-flash → 3.7 → 3.6 → 3.5 → 2.5-flash → gemini-flash-latest. 모델마다 무료 한도·붐비는 정도가 따로라, 하나가 바쁘면 다음 것."""
+    from app.modules.reference import free_llm as FL
+    c = FL.channels().get("gemini") or {}
+    avoid = [a.lower() for a in c.get("avoid") or []]
+    ids = [i for i in FL.models("gemini") if not any(a in i.lower() for a in avoid)]
+    out: list[str] = []
+    for pat in c.get("prefer") or []:
+        out += [i for i in sorted((i for i in ids if re.search(pat, i, re.I)), key=FL._ver, reverse=True) if i not in out and "gemma" not in i]
+    return out
+
+
 def _model() -> str:
-    """무료 통로 설정(config ai_providers.json free_channels.gemini prefer)대로 가장 새 Flash. 목록을 못 받으면 기본값."""
+    """가장 좋은 Gemini 모델 중 쉬지 않는 것. 모두 쉬면 '쉬는 중' (일꾼이 풀릴 때까지 기다림). 목록을 못 받으면 기본값."""
     try:
-        from app.modules.reference import free_llm as FL
         from app.modules.chat import models as M
-        mid = FL.choose("gemini")
-        if mid and not M.cooling(mid):
-            return mid
-        if mid:
-            raise YtError(f"Gemini({mid}) 가 잠시 쉬는 중입니다 — {M.cooling(mid)}")
+        ranked = _ranked()
+        for mid in ranked:
+            if not M.cooling(mid):
+                return mid
+        if ranked:
+            raise YtError(f"Gemini({ranked[0]} 외 {len(ranked) - 1}개) 가 모두 잠시 쉬는 중입니다 — {M.cooling(ranked[0])}")
     except YtError:
         raise
     except Exception:   # noqa: BLE001
