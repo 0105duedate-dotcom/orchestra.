@@ -61,13 +61,15 @@ def _backfill_step() -> bool:
     try:
         lenses.classify_saved(nid)
     except Exception as e:   # noqa: BLE001
+        msg = str(e)
+        STATE["error"] = f"분야 판정 #{nid}: {msg}"[:300]
+        STATE["running"] = None
+        if lenses.transient(msg):   # Gemini 가 쉬는 중·바쁨·한도 — 실패로 세지 않고 다음 바퀴에 (쉬는 동안은 부르지도 않음)
+            return False
         _failed_areas[nid] = _failed_areas.get(nid, 0) + 1
-        STATE["error"] = f"분야 판정 #{nid}: {e}"[:300]
-        if _failed_areas[nid] >= 3 or "쉬는 중" not in str(e) and "바쁩니다" not in str(e) and "한도" not in str(e):
-            lenses.mark_areas_failed(nid, str(e))
-        else:
-            STATE["running"] = None
-            return False      # 잠시 쉬었다 다음 바퀴에
+        if _failed_areas[nid] >= 3:
+            lenses.mark_areas_failed(nid, msg)
+        return False
     STATE["running"] = None
     return True
 
@@ -83,7 +85,7 @@ def _loop() -> None:
                 STATE["last"] = store.process(r)["id"]
                 STATE["running"] = None
                 continue          # 다음 것 바로
-            if _lens_step() or _backfill_step():
+            if _backfill_step() or _lens_step():   # 분야 판정 먼저 (판정이 렌즈를 정함)
                 continue
         except Exception as e:   # noqa: BLE001
             STATE["error"] = f"{type(e).__name__}: {e}"[:300]

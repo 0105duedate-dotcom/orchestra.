@@ -208,6 +208,8 @@ def plan(nid: int) -> list[str]:
     auto = [a for a, v in sorted(areas.items(), key=lambda kv: -float((kv[1] or {}).get("score") or 0))
             if a in LENS_AREAS and float((areas[a] or {}).get("score") or 0) >= LENS_MIN][:LENS_MAX_AUTO]
     pick = list(dict.fromkeys(forced + auto)) or ["기타"]
+    if auto:   # 예전에 판정 없이 만든 '기타' 렌즈(아직 안 끝난 것)는 치움
+        _x("DELETE FROM yt_lenses WHERE note_id = ? AND area = '기타' AND forced = 0 AND state != '완료'", (nid,))
     for a in pick:
         v = areas.get(a) or {}
         _x("INSERT OR IGNORE INTO yt_lenses (note_id, area, relevance, why, focus, forced) VALUES (?, ?, ?, ?, ?, ?)",
@@ -395,14 +397,21 @@ AREAS_GUIDE = ("분야마다 이 영상이 얼마나 쓸모 있는지 0~1 로: �
                "한 영상이 여러 분야에 닿을 수 있습니다(예: 엔비디아 리스크 → 금융 0.9, 보험 0.4). 억지로 높이지 말고, 거의 안 닿으면 0.1 이하.")
 
 
+def transient(msg: str) -> bool:
+    """곧 풀릴 오류 (Gemini 쉬는 중 · 바쁨 · 한도 · 연결) — 실패로 세지 않음."""
+    return store._resting(msg) or any(k in msg for k in ("바쁩니다", "한도", "연결하지 못함", "쉬는 중"))
+
+
 def needs_areas() -> Optional[int]:
+    """분야 판정이 없는 완료 영상 (v29.3 첫날: Gemini 가 쉬는 동안 '판정 실패'로 넘어간 것도 다시)."""
     r = _q("SELECT id, data FROM yt_notes WHERE state = '완료' ORDER BY id")
     for x in r:
         try:
-            if "areas" not in json.loads(x["data"] or "{}"):
-                return x["id"]
+            d = json.loads(x["data"] or "{}")
         except ValueError:
             continue
+        if "areas" not in d or (not d["areas"] and d.get("areas_error") and transient(d["areas_error"])):
+            return x["id"]
     return None
 
 
@@ -418,6 +427,7 @@ def classify_saved(nid: int) -> list[str]:
             row = c.execute("SELECT data FROM yt_notes WHERE id = ?", (nid,)).fetchone()
             d = json.loads(row["data"] or "{}")
             d["areas"] = areas
+            d.pop("areas_error", None)
             c.execute("UPDATE yt_notes SET data = ? WHERE id = ?", (json.dumps(d, ensure_ascii=False), nid))
     finally:
         c.close()
