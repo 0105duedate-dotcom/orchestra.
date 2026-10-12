@@ -356,7 +356,10 @@ def claim_next() -> Optional[dict]:
     try:
         with c:
             r = c.execute("SELECT l.* FROM yt_lenses l JOIN yt_notes n ON n.id = l.note_id WHERE l.state = '대기' AND n.state = '완료' "
-                          "AND (l.next_try IS NULL OR l.next_try <= ?) ORDER BY l.forced DESC, l.id LIMIT 1", (store._now(),)).fetchone()
+                          "AND (l.next_try IS NULL OR l.next_try <= ?) "
+                          # 분야 판정을 다시 기다리는 영상의 임시 '기타' 렌즈는 건너뜀 (판정이 끝나면 치워짐 — 한도를 아낌)
+                          "AND NOT (l.area = '기타' AND l.forced = 0 AND (n.data NOT LIKE '%\"areas\"%' OR n.data LIKE '%\"areas_error\"%')) "
+                          "ORDER BY l.forced DESC, l.id LIMIT 1", (store._now(),)).fetchone()
             if not r:
                 return None
             c.execute("UPDATE yt_lenses SET state = '도는 중', tries = tries + 1, updated_at = ? WHERE id = ?", (store._now(), r["id"]))
