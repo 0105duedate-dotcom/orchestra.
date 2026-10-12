@@ -92,7 +92,7 @@
     if (!j || (!j.running && !j.result && !j.error)) return "";
     if (j.running && j.kind === "다시 보기") return `⏳ '${esc(j.topic)}' ${esc(j.purpose)} — 점수 없는 그림을 Gemini 가 다시 보는 중 (${esc(j.started)} 시작)`;
     if (!j.running && j.result?.kind === "다시 보기") return `✓ '${esc(j.topic)}' ${esc(j.purpose)} — ${j.result.found}장 중 ${j.result.judged}장 점수 매김 (${esc(j.ended)})${(j.result.errors || []).length ? `<br><span class="error">${j.result.errors.map(esc).join(" / ")}</span>` : ""}`;
-    if (j.running) return `⏳ '${esc(j.topic)}' ${esc(j.purpose)} 그림을 모으는 중 (${esc(j.started)} 시작) — 찾기 → 미리보기 → Gemini 가 한 장씩 봅니다. 1~3분.`;
+    if (j.running) return `⏳ '${esc(j.topic)}' ${esc(j.purpose)} 그림을 모으는 중 (${esc(j.started)} 시작, 2~5분)${j.stage ? `<br>${esc(j.stage)}` : " — 찾기 → 미리보기 → Gemini 가 봅니다"}`;
     if (j.error) return `<span class="error">'${esc(j.topic)}' 모으기 실패: ${esc(j.error)}</span>`;
     const r = j.result;
     const q = r.queries || {};

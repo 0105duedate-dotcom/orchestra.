@@ -227,6 +227,8 @@
   LLM 이 쉬면 모든 주제가 같은 기본 배경 검색어 → 68장 중 서로 다른 그림 16장. 이제 ① 이미 모은 그림은 주제·용도·상태(버림 포함) 상관없이 다시 안 받음
   (출처 번호 · 미리보기 sha256 · dHash 64비트 해밍 ≤ 6 = 다른 곳·크기로 올라온 같은 사진, ref_images.phash 칸 — Pillow 필요, requirements 에 pillow)
   ② 새 그림이 모자라면 MAX_PAGES(5)쪽까지 넘김 ③ make_queries 가 그 주제에 쓴 검색어를 LLM 에 알려 다른 각도를 받고, LLM 이 없으면 덜 쓴 배경 모양 + 주제에 묶인 글의 영어 낱말
+  v29.5.1: 한 번 모으기가 6분 넘게 걸려(미리보기를 한 장씩 받음) '안 돈다'고 보였음 → 미리보기 6개씩 동시에 받기, 찾기 시간 SEARCH_BUDGET_S(150초) 상한,
+  collect(progress=…) 가 단계(① 검색어 ② n쪽 찾는 중·새 그림 k/24 ③ Gemini 보는 중)를 _IMG_JOB.stage 로 → 화면에 표시
   ④ 처음 열 때(_conn 첫 호출) 예전 중복은 채택한 것·처음 것만 남기고 후보는 '버림'(fit_reason '중복 — #id 와 같은 그림'). collect 결과에 skipped_seen·pages
 - 단상(v29.5, 병철 요청 2026-10-12 '내가 따로 쓴 단상들을 저장하고, 그 문체를 학습해서 초안'): app/modules/reference/musings.py · 화면 static/ref_musings.js(레퍼런스 '내 글 > 단상', #r-musings)
   표(스스로 만듦): ref_musings(title·body·written_on·tags JSON·source 직접/붙여넣기/파일·chars) · ref_musing_rules(category·rule·example·켜짐/꺼짐·created_by) · ref_musing_learns

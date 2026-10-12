@@ -459,8 +459,13 @@ def _save_thumb(url: str, got: Optional[tuple] = None) -> Optional[str]:
     return name
 
 
+SEARCH_BUDGET_S = 150    # 찾기·미리보기 받기에 쓰는 최대 시간 (그 뒤 Gemini 보기)
+
+
 def collect(topic: str, purpose: str = "내용", aspect: str = "4:5", detail: str = "", theme_id: Optional[int] = None,
-            per_query: int = 8, judge_top: int = 18) -> dict:
+            per_query: int = 8, judge_top: int = 18, progress=None) -> dict:
+    """progress(글): 화면에 지금 단계를 알림 (v29.5.1 — 오래 걸려 '안 돈다'고 보이던 것)."""
+    say = progress or (lambda _t: None)
     topic = (topic or "").strip()
     if not topic:
         raise ImageError("주제(또는 글 내용)를 적어 주세요")
@@ -473,7 +478,10 @@ def collect(topic: str, purpose: str = "내용", aspect: str = "4:5", detail: st
         if th:
             detail = th[0].get("description") or ""
     _conn().close()   # 지문 칸·예전 중복 정리 (처음 한 번)
+    say("① 검색어 만드는 중 (무료 LLM)")
     qs = make_queries(topic, detail, purpose)
+    from concurrent.futures import ThreadPoolExecutor
+    t0 = time.monotonic()
     want = per_query * 3
     seen = seen_sets()                    # 지금까지 모은 모든 그림 — 다시 받지 않음
     keys, files, hashes = set(seen["keys"]), set(seen["files"]), list(seen["hashes"])
@@ -483,10 +491,14 @@ def collect(topic: str, purpose: str = "내용", aspect: str = "4:5", detail: st
     ready = [x for x in sources() if x["ready"]]
     for page in range(1, MAX_PAGES + 1):   # 새 그림이 모자라면 다음 쪽으로
         got_any = False
+        if time.monotonic() - t0 > SEARCH_BUDGET_S:
+            errors.append(f"찾기 시간({SEARCH_BUDGET_S}초)을 넘겨 {len(keep)}장에서 멈춤")
+            break
         for s in ready:
             for q in qs["queries"]:
-                if len(keep) >= want:
+                if len(keep) >= want or time.monotonic() - t0 > SEARCH_BUDGET_S:
                     break
+                say(f"② 찾는 중 — {s['name']} {page}쪽 '{q}' · 새 그림 {len(keep)}/{want}장 · 이미 모은 것 {skipped}장 건너뜀")
                 try:
                     batch = SEARCH[s["name"]](q, aspect, per_query, page)
                 except (ImageError, KeyError, ValueError) as e:
@@ -495,6 +507,7 @@ def collect(topic: str, purpose: str = "내용", aspect: str = "4:5", detail: st
                     continue
                 finally:
                     time.sleep(0.4)
+                fresh = []
                 for it in batch:
                     if not (it.get("source_id") and it.get("thumb_url")):
                         continue
@@ -505,7 +518,10 @@ def collect(topic: str, purpose: str = "내용", aspect: str = "4:5", detail: st
                         skipped += 1
                         continue
                     keys.add(k)
-                    t = _fetch_thumb(it["thumb_url"])
+                    fresh.append(it)
+                with ThreadPoolExecutor(max_workers=6) as ex:   # 미리보기는 한꺼번에 받음 (한 장씩이면 몇 분)
+                    thumbs = list(ex.map(lambda it: _fetch_thumb(it["thumb_url"]), fresh))
+                for it, t in zip(fresh, thumbs):
                     if not t:
                         continue
                     if t[0] in files or _near(t[2], hashes):   # 같은 파일 또는 거의 같은 그림 (다른 곳·다른 크기로 올라온 같은 사진)
@@ -523,7 +539,7 @@ def collect(topic: str, purpose: str = "내용", aspect: str = "4:5", detail: st
         pages_used = page
         if len(keep) >= want or not got_any:
             break
-    uniq = keep
+    say(f"③ Gemini 가 그림 {min(len(keep), judge_top)}장을 보는 중 (6장씩, 한 번에 30초 안팎)")
     js = judge_many(keep[:judge_top], topic, detail, purpose, errors) + [None] * max(0, len(keep) - judge_top)
     saved = judged = 0
     for it, j in zip(keep, js):

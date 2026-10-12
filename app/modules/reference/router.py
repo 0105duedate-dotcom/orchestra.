@@ -877,7 +877,7 @@ def img_collect(b: ImgCollectIn):
 
     def work():
         try:
-            r = images.collect(b.topic, b.purpose, b.aspect, b.detail, b.theme_id)
+            r = images.collect(b.topic, b.purpose, b.aspect, b.detail, b.theme_id, progress=lambda t: _IMG_JOB.update({"stage": t}))
             _IMG_JOB.update({"result": r, "error": None})
         except Exception as e:   # noqa: BLE001
             _IMG_JOB.update({"result": None, "error": f"{type(e).__name__}: {e}"[:400]})
