@@ -107,9 +107,19 @@ class YtNotFound(YtError):
 
 # ---------------------------------------------------------------- DB
 
+_MIGRATED = False
+
+
 def _conn():
+    global _MIGRATED
     c = get_conn()
     c.executescript(SCHEMA)
+    if not _MIGRATED:   # v29.1: 채널 구독에서 들어온 영상 (yt_channels.id)
+        cols = {r[1] for r in c.execute("PRAGMA table_info(yt_notes)")}
+        if "channel_ref" not in cols:
+            c.execute("ALTER TABLE yt_notes ADD COLUMN channel_ref INTEGER")
+            c.commit()
+        _MIGRATED = True
     return c
 
 
@@ -436,7 +446,8 @@ def _clean(d: Any) -> dict:
 
 # ---------------------------------------------------------------- 넣기 · 처리 · 읽기
 
-def add(url: str, area: str, note: Optional[str] = None, created_by: str = "byeong", redo: bool = False) -> dict:
+def add(url: str, area: str, note: Optional[str] = None, created_by: str = "byeong", redo: bool = False,
+        channel_ref: Optional[int] = None) -> dict:
     """대기열에 넣음 (같은 영상·같은 분야가 있으면 그것을 돌려주고, redo 면 다시 요약)."""
     if area not in AREAS:
         raise YtError(f"분야는 {AREAS} 중 하나")
@@ -450,8 +461,8 @@ def add(url: str, area: str, note: Optional[str] = None, created_by: str = "byeo
         elif note and note != h.get("note"):
             _x("UPDATE yt_notes SET note = ?, updated_at = ? WHERE id = ?", (note, _now(), h["id"]))
         return {**get(h["id"], full=False), "existed": True}
-    nid = _x("INSERT INTO yt_notes (video_id, url, area, note, created_by) VALUES (?, ?, ?, ?, ?)",
-             (vid, watch_url(vid), area, (note or "").strip() or None, created_by))
+    nid = _x("INSERT INTO yt_notes (video_id, url, area, note, created_by, channel_ref) VALUES (?, ?, ?, ?, ?, ?)",
+             (vid, watch_url(vid), area, (note or "").strip() or None, created_by, channel_ref))
     return {**get(nid, full=False), "existed": False}
 
 
@@ -459,7 +470,8 @@ def claim_next() -> Optional[dict]:
     c = _conn()
     try:
         with c:
-            r = c.execute("SELECT * FROM yt_notes WHERE state = '대기' AND (next_try IS NULL OR next_try <= ?) ORDER BY id LIMIT 1",
+            r = c.execute("SELECT * FROM yt_notes WHERE state = '대기' AND (next_try IS NULL OR next_try <= ?) "
+                          "ORDER BY (channel_ref IS NOT NULL), id LIMIT 1",   # 병철이 직접 넣은 것 먼저, 채널 구독은 뒤에
                           (_now(),)).fetchone()
             if not r:
                 return None

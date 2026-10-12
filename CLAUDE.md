@@ -446,6 +446,14 @@
   - 화면: window.ytUI.mount(el, 분야|null). 금융 ⑦ 유튜브 요약(#fv-youtube) · 레퍼런스 '자료 → 유튜브 요약'(#r-youtube) · 문제 정의 접는 칸 · 보험 탭 칸 · 대시보드 '유튜브 요약'(모든 분야, 접힘) —
     data-yt-area 를 단 칸은 youtube.js 가 저절로(details 는 처음 열 때). 카드 → 요약·개념 풀이·구간별 내용(시각 링크 &t=)·주장과 근거·숫자·분야 칸·메모·질문
   - MCP add_youtube_video(url, area, note, wait_s) · get_youtube_note · search_youtube_notes(query, area, ticker) · ask_youtube_note — AI 대화 CORE 에 add_youtube_video·search_youtube_notes
+  - 채널 구독(v29.1, 병철 '자동으로 내가 지정한 채널의 영상을 읽고 정리', channels.py): 채널마다 공개 RSS https://www.youtube.com/feeds/videos.xml?channel_id=UC…(키 없음, 최근 15개).
+    채널 주소(@핸들·/channel/UC…·/c/·/user/·그 채널 영상 주소 → oEmbed author_url)를 채널 페이지 canonical/externalId 로 UC 번호로 바꿈(resolve).
+    표 yt_channels(channel_id UNIQUE, area, note→영상 메모, keywords 제목 거르기 쉼표, skip_shorts(링크 /shorts/), per_check 1~5, enabled, last_check·last_error·last_new) ·
+    yt_channel_videos(채널·영상마다 넣음/건너뜀 + 이유, note_id). 구독할 때 피드의 기존 영상은 '구독하기 전' 건너뜀, 최근 backfill(0~5)편만 바로.
+    확인(check): 처음 보는 영상 → 거르기 → 최근 것부터 per_check 편, 나머지 '한 번 확인에 n편까지' 건너뜀. 하루 채널 영상 합계 DAILY_MAX(.env ORCHESTRA_YT_DAILY_MAX, 기본 12)를 넘으면
+    '본 것'으로 적지 않고 내일. 일꾼이 5분마다 due(마지막 확인이 CHECK_EVERY_H(.env ORCHESTRA_YT_CHANNEL_HOURS, 기본 3)시간 넘은 켜진 채널)를 확인. yt_notes.channel_ref(ALTER 로 더함),
+    대기열은 병철이 직접 넣은 것 먼저. API /api/youtube/channels(GET ?area · POST · PATCH/DELETE /{cid} · POST /{cid}/check · GET /{cid}/videos — '/{nid}' 보다 먼저).
+    화면: youtube.js 칸마다 '구독 채널'(접힘) — 구독 칸·채널 카드(지금 확인·끄기·본 영상·구독 끊기, 끊어도 요약은 남음), 영상 카드에 '채널 자동'. MCP add_youtube_channel · list_youtube_channels
 
 ## 기억 저장소 (모든 모듈의 바닥)
 - notes 테이블. 반드시 app/core/memory.py 함수로만 읽고 쓴다

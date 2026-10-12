@@ -68,7 +68,8 @@ mcp = MCPServer(
         "영어 에세이 공장(v21): 모으기·Jev 분류·조합·무료 모델 초고는 서버가 하루 한 번 스스로 한다. Claude 는 검토만 — "
         "essay_review_plan 으로 주제 없는 글(새 주제 제안 set_theme → essay_reclassify)과 문체 정리(draft_plan.reviews)를 본다. Claude 는 초고를 쓰지 않는다(병철이 직접 부탁할 때만)."
         " 유튜브(v29): 병철이 유튜브 주소를 주며 정리를 부탁하면 add_youtube_video(분야 고르기) — Gemini 가 영상을 직접 보고 요약해 yt_notes 에 저장한다. "
-        "금융·레퍼런스·보험·문제 정의 일을 할 때 search_youtube_notes 로 저장한 영상 요약도 자료로 찾는다(영상의 주장은 출처와 함께, 사실 확인은 따로)."
+        "금융·레퍼런스·보험·문제 정의 일을 할 때 search_youtube_notes 로 저장한 영상 요약도 자료로 찾는다(영상의 주장은 출처와 함께, 사실 확인은 따로). "
+        "채널을 지정해 자동 정리를 부탁하면 add_youtube_channel(서버가 3시간마다 새 영상을 요약)."
     ),
 )
 
@@ -1543,6 +1544,32 @@ def ask_youtube_note(
     r = _yt(yt.ask, note_id, question, rewatch)
     return {"id": note_id, "answer": (r["data"].get("qa") or [{}])[-1]}
 
+
+
+@mcp.tool()
+def add_youtube_channel(
+    channel: Annotated[str, Field(description="채널 주소(youtube.com/@이름 · /channel/UC…) · @핸들 · 또는 그 채널의 영상 주소")],
+    area: Annotated[YtArea, Field(description="이 채널의 새 영상을 어느 분야로 정리할까")],
+    note: Annotated[Optional[str], Field(description="이 채널에서 특히 볼 것 (영상마다 메모로 넘어감)")] = None,
+    keywords: Annotated[Optional[str], Field(description="제목에 이 말(쉼표로 여럿) 중 하나가 있을 때만 — 비우면 모두")] = None,
+    skip_shorts: Annotated[bool, Field(description="쇼츠는 빼기")] = True,
+    per_check: Annotated[int, Field(ge=1, le=5, description="한 번 확인(3시간마다)에 최대 몇 편")] = 2,
+    backfill: Annotated[int, Field(ge=0, le=5, description="구독하면서 최근 몇 편은 바로 요약할까")] = 1,
+) -> dict:
+    """유튜브 채널 구독 — 서버가 3시간마다 채널 피드를 보고 새 영상을 Gemini 요약 대기열에 넣는다. 병철이 채널을 지정해 자동 정리를 부탁할 때."""
+    from app.modules.youtube import channels as ych
+    r = _yt(ych.add, channel, area, note, keywords, skip_shorts, per_check, backfill)
+    return {k: r.get(k) for k in ("id", "title", "channel_id", "url", "area", "note", "keywords", "skip_shorts", "per_check", "counts")}
+
+
+@mcp.tool()
+def list_youtube_channels(area: Annotated[Optional[YtArea], Field(description="분야로 거르기")] = None) -> dict:
+    """구독한 유튜브 채널 목록 (마지막 확인·넣은 영상 수·요약 완료 수)."""
+    from app.modules.youtube import channels as ych
+    r = _yt(ych.listing, area)
+    return {"every_h": r["every_h"], "daily_max": r["daily_max"], "today": r["today"],
+            "items": [{k: x.get(k) for k in ("id", "title", "url", "area", "note", "keywords", "enabled", "last_check", "last_error", "counts", "done")}
+                      for x in r["items"]]}
 
 
 if __name__ == "__main__":

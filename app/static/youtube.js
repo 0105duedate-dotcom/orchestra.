@@ -118,7 +118,7 @@
         <img loading="lazy" alt="" src="${esc(r.thumb_url || `https://i.ytimg.com/vi/${r.video_id}/mqdefault.jpg`)}">
         <div class="ytmeta">
           <div class="ytt1">${title}</div>
-          <div class="tiny">${esc(r.channel || "")}${r.duration_min ? ` · ${Math.round(r.duration_min)}분` : ""} · <span class="ytarea">${esc(r.area)}</span> · ${stateBadge(r.state)} · ${esc(when(r.done_at || r.created_at))}${r.n_qa ? ` · 질문 ${r.n_qa}` : ""}</div>
+          <div class="tiny">${esc(r.channel || "")}${r.duration_min ? ` · ${Math.round(r.duration_min)}분` : ""} · <span class="ytarea">${esc(r.area)}</span> · ${stateBadge(r.state)} · ${esc(when(r.done_at || r.created_at))}${r.n_qa ? ` · 질문 ${r.n_qa}` : ""}${r.channel_ref ? ` · <span class="ytauto" title="구독 채널에서 저절로">채널 자동</span>` : ""}</div>
           ${r.one_line ? `<div class="yt1">${esc(r.one_line)}</div>` : r.state === "실패" ? `<div class="error">${esc(r.error || "")}</div>` : r.state === "대기" && r.error ? `<div class="tiny">다시 할 차례 기다림 — ${esc(r.error)}</div>` : ""}
           ${(r.tickers || []).length ? `<div class="ytchips">${r.tickers.map(t => `<span class="ytchip">${esc(t)}</span>`).join("")}</div>` : ""}
         </div>
@@ -147,7 +147,23 @@
           <b>② 정리</b> 분야마다 뽑는 칸이 다릅니다 — 금융: 사실·의견·전망을 나누고 숫자·티커(사라·팔라는 영상의 주장으로만) /
           보험: 계리 개념을 기초부터, 실무 단계·식·연습 문제 / 레퍼런스: 사유의 흐름·작품·이어질 주제·카드뉴스 흐름 / 문제 정의: 피해·손실·빈도·심도·보험 단서.
           <b>③ 저장</b> 요약은 orchestra DB(yt_notes)와 기억 저장소에 한 줄. AI 대화의 모든 모델과 Cowork 도 <code>search_youtube_notes</code> 로 찾아 씁니다.
-          <b>④ 질문</b> 보통은 저장한 정리본으로 답(몇 초), 정리본에 없으면 '영상 다시 보고'.</p></details>
+          <b>④ 질문</b> 보통은 저장한 정리본으로 답(몇 초), 정리본에 없으면 '영상 다시 보고'.
+          <b>⑤ 채널 구독</b> 채널마다 공개 RSS 피드(키 없음)를 3시간마다 읽어 새 영상만 저절로 ①~③. 구독할 때 이미 있던 영상은 건너뛰고(원하면 최근 몇 편만),
+          한 번 확인에 채널당 최대 몇 편·하루 합계 한도·쇼츠 빼기·제목 거르기 말로 무료 한도를 아낍니다.</p></details>
+        <details class="ytchan"><summary><b class="tiny">구독 채널</b> <span class="tiny ytchsum"></span></summary>
+          <div class="ytchadd">
+            <input type="text" class="ytchurl" placeholder="채널 주소(youtube.com/@이름) · @핸들 · 그 채널의 영상 주소">
+            ${all ? `<select class="ytcharea" aria-label="분야">${AREAS.map(a => `<option${a === "기타" ? " selected" : ""}>${a}</option>`).join("")}</select>` : ""}
+            <input type="text" class="ytchnote" placeholder="(선택) 이 채널에서 특히 볼 것">
+            <input type="text" class="ytchkw" placeholder="(선택) 제목 거르기 말 — 쉼표로, 예) 실적, 금리">
+            <label class="tiny"><input type="checkbox" class="ytchshorts" checked> 쇼츠 빼기</label>
+            <label class="tiny">한 번에 <input type="number" class="ytchper" value="2" min="1" max="5" style="width:46px">편</label>
+            <label class="tiny">지금 최근 <input type="number" class="ytchback" value="1" min="0" max="5" style="width:46px">편도</label>
+            <button type="button" class="send ytchgo">구독</button>
+          </div>
+          <div class="tiny ytchmsg"></div>
+          <div class="ytchlist"></div>
+        </details>
         <div class="row ytfilter">
           ${all ? `<div class="filters ytareas" role="group" aria-label="분야"></div>` : ""}
           <input type="search" class="ytq" placeholder="제목·요약·내용에서 찾기">
@@ -176,6 +192,70 @@
         : `<p class="tiny">아직 저장한 영상 요약이 없습니다. 위에 주소를 넣고 [요약하기].</p>`;
       if (openId && items.some(r => r.id === openId)) openDetail(openId, false);
       if (d.busy && el.offsetParent !== null) timer = setTimeout(load, 6000);
+    }
+
+    function chanHtml(c) {
+      const n = c.counts || {};
+      return `<div class="ytch${c.enabled ? "" : " off"}" data-ch="${c.id}">
+        <div class="row"><a href="${esc(c.url)}" target="_blank" rel="noopener"><b>${esc(c.title || c.handle || c.channel_id)}</b></a>
+          ${all ? `<span class="ytarea tiny">${esc(c.area)}</span>` : ""}
+          <span class="tiny">넣음 ${n["넣음"] || 0} · 요약 ${c.done} · 건너뜀 ${n["건너뜀"] || 0}${c.last_check ? ` · 마지막 확인 ${esc(when(c.last_check))}` : ""}${c.enabled ? "" : " · <b>꺼짐</b>"}</span></div>
+        ${c.note || c.keywords ? `<div class="tiny">${c.note ? `볼 것: ${esc(c.note)}` : ""}${c.note && c.keywords ? " · " : ""}${c.keywords ? `거르기 말: ${esc(c.keywords)}` : ""}${c.skip_shorts ? " · 쇼츠 뺌" : ""} · 한 번에 ${c.per_check}편</div>` : `<div class="tiny">${c.skip_shorts ? "쇼츠 뺌 · " : ""}한 번에 ${c.per_check}편</div>`}
+        ${c.last_error ? `<div class="tiny error">${esc(c.last_error)}</div>` : ""}
+        <div class="btns"><button type="button" class="mini" data-chact="check">지금 확인</button>
+          <button type="button" class="mini" data-chact="toggle">${c.enabled ? "끄기" : "켜기"}</button>
+          <button type="button" class="mini" data-chact="videos">본 영상</button>
+          <button type="button" class="mini danger" data-chact="del" title="구독만 끊음 — 만든 요약은 남음">구독 끊기</button></div>
+        <div class="ytchvids" hidden></div>
+      </div>`;
+    }
+
+    async function loadChannels() {
+      try {
+        const d = await api(`${BASE}/channels?${new URLSearchParams({ area: area || "" })}`);
+        $(".ytchsum").textContent = `${d.items.length}개 · ${d.every_h}시간마다 확인 · 오늘 채널 영상 ${d.today}/${d.daily_max}편`;
+        $(".ytchlist").innerHTML = d.items.length ? d.items.map(chanHtml).join("") : `<p class="tiny">아직 구독한 채널이 없습니다.</p>`;
+      } catch (err) { $(".ytchlist").innerHTML = `<p class="error">${esc(err.message)}</p>`; }
+    }
+
+    async function addChannel() {
+      const url = $(".ytchurl").value.trim();
+      if (!url) { $(".ytchmsg").textContent = "채널 주소나 @핸들을 적어 주세요."; return; }
+      $(".ytchgo").disabled = true; $(".ytchmsg").textContent = "채널을 찾는 중…";
+      try {
+        const c = await api(`${BASE}/channels`, { method: "POST", body: {
+          url, area: all ? $(".ytcharea").value : area, note: $(".ytchnote").value.trim() || null, keywords: $(".ytchkw").value.trim() || null,
+          skip_shorts: $(".ytchshorts").checked, per_check: Number($(".ytchper").value) || 2, backfill: Number($(".ytchback").value) || 0 } });
+        $(".ytchmsg").innerHTML = `<b>${esc(c.title || "")}</b> 구독 — 최근 ${(c.counts || {})["넣음"] || 0}편은 바로 요약 대기열에, 나머지 ${(c.counts || {})["건너뜀"] || 0}편은 이미 있던 영상이라 건너뜀.`;
+        for (const k of [".ytchurl", ".ytchnote", ".ytchkw"]) $(k).value = "";
+        await loadChannels(); await load();
+      } catch (err) { $(".ytchmsg").innerHTML = `<span class="error">${esc(err.message)}</span>`; }
+      finally { $(".ytchgo").disabled = false; }
+    }
+
+    async function onChannel(e) {
+      const b = e.target.closest("[data-chact]"); if (!b) return;
+      const box = b.closest("[data-ch]"), id = box.dataset.ch, act = b.dataset.chact;
+      try {
+        if (act === "check") {
+          b.disabled = true; b.textContent = "확인 중…";
+          const r = await api(`${BASE}/channels/${id}/check`, { method: "POST" });
+          $(".ytchmsg").innerHTML = r.error ? `<span class="error">${esc(r.error)}</span>` : `${esc(r.title || "")}: 새 영상 ${r.new}편 → 요약 대기열 ${r.queued}편${r.skipped ? ` · 건너뜀 ${r.skipped}` : ""}${r.held ? ` · 오늘 한도로 내일 ${r.held}` : ""}`;
+          await loadChannels(); await load();
+        } else if (act === "toggle") {
+          await api(`${BASE}/channels/${id}`, { method: "PATCH", body: { enabled: b.textContent === "켜기" } }); await loadChannels();
+        } else if (act === "del") {
+          if (!confirm("이 채널 구독을 끊을까요? (이미 만든 요약은 남습니다)")) return;
+          await api(`${BASE}/channels/${id}`, { method: "DELETE" }); await loadChannels();
+        } else if (act === "videos") {
+          const v = box.querySelector(".ytchvids");
+          if (!v.hidden) { v.hidden = true; return; }
+          const rows = await api(`${BASE}/channels/${id}/videos`);
+          v.innerHTML = rows.length ? `<ul>${rows.map(x => `<li><span class="ytk">${esc(x.state)}</span> <a href="https://www.youtube.com/watch?v=${esc(x.video_id)}" target="_blank" rel="noopener">${esc(x.title || x.video_id)}</a>
+            <span class="tiny">${esc((x.published || "").slice(0, 10))}${x.reason ? ` · ${esc(x.reason)}` : ""}${x.note_state ? ` · 요약 ${esc(x.note_state)}` : ""}</span></li>`).join("")}</ul>` : `<p class="tiny">아직 없음</p>`;
+          v.hidden = false;
+        }
+      } catch (err) { $(".ytchmsg").innerHTML = `<span class="error">${esc(err.message)}</span>`; b.disabled = false; }
     }
 
     async function openDetail(id, toggle = true) {
@@ -208,6 +288,9 @@
     }
 
     $(".ytgo").addEventListener("click", add);
+    $(".ytchgo").addEventListener("click", addChannel);
+    $(".ytchlist").addEventListener("click", onChannel);
+    $(".ytchan").addEventListener("toggle", () => { if ($(".ytchan").open) loadChannels(); });
     $(".yturl").addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
     let qt = null;
     $(".ytq").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(() => { q = $(".ytq").value.trim(); load(); }, 300); });
@@ -252,6 +335,7 @@
     const api_ = { load, el };
     el._yt = api_;
     load();
+    loadChannels();
     return api_;
   }
 

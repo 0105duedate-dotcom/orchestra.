@@ -1217,3 +1217,18 @@ nav a.memtab { margin-left: auto; }
   .ytadd > * { flex: 1 1 100%; }
 }
 .ytbar .danger { padding: 3px 8px; font-size: 11px; }
+/* 유튜브 채널 구독 (v29.1) */
+.ytchan { border: 1px dashed var(--line); border-radius: 4px; padding: 4px 8px; }
+.ytchan > summary { cursor: pointer; }
+.ytchadd { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+.ytchadd .ytchurl { flex: 2 1 240px; min-width: 0; }
+.ytchadd .ytchnote, .ytchadd .ytchkw { flex: 1 1 160px; min-width: 0; }
+.ytchlist { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 6px; }
+.ytch { border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; background: var(--paper); display: flex; flex-direction: column; gap: 3px; }
+.ytch.off { opacity: .6; }
+.ytch .row { flex-wrap: wrap; gap: 6px; }
+.ytch a { color: var(--ink); text-decoration: none; }
+.ytch .btns { display: flex; gap: 4px; flex-wrap: wrap; }
+.ytch .btns .danger { padding: 3px 8px; font-size: 11px; }
+.ytchvids ul { margin: 4px 0; padding-left: 16px; font-size: 12px; }
+.ytauto { color: var(--gold); }

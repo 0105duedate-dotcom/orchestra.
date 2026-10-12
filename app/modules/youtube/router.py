@@ -4,7 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
-from app.modules.youtube import store, worker
+from app.modules.youtube import channels, store, worker
 
 router = APIRouter(prefix="/api/youtube", tags=["유튜브 요약"])
 
@@ -47,6 +47,65 @@ def add_note(b: AddIn):
     r = _g(store.add, b.url, b.area, b.note, "byeong", b.redo)
     worker.wake()
     return r
+
+
+# ---- 채널 구독 (v29.1) — '/{nid}' 보다 먼저
+
+class ChannelIn(BaseModel):
+    url: str = Field(min_length=2, max_length=300, description="@핸들 · 채널 주소 · 그 채널의 영상 주소")
+    area: str = "기타"
+    note: Optional[str] = Field(None, max_length=2000)
+    keywords: Optional[str] = Field(None, max_length=300)
+    skip_shorts: bool = True
+    per_check: int = Field(2, ge=1, le=5)
+    backfill: int = Field(1, ge=0, le=5)
+
+
+class ChannelPatch(BaseModel):
+    area: Optional[str] = None
+    note: Optional[str] = Field(None, max_length=2000)
+    keywords: Optional[str] = Field(None, max_length=300)
+    skip_shorts: Optional[bool] = None
+    per_check: Optional[int] = Field(None, ge=1, le=5)
+    enabled: Optional[bool] = None
+
+
+@router.get("/channels")
+def list_channels(area: str = ""):
+    out = _g(channels.listing, area or None)
+    out["worker"] = dict(worker.STATE)
+    return out
+
+
+@router.post("/channels", status_code=201)
+def add_channel(b: ChannelIn):
+    r = _g(channels.add, b.url, b.area, b.note, b.keywords, b.skip_shorts, b.per_check, b.backfill)
+    worker.wake()
+    return r
+
+
+@router.patch("/channels/{cid}")
+def patch_channel(cid: int, p: ChannelPatch):
+    return _g(channels.update, cid, **p.model_dump(exclude_unset=True))
+
+
+@router.delete("/channels/{cid}", status_code=204)
+def delete_channel(cid: int):
+    _g(channels.delete, cid)
+    return Response(status_code=204)
+
+
+@router.post("/channels/{cid}/check")
+def check_channel(cid: int):
+    r = _g(channels.check, cid)
+    worker.wake()
+    return r
+
+
+@router.get("/channels/{cid}/videos")
+def channel_videos(cid: int, limit: int = Query(20, ge=1, le=100)):
+    _g(channels.get, cid)
+    return channels.recent(cid, limit)
 
 
 @router.get("/{nid}")
