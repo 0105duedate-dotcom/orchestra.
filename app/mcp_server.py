@@ -36,6 +36,7 @@ from app.modules.reference import drafts as ref_drafts  # noqa: E402
 from app.modules.reference import essays as ref_essays  # noqa: E402
 from app.modules.reference import instagram as ref_instagram  # noqa: E402
 from app.modules.reference import links as ref_links  # noqa: E402
+from app.modules.reference import musings as ref_musings  # noqa: E402
 from app.modules.reference import reading as ref_reading  # noqa: E402
 from app.modules.reference import themes as ref_themes  # noqa: E402
 from app.modules.reference import store as refs  # noqa: E402
@@ -795,6 +796,22 @@ def style_profile(form: Annotated[Optional[PieceForm], Field(description="에세
     """문체 장부 한 장 — 초고를 쓰기 전에 읽는다: 켜진 규칙(rules), 병철 글과 Claude 초고의 버릇 숫자 비교(numbers: 늘릴 것·줄일 것),
     병철이 자주 바꾼 말(substitutions), 최근에 고친 문장 예시, 열린·지난 메모, 고친 정도 추이(trend: 낮아질수록 초고가 병철 문체에 가까움)."""
     return _ref(ref_drafts.style_profile, form)
+
+
+@mcp.tool()
+def musing_style(
+    query: Annotated[Optional[str], Field(description="(선택) 이 말과 닮은 단상을 견본으로 몇 편 함께 돌려줌")] = None,
+) -> dict:
+    """병철이 따로 쓴 단상에서 배운 문체 (v29.5, 읽기만): rules(켜진·꺼진 규칙과 예문), summary(문체 큰 그림), numbers(버릇 숫자 평균),
+    phrases(자주 쓰는 두 어절), endings(끝맺음 비율), n(단상 수). query 를 주면 samples(닮은 단상 원문 몇 편).
+    병철 대신 글을 쓸 때 이것을 따른다. 단상은 병철의 글 — 대신 쓰거나 저장하지 않는다(그런 도구는 없음)."""
+    pf = ref_musings.profile()
+    last = ref_musings.last_learn()
+    out = {"n": pf["n"], "summary": (last or {}).get("summary"), "rules": ref_musings.rules(), "numbers": pf["numbers"],
+           "phrases": pf["phrases"], "endings": pf["endings"], "length": pf["length"]}
+    if query:
+        out["samples"] = ref_musings.samples(query, k=3, max_chars=4000)
+    return out
 
 
 @mcp.tool()

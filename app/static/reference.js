@@ -86,7 +86,7 @@
     // 찾기·거르기·주제 조합 = 게시물 안. '디자인 모음 · 가져오기' 화면은 v29 에서 뺌 (병철 2026-10-12 — Meta 가 활용 불가)
     $("r-filter").hidden = $("r-combo").hidden = v !== "posts";
     $("r-readqp").hidden = v !== "essays";   // 읽어 줘 대기열 (예전엔 '가져오기' 안, v29 에서 영어 에세이 화면으로)
-    for (const k of ["themes", "saved", "map", "essays", "drafts", "style", "judgment", "images", "youtube"]) $(`r-${k}`).hidden = v !== k;
+    for (const k of ["themes", "saved", "map", "essays", "drafts", "style", "judgment", "images", "youtube", "musings"]) $(`r-${k}`).hidden = v !== k;
     if (v === "judgment") window.judgmentUI?.mount($("r-judgment"), "레퍼런스");   // judgment.js (v18)
     if (v === "youtube") window.ytUI?.mount($("r-youtube-m"), "레퍼런스");   // youtube.js (v29)
     if (v === "content") renderLinks();

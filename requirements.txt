@@ -6,3 +6,4 @@ mcp>=2,<3
 httpx
 python-docx
 claude-agent-sdk
+pillow

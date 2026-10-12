@@ -223,6 +223,21 @@
   v29(병철 2026-10-12 '인스타그램의 디자인 모음 및 가져오기는 메타가 활용 불가능하니 지워도 될 듯'): '디자인 모음 · 가져오기' 화면(#r-design·#r-import·#r-drop, 이미지 올리기·Ctrl+V)을 화면에서 뺌.
   서버 API(/import·/fetch·/inbox·/design-groups·/watcher)·inbox 자동 가져오기·MCP 도구는 그대로(지운 화면은 커밋 a23f7f9 의 index.html·reference.js).
   '읽어 줘 대기열'(#r-readq)은 영어 에세이 화면 위 칸(#r-readqp)으로 옮김. 찾기·거르기·수집 묶음(#r-filter)·주제 조합(#r-combo)은 '게시물' 화면에만. 좁은 화면은 왼쪽 목록이 위 가로줄로
+  v29.5(병철 2026-10-12 '이미지가 겹치는 게 너무 잦다 — 이전 이미지를 뺀 나머지만'): 원인 = 겹침 거르기가 같은 주제·용도 안에서만, 검색은 늘 첫 쪽,
+  LLM 이 쉬면 모든 주제가 같은 기본 배경 검색어 → 68장 중 서로 다른 그림 16장. 이제 ① 이미 모은 그림은 주제·용도·상태(버림 포함) 상관없이 다시 안 받음
+  (출처 번호 · 미리보기 sha256 · dHash 64비트 해밍 ≤ 6 = 다른 곳·크기로 올라온 같은 사진, ref_images.phash 칸 — Pillow 필요, requirements 에 pillow)
+  ② 새 그림이 모자라면 MAX_PAGES(5)쪽까지 넘김 ③ make_queries 가 그 주제에 쓴 검색어를 LLM 에 알려 다른 각도를 받고, LLM 이 없으면 덜 쓴 배경 모양 + 주제에 묶인 글의 영어 낱말
+  ④ 처음 열 때(_conn 첫 호출) 예전 중복은 채택한 것·처음 것만 남기고 후보는 '버림'(fit_reason '중복 — #id 와 같은 그림'). collect 결과에 skipped_seen·pages
+- 단상(v29.5, 병철 요청 2026-10-12 '내가 따로 쓴 단상들을 저장하고, 그 문체를 학습해서 초안'): app/modules/reference/musings.py · 화면 static/ref_musings.js(레퍼런스 '내 글 > 단상', #r-musings)
+  표(스스로 만듦): ref_musings(title·body·written_on·tags JSON·source 직접/붙여넣기/파일·chars) · ref_musing_rules(category·rule·example·켜짐/꺼짐·created_by) · ref_musing_learns
+  넣기: 한 편씩 / 여러 편 '---' 로 나눠 붙여넣기(각 편 첫 줄 '제목: …' '날짜: …') / .txt·.md·.docx 파일. 같은 본문은 거절
+  문체(머신러닝 아님): ① 버릇 숫자 style.mean_metrics ② 자주 쓰는 말(단상 둘 이상에 나온 두 어절) ③ 규칙 — free_llm.ask_json 이 단상(최근부터 14,000자)을 읽고 8~14개
+  (규칙 + 실제 예문). 다시 배우면 모델이 적은 켜진 규칙만 바꾸고 병철이 적거나 고친 규칙(created_by byeong)·꺼 둔 규칙은 남김. 3편 이상 + 새 단상 3편마다 저절로(뒤에서)
+  초안: musings.draft(prompt, 단상|에세이, continue_ids, writer) → 영어 에세이 공장의 무료 작가(essay_writer.pick/_call, 막히면 다음) 가 DRAFT_GUIDE + style_section
+  (요약·규칙·버릇 숫자·자주 쓰는 말) + 견본 단상(부탁과 2글자 조각 코사인으로 가장 닮은 것 + 최근 것, 원문) + 이어 쓸 단상을 읽고 씀 → drafts.save_claude_version(form 에세이,
+  request_note '[단상 문체 · 형식] 부탁') → '초고' 화면에서 고치고 워드 저장. 단상 규칙은 essay_writer.style_block·ai_engine._style_hint 에도 들어감.
+  API /api/references/musings (GET 목록 · POST · /bulk · /file · /style · /learn · /job · /draft · /rules · /{id} PATCH·DELETE) — '/{ref_id}' 보다 먼저.
+  MCP musing_style(읽기만, query 주면 닮은 단상 견본). AI 는 단상을 대신 쓰거나 저장하지 않는다
 - reference: 인스타 인기 게시물을 '디자인'과 '내용' 두 겹으로 저장하고, 디자인끼리 모으고, 다른 주제끼리 내용을 이어 새 게시물로 재조립한다
   - 주제: 영화 · 철학 · 음악 · 책 (db.REF_TOPICS). Meta가 3일마다 주제별 인기순 10개(총 40개)를 JSON 으로 준다
   - 코드: app/modules/reference/ — collect.py(JSON·엑셀 수집), store.py(저장·검색·무작위 조합), links.py(디자인 모음·내용 연결·연결 조합),

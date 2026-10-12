@@ -1260,3 +1260,12 @@ nav a.memtab { margin-left: auto; }
 .ytsrc { color: var(--indigo); }
 .ytplwrap { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; }
 .ytplsel { max-width: 260px; }
+/* 레퍼런스 '단상' (v29.5) */
+.mucard { border-top: 1px solid var(--line); padding: 8px 0; }
+.mucard.on { background: color-mix(in srgb, var(--pine) 7%, transparent); }
+.mucard .mubody { white-space: pre-wrap; font-family: var(--serif); font-size: 14px; line-height: 1.8; margin-top: 4px; }
+.murule { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; padding: 5px 0; border-top: 1px dashed var(--line); }
+.murule.off { opacity: .5; }
+.murule .mutext { flex: 1; min-width: 200px; outline: none; border-bottom: 1px dotted transparent; }
+.murule .mutext:focus { border-bottom-color: var(--pine); }
+#mu-tagbar button[aria-pressed=true] { background: var(--ink); color: var(--paper); }

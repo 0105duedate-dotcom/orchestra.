@@ -12,6 +12,14 @@
      '이 글의 카드뉴스 {배경/내용 그림}으로 맞나'를 0~10점 + 이유 한 문장(+ 배경이면 글자를 얹을 빈 공간이 있나)으로 받는다.
   5) 저장 — ref_images 표: 출처·작가·라이선스·저작자 표시 문구·점수·이유·상태(후보/채택/버림).
 화면: 레퍼런스 탭 '이미지 모음'. 하루 한 번(영어 에세이 공장 run_day 끝) 아직 이미지가 적은 주제 2개를 채운다.
+
+v29.5 (병철 2026-10-12 '이미지가 겹치는 게 너무 잦다 — 이전 이미지를 뺀 나머지만'):
+  예전엔 같은 주제·용도 안에서만 겹침을 걸렀고, 검색은 늘 첫 쪽만 봤고, 무료 LLM 이 쉬면 모든 주제가 같은 기본 배경 검색어를 써서
+  68장 중 서로 다른 그림이 16장뿐이었다. 이제
+  ① 이미 모은 그림은 주제·용도·상태(버림 포함)와 상관없이 다시 받지 않는다 — 출처 번호 · 같은 파일(sha256) · 거의 같은 그림(dHash 해밍 거리 ≤ 6)
+  ② 새 그림이 모자라면 다음 쪽(최대 5쪽)까지 넘겨 찾는다
+  ③ 검색어: 이 주제에 이미 쓴 검색어는 피하라고 LLM 에 알려 주고, LLM 이 없을 때의 기본 배경 검색어도 덜 쓴 것부터 고른다
+  ④ 예전에 겹쳐 들어온 그림은 처음 것(또는 채택한 것)만 남기고 나머지를 '버림'(이유: 중복)
 """
 from __future__ import annotations
 
@@ -67,6 +75,9 @@ CREATE TABLE IF NOT EXISTS ref_images (
 );
 CREATE INDEX IF NOT EXISTS ref_images_topic ON ref_images(topic, purpose);
 """
+MAX_PAGES = 5            # 새 그림이 모자라면 몇 쪽까지 넘겨 볼까
+NEAR_DUP = 6             # dHash(64비트) 해밍 거리가 이 이하면 같은 그림으로 봄
+_MIGRATED = {"done": False}
 LICENSE_NOTE = {
     "cc0": "CC0 — 저작권 없음, 표시 없이 자유롭게", "pdm": "퍼블릭 도메인 — 자유롭게",
     "by": "CC BY — 게시할 때 저작자 표시 문구를 함께", "by-sa": "CC BY-SA — 저작자 표시 + 고친 그림도 같은 라이선스로",
@@ -87,6 +98,16 @@ class ImageNotFound(ImageError):
 def _conn():
     c = get_conn()
     c.executescript(SCHEMA)
+    if not _MIGRATED["done"]:
+        _MIGRATED["done"] = True
+        cols = {r[1] for r in c.execute("PRAGMA table_info(ref_images)").fetchall()}
+        if "phash" not in cols:   # v29.5: 거의 같은 그림 찾기용 지문 (16진수 16자리)
+            with c:
+                c.execute("ALTER TABLE ref_images ADD COLUMN phash TEXT")
+        try:
+            _backfill_and_dedupe(c)
+        except Exception:   # noqa: BLE001 — 정리가 실패해도 모으기는 됨
+            pass
     return c
 
 
@@ -123,6 +144,64 @@ def _json(url: str, headers: Optional[dict] = None) -> Any:
     return json.loads(_get(url, headers).decode("utf-8"))
 
 
+# ---------------------------------------------------------------- 겹침 막기 (v29.5)
+
+def dhash(data: bytes) -> Optional[str]:
+    """그림 지문 (dHash 64비트): 9×8 회색으로 줄여 가로로 옆 칸보다 밝은지 → 크기·압축이 달라도 같은 그림이면 거의 같은 값.
+    Pillow 가 없으면 None (그때는 출처 번호·같은 파일로만 거름)."""
+    try:
+        from PIL import Image
+        import io
+        im = Image.open(io.BytesIO(data)).convert("L").resize((9, 8))
+        px = list(im.getdata())
+    except Exception:   # noqa: BLE001
+        return None
+    bits = 0
+    for y in range(8):
+        for x in range(8):
+            bits = (bits << 1) | (1 if px[y * 9 + x] > px[y * 9 + x + 1] else 0)
+    return f"{bits:016x}"
+
+
+def _ham(a: str, b: str) -> int:
+    return bin(int(a, 16) ^ int(b, 16)).count("1")
+
+
+def _near(h: Optional[str], hashes: list[str]) -> bool:
+    return bool(h) and any(_ham(h, x) <= NEAR_DUP for x in hashes)
+
+
+def _backfill_and_dedupe(c) -> None:
+    """지문이 없는 예전 그림에 지문을 달고, 겹친 그림은 처음 것(채택한 게 있으면 그것)만 남기고 '버림'."""
+    rows = [dict(r) for r in c.execute("SELECT id, source, source_id, thumb_file, phash, state, fit_reason FROM ref_images ORDER BY id").fetchall()]
+    with c:
+        for r in rows:
+            if not r["phash"] and r["thumb_file"] and (DIR / r["thumb_file"]).exists():
+                h = dhash((DIR / r["thumb_file"]).read_bytes())
+                if h:
+                    c.execute("UPDATE ref_images SET phash = ? WHERE id = ?", (h, r["id"]))
+                    r["phash"] = h
+        # 남길 것: 채택 먼저, 그다음 오래된 것
+        rows.sort(key=lambda r: (r["state"] != "채택", r["id"]))
+        kept: list[dict] = []
+        for r in rows:
+            twin = next((k for k in kept if (k["source"], k["source_id"]) == (r["source"], r["source_id"])
+                         or (r["thumb_file"] and k["thumb_file"] == r["thumb_file"])
+                         or (r["phash"] and k["phash"] and _ham(r["phash"], k["phash"]) <= NEAR_DUP)), None)
+            if twin is None:
+                kept.append(r)
+            elif r["state"] == "후보":
+                c.execute("UPDATE ref_images SET state = '버림', fit_reason = ? WHERE id = ?",
+                          ((f"중복 — #{twin['id']} 와 같은 그림이라 뺌" + (f" (전: {r['fit_reason']})" if r.get("fit_reason") else ""))[:300], r["id"]))
+
+
+def seen_sets() -> dict:
+    """지금까지 모은 모든 그림(주제·용도·상태 상관없이)의 출처 번호 · 파일 · 지문."""
+    rows = _q("SELECT source, source_id, thumb_file, phash FROM ref_images")
+    return {"keys": {(r["source"], str(r["source_id"])) for r in rows}, "files": {r["thumb_file"] for r in rows if r["thumb_file"]},
+            "hashes": [r["phash"] for r in rows if r["phash"]]}
+
+
 # ---------------------------------------------------------------- 찾는 곳
 
 def sources() -> list[dict]:
@@ -133,8 +212,8 @@ def sources() -> list[dict]:
     return out
 
 
-def _openverse(q: str, aspect: str, n: int) -> list[dict]:
-    p = {"q": q, "license_type": "commercial,modification", "page_size": min(n, 20), "mature": "false"}
+def _openverse(q: str, aspect: str, n: int, page: int = 1) -> list[dict]:
+    p = {"q": q, "license_type": "commercial,modification", "page_size": min(n, 20), "mature": "false", "page": page}
     if ASPECTS.get(aspect):
         p["aspect_ratio"] = ASPECTS[aspect]
     d = _json("https://api.openverse.org/v1/images/?" + urllib.parse.urlencode(p))
@@ -149,9 +228,9 @@ def _openverse(q: str, aspect: str, n: int) -> list[dict]:
     return out
 
 
-def _pexels(q: str, aspect: str, n: int) -> list[dict]:
+def _pexels(q: str, aspect: str, n: int, page: int = 1) -> list[dict]:
     o = {"tall": "portrait", "wide": "landscape", "square": "square"}.get(ASPECTS.get(aspect) or "", "")
-    d = _json("https://api.pexels.com/v1/search?" + urllib.parse.urlencode({"query": q, "per_page": min(n, 30), **({"orientation": o} if o else {})}),
+    d = _json("https://api.pexels.com/v1/search?" + urllib.parse.urlencode({"query": q, "per_page": min(n, 30), "page": page, **({"orientation": o} if o else {})}),
               {"Authorization": os.environ["PEXELS_API_KEY"].strip()})
     return [{"source": "pexels", "source_id": str(r["id"]), "title": r.get("alt"), "page_url": r.get("url"),
              "image_url": (r.get("src") or {}).get("original"), "thumb_url": (r.get("src") or {}).get("medium"),
@@ -160,9 +239,9 @@ def _pexels(q: str, aspect: str, n: int) -> list[dict]:
             for r in d.get("photos") or []]
 
 
-def _unsplash(q: str, aspect: str, n: int) -> list[dict]:
+def _unsplash(q: str, aspect: str, n: int, page: int = 1) -> list[dict]:
     o = {"tall": "portrait", "wide": "landscape", "square": "squarish"}.get(ASPECTS.get(aspect) or "", "")
-    d = _json("https://api.unsplash.com/search/photos?" + urllib.parse.urlencode({"query": q, "per_page": min(n, 30), **({"orientation": o} if o else {})}),
+    d = _json("https://api.unsplash.com/search/photos?" + urllib.parse.urlencode({"query": q, "per_page": min(n, 30), "page": page, **({"orientation": o} if o else {})}),
               {"Authorization": f"Client-ID {os.environ['UNSPLASH_ACCESS_KEY'].strip()}"})
     return [{"source": "unsplash", "source_id": r["id"], "title": r.get("alt_description") or r.get("description"), "page_url": (r.get("links") or {}).get("html"),
              "image_url": (r.get("urls") or {}).get("regular"), "thumb_url": (r.get("urls") or {}).get("small"),
@@ -172,10 +251,10 @@ def _unsplash(q: str, aspect: str, n: int) -> list[dict]:
             for r in d.get("results") or []]
 
 
-def _pixabay(q: str, aspect: str, n: int) -> list[dict]:
+def _pixabay(q: str, aspect: str, n: int, page: int = 1) -> list[dict]:
     o = {"tall": "vertical", "wide": "horizontal"}.get(ASPECTS.get(aspect) or "", "all")
     d = _json("https://pixabay.com/api/?" + urllib.parse.urlencode({"key": os.environ["PIXABAY_API_KEY"].strip(), "q": q[:100], "image_type": "photo",
-                                                                    "orientation": o, "per_page": max(3, min(n, 50)), "safesearch": "true"}))
+                                                                    "orientation": o, "per_page": max(3, min(n, 50)), "safesearch": "true", "page": page}))
     return [{"source": "pixabay", "source_id": str(r["id"]), "title": r.get("tags"), "page_url": r.get("pageURL"),
              "image_url": r.get("largeImageURL"), "thumb_url": r.get("webformatURL"), "width": r.get("imageWidth"), "height": r.get("imageHeight"),
              "creator": r.get("user"), "license": "pixabay", "license_url": "https://pixabay.com/service/license-summary/",
@@ -188,9 +267,30 @@ SEARCH = {"openverse": _openverse, "pexels": _pexels, "unsplash": _unsplash, "pi
 
 # ---------------------------------------------------------------- 검색어 · 맞는지 보기 (무료 LLM)
 
+def _used_queries(topic: Optional[str] = None) -> dict:
+    rows = _q("SELECT query, COUNT(*) AS n FROM ref_images WHERE query IS NOT NULL" + (" AND topic = ?" if topic else "") + " GROUP BY query",
+              (topic,) if topic else ())
+    return {r["query"]: r["n"] for r in rows}
+
+
+def _theme_words(topic: str) -> list[str]:
+    """LLM 이 없을 때: 그 주제에 묶인 영어 에세이·글 제목·키워드에서 영어 낱말."""
+    rows = _q("SELECT r.title, r.keywords FROM ref_themes t JOIN ref_theme_items i ON i.theme_id = t.id JOIN refs r ON r.id = i.ref_id "
+              "WHERE t.name = ? LIMIT 12", (topic,))
+    words: list[str] = []
+    stop = {"the", "and", "for", "with", "that", "this", "from", "into", "what", "when", "your", "about", "how", "why", "are", "was"}
+    for r in rows:
+        for w in re.findall(r"[A-Za-z]{4,}", f"{r.get('title') or ''} {r.get('keywords') or ''}"):
+            if w.lower() not in stop and w.lower() not in words:
+                words.append(w.lower())
+    return words
+
+
 def make_queries(topic: str, detail: str, purpose: str) -> dict:
-    """주제(한국어) → 영어 검색어 3개 · 분위기 · 색. 무료 LLM 이 없으면 간단히."""
+    """주제(한국어) → 영어 검색어 3개 · 분위기 · 색. 무료 LLM 이 없으면 간단히.
+    v29.5: 이 주제에 이미 쓴 검색어를 알려 주고 다른 각도를 달라고 한다 (같은 검색어 = 같은 그림)."""
     from app.modules.reference import free_llm as FL
+    used = _used_queries(topic)
     system = ("You turn a Korean essay theme into short English image-search queries for free stock photo sites. "
               "Return JSON: {\"queries\": [3 queries, 2-4 words each, concrete visual nouns, no text/quotes], \"mood\": \"2-4 English words\", "
               "\"colors\": [2-3 color words], \"why_ko\": \"한국어 한 문장 — 왜 이런 그림이 이 주제에 맞나\"}.")
@@ -199,11 +299,14 @@ def make_queries(topic: str, detail: str, purpose: str) -> dict:
                    "scenes or textures with empty space (e.g. " + ", ".join(BG_STYLES[:8]) + "), matching the theme's mood. No people's faces.")
     else:
         system += " The images should SHOW the theme's content or a strong visual metaphor for it."
+    if used:
+        system += (" These queries were ALREADY used for this theme and returned images the user has seen — give 3 NEW, clearly different "
+                   "angles (other objects, places, light, metaphors), not rewordings: " + "; ".join(list(used)[:15]) + ".")
     err = ""
     for attempt in (1, 2):   # Gemini 가 잠깐 바쁘면(503·429) 30초 쉬고 한 번 더
         try:
             d, who = FL.ask_json(system, f"Theme: {topic}\nAbout: {detail or '-'}", max_tokens=3000)   # Gemini 2.5+ 는 생각에도 토큰을 씀 → 넉넉히
-            qs = [str(q).strip() for q in (d.get("queries") or []) if str(q).strip()][:3] if isinstance(d, dict) else []
+            qs = [str(q).strip() for q in (d.get("queries") or []) if str(q).strip() and str(q).strip() not in used][:3] if isinstance(d, dict) else []
             if qs:
                 return {"queries": qs, "mood": d.get("mood"), "colors": d.get("colors") or [], "why": d.get("why_ko"), "by": who}
             err = "검색어가 비어 있음"
@@ -211,12 +314,19 @@ def make_queries(topic: str, detail: str, purpose: str) -> dict:
             err = str(e)[:240]
         if attempt == 1:
             time.sleep(30)
+    import random
     ascii_words = " ".join(re.findall(r"[A-Za-z]{3,}", f"{topic} {detail}"))[:60]
-    if purpose == "배경":   # 배경은 흔한 배경 모양만으로도 쓸 만함
-        base = ([ascii_words] if ascii_words else []) + BG_STYLES[:3]
+    words = _theme_words(topic)
+    all_used = _used_queries()
+    if purpose == "배경":   # 배경은 흔한 배경 모양만으로도 쓸 만함 — 지금까지 덜 쓴 모양부터 (모든 주제가 같은 검색어를 쓰지 않게)
+        styles = sorted(BG_STYLES, key=lambda b: (all_used.get(b, 0), random.random()))
+        base = ([ascii_words] if ascii_words else []) + ([f"{words[0]} {styles[0]}"] if words else []) + styles
+        base = [q for q in base if q not in used] or base
         return {"queries": base[:3], "mood": None, "colors": [], "why": None, "by": None, "note": f"무료 LLM 없이 기본 배경 검색어 ({err})"}
-    if ascii_words:
-        return {"queries": [ascii_words], "mood": None, "colors": [], "why": None, "by": None, "note": f"무료 LLM 없이 적힌 영어 낱말로 ({err})"}
+    cand = ([ascii_words] if ascii_words else []) + [" ".join(words[i:i + 2]) for i in range(0, min(len(words), 8), 2)]
+    cand = [q for q in cand if q and q not in used]
+    if cand:
+        return {"queries": cand[:3], "mood": None, "colors": [], "why": None, "by": None, "note": f"무료 LLM 없이 주제에 묶인 글의 영어 낱말로 ({err})"}
     raise ImageError("검색어를 만들 무료 LLM(Gemini 등)이 지금 응답하지 않습니다 — 몇 분 뒤 다시 누르거나, 주제에 영어 낱말을 함께 적어 주세요. (" + err + ")")
 
 
@@ -317,7 +427,8 @@ def judge(item: dict, topic: str, detail: str, purpose: str, notes: Optional[lis
 
 # ---------------------------------------------------------------- 모으기
 
-def _save_thumb(url: str) -> Optional[str]:
+def _fetch_thumb(url: str) -> Optional[tuple[str, bytes, Optional[str]]]:
+    """미리보기를 받아 (파일 이름 = 내용 sha256, 내용, 지문). 아직 저장하지 않음."""
     if not url:
         return None
     try:
@@ -326,7 +437,14 @@ def _save_thumb(url: str) -> Optional[str]:
         return None
     if len(data) < 800 or len(data) > 4_000_000:
         return None
-    name = hashlib.sha256(data).hexdigest()[:24] + ".jpg"
+    return hashlib.sha256(data).hexdigest()[:24] + ".jpg", data, dhash(data)
+
+
+def _save_thumb(url: str, got: Optional[tuple] = None) -> Optional[str]:
+    got = got or _fetch_thumb(url)
+    if not got:
+        return None
+    name, data, _h = got
     DIR.mkdir(parents=True, exist_ok=True)
     p = DIR / name
     if not p.exists():
@@ -354,45 +472,74 @@ def collect(topic: str, purpose: str = "내용", aspect: str = "4:5", detail: st
         th = _q("SELECT name, description FROM ref_themes WHERE id = ?", (theme_id,))
         if th:
             detail = th[0].get("description") or ""
+    _conn().close()   # 지문 칸·예전 중복 정리 (처음 한 번)
     qs = make_queries(topic, detail, purpose)
-    found, errors = [], []
-    for s in [x for x in sources() if x["ready"]]:
-        for q in qs["queries"]:
-            try:
-                for it in SEARCH[s["name"]](q, aspect, per_query):
-                    if it.get("source_id") and it.get("thumb_url"):
-                        it["query"] = q
-                        found.append(it)
-            except (ImageError, KeyError, ValueError) as e:
-                errors.append(f"{s['name']}: {str(e)[:160]}")
-            time.sleep(0.4)
-    seen, uniq = set(), []
-    for it in found:
-        k = (it["source"], str(it["source_id"]))
-        if k not in seen:
-            seen.add(k)
-            uniq.append(it)
-    have = {(r["source"], r["source_id"]) for r in _q("SELECT source, source_id FROM ref_images WHERE topic = ? AND purpose = ?", (topic, purpose))}
-    new = [it for it in uniq if (it["source"], str(it["source_id"])) not in have][:per_query * 3]
-    keep = []
-    for it in new:
-        it["thumb_file"] = _save_thumb(it["thumb_url"])
-        if it["thumb_file"]:
-            keep.append(it)
+    want = per_query * 3
+    seen = seen_sets()                    # 지금까지 모은 모든 그림 — 다시 받지 않음
+    keys, files, hashes = set(seen["keys"]), set(seen["files"]), list(seen["hashes"])
+    errors: list[str] = []
+    found = skipped = pages_used = 0
+    keep: list[dict] = []
+    ready = [x for x in sources() if x["ready"]]
+    for page in range(1, MAX_PAGES + 1):   # 새 그림이 모자라면 다음 쪽으로
+        got_any = False
+        for s in ready:
+            for q in qs["queries"]:
+                if len(keep) >= want:
+                    break
+                try:
+                    batch = SEARCH[s["name"]](q, aspect, per_query, page)
+                except (ImageError, KeyError, ValueError) as e:
+                    if page == 1:
+                        errors.append(f"{s['name']}: {str(e)[:160]}")
+                    continue
+                finally:
+                    time.sleep(0.4)
+                for it in batch:
+                    if not (it.get("source_id") and it.get("thumb_url")):
+                        continue
+                    got_any = True
+                    found += 1
+                    k = (it["source"], str(it["source_id"]))
+                    if k in keys:
+                        skipped += 1
+                        continue
+                    keys.add(k)
+                    t = _fetch_thumb(it["thumb_url"])
+                    if not t:
+                        continue
+                    if t[0] in files or _near(t[2], hashes):   # 같은 파일 또는 거의 같은 그림 (다른 곳·다른 크기로 올라온 같은 사진)
+                        skipped += 1
+                        continue
+                    files.add(t[0])
+                    if t[2]:
+                        hashes.append(t[2])
+                    it["query"] = q
+                    it["thumb_file"] = _save_thumb(it["thumb_url"], t)
+                    it["phash"] = t[2]
+                    keep.append(it)
+                    if len(keep) >= want:
+                        break
+        pages_used = page
+        if len(keep) >= want or not got_any:
+            break
+    uniq = keep
     js = judge_many(keep[:judge_top], topic, detail, purpose, errors) + [None] * max(0, len(keep) - judge_top)
     saved = judged = 0
     for it, j in zip(keep, js):
         if j:
             judged += 1
         _x("INSERT OR IGNORE INTO ref_images (source, source_id, topic, theme_id, purpose, query, title, page_url, image_url, thumb_url, width, height, "
-           "creator, license, license_url, attribution, tags, thumb_file, fit, fit_reason, fit_space, fit_by) VALUES "
-           "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+           "creator, license, license_url, attribution, tags, thumb_file, fit, fit_reason, fit_space, fit_by, phash) VALUES "
+           "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
            (it["source"], str(it["source_id"]), topic, theme_id, purpose, it.get("query"), (it.get("title") or "")[:300], it.get("page_url"),
             it.get("image_url"), it.get("thumb_url"), it.get("width"), it.get("height"), (it.get("creator") or "")[:200], it.get("license"),
             it.get("license_url"), (it.get("attribution") or "")[:500], json.dumps(it.get("tags") or [], ensure_ascii=False),
-            it["thumb_file"], j["fit"] if j else None, j["reason"] if j else None, j["space"] if j else None, j["by"] if j else None))
+            it["thumb_file"], j["fit"] if j else None, j["reason"] if j else None, j["space"] if j else None, j["by"] if j else None,
+            it.get("phash")))
         saved += 1
-    return {"topic": topic, "purpose": purpose, "aspect": aspect, "queries": qs, "found": len(uniq), "saved": saved, "judged": judged,
+    return {"topic": topic, "purpose": purpose, "aspect": aspect, "queries": qs, "found": found, "saved": saved, "judged": judged,
+            "skipped_seen": skipped, "pages": pages_used,
             "errors": errors[:10], "sources": [s["name"] for s in sources() if s["ready"]]}
 
 

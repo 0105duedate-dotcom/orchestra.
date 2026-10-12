@@ -1,7 +1,7 @@
 """레퍼런스 모듈 API. main.py 에서 include 만 한다."""
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
@@ -11,7 +11,7 @@ import time
 import binascii
 
 from app.core.db import REF_TOPICS
-from app.modules.reference import collect, drafts, images, instagram, links, reading, store, style, themes, watcher
+from app.modules.reference import collect, drafts, images, instagram, links, musings, reading, store, style, themes, watcher
 
 router = APIRouter(prefix="/api/references", tags=["레퍼런스"])
 
@@ -700,6 +700,133 @@ def add_ref(r: RefIn):
     """병철이 화면에서 올릴 때. 설명은 비어 있는 '설명 대기'로 시작한다."""
     return _guard(store.add_reference, r.image, created_by="byeong", permalink=r.permalink,
                   author=r.author, caption=r.caption, note=r.note, topic=r.topic, title=r.title)
+
+
+# ---------------------------------------------------------------- 단상 (v29.5, 병철 요청 2026-10-12)
+# 병철이 따로 쓴 짧은 글 → 문체(버릇 숫자·자주 쓰는 말·규칙) → 그 문체로 초안. '/{ref_id}' 보다 먼저 등록.
+
+def _mu(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except musings.MusingError as e:
+        raise HTTPException(400, str(e))
+    except drafts.DraftError as e:
+        raise HTTPException(400, str(e))
+
+
+class MusingIn(BaseModel):
+    body: str = Field(min_length=1, max_length=40000)
+    title: Optional[str] = Field(None, max_length=200)
+    written_on: Optional[str] = None
+    tags: list[str] = Field(default_factory=list)
+
+
+class MusingPatch(BaseModel):
+    body: Optional[str] = Field(None, max_length=40000)
+    title: Optional[str] = Field(None, max_length=200)
+    written_on: Optional[str] = None
+    tags: Optional[list[str]] = None
+
+
+class MusingBulkIn(BaseModel):
+    text: str = Field(min_length=1, max_length=400000)
+    tags: list[str] = Field(default_factory=list)
+
+
+class MusingRuleIn(BaseModel):
+    category: str = "형식"
+    rule: str = Field(min_length=1, max_length=400)
+    example: Optional[str] = Field(None, max_length=200)
+
+
+class MusingRulePatch(BaseModel):
+    status: Optional[str] = None
+    rule: Optional[str] = Field(None, max_length=400)
+    category: Optional[str] = None
+
+
+class MusingDraftIn(BaseModel):
+    prompt: str = Field(min_length=1, max_length=4000)
+    form: str = "단상"
+    continue_ids: list[int] = Field(default_factory=list)
+    writer: Optional[str] = None
+
+
+@router.get("/musings")
+def musing_list(q: str = "", tag: str = "", limit: int = Query(200, ge=1, le=2000)):
+    return musings.listing(q, tag, limit)
+
+
+@router.post("/musings", status_code=201)
+def musing_add(m: MusingIn):
+    return _mu(musings.add, m.body, m.title, m.written_on, m.tags, "직접")
+
+
+@router.post("/musings/bulk", status_code=201)
+def musing_bulk(m: MusingBulkIn):
+    """여러 편 한꺼번에 — 사이에 '---' 한 줄. 각 편 첫 줄 '제목: …' · '날짜: 2026-10-01' 은 제목·쓴 날로."""
+    return _mu(musings.add_many, m.text, "붙여넣기", m.tags)
+
+
+@router.post("/musings/file", status_code=201)
+async def musing_file(file: UploadFile = File(...), tags: str = Form("")):
+    data = await file.read()
+    if len(data) > 8_000_000:
+        raise HTTPException(400, "파일이 너무 큽니다 (8MB 까지)")
+    return _mu(musings.add_file, file.filename or "단상.txt", data, tags)
+
+
+@router.get("/musings/style")
+def musing_style():
+    return {"profile": musings.profile(), "rules": musings.rules(), "learn": musings.last_learn(), "job": musings.job(),
+            "categories": musings.CATEGORIES, "forms": musings.FORMS, "writers": musings.writer_list()}
+
+
+@router.post("/musings/learn", status_code=202)
+def musing_learn():
+    return _mu(musings.learn_bg, "병철")
+
+
+@router.get("/musings/job")
+def musing_job():
+    return musings.job()
+
+
+@router.post("/musings/draft", status_code=202)
+def musing_draft(d: MusingDraftIn):
+    if d.form not in musings.FORMS:
+        raise HTTPException(400, f"형식은 {list(musings.FORMS)} 중 하나")
+    return _mu(musings.draft_bg, d.prompt, d.form, d.continue_ids, d.writer)
+
+
+@router.post("/musings/rules", status_code=201)
+def musing_rule_add(r: MusingRuleIn):
+    return _mu(musings.add_rule, r.category, r.rule, r.example)
+
+
+@router.patch("/musings/rules/{rid}")
+def musing_rule_patch(rid: int, r: MusingRulePatch):
+    return _mu(musings.update_rule, rid, r.status, r.rule, r.category)
+
+
+@router.delete("/musings/rules/{rid}", status_code=204)
+def musing_rule_delete(rid: int):
+    _mu(musings.delete_rule, rid)
+
+
+@router.get("/musings/{mid}")
+def musing_get(mid: int):
+    return _mu(musings.get, mid)
+
+
+@router.patch("/musings/{mid}")
+def musing_patch(mid: int, m: MusingPatch):
+    return _mu(musings.update, mid, m.body, m.title, m.written_on, m.tags)
+
+
+@router.delete("/musings/{mid}", status_code=204)
+def musing_delete(mid: int):
+    _mu(musings.delete, mid)
 
 
 # ---------------------------------------------------------------- 이미지 모음 (v28)

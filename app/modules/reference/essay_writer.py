@@ -163,6 +163,13 @@ def style_block(max_chars: int = 7000) -> str:
     if notes:
         out.append("## 병철이 남긴 메모")
         out += [f"- {('「' + c['quote'][:60] + '」 ') if c.get('quote') else ''}{c['comment'][:160]}" for c in notes]
+    try:   # v29.5: 병철이 따로 쓴 단상에서 배운 문체도 함께 (모든 작가가 같은 목소리를 흡수)
+        from app.modules.reference import musings
+        ms = musings.style_section(max_rules=12, with_numbers=True)
+        if ms:
+            out.append(ms)
+    except Exception:   # noqa: BLE001
+        pass
     done = _q("""SELECT v.body, p.title FROM ref_piece_versions v JOIN ref_pieces p ON p.id = v.piece_id
                  WHERE v.author = 'byeong' AND p.form = '에세이' AND p.status = '다 고침' ORDER BY v.updated_at DESC LIMIT 2""")
     if done:

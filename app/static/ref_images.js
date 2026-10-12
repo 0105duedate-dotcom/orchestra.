@@ -26,7 +26,7 @@
           <b>① 검색어</b> 주제 이름·설명을 무료 LLM(Gemini 등)이 영어 검색어 3개로 바꿈 (배경이면 카드뉴스에 흔한 종이 질감·그라데이션·흐린 자연 같은 모양을 섞음) →
           <b>② 찾기</b> 다시 써도 되는 그림만 주는 곳에서 (Openverse = 상업적 이용·변형 가능한 CC 그림만. Pexels·Unsplash·Pixabay 는 .env 에 무료 키를 넣으면 함께) →
           <b>③ 미리보기</b> 작은 그림만 받아 둠 → <b>④ 맞는지 보기</b> Gemini 가 그림을 직접 보고 주제와 얼마나 맞는지 0~10점 + 이유 + 글자를 얹을 빈 자리.
-          그림 안에 글자·로고가 있으면 4점 이하 → <b>⑤ 고르기</b> [채택]하면 원본까지 받아 둠. 인스타그램·페이스북 게시물 그림은 긁어 오지 않습니다(남의 저작물 · 약관).
+          그림 안에 글자·로고가 있으면 4점 이하. 한 번 모은 그림(같은 사진이 다른 곳·크기로 올라온 것 포함)은 주제가 달라도 다시 받지 않고, 새 그림이 모자라면 다음 쪽까지 넘겨 찾습니다 → <b>⑤ 고르기</b> [채택]하면 원본까지 받아 둠. 인스타그램·페이스북 게시물 그림은 긁어 오지 않습니다(남의 저작물 · 약관).
           서버가 켜져 있으면 매일 아침 영어 에세이 공장이 돈 뒤 <b>이미지가 적은 주제 2개</b>를 저절로 채웁니다.</p></details>
         <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
           <label class="field">주제 <select id="im-theme"><option value="">직접 적기</option></select></label>
@@ -97,7 +97,7 @@
     const r = j.result;
     const q = r.queries || {};
     return `✓ '${esc(r.topic)}' ${esc(r.purpose)} — 검색어 <b>${(q.queries || []).map(esc).join(" · ")}</b>${q.mood ? ` (분위기 ${esc(q.mood)})` : ""}${q.by ? ` · ${esc(q.by)}` : ""}
-      → ${r.found}장 찾음, 새로 ${r.saved}장 저장, Gemini 가 ${r.judged}장 봄 (${esc(j.ended)})${q.note ? `<br>${esc(q.note)}` : ""}${q.why ? `<br>${esc(q.why)}` : ""}
+      → ${r.found}장 찾음${r.skipped_seen ? ` · 이미 모은 그림·겹치는 그림 ${r.skipped_seen}장 건너뜀` : ""}${r.pages > 1 ? ` · ${r.pages}쪽까지 넘겨 찾음` : ""}, 새로 ${r.saved}장 저장, Gemini 가 ${r.judged}장 봄 (${esc(j.ended)})${q.note ? `<br>${esc(q.note)}` : ""}${q.why ? `<br>${esc(q.why)}` : ""}
       ${(r.errors || []).length ? `<br><span class="error">${r.errors.map(esc).join(" / ")}</span>` : ""}`;
   }
 

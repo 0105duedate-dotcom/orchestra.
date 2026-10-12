@@ -94,6 +94,11 @@ def _style_hint() -> str:
         rules = [r for r in drafts.list_rules(None) if r["status"] == "켜짐"][:15]
     except Exception:   # noqa: BLE001
         return ""
+    try:   # v29.5: 단상에서 배운 문체 규칙도
+        from app.modules.reference import musings
+        rules += [{"rule": r["rule"]} for r in musings.rules("켜짐")[:10]]
+    except Exception:   # noqa: BLE001
+        pass
     if not rules:
         return ""
     return "\n## 병철의 문체 장부 (병철 대신 글·초고를 쓸 때 따른다)\n" + "\n".join(f"- {r['rule']}" for r in rules) + "\n"
