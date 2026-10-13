@@ -13,6 +13,12 @@
 저장하는 것: 요약·개념·구간별 내용·주장과 근거·숫자·티커 등 Gemini 가 쓴 글과 병철 메모. 영상·자막 원문은 저장하지 않음.
 v29.3 (병철 2026-10-12 '분야로 나눠 정리, 종류마다 생각의 깊이, 한 영상에 여러 분야'): 영상을 볼 때 분야를 하나 정해 두지 않고
       공통 정리 + 분야마다 관련도(areas)를 받은 뒤, 분야별 렌즈(lenses.py)가 따로 깊게 생각한다. area 칸 = '주 분야'(관련도 가장 높은 것).
+v29.6 (병철 2026-10-13 '위폴 생방송이 요약이 안 된다 — 갓 나와서 그런 거라면 미진한 영상은 3시간 뒤 다시'):
+  ① 실패: 10분 간격 3번 뒤에도 안 되면(바쁨·연결·답 모양 등) '실패'로 끝내지 않고 3시간 뒤 다시 — LATE_ROUNDS(4)번까지
+     (비공개·없는 영상·키 없음은 다시 해도 같으므로 바로 '실패'). 분야 렌즈도 같은 규칙.
+  ② 덜 된 요약: 갓 끝난 생방송은 다시보기가 아직 다 만들어지지 않아 Gemini 가 앞부분만 보는 일이 있다(위폴 105분 방송 → 85분까지만).
+     요약이 끝나면 구간(sections) 시각이 영상 길이의 COVER_MIN(90%)까지 오는지 보고, 모자라면 요약은 그대로 두고(화면에 '덜 됨' 표시)
+     3시간 뒤 영상을 다시 봄 — RECHECK_MAX(2)번까지. 다시 본 요약이 더 많이 덮으면 바꾸고, 그 영상의 분야 렌즈(1층)도 새 요약으로 다시 씀.
 """
 from __future__ import annotations
 
@@ -35,6 +41,12 @@ CHUNK_S = 3600            # 너무 긴 영상은 1시간씩
 LONG_S = 150 * 60         # 이보다 긴 영상(생방송 풀버전 등)은 처음부터 1시간씩 나눠 봄 (한 번에 보면 입력 토큰 초과)
 LIVE_WAIT_MIN = 30        # 생방송 중·예정이면 30분마다 다시 확인
 MAX_CHUNKS = 6
+LATE_H = 3                # v29.6: 미진한 영상은 3시간 뒤 다시
+LATE_ROUNDS = 4           # 실패: 10분 간격 MAX_TRIES 번 뒤 3시간 간격으로 몇 번 더
+RECHECK_MAX = 2           # 덜 된 요약: 3시간 뒤 다시 보기 최대 횟수
+COVER_MIN = 0.9           # 구간 시각이 영상 길이의 이만큼까지 와야 '다 봄'
+COVER_FROM_MIN = 20       # 이보다 짧은 영상은 덮은 정도를 따지지 않음
+_FINAL = ("비공개", "없는 영상", "지워졌", "GEMINI_API_KEY", "키가 없", "키를 넣")
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
 SCHEMA = """
@@ -116,6 +128,10 @@ def _conn():
         if "channel_ref" not in cols:
             c.execute("ALTER TABLE yt_notes ADD COLUMN channel_ref INTEGER")
             c.commit()
+        for col in ("recheck_at TEXT", "rechecks INTEGER NOT NULL DEFAULT 0", "coverage REAL"):   # v29.6 덜 된 요약 다시 보기
+            if col.split()[0] not in cols:
+                c.execute(f"ALTER TABLE yt_notes ADD COLUMN {col}")
+                c.commit()
         _MIGRATED = True
     return c
 
@@ -378,6 +394,24 @@ def revive_quota_failures() -> int:
         c.close()
 
 
+def retry_plan(msg: str, tries_before: int) -> tuple[str, int, int, str]:
+    """실패 뒤 어떻게 할까 → (상태, 시도 횟수, 기다릴 초, 화면 글). 영상·렌즈가 같이 씀 (v29.6).
+    쉬는 중·하루 한도 = 횟수로 안 셈 · 곧 풀릴 오류 = 10분 간격 MAX_TRIES 번 → 그 뒤 3시간 간격 LATE_ROUNDS 번 ·
+    비공개·없는 영상·키 문제 = 바로 실패 · 그 밖의 오류(답 모양 등)도 3시간 간격으로 (갓 올라온 영상이면 풀릴 수 있음)."""
+    if _resting(msg):
+        wait = 3600 if "quota" in msg.lower() else max(RETRY_MIN * 60, int(_rest_left()))
+        return "대기", tries_before, wait, msg
+    tries = tries_before + 1
+    if any(k in msg for k in _FINAL):
+        return "실패", tries, 0, msg
+    if _retryable(msg) and tries < MAX_TRIES:
+        return "대기", tries, RETRY_MIN * 60, msg
+    if tries < MAX_TRIES + LATE_ROUNDS:
+        left = MAX_TRIES + LATE_ROUNDS - tries
+        return "대기", tries, LATE_H * 3600, f"{LATE_H}시간 뒤 다시 시도 (남은 {left}번) — {msg}"
+    return "실패", tries, 0, msg
+
+
 def _retryable(msg: str) -> bool:
     return any(k in msg for k in ("한도에 걸렸", "바쁩니다", "연결하지 못함", "쉬는 중", "끊겼습니다"))
 
@@ -555,6 +589,84 @@ def add(url: str, area: str, note: Optional[str] = None, created_by: str = "byeo
     return {**get(nid, full=False), "existed": False}
 
 
+def _secs_of(t: Any) -> Optional[int]:
+    """'mm:ss' · 'h:mm:ss' · 숫자(초) → 초."""
+    if isinstance(t, (int, float)):
+        return int(t)
+    m = re.match(r"^\s*(\d+):(\d{1,2})(?::(\d{1,2}))?", str(t or ""))
+    if not m:
+        return None
+    a, b, c3 = int(m.group(1)), int(m.group(2)), m.group(3)
+    return a * 3600 + b * 60 + int(c3) if c3 is not None else a * 60 + b
+
+
+def coverage(d: dict, secs: Optional[float]) -> Optional[float]:
+    """요약의 구간이 영상 길이를 얼마나 덮나 (0~1). 마지막 구간 시작 + 구간 평균 길이 ≈ 덮은 끝.
+    길이를 모르거나 짧은 영상이면 None (따지지 않음)."""
+    if not secs or secs < COVER_FROM_MIN * 60:
+        return None
+    ts = sorted(t for t in (_secs_of((x or {}).get("t")) for x in (d.get("sections") or []) if isinstance(x, dict)) if t is not None)
+    if not ts:
+        return 0.0
+    gap = (ts[-1] - ts[0]) / (len(ts) - 1) if len(ts) > 1 else 0
+    return round(min(1.0, (ts[-1] + gap) / secs), 3)
+
+
+def _late(when_h: float = LATE_H) -> str:
+    return (datetime.now() + timedelta(hours=when_h)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def claim_recheck() -> Optional[dict]:
+    """v29.6: 덜 된 요약 중 다시 볼 때가 된 것 하나 (상태는 '완료' 그대로 — 화면엔 지금 요약이 계속 보임)."""
+    c = _conn()
+    try:
+        with c:
+            r = c.execute("SELECT * FROM yt_notes WHERE state = '완료' AND recheck_at IS NOT NULL AND recheck_at <= ? ORDER BY recheck_at LIMIT 1",
+                          (_now(),)).fetchone()
+            if not r:
+                return None
+            c.execute("UPDATE yt_notes SET recheck_at = NULL, rechecks = rechecks + 1, updated_at = ? WHERE id = ?", (_now(), r["id"]))
+            out = dict(r)
+            out["rechecks"] = int(out.get("rechecks") or 0) + 1
+            out["recheck"] = True
+            return out
+    finally:
+        c.close()
+
+
+def recheck_backfill(days: int = 3) -> int:
+    """서버가 켜질 때: 최근 완료 영상 중 덮은 정도를 아직 안 잰 것을 재고, 덜 됐으면 다시 볼 때를 잡음 (이미 3시간 지났으면 곧바로)."""
+    n = 0
+    for r in _q("SELECT id, data, duration_min, done_at, rechecks FROM yt_notes WHERE state = '완료' AND coverage IS NULL AND recheck_at IS NULL "
+                "AND done_at >= datetime('now', 'localtime', ?)", (f"-{days} days",)):
+        try:
+            d = json.loads(r["data"] or "{}")
+        except ValueError:
+            continue
+        cov = coverage(d, (r["duration_min"] or 0) * 60)
+        if cov is not None and cov < COVER_MIN and int(r["rechecks"] or 0) < RECHECK_MAX:
+            base = datetime.strptime(r["done_at"], "%Y-%m-%d %H:%M:%S") if r.get("done_at") else datetime.now()
+            at = max(base + timedelta(hours=LATE_H), datetime.now())
+            _x("UPDATE yt_notes SET coverage = ?, recheck_at = ? WHERE id = ?", (cov, at.strftime("%Y-%m-%d %H:%M:%S"), r["id"]))
+            n += 1
+        else:
+            _x("UPDATE yt_notes SET coverage = ? WHERE id = ?", (cov if cov is not None else -1, r["id"]))
+    return n
+
+
+def revive_late_failures() -> int:
+    """v29.6: 예전 규칙으로 3번 만에 '실패'가 된 영상(비공개·없는 영상·키 문제 제외) → 3시간 간격 다시 시도 대기열로."""
+    rows = _q("SELECT id, error, tries FROM yt_notes WHERE state = '실패'")
+    n = 0
+    for r in rows:
+        msg = r.get("error") or ""
+        if any(k in msg for k in _FINAL) or int(r.get("tries") or 0) >= MAX_TRIES + LATE_ROUNDS:
+            continue
+        _x("UPDATE yt_notes SET state = '대기', next_try = ? WHERE id = ?", (_now(), r["id"]))
+        n += 1
+    return n
+
+
 def claim_next() -> Optional[dict]:
     c = _conn()
     try:
@@ -573,6 +685,7 @@ def claim_next() -> Optional[dict]:
 def process(r: dict) -> dict:
     """한 영상 요약 (일꾼 스레드)."""
     nid, vid = r["id"], r["video_id"]
+    recheck = bool(r.get("recheck"))
     try:
         meta = oembed(vid)
         if meta.get("private") or meta.get("missing"):
@@ -580,6 +693,9 @@ def process(r: dict) -> dict:
         if meta.get("title"):
             _x("UPDATE yt_notes SET title = ?, channel = ?, thumb_url = ? WHERE id = ?", (meta["title"], meta.get("channel"), meta.get("thumb_url"), nid))
         info = video_info(vid)
+        if recheck and (info.get("live_now") or info.get("upcoming")):
+            _x("UPDATE yt_notes SET recheck_at = ? WHERE id = ?", (_late(), nid))
+            return get(nid, full=False)
         if info.get("live_now") or info.get("upcoming"):   # 방송 중·예정 — 끝나서 다시보기가 생기면 풀버전으로 (시도 횟수로 세지 않음)
             _x("UPDATE yt_notes SET state = '대기', error = ?, tries = ?, next_try = ?, updated_at = ? WHERE id = ?",
                ("생방송 중 — 끝나면 풀버전으로 정리합니다" if info.get("live_now") else "생방송 예정 — 끝나면 풀버전으로 정리합니다",
@@ -592,27 +708,44 @@ def process(r: dict) -> dict:
             d["duration_min"] = round(info["secs"] / 60, 1)
         if info.get("live"):
             d["live"] = True
-        old = _q("SELECT data FROM yt_notes WHERE id = ?", (nid,))
+        secs = info.get("secs") or (d.get("duration_min") or 0) * 60
+        cov = coverage(d, secs)
+        old = _q("SELECT data, coverage, rechecks FROM yt_notes WHERE id = ?", (nid,))
+        if recheck and old:   # 다시 본 요약이 지난 것보다 덜 덮으면 지난 것을 그대로 둠
+            prev = old[0]["coverage"]
+            if cov is not None and prev is not None and prev >= 0 and cov <= prev:
+                more = int(old[0]["rechecks"] or 0) < RECHECK_MAX
+                _x("UPDATE yt_notes SET recheck_at = ?, updated_at = ? WHERE id = ?", (_late() if more else None, _now(), nid))
+                return get(nid, full=False)
         qa = (json.loads(old[0]["data"] or "{}").get("qa") if old else None) or []
         body = {k: v for k, v in d.items() if k not in ("title_ko", "one_line", "summary", "duration_min")}
         if info.get("published"):
             body["published"] = info["published"]
         body["qa"] = qa
+        rechecks = int((old[0]["rechecks"] if old else 0) or 0)
+        incomplete = cov is not None and cov < COVER_MIN
+        if incomplete:
+            body["incomplete"] = (f"영상 {round(secs / 60)}분 중 앞 {round(cov * secs / 60)}분 정도만 정리됨 — 갓 끝난 생방송이면 다시보기가 아직 덜 만들어졌을 수 있음"
+                                  + (f" · {LATE_H}시간 뒤 다시 봄 ({rechecks + 1}/{RECHECK_MAX})" if rechecks < RECHECK_MAX else " · 다시 보기 횟수를 다 씀"))
         _x("UPDATE yt_notes SET state = '완료', error = NULL, next_try = NULL, title_ko = ?, one_line = ?, summary = ?, data = ?, duration_min = ?, "
-           "model = ?, tokens_in = ?, tokens_out = ?, chunks = ?, updated_at = ?, done_at = ? WHERE id = ?",
+           "model = ?, tokens_in = ?, tokens_out = ?, chunks = ?, updated_at = ?, done_at = ?, coverage = ?, recheck_at = ? WHERE id = ?",
            (d["title_ko"], d["one_line"], d["summary"], json.dumps(body, ensure_ascii=False), d["duration_min"], use["model"], use["in"], use["out"],
-            use.get("chunks"), _now(), _now(), nid))
+            use.get("chunks"), _now(), _now(), cov if cov is not None else -1,
+            _late() if incomplete and rechecks < RECHECK_MAX else None, nid))
+        if recheck:              # 새 요약으로 분야 렌즈 1층을 다시 (더 깊게 판 층이 있는 렌즈는 그대로)
+            L.redo_after_recheck(nid)
         L.plan(nid)              # 분야별 렌즈를 대기열에 (영상 한도는 더 쓰지 않음)
-        _remember(nid)
+        if not recheck:
+            _remember(nid)
     except Exception as e:   # noqa: BLE001 — 한 영상이 망가져도 일꾼은 계속
         msg = str(e) if isinstance(e, YtError) else f"{type(e).__name__}: {e}"
-        resting = _resting(msg)            # 모델이 쉬는 중·무료 하루 한도면 시도 횟수로 세지 않고 풀릴 때까지 기다림
-        tries = int(r.get("tries") or 0) + (0 if resting else 1)
-        again = resting or (_retryable(msg) and tries < MAX_TRIES)
-        wait = (3600 if "quota" in msg.lower() else max(RETRY_MIN * 60, _rest_left())) if resting else RETRY_MIN * 60
+        if recheck:   # 다시 보기가 실패해도 지금 요약은 그대로 — 남은 횟수가 있으면 3시간 뒤 또
+            more = int(r.get("rechecks") or 0) < RECHECK_MAX or _resting(msg)
+            _x("UPDATE yt_notes SET recheck_at = ?, updated_at = ? WHERE id = ?", (_late() if more else None, _now(), nid))
+            return get(nid, full=False)
+        state, tries, wait, msg = retry_plan(msg, int(r.get("tries") or 0))
         _x("UPDATE yt_notes SET state = ?, error = ?, tries = ?, next_try = ?, updated_at = ? WHERE id = ?",
-           ("대기" if again else "실패", msg[:600], tries,
-            (datetime.now() + timedelta(seconds=wait)).strftime("%Y-%m-%d %H:%M:%S") if again else None, _now(), nid))
+           (state, msg[:600], tries, (datetime.now() + timedelta(seconds=wait)).strftime("%Y-%m-%d %H:%M:%S") if state == "대기" else None, _now(), nid))
     return get(nid, full=False)
 
 

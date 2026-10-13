@@ -79,7 +79,7 @@ def _loop() -> None:
     while not _stop.is_set():
         _channels()
         try:
-            r = store.claim_next()
+            r = store.claim_next() or store.claim_recheck()   # v29.6: 덜 된 요약을 3시간 뒤 다시 (새 영상 먼저)
             if r:
                 STATE["running"] = r["id"]
                 STATE["last"] = store.process(r)["id"]
@@ -101,6 +101,10 @@ def start() -> None:
     try:
         store.reset_running()
         store.revive_quota_failures()   # v29.3: 하루 한도로 '실패'가 된 것을 되살림
+        store.revive_late_failures()    # v29.6: 3번 만에 '실패'가 된 것 → 3시간 간격 다시
+        store.recheck_backfill()        # v29.6: 최근 요약 중 영상 길이를 다 덮지 못한 것 → 다시 볼 때를 잡음
+        from app.modules.youtube import lenses as _L
+        _L.revive_late_failures()
     except Exception:   # noqa: BLE001
         pass
     _stop.clear()

@@ -499,6 +499,13 @@
     채널 재생목록 목록 = /channel/UC…/playlists 의 contentId(PL…, 2026 은 13자처럼 짧은 것도 있음) · GET /api/youtube/channels/playlists?url · MCP list_youtube_playlists.
     영상 처리 전 store.video_info(영상 페이지: lengthSeconds·isLiveContent·isLiveNow·isUpcoming·publishDate): 방송 중·예정이면 30분 뒤 다시(횟수 안 셈),
     LONG_S(150분)보다 길면 처음부터 1시간씩 나눠 보고 합침(생방송 풀버전), 생방송이었던 영상은 잡담·대기를 건너뛰고 촘촘히 구간을 나누라고 지시.
+  - 미진한 영상 다시(v29.6, 병철 2026-10-13 '위폴 생방송이 요약이 안 된다 — 갓 나와서 그런 거라면 3시간 뒤 다시'): 원인 = 위폴 105분 생방송(#14)을 끝나고 곧바로 봐서
+    구간이 85분에서 끊김(다시보기가 덜 만들어졌을 때). ① store.retry_plan(영상·렌즈 공통): 쉬는 중·하루 한도 = 횟수 안 셈 · 곧 풀릴 오류 10분 간격 MAX_TRIES(3)번 →
+    그 뒤 3시간 간격 LATE_ROUNDS(4)번 · 비공개·없는 영상·키 문제(_FINAL) = 바로 실패. 서버 켤 때 revive_late_failures(영상·렌즈)가 예전 '실패'를 되살림.
+    ② yt_notes.coverage·recheck_at·rechecks(ALTER): store.coverage = (마지막 구간 시작 + 구간 평균 길이) ÷ 영상 길이(20분 이상만) — COVER_MIN(0.9) 아래면
+    data.incomplete 문구 + recheck_at = 3시간 뒤(RECHECK_MAX 2번). 상태는 '완료' 그대로(지금 요약이 보임), 일꾼이 claim_next 없을 때 claim_recheck → process(recheck):
+    덜 덮으면 지난 요약 유지, 더 덮으면 바꾸고 lenses.redo_after_recheck(1층뿐·실패 렌즈를 새 요약으로 다시, 더 깊게 판 렌즈는 그대로), 기억 저장소 줄은 다시 안 씀.
+    서버 켤 때 recheck_backfill(최근 3일 완료 중 coverage 를 안 잰 것). 화면: 카드 '덜 됨 · 시각 다시 봄', 펼치면 ⚠ 문구
 ## 기억 저장소 (모든 모듈의 바닥)
 - notes 테이블. 반드시 app/core/memory.py 함수로만 읽고 쓴다
 - who: byeong | claude | meta | ai:<회사>/<모델>   (meta는 수집 전용, 판단하지 않음. ai: = AI 대화 탭의 다른 회사 모델, v19 — app/core/authors.py)

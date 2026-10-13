@@ -381,14 +381,36 @@ def process(lens: dict) -> dict:
            (json.dumps(layers, ensure_ascii=False), store._now(), lid))
     except Exception as e:   # noqa: BLE001
         msg = str(e) if isinstance(e, store.YtError) else f"{type(e).__name__}: {e}"
-        resting = store._resting(msg)
-        tries = int(lens.get("tries") or 0) + (0 if resting else 1)
-        again = resting or (store._retryable(msg) and tries < store.MAX_TRIES)
-        wait = (3600 if "quota" in msg.lower() else max(store.RETRY_MIN * 60, store._rest_left())) if resting else store.RETRY_MIN * 60
+        state, tries, wait, msg = store.retry_plan(msg, int(lens.get("tries") or 0))   # v29.6: 3번 뒤엔 3시간 간격
         _x("UPDATE yt_lenses SET state = ?, error = ?, tries = ?, next_try = ?, updated_at = ? WHERE id = ?",
-           ("대기" if again else "실패", msg[:600], tries,
-            (datetime.now() + timedelta(seconds=wait)).strftime("%Y-%m-%d %H:%M:%S") if again else None, store._now(), lid))
+           (state, msg[:600], tries,
+            (datetime.now() + timedelta(seconds=wait)).strftime("%Y-%m-%d %H:%M:%S") if state == "대기" else None, store._now(), lid))
     return get(lid)
+
+
+def redo_after_recheck(nid: int) -> int:
+    """v29.6: 영상을 다시 봐서 요약이 바뀌면, 1층뿐인 렌즈(·실패한 렌즈)는 새 요약으로 다시 씀. 더 깊게 판 층이 있는 렌즈는 그대로."""
+    n = 0
+    for r in _q("SELECT id, layers, state FROM yt_lenses WHERE note_id = ?", (nid,)):
+        try:
+            depth = len(json.loads(r["layers"] or "[]"))
+        except ValueError:
+            depth = 0
+        if r["state"] == "실패" or depth <= 1:
+            _x("UPDATE yt_lenses SET state = '대기', layers = '[]', error = NULL, tries = 0, next_try = NULL, updated_at = ? WHERE id = ?",
+               (store._now(), r["id"]))
+            n += 1
+    return n
+
+
+def revive_late_failures() -> int:
+    """v29.6: 예전 규칙으로 '실패'가 된 렌즈(곧 풀릴 오류) → 다시 대기."""
+    n = 0
+    for r in _q("SELECT id, error, tries FROM yt_lenses WHERE state = '실패'"):
+        if int(r.get("tries") or 0) < store.MAX_TRIES + store.LATE_ROUNDS and not any(k in (r.get("error") or "") for k in store._FINAL):
+            _x("UPDATE yt_lenses SET state = '대기', next_try = ? WHERE id = ?", (store._now(), r["id"]))
+            n += 1
+    return n
 
 
 # ---------------------------------------------------------------- 예전 영상 (분야 판정 없이 저장된 것) — 저장한 정리로 판정 (영상 다시 안 봄)

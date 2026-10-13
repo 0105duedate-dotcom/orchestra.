@@ -165,6 +165,7 @@
         <span class="tiny">${esc(r.model || "")}${r.tokens_in ? ` · 읽은 양 ${Math.round(r.tokens_in / 1000)}k 토큰` : ""}${r.chunks > 1 ? ` · ${r.chunks}토막으로 나눠 봄` : ""}</span>
       </div>
       ${r.error && r.state !== "완료" ? `<p class="error">${esc(r.error)}</p>` : ""}
+      ${(r.data || {}).incomplete ? `<p class="tiny warn">⚠ ${esc(r.data.incomplete)}${r.recheck_at ? ` — 다음 다시 보기 ${esc(String(r.recheck_at).slice(5, 16))}` : ""}</p>` : ""}
       ${Object.keys(areas).length ? `<div class="ytareabar tiny">분야마다 닿는 정도: ${LENS_AREAS.map(a => `<span class="ytrel" title="${esc(areas[a]?.why || "")}"><span class="ytrelbar"><i style="width:${Math.round((areas[a]?.score || 0) * 100)}%"></i></span>${esc(a)} ${pct(areas[a]?.score ?? 0)}</span>`).join("")}</div>` : ""}
       ${r.state === "완료" ? `<div class="filters yttabs" role="tablist">${tabs}</div>` : ""}
       <div class="ytpane">${cur === "공통" ? baseHtml(r) : lensHtml(lenses.find(l => l.area === cur), r.video_id)}</div>
@@ -193,7 +194,7 @@
         <img loading="lazy" alt="" src="${esc(r.thumb_url || `https://i.ytimg.com/vi/${r.video_id}/mqdefault.jpg`)}">
         <div class="ytmeta">
           <div class="ytt1">${title}</div>
-          <div class="tiny">${esc(r.channel || "")}${r.duration_min ? ` · ${Math.round(r.duration_min)}분` : ""} · ${stateBadge(r.state)} · ${esc(when(r.done_at || r.created_at))}${r.n_qa ? ` · 질문 ${r.n_qa}` : ""}${r.channel_ref ? ` · <span class="ytauto" title="구독에서 저절로">채널 자동</span>` : ""}</div>
+          <div class="tiny">${esc(r.channel || "")}${r.duration_min ? ` · ${Math.round(r.duration_min)}분` : ""} · ${stateBadge(r.state)} · ${esc(when(r.done_at || r.created_at))}${r.n_qa ? ` · 질문 ${r.n_qa}` : ""}${r.channel_ref ? ` · <span class="ytauto" title="구독에서 저절로">채널 자동</span>` : ""}${r.recheck_at ? ` · <span class="ytauto warn" title="영상 길이를 다 덮지 못한 요약 — 갓 끝난 생방송이면 다시보기가 덜 만들어졌을 수 있어 다시 봅니다">덜 됨 · ${esc(String(r.recheck_at).slice(5, 16))} 다시 봄</span>` : ""}</div>
           ${r.one_line ? `<div class="yt1">${esc(r.one_line)}</div>` : r.state === "실패" ? `<div class="error">${esc(r.error || "")}</div>` : r.state === "대기" && r.error ? `<div class="tiny">다시 할 차례 기다림 — ${esc(r.error)}</div>` : ""}
           ${lensChips(r, here)}
           ${(r.tickers || []).length ? `<div class="ytchips">${r.tickers.map(t => `<span class="ytchip">${esc(t)}</span>`).join("")}</div>` : ""}
