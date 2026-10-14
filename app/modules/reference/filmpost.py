@@ -238,12 +238,15 @@ def ask(prompt: str, *, search: bool = True, max_tokens: int = 12000, parts: Opt
         elif json_mode:
             body["generationConfig"]["responseMimeType"] = "application/json"
         try:
-            return Y._post(model, body, 600)
+            return Y._post(model, body, 420)   # 한 모델이 멈춰 있으면 7분 뒤 다음 모델로
         except Y._HttpErr as e:
             low = str(e).lower()
             if with_search and (e.status == 429 or (e.status == 400 and ("tool" in low or "search" in low or "ground" in low))):
                 _SEARCH_COOL[model] = time.time() + (3600 if e.status == 429 else 86400)   # 이 모델은 검색만 잠시 못 씀
                 errors.append(f"{model} 검색 {e.status}")
+                return None
+            if not e.status:   # 연결 끊김·읽기 시간 초과(상태 0) → 식히지 않고 다음 모델 (v30.9.9 — 구성 단계가 한 번에 멈췄음)
+                errors.append(f"{model}: {Y._friendly(e)[:140]}")
                 return None
             if e.status in (403, 404, 429) or e.status >= 500:   # 없어진 모델(404)·막힘·바쁨 → 다음 모델
                 Y._cool(model, e)

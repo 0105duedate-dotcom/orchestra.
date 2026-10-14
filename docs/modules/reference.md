@@ -74,7 +74,8 @@
   v30.9.5: 같은 문장 판정 = 조각 셋 중 둘 이상(_win_ok) — 위키문헌·위키인용집은 검색에 걸린 문서의 그려진 글자(action=render — 위키문헌 장은 Page: 를 끌어와 raw 에 본문이 없음)까지 맞춰 봄(앞부분만 같은 다른 번역본을 확인으로 치지 않게)
   v30.9.6: 앞 단계부터 다시 한 게시물의 초고 — drafts.save_claude_version(ai_redo=True)는 병철이 손대지 않은 AI 초고(상태 초고·마지막 판 AI)에 새 판을 더함. 병철이 고치는 중이면 덮지 않고 끝냄
   v30.9.7: 확인용 쪽 읽기는 urllib 먼저(위키미디어가 노트북의 httpx 요청을 403 으로 막음), 영어 구절은 Bing 영어 시장(en/US)으로
-  v30.9.8: 초고 검사에 한자·일본 글자 섞임(예: Gemini 의 '全体주의') 추가, DRAFT_GUIDE '한국어로만' · 마지막 Gemini 초고는 검사에 걸리면 걸린 점을 알려 주고 한 번 더 ⑥ save_filmpost_part 는 결과를 짧게(바뀐 칸·경고), 책 인용엔 original 필수 → check '대기' → 서버 tick 이 먼저 verify_pending,
+  v30.9.8: 초고 검사에 한자·일본 글자 섞임(예: Gemini 의 '全体주의') 추가, DRAFT_GUIDE '한국어로만' · 마지막 Gemini 초고는 검사에 걸리면 걸린 점을 알려 주고 한 번 더
+  v30.9.9: Gemini 연결 끊김·읽기 시간 초과(상태 0)는 그 단계를 실패로 끝내지 않고 다음 Gemini 모델로(식히지 않음), 한 번 부르기 7분 상한(구성이 10분 멈춘 뒤 실패했음) ⑥ save_filmpost_part 는 결과를 짧게(바뀐 칸·경고), 책 인용엔 original 필수 → check '대기' → 서버 tick 이 먼저 verify_pending,
   음악·카드를 고치면 음악 카드가 배경음악과 맞게, 채택·보관은 못 고침 ⑦ MCP redo_filmpost(id, 조사|구성|음악·이미지|초고) — 고친 칸을 살리려면 음악·이미지부터
   ⑧ 서버 지킴이(mcp_server._server_watchdog): 데스크톱 앱이 켜져 있으면 5분마다 서버를 보고 꺼져 있으면 apply_update.restart_server
   (stop.bat 이 data\server_off 를 남기면 켜지 않음, serve.py 가 켜질 때 지움, 업데이트 중·3분 안에 다른 지킴이가 켰으면 건너뜀, .env ORCHESTRA_SERVER_WATCHDOG=0 끄기)
