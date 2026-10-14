@@ -518,7 +518,8 @@ def recent_pool() -> str:
         return _POOL["text"]
     y = datetime.now().year
     parts = []
-    for title, n in ((f"List of South Korean films of {y}", 9000), (f"{y} in film", 7000), (f"List of South Korean films of {y - 1}", 5000)):
+    for title, n in ((f"List of {y} box office number-one films in South Korea", 6000), (f"{y} in film", 14000),
+                     (f"List of South Korean films of {y}", 8000), (f"List of {y - 1} box office number-one films in South Korea", 4000)):
         try:
             t = _wiki_text(title, n)
         except Exception:   # noqa: BLE001
@@ -533,44 +534,54 @@ SUGGEST_PROMPT = """너는 병철의 인스타그램 레퍼런스 게시물을 �
 {rules}
 
 오늘은 {today}. 구글 검색으로 확인하며, 생각할 거리가 많은 영화 {n}편을 골라라.
-- 섞기: 최근 1년 안에 개봉한 영화(국내 개봉 기준, 평단·관객 반응을 검색으로 확인) 절반, 평단의 찬사를 받은 고전 절반. {kind_hint}
+- 섞기: 최근 1년 안({since} 이후)에 개봉한 영화(국내 개봉 기준, 평단·관객 반응을 검색으로 확인) 절반, 평단의 찬사를 받은 고전 절반. {kind_hint}
+  '최신'은 year 가 {y0} 또는 {y1} 인 영화만 — 그보다 오래된 영화는 '최신'이 아니다.
 - 생각할 거리 = 철학적 질문이나 현실 비판이 뚜렷해서 고전 문학·철학 책과 엮을 수 있는 영화.
 - 이미 다룬 영화는 빼라: {done}
 {note}
 최근 개봉작은 아래 목록(위키백과, 오늘 받은 것)에서 고르는 것을 우선한다 — 검색이 안 되면 이 목록에 없는 '최신' 영화를 지어내지 말 것:
 {pool}
 JSON 하나로만 답하라:
-{{"films": [{{"title": "한국어 제목", "original_title": "원제", "year": 2025, "director": "감독", "kind": "최신|고전",
+{{"films": [{{"title": "한국어 제목", "original_title": "원제", "english_title": "영어 제목", "year": 2025, "director": "감독", "kind": "최신|고전",
   "why": "생각할 거리 한두 문장 (스포일러 없이)", "themes": ["철학적 질문/현실 비판 키워드"], "books_hint": ["엮을 만한 고전 책 이름"]}}]}}"""
 
 
 def suggest(n: int = 6, kind: str = "섞어", note: Optional[str] = None) -> dict:
     done = [r["film_title"] for r in _q("SELECT film_title FROM ref_filmposts ORDER BY id DESC LIMIT 80")]
     kind_hint = {"최신": "이번엔 모두 최근 개봉작으로.", "고전": "이번엔 모두 고전으로."}.get(kind, "")
-    data, use = ask(SUGGEST_PROMPT.format(rules=rules_text(short=True), today=datetime.now().strftime("%Y-%m-%d"), n=n,
+    now = datetime.now()
+    data, use = ask(SUGGEST_PROMPT.format(rules=rules_text(short=True), today=now.strftime("%Y-%m-%d"), n=n,
+                                          since=(now - timedelta(days=365)).strftime("%Y-%m"), y0=now.year - 1, y1=now.year,
                                           kind_hint=kind_hint, done=", ".join(done[:60]) or "(없음)",
                                           note=f"병철이 원하는 방향: {note}" if note else "",
                                           pool=recent_pool() or "(목록을 못 받음)"), max_tokens=6000)
     films = (data or {}).get("films") if isinstance(data, dict) else data
-    added = []
+    added, dropped = [], []
     have = {_norm(t) for t in done}
+    pool = _norm(recent_pool())
+    this_year = datetime.now().year
     for f in films or []:
         t = (f.get("title") or "").strip()
         if not t or _norm(t) in have:
             continue
-        have.add(_norm(t))
         try:
             year = int(str(f.get("year") or "")[:4]) if f.get("year") else None
         except ValueError:
             year = None
+        if f.get("kind") == "최신":   # 규칙 1: '최근 개봉' = 대략 1년 안 — 낡은 영화·확인 안 되는 영화는 뺌
+            in_pool = bool(pool) and any(_norm(x) and _norm(x) in pool for x in (f.get("original_title"), f.get("english_title"), t))
+            if not year or year < this_year - 1 or year > this_year or (not use["grounded"] and pool and not in_pool):
+                dropped.append(f"{t}({year or '?'})")
+                continue
+        have.add(_norm(t))
         fid = _x("INSERT INTO ref_filmposts (film_title, film_year, film_kind, film_why, film, state, created_by, models) "
                  "VALUES (?, ?, ?, ?, ?, '후보', ?, ?)",
                  (t, year, f.get("kind") if f.get("kind") in ("최신", "고전") else None, (f.get("why") or "")[:600],
-                  json.dumps({"original_title": f.get("original_title"), "director": f.get("director"), "themes": f.get("themes") or [],
+                  json.dumps({"original_title": f.get("original_title"), "english_title": f.get("english_title"), "director": f.get("director"), "themes": f.get("themes") or [],
                               "books_hint": f.get("books_hint") or [], "suggest_sources": use.get("sources")[:8]}, ensure_ascii=False),
                   use["who"], json.dumps({"후보": use["model"]}, ensure_ascii=False)))
         added.append(fid)
-    return {"added": added, "model": use["model"], "grounded": use["grounded"]}
+    return {"added": added, "dropped": dropped, "model": use["model"], "grounded": use["grounded"], "pool_chars": len(pool)}
 
 
 def start(film_title: str, year: Optional[int] = None, note: Optional[str] = None, by: str = "byeong", here: bool = True) -> dict:
