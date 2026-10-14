@@ -122,7 +122,8 @@
     const cards = (p.outline ?? []).map(c => `<li><span class="badge">${esc(c.role ?? "")}</span> <b>${esc(c.head ?? "")}</b>
       <div class="tiny">${esc(c.body ?? "")}</div>${c.image && c.image !== "없음" ? `<div class="tiny">그림: ${esc(c.image)}</div>` : ""}</li>`).join("");
     const arts = (r.articles ?? []).map(a => `<li>${a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title || a.url)}</a>` : esc(a.title)}
-      <span class="tiny">${esc([a.site, a.author].filter(Boolean).join(" · "))}</span><div class="tiny">${esc(a.point ?? "")}</div></li>`).join("");
+      <span class="tiny">${esc([a.site, a.author].filter(Boolean).join(" · "))}</span>${a.unverified ? ' <span class="badge fp-clay">검색 확인 안 됨</span>' : ""}
+      <div class="tiny">${esc(a.point ?? "")}</div></li>`).join("");
     const srcs = (r.sources ?? []).map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || "근거")}</a>`).join(" · ");
     const warns = (p.warnings ?? []).map(w => `<li><span class="badge">${esc(w.rule)}</span> ${esc(w.msg)}</li>`).join("");
     const models = Object.entries(p.models ?? {}).map(([k, v]) => `${esc(k)}: ${esc(v)}`).join(" · ");
@@ -149,7 +150,8 @@
       ${sec("캡션", p.caption && `<p>${esc(p.caption)}</p><p class="tiny">${esc((p.hashtags ?? []).join(" "))}</p>`)}
       ${sec("조사 — 유튜브 해석·리뷰 (유튜브 요약에 저장)", (r.videos ?? []).length && `<ul class="fp-list">${r.videos.map(videoRow).join("")}</ul>`)}
       ${sec("조사 — 글", arts && `<ul class="fp-list">${arts}</ul>`)}
-      ${sec("근거 주소 (Gemini 구글 검색)", srcs && `<p class="tiny fp-srcs">${srcs}</p>`)}
+      ${sec("근거 주소 (Gemini 구글 검색)", srcs ? `<p class="tiny fp-srcs">${srcs}</p>`
+          : (r.at ? `<p class="tiny">이번엔 Gemini 의 구글 검색이 한도에 걸려 근거 주소 없이 정리했습니다 — 글 목록의 주소는 빼 두었고, 인용은 원문 확인이 필요합니다.</p>` : ""))}
       ${models ? `<p class="tiny">쓴 모델 — ${models}</p>` : ""}
       ${p.note ? `<p class="tiny">병철의 관심: ${esc(p.note)}</p>` : ""}
     </div>`;

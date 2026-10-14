@@ -114,6 +114,7 @@ CREATE INDEX IF NOT EXISTS ref_filmposts_state ON ref_filmposts(state, step);
 """
 JSON_COLS = ("film", "research", "questions", "books", "music", "images", "outline", "hashtags", "warnings", "models")
 _LOCK = threading.Lock()
+_SEARCH_COOL: dict = {}   # 구글 검색 도구 한도에 걸린 모델 → 다시 써 볼 시각 (생성 한도와 따로)
 _JOB: dict = {"running": False, "what": None, "started": None, "stage": None, "last": None}
 
 
@@ -216,46 +217,60 @@ def ask(prompt: str, *, search: bool = True, max_tokens: int = 12000, parts: Opt
     ok, why = Y.ready()
     if not ok:
         raise FilmError(why)
+    from app.modules.chat import models as M
     base_cfg = {"maxOutputTokens": max_tokens, "temperature": 0.4}
     contents = [{"role": "user", "parts": [*(parts or []), {"text": prompt}]}]
-    tried: set = set()
-    errors: list[str] = []
-    resp, model, grounded = None, None, search
-    for _ in range(6):
+    try:
+        ranked = [m for m in Y._ranked() if not M.cooling(m)]
+    except Exception:   # noqa: BLE001
+        ranked = []
+    if not ranked:
         try:
-            model = Y._model()          # 쉬는 모델은 건너뜀 (유튜브 요약과 같은 순위)
+            ranked = [Y._model()]
         except Y.YtError as e:
-            errors.append(str(e))
-            break
-        if model in tried:
-            break
-        use_search = search
-        for _inner in (1, 2):
-            body: dict = {"contents": contents, "generationConfig": dict(base_cfg)}
-            if use_search:
-                body["tools"] = [{"google_search": {}}]
-            elif json_mode:
-                body["generationConfig"]["responseMimeType"] = "application/json"
+            raise FilmError(str(e)) from None
+    errors: list[str] = []
+
+    def call(model: str, with_search: bool) -> Optional[dict]:
+        body: dict = {"contents": contents, "generationConfig": dict(base_cfg)}
+        if with_search:
+            body["tools"] = [{"google_search": {}}]
+        elif json_mode:
+            body["generationConfig"]["responseMimeType"] = "application/json"
+        try:
+            return Y._post(model, body, 600)
+        except Y._HttpErr as e:
+            low = str(e).lower()
+            if with_search and (e.status == 429 or (e.status == 400 and ("tool" in low or "search" in low or "ground" in low))):
+                _SEARCH_COOL[model] = time.time() + (3600 if e.status == 429 else 86400)   # 이 모델은 검색만 잠시 못 씀
+                errors.append(f"{model} 검색 {e.status}")
+                return None
+            if e.status == 429 or e.status >= 500:
+                Y._cool(model, e)
+                errors.append(f"{model}: {Y._friendly(e)[:140]}")
+                return None
+            raise FilmError(Y._friendly(e)) from None
+
+    resp, model, grounded = None, None, False
+    if search:   # ① 검색을 쓸 수 있는 모델을 차례로 (검색 한도는 모델마다 따로)
+        for m in ranked[:5]:
+            if _SEARCH_COOL.get(m, 0) > time.time():
+                continue
+            resp = call(m, True)
+            if resp is not None:
+                model, grounded = m, True
+                break
+    if resp is None:   # ② 검색 없이 (근거 주소 없음 — 단계마다 표시)
+        for m in ranked[:5]:
             try:
-                resp = Y._post(model, body, 600)
-                grounded = use_search
-                break
-            except Y._HttpErr as e:
-                low = str(e).lower()
-                if use_search and (e.status == 429 or (e.status == 400 and ("tool" in low or "search" in low or "ground" in low))):
-                    use_search = False   # 검색 도구만 막힌 것일 수 있음 → 같은 모델로 검색 없이 한 번 (모델을 쉬게 하지 않음)
-                    errors.append(f"{model} 검색: {Y._friendly(e)[:120]}")
+                if M.cooling(m):
                     continue
-                if e.status == 429 or e.status >= 500:
-                    Y._cool(model, e)       # 모델 자체가 막힘 → 쉬게 하고 다음 모델
-                errors.append(f"{model}: {Y._friendly(e)[:160]}")
-                resp = None
-                if e.status not in (429,) and e.status < 500:
-                    raise FilmError(Y._friendly(e)) from None
+            except Exception:   # noqa: BLE001
+                pass
+            resp = call(m, False)
+            if resp is not None:
+                model = m
                 break
-        if resp is not None:
-            break
-        tried.add(model)
     if resp is None:
         raise FilmError("Gemini 를 부르지 못했습니다 — " + " / ".join(errors[-4:]))
     try:
@@ -477,6 +492,43 @@ def _save(url: Optional[str]) -> Optional[str]:
 
 # ---------------------------------------------------------------- 영화 후보
 
+_POOL: dict = {"at": 0.0, "text": ""}
+
+
+def _wiki_text(title: str, max_chars: int = 9000) -> str:
+    import html as H
+    import httpx
+    r = httpx.get("https://en.wikipedia.org/api/rest_v1/page/html/" + urllib.parse.quote(title.replace(" ", "_")),
+                  headers={"User-Agent": "orchestra/1.0 (personal reference)"}, timeout=25, follow_redirects=True)
+    if r.status_code >= 400:
+        return ""
+    t = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", r.text, flags=re.S)
+    t = re.sub(r"<(?:/p|br|/tr|/li|/h\d)[^>]*>", "\n", t)
+    t = re.sub(r"<td[^>]*>", " | ", t)
+    t = H.unescape(re.sub(r"<[^>]+>", " ", t))
+    t = re.sub(r"[ \t]+", " ", t)
+    t = re.sub(r"\n\s*\n+", "\n", t)
+    return t[:max_chars]
+
+
+def recent_pool() -> str:
+    """최근 1년 개봉작 목록 (위키백과 영어판 '한국 영화 목록'·'그해 영화' — 키 없음, 하루 보관).
+    Gemini 의 구글 검색이 한도에 걸려도 '최신' 영화를 지어내거나 낡은 영화를 고르지 않게 재료로 준다."""
+    if time.time() - _POOL["at"] < 86400 and _POOL["text"]:
+        return _POOL["text"]
+    y = datetime.now().year
+    parts = []
+    for title, n in ((f"List of South Korean films of {y}", 9000), (f"{y} in film", 7000), (f"List of South Korean films of {y - 1}", 5000)):
+        try:
+            t = _wiki_text(title, n)
+        except Exception:   # noqa: BLE001
+            t = ""
+        if t:
+            parts.append(f"### 위키백과 '{title}'\n{t}")
+    _POOL.update({"at": time.time(), "text": "\n\n".join(parts)})
+    return _POOL["text"]
+
+
 SUGGEST_PROMPT = """너는 병철의 인스타그램 레퍼런스 게시물을 기획한다. 게시물은 늘 영화 한 편에서 시작한다.
 {rules}
 
@@ -485,6 +537,8 @@ SUGGEST_PROMPT = """너는 병철의 인스타그램 레퍼런스 게시물을 �
 - 생각할 거리 = 철학적 질문이나 현실 비판이 뚜렷해서 고전 문학·철학 책과 엮을 수 있는 영화.
 - 이미 다룬 영화는 빼라: {done}
 {note}
+최근 개봉작은 아래 목록(위키백과, 오늘 받은 것)에서 고르는 것을 우선한다 — 검색이 안 되면 이 목록에 없는 '최신' 영화를 지어내지 말 것:
+{pool}
 JSON 하나로만 답하라:
 {{"films": [{{"title": "한국어 제목", "original_title": "원제", "year": 2025, "director": "감독", "kind": "최신|고전",
   "why": "생각할 거리 한두 문장 (스포일러 없이)", "themes": ["철학적 질문/현실 비판 키워드"], "books_hint": ["엮을 만한 고전 책 이름"]}}]}}"""
@@ -495,7 +549,8 @@ def suggest(n: int = 6, kind: str = "섞어", note: Optional[str] = None) -> dic
     kind_hint = {"최신": "이번엔 모두 최근 개봉작으로.", "고전": "이번엔 모두 고전으로."}.get(kind, "")
     data, use = ask(SUGGEST_PROMPT.format(rules=rules_text(short=True), today=datetime.now().strftime("%Y-%m-%d"), n=n,
                                           kind_hint=kind_hint, done=", ".join(done[:60]) or "(없음)",
-                                          note=f"병철이 원하는 방향: {note}" if note else ""), max_tokens=6000)
+                                          note=f"병철이 원하는 방향: {note}" if note else "",
+                                          pool=recent_pool() or "(목록을 못 받음)"), max_tokens=6000)
     films = (data or {}).get("films") if isinstance(data, dict) else data
     added = []
     have = {_norm(t) for t in done}
@@ -625,7 +680,10 @@ def _step_research(p: dict) -> dict:
         worker.wake()
     except Exception:   # noqa: BLE001
         pass
-    research = {"videos": videos, "articles": data.get("articles") or [], "themes": data.get("themes") or [],
+    arts = data.get("articles") or []
+    if not use["grounded"]:   # 검색 없이 쓴 답의 주소는 지어낸 것일 수 있음 → 주소를 빼고 '확인 안 됨'
+        arts = [{**a, "url": None, "unverified": True} for a in arts]
+    research = {"videos": videos, "articles": arts, "themes": data.get("themes") or [],
                 "intent": data.get("intent") or "", "sources": use["sources"][:20], "queries": use["queries"],
                 "grounded": use["grounded"], "at": _now(), "yt_candidates": len(cands)}
     models = {**(p.get("models") or {}), "조사": use["model"]}
@@ -717,6 +775,10 @@ def _step_compose(p: dict) -> dict:
         raise FilmError("구성 답이 JSON 이 아닙니다")
     books = []
     for b in data.get("books") or []:
+        if not use["grounded"]:
+            b["source_url"] = None
+            if b.get("quote"):
+                b["confidence"] = "하" if b.get("confidence") != "상" else "중"   # 검색으로 확인 못 한 인용
         q = (b.get("quote") or "").strip()
         if len(q) > QUOTE_MAX:     # 규칙: 인용 300자 이하
             b["quote"] = q[:QUOTE_MAX - 1].rstrip() + "…"
