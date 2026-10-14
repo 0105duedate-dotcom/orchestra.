@@ -400,7 +400,8 @@ def _bing_real(u: str) -> str:
 
 def _bing(q: str) -> list[dict]:
     import httpx
-    r = httpx.get("https://www.bing.com/search?" + urllib.parse.urlencode({"q": q, "setlang": "ko", "cc": "KR"}),
+    ko = _has_hangul(q)   # 영어 구절 확인은 영어 시장으로 (한국 시장은 따옴표 구절을 무시한 결과를 줬음)
+    r = httpx.get("https://www.bing.com/search?" + urllib.parse.urlencode({"q": q, "setlang": "ko" if ko else "en", "cc": "KR" if ko else "US"}),
                   headers={"User-Agent": _BROWSER_UA, "Accept-Language": "ko,en;q=0.8"}, timeout=20, follow_redirects=True)
     if r.status_code >= 400:
         raise FilmError(f"Bing {r.status_code}")
@@ -607,14 +608,18 @@ def _gutenberg_text(title: str, author: str, log: Optional[list] = None) -> Opti
 def _page_text(url: str) -> str:
     """확인용으로 페이지 글자 전부(본문 뽑기 없이 태그만 지움 — 인용이 옆 칸·각주에 있어도 찾게). HTML·글자 문서만."""
     import html as H
-    import httpx
-    r = httpx.get(url, headers={"User-Agent": _BROWSER_UA, "Accept-Language": "en,ko;q=0.8"}, timeout=12, follow_redirects=True)
-    if r.status_code >= 400:
-        raise FilmError(f"응답 {r.status_code}")
-    ct = r.headers.get("content-type", "")
-    if "html" not in ct and "text" not in ct:
-        raise FilmError(f"글 문서가 아님 ({ct[:30]})")
-    t = r.text[:3_000_000]
+    try:   # urllib 먼저 — 위키미디어는 노트북의 httpx 요청을 403 으로 막았음 (v30.9.7)
+        t = _get_text(url, timeout=15)
+    except Exception:   # noqa: BLE001
+        import httpx
+        r = httpx.get(url, headers={"User-Agent": _BROWSER_UA, "Accept-Language": "en,ko;q=0.8"}, timeout=12, follow_redirects=True)
+        if r.status_code >= 400:
+            raise FilmError(f"응답 {r.status_code}")
+        ct = r.headers.get("content-type", "")
+        if "html" not in ct and "text" not in ct:
+            raise FilmError(f"글 문서가 아님 ({ct[:30]})")
+        t = r.text
+    t = t[:3_000_000]
     t = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", t, flags=re.S | re.I)
     return H.unescape(re.sub(r"<[^>]+>", " ", t))
 
