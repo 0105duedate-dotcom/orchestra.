@@ -354,9 +354,15 @@ def yt_search(query: str, n: int = 12) -> list[dict]:
 
 # ---------------------------------------------------------------- 그림 · 음원 찾기 (키 없음)
 
+def _ua() -> str:
+    """위키미디어는 연락처 없는 User-Agent 를 막는다 — .env SEC_USER_AGENT(이름 이메일)를 연락처로."""
+    contact = (os.environ.get("SEC_USER_AGENT") or "").strip()
+    return f"orchestra/1.0 (personal reference; {contact})" if contact else "orchestra/1.0 (personal reference; https://localhost)"
+
+
 def _http_json(url: str, timeout: float = 20) -> Any:
     import httpx
-    r = httpx.get(url, headers={"User-Agent": "orchestra/1.0 (personal reference)"}, timeout=timeout, follow_redirects=True)
+    r = httpx.get(url, headers={"User-Agent": _ua(), "Accept": "application/json"}, timeout=timeout, follow_redirects=True)
     if r.status_code >= 400:
         raise FilmError(f"{url.split('?')[0]} 응답 {r.status_code}")
     return r.json()
@@ -499,10 +505,13 @@ def _wiki_text(title: str, max_chars: int = 9000) -> str:
     import html as H
     import httpx
     r = httpx.get("https://en.wikipedia.org/api/rest_v1/page/html/" + urllib.parse.quote(title.replace(" ", "_")),
-                  headers={"User-Agent": "orchestra/1.0 (personal reference)"}, timeout=25, follow_redirects=True)
+                  headers={"User-Agent": _ua()}, timeout=40, follow_redirects=True)
     if r.status_code >= 400:
-        return ""
-    t = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", r.text, flags=re.S)
+        raise FilmError(f"위키백과 '{title}' 응답 {r.status_code}")
+    body = r.text
+    i = body.find("<body")
+    body = body[i:] if i >= 0 else body
+    t = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", body, flags=re.S)
     t = re.sub(r"<(?:/p|br|/tr|/li|/h\d)[^>]*>", "\n", t)
     t = re.sub(r"<td[^>]*>", " | ", t)
     t = H.unescape(re.sub(r"<[^>]+>", " ", t))
@@ -522,12 +531,14 @@ def recent_pool() -> str:
                      (f"List of South Korean films of {y}", 8000), (f"List of {y - 1} box office number-one films in South Korea", 4000)):
         try:
             t = _wiki_text(title, n)
-        except Exception:   # noqa: BLE001
+        except Exception as e:   # noqa: BLE001
+            _POOL["error"] = f"{type(e).__name__}: {e}"[:200]
             t = ""
         if t:
             parts.append(f"### 위키백과 '{title}'\n{t}")
-    _POOL.update({"at": time.time(), "text": "\n\n".join(parts)})
-    return _POOL["text"]
+    if parts:   # 못 받았으면 보관하지 않음 (다음에 다시)
+        _POOL.update({"at": time.time(), "text": "\n\n".join(parts), "error": None})
+    return "\n\n".join(parts)
 
 
 SUGGEST_PROMPT = """너는 병철의 인스타그램 레퍼런스 게시물을 기획한다. 게시물은 늘 영화 한 편에서 시작한다.
@@ -581,7 +592,7 @@ def suggest(n: int = 6, kind: str = "섞어", note: Optional[str] = None) -> dic
                               "books_hint": f.get("books_hint") or [], "suggest_sources": use.get("sources")[:8]}, ensure_ascii=False),
                   use["who"], json.dumps({"후보": use["model"]}, ensure_ascii=False)))
         added.append(fid)
-    return {"added": added, "dropped": dropped, "model": use["model"], "grounded": use["grounded"], "pool_chars": len(pool)}
+    return {"added": added, "dropped": dropped, "model": use["model"], "grounded": use["grounded"], "pool_chars": len(pool), "pool_error": _POOL.get("error")}
 
 
 def start(film_title: str, year: Optional[int] = None, note: Optional[str] = None, by: str = "byeong", here: bool = True) -> dict:
