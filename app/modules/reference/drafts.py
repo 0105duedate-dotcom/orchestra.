@@ -135,7 +135,7 @@ def request_draft(combo_id: int, note: Optional[str] = None, created_by: str = "
 
 def save_claude_version(body: str, form: str, title: str, combo_id: Optional[int] = None, piece_id: Optional[int] = None,
                         parent_id: Optional[int] = None, note: Optional[str] = None, author: str = "claude",
-                        standalone: bool = False) -> dict:
+                        standalone: bool = False, ai_redo: bool = False) -> dict:
     """AI 가 쓴 판을 저장한다 (author = 'claude' 또는 v21 무료 모델 'ai:회사/모델').
     - piece_id 없이: 새 글 (에세이면 combo_id, 인스타면 parent_id=에세이 id 를 준다)
     - piece_id 와 함께: '요청' 상태이거나 병철이 '다시 써 줘'를 누른 글에만 새 판을 더한다 (병철이 고치는 중인 글을 덮지 않는다)."""
@@ -155,7 +155,10 @@ def save_claude_version(body: str, form: str, title: str, combo_id: Optional[int
                 p = conn.execute("SELECT * FROM ref_pieces WHERE id = ?", (piece_id,)).fetchone()
                 if not p:
                     raise DraftError(f"id={piece_id} 인 글이 없습니다.")
-                if p["status"] != "요청" and not p["rewrite_requested"]:
+                last = conn.execute("SELECT author FROM ref_piece_versions WHERE piece_id = ? ORDER BY n DESC LIMIT 1", (piece_id,)).fetchone()
+                untouched = p["status"] == "초고" and last is not None and authors.is_ai(last["author"])
+                # ai_redo(v30.9.6 영화 게시물을 앞 단계부터 다시): 병철이 아직 손대지 않은 AI 초고에는 새 판을 더해도 됨 — 병철 판·고치는 중인 글은 그대로
+                if p["status"] != "요청" and not p["rewrite_requested"] and not (ai_redo and untouched):
                     raise DraftError(f"#{piece_id} 는 '{p['status']}' 상태입니다. 병철이 '다시 써 줘'를 누른 글에만 새 판을 씁니다.")
                 if p["form"] != form:
                     raise DraftError(f"#{piece_id} 는 {p['form']} 입니다.")

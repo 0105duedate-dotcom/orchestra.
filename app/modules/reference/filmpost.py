@@ -700,12 +700,13 @@ def _wikiquote_find(original: str, wins: list[str], log: list) -> Optional[dict]
         log.append(f"{label}({lang}): {len(hits)}쪽")
         for h in hits:
             url = f"https://{lang}.{site}.org/wiki/" + urllib.parse.quote(h["title"].replace(" ", "_"))
-            try:   # 검색은 앞 7단어만 맞춰 봄 → 문서 원문(위키 문법)에서 앞·가운데·뒤 조각까지 맞는지 (다른 번역본 막기)
-                raw = _get_text(f"https://{lang}.{site}.org/w/index.php?" + urllib.parse.urlencode({"title": h["title"], "action": "raw"}), timeout=15)
+            try:   # 검색은 앞 7단어만 맞춰 봄 → 보이는 문서 글자에서 앞·가운데·뒤 조각까지 맞는지 (다른 번역본 막기)
+                # (위키문헌 장(章)은 대개 Page: 문서를 끌어와 보여 줘서 action=raw 에는 본문이 없음 — 그려진 쪽을 읽음, v30.9.6)
+                raw = _page_text(f"https://{lang}.{site}.org/w/index.php?" + urllib.parse.urlencode({"title": h["title"], "action": "render"}))
             except Exception as e:   # noqa: BLE001
                 log.append(f"{label} 「{h['title']}」 읽기 실패: {str(e)[:40]}")
                 continue
-            raw_n = _qnorm(re.sub(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]", r"\1", raw))
+            raw_n = _qnorm(raw)
             hit_n = sum(1 for w in wins if w in raw_n)
             if hit_n >= max(1, len(wins) - 1):
                 return {"url": url, "how": f"{label} 「{h['title']}」 (조각 {hit_n}/{len(wins)})"}
@@ -778,7 +779,7 @@ def verify_books(books: list[dict], questions: list[dict], film: str, outline: O
             continue
         vlog: list = []
         v = verify_quote(orig, b.get("title") or "", b.get("author") or "", vlog) if (q and orig) else None
-        b["check_log"] = vlog[-10:]
+        b["check_log"] = vlog[-16:]
         if v:
             b.update({"confidence": "상", "verified_url": v["url"], "verified_how": v["how"], "check": "확인됨"})
             continue
@@ -1596,6 +1597,11 @@ def _step_draft(p: dict, piece_id: Optional[int] = None) -> dict:
     user = "# 이 게시물의 구성\n" + _material(p)
     if piece_id:
         g = drafts.get_piece(piece_id, with_compare=False)
+        lastv = (g["version_list"] or [{}])[-1]
+        if g.get("status") not in ("요청", "초고") and not g.get("rewrite_requested") or \
+           (g.get("status") == "초고" and lastv.get("author") == "byeong" and not g.get("rewrite_requested")):
+            _set(p["id"], step="끝", state="완성", step_at=_now())   # 병철이 고치는 중 — 초고는 덮지 않고 끝냄
+            return {"piece_id": piece_id, "skipped": "병철이 고치는 중인 초고 — 초고 화면에서 '다시 써 줘'를 누르면 새 판"}
         mine = next((v for v in reversed(g["version_list"]) if v["author"] == "byeong"), None)
         notes = [c for c in g["comment_list"] if c["status"] == "열림"]
         if mine:
@@ -1613,8 +1619,8 @@ def _step_draft(p: dict, piece_id: Optional[int] = None) -> dict:
         return title, body
 
     def save(title: str, body: str, label: str, who: str) -> dict:
-        note = f"영화 게시물 #{p['id']} 「{p['film_title']}」 · {label} · 규칙 v30"
-        saved = drafts.save_claude_version(body, "인스타", title, piece_id=piece_id, note=note, author=who, standalone=True)
+        note = f"영화 게시물 #{p['id']} 「{p['film_title']}」 · {label} · 규칙 v30.9"
+        saved = drafts.save_claude_version(body, "인스타", title, piece_id=piece_id, note=note, author=who, standalone=True, ai_redo=True)
         if not piece_id:
             drafts._exec("UPDATE ref_pieces SET request_note = ? WHERE id = ?",
                          (f"[영화 게시물 #{p['id']}] 「{p['film_title']}」", saved["id"]))
