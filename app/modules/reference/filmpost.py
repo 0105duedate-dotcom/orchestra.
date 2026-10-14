@@ -473,11 +473,11 @@ def _ddg_get(q: str) -> list[dict]:
 _WEB_LOG: list[str] = []   # 마지막 검색들의 엔진별 결과 (조사 기록에 남김 — 왜 0편인지 알 수 있게)
 
 
-def web_search(q: str, n: int = 8) -> list[dict]:
+def web_search(q: str, n: int = 8, skip: bool = True) -> list[dict]:
     """검색 결과 페이지(키 없음): DuckDuckGo HTML(urllib GET) → Bing(건너가기 주소 풂) → DuckDuckGo POST → lite. 유튜브·SNS·bing.com 은 뺌."""
     for fn in (_ddg_get, _bing, _ddg, _ddg_lite):
         try:
-            hits = [h for h in fn(q) if not any(sk in h["url"] for sk in _SKIP_SITES) and "bing.com/" not in h["url"]]
+            hits = [h for h in fn(q) if not (skip and any(sk in h["url"] for sk in _SKIP_SITES)) and "bing.com/" not in h["url"]]
             _WEB_LOG.append(f"{fn.__name__} '{q[:30]}': {len(hits)}")
         except Exception as e:   # noqa: BLE001
             hits = []
@@ -619,7 +619,7 @@ def _web_find(original: str, wins: list[str], start: int, tried: set, log: list,
     if len(ph) < 15:
         return None
     before = len(_WEB_LOG)
-    hits = web_search(f"\"{ph}\"", 8)
+    hits = web_search(f"\"{ph}\"", 8, skip=False)   # 확인할 때는 SNS 글의 요약문도 증거로 씀
     log.append(f"검색 \"{ph[:40]}\": {len(hits)}건 ({'; '.join(_WEB_LOG[before:])[:120]})")
     for h in hits[:pages]:
         if h["url"] in tried:
@@ -650,10 +650,20 @@ def _books_find(original: str, author: str, log: list) -> Optional[dict]:
         ph = _phrase(original, 7, start)
         if len(ph) < 15:
             continue
-        try:
-            j = _http_json("https://www.googleapis.com/books/v1/volumes?" + urllib.parse.urlencode({"q": f"\"{ph}\"", "maxResults": 10}), timeout=15)
-        except Exception as e:   # noqa: BLE001
-            log.append(f"Google Books: {str(e)[:60]}")
+        params = {"q": f"\"{ph}\"", "maxResults": 10}
+        if (os.environ.get("GOOGLE_BOOKS_API_KEY") or "").strip():   # 선택: 키가 있으면 하루 한도가 넉넉함 (없어도 됨)
+            params["key"] = os.environ["GOOGLE_BOOKS_API_KEY"].strip()
+        j = None
+        for wait in (0, 4):
+            time.sleep(wait)
+            try:
+                j = _http_json("https://www.googleapis.com/books/v1/volumes?" + urllib.parse.urlencode(params), timeout=15)
+                break
+            except Exception as e:   # noqa: BLE001 — 429(키 없는 한도)면 4초 쉬고 한 번 더
+                log.append(f"Google Books: {str(e)[-30:]}")
+                if "429" not in str(e):
+                    break
+        if j is None:
             continue
         items = j.get("items") or []
         log.append(f"Google Books \"{ph[:30]}\": {len(items)}권")
@@ -672,18 +682,20 @@ def _wikiquote_find(original: str, wins: list[str], log: list) -> Optional[dict]
     ph = _phrase(original, 7, 0)
     if len(ph) < 15:
         return None
-    for lang in (("ko", "en") if _has_hangul(original) else ("en",)):
+    sites = [("ko", "wikiquote", "위키인용집"), ("en", "wikiquote", "위키인용집")] if _has_hangul(original) else \
+        [("en", "wikiquote", "위키인용집"), ("en", "wikisource", "위키문헌")]   # 위키문헌 = 저작권이 끝난 번역본 전문
+    for lang, site, label in sites:
         try:
-            j = _http_json(f"https://{lang}.wikiquote.org/w/api.php?" + urllib.parse.urlencode(
+            j = _http_json(f"https://{lang}.{site}.org/w/api.php?" + urllib.parse.urlencode(
                 {"action": "query", "list": "search", "srsearch": f"\"{ph}\"", "srwhat": "text", "srlimit": 3, "format": "json"}), timeout=15)
         except Exception as e:   # noqa: BLE001
-            log.append(f"위키인용집({lang}): {str(e)[:60]}")
+            log.append(f"{label}({lang}): {str(e)[:60]}")
             continue
         hits = (j.get("query") or {}).get("search") or []
-        log.append(f"위키인용집({lang}): {len(hits)}쪽")
+        log.append(f"{label}({lang}): {len(hits)}쪽")
         for h in hits:
-            url = f"https://{lang}.wikiquote.org/wiki/" + urllib.parse.quote(h["title"].replace(" ", "_"))
-            return {"url": url, "how": f"위키인용집 「{h['title']}」"}
+            url = f"https://{lang}.{site}.org/wiki/" + urllib.parse.quote(h["title"].replace(" ", "_"))
+            return {"url": url, "how": f"{label} 「{h['title']}」"}
     return None
 
 
