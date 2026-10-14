@@ -988,7 +988,7 @@ def advance(fid: int, max_steps: int = 5) -> dict:
             done.append({"step": step, **(r or {})})
         except Exception as e:   # noqa: BLE001 — 실패는 기록하고 다음 차례에 다시
             msg = f"{step}: {e}"[:500]
-            resting = "쉬는 중" in str(e) or "한도" in str(e) or "429" in str(e)
+            resting = any(w in str(e) for w in ("쉬는 중", "한도", "429", "바쁩니다", "부르지 못했습니다"))   # Gemini 사정은 횟수로 안 셈
             tries = p.get("tries", 0) + (0 if resting else 1)
             _set(fid, tries=tries, error=msg, state="멈춤" if tries >= MAX_TRIES else "진행 중")
             done.append({"step": step, "error": msg})
