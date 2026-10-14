@@ -1542,6 +1542,7 @@ DRAFT_GUIDE = """너는 병철의 인스타그램 카드뉴스 게시물 초고�
   (서버가 초고의 따옴표 속 문장을 구성과 맞춰 보고, 구성에 없으면 그 초고를 버린다)
 - 음악 카드는 배경음악 곡 제목·가수와 고른 이유 (곡 제목은 구성의 표기 그대로). 가사는 옮기지 않는다.
 - 결말을 드러내는 내용이 있으면 그 카드 머리에 '(스포일러)'.
+- 한국어로만 쓴다 — 한자·일본어 글자를 섞지 않는다 (서버가 섞인 초고를 버린다).
 - 아래 '병철의 문체 장부'를 지킨다. 견본 글의 내용은 가져오지 말고 말투·호흡만 따른다."""
 
 
@@ -1587,6 +1588,9 @@ def draft_problems(p: dict, body: str) -> list[str]:
                 break
     if _norm(p["film_title"]) not in _norm(body):
         out.append("영화 제목이 없음")
+    odd = re.findall(r"[\u3040-\u30ff\u4e00-\u9fff]+", body)   # 한자·일본 글자가 섞여 나옴(모델 버릇, 예: '全体주의')
+    if odd:
+        out.append(f"한자·일본 글자 섞임 {' '.join(dict.fromkeys(odd))[:20]}")
     pick = next((m for m in p.get("music") or [] if m.get("pick")), None)
     if pick and _norm(pick.get("title")) not in _norm(body):
         out.append(f"배경음악 「{pick.get('title')}」이 빠짐")
@@ -1658,14 +1662,20 @@ def _step_draft(p: dict, piece_id: Optional[int] = None) -> dict:
         except Exception:   # noqa: BLE001
             pass
         return save(title, body, w["label"], w["who"])
-    # ② 무료 작가가 모두 막혔으면 조사·구성을 한 Gemini 가 씀 (문체 장부는 그대로)
-    try:
-        text, use = ask(DRAFT_GUIDE.format(qmax=QUOTE_MAX) + "\n\n" + rules_text() + "\n\n" + EW.style_block(6000) + "\n\n" + user,
-                        search=False, json_mode=False, max_tokens=12000)
-        title, body = card_shape(text)
-        return save(title, body, f"Gemini {use['model']}", use["who"])
-    except (FilmError, EW.WriterError) as e:
-        errors.append(f"Gemini: {str(e)[:160]}")
+    # ② 무료 작가가 모두 막혔으면 조사·구성을 한 Gemini 가 씀 (문체 장부는 그대로). 규칙 검사에 걸리면 걸린 점을 알려 주고 한 번 더
+    extra = ""
+    for _ in range(2):
+        try:
+            text, use = ask(DRAFT_GUIDE.format(qmax=QUOTE_MAX) + "\n\n" + rules_text() + "\n\n" + EW.style_block(6000) + "\n\n" + user + extra,
+                            search=False, json_mode=False, max_tokens=12000)
+            title, body = card_shape(text)
+            return save(title, body, f"Gemini {use['model']}", use["who"])
+        except EW.WriterError as e:
+            errors.append(f"Gemini: {str(e)[:160]}")
+            extra = f"\n\n# 지난 초고가 서버 검사에 걸린 점 (이번엔 고쳐서)\n{str(e)[:400]}"
+        except FilmError as e:
+            errors.append(f"Gemini: {str(e)[:160]}")
+            break
     raise FilmError("초고를 쓸 작가가 없었습니다: " + ("; ".join(errors) if errors else "켜진 작가가 없음 (레퍼런스 '영어 에세이' 작가 목록·무료 통로 키 확인)"))
 
 
