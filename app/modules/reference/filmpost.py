@@ -1463,9 +1463,16 @@ def _step_media(p: dict) -> dict:
                       "credit": f"영화 「{p['film_title']}」 포스터 — 배급사 저작물", "file": _save(w["url"])})
     try:   # 영화 장면 = 공식 예고편 영상의 대표 장면 (유튜브 썸네일)
         nt = _norm(p["film_title"])
+        fy = p.get("film_year")
+
+        def same_film(t: str) -> bool:
+            if re.search(r"뮤지컬|musical|연극|공연|오페라|낭독|리뷰|해석|결말|reaction|반응", t, re.I):
+                return False   # 같은 이름의 뮤지컬·연극 예고편, 리뷰 영상은 영화 장면이 아님 (v30.9.11 — '2024 뮤지컬 프랑켄슈타인'이 들어왔음)
+            ys = [int(y) for y in re.findall(r"(?<!\d)((?:19|20)\d\d)(?!\d)", t)]
+            return not (fy and ys and not any(abs(int(fy) - y) <= 1 for y in ys))
         tr = [h for h in yt_search(f"{p['film_title']} {f.get('original_title') or ''} 예고편".strip(), 8)
               if h.get("minutes") and h["minutes"] <= 5 and nt in _norm(h["title"])
-              and re.search(r"예고|티저|trailer|teaser", h["title"], re.I)]
+              and re.search(r"예고|티저|trailer|teaser", h["title"], re.I) and same_film(h["title"])]
     except Exception:   # noqa: BLE001
         tr = []
     for h in tr[:2]:
