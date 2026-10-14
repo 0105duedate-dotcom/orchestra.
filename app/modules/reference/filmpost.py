@@ -413,15 +413,21 @@ def web_search(q: str, n: int = 8) -> list[dict]:
 def read_articles(queries: list[str], k: int = 5, max_chars: int = 3500) -> list[dict]:
     """여러 검색어로 찾은 글 중 앞의 k편을 실제로 읽음 (본문 일부) — Gemini 에 재료로, 주소는 진짜."""
     from app.modules.reference import reading
-    seen, hits = set(), []
+    seen, lists = set(), []
     for q in queries:
+        if not q:
+            continue
+        one = []
         for h in web_search(q, 8):
             key = re.sub(r"[?#].*$", "", h["url"]).rstrip("/")
             if key in seen:
                 continue
             seen.add(key)
-            hits.append(h)
+            one.append(h)
+        lists.append(one)
         time.sleep(0.6)
+    # 검색어마다 번갈아 하나씩 — 한 검색어(한국어 블로그)로만 채워지지 않게, 평론·해설 쪽이 섞이게
+    hits = [h for row in __import__("itertools").zip_longest(*lists) for h in row if h]
     out = []
     for h in hits:
         if len(out) >= k:
@@ -746,7 +752,8 @@ def _step_research(p: dict) -> dict:
     f0 = p.get("film") or {}
     eng = f0.get("english_title") or f0.get("original_title") or ""
     try:
-        found = read_articles([f"영화 {film} 평론", f"{film} 해석 철학 의미", f"{eng} film review essay".strip()], k=5)
+        found = read_articles([f"영화 {film} 평론", f"{eng} film review" if eng else "", f"{film} 해석 철학 의미",
+                               f"{eng} film essay philosophy" if eng else f"{film} 영화 비평"], k=6)
     except Exception:   # noqa: BLE001
         found = []
     found_txt = "\n\n".join(f"[{i + 1}] {a['title']} — {a['site']} ({a['url']})\n{a['text'][:2500]}" for i, a in enumerate(found)) or "(없음)"

@@ -18,11 +18,11 @@
 
 2) Mistral — 무료 'Experiment' 요금제
    - https://console.mistral.ai 가입 → 휴대폰 인증 → Workspace 에서 Experiment(무료) 고르기 → API keys 에서 키 만들기
-   - .env 에:  MISTRAL_API_KEY=받은키
+   - .env 에:  MISTRAL_API_KEY=mstrl_aehsUYlqwuNTYaq1qPxLPSRHUPdGbPvz_25dcgJ
 
 3) Groq — 아주 빠름, 대신 분당 토큰이 작음 (긴 초고는 groq/compound 를 먼저 씀)
    - https://console.groq.com/keys 에서 키 만들기
-   - .env 에:  GROQ_API_KEY=받은키
+   - .env 에:  GROQ_API_KEY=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
 
 4) Ollama — 노트북에서 직접 돌리는 모델 (0원, 횟수 제한 없음, 인터넷이 끊겨도 됨). 무료 API 가 다 막혔을 때 마지막 예비
    - https://ollama.com/download 에서 Windows 판 설치 → 설치하면 저절로 켜져 있음 (작업 표시줄 오른쪽 라마 아이콘)
@@ -34,7 +34,7 @@
 
 5) Jev (분류 전용, 글은 안 씀) — OpenRouter 없이 TypeSafe 에서 바로
    - https://console.typesafe.ai 가입 (가입 크레딧 5달러 ≈ 1억 2천만 토큰, 에세이 한 편 분류 1원 안쪽)
-   - .env 에:  TYPESAFE_API_KEY=받은키
+   - .env 에:  TYPESAFE_API_KEY=apikey_255b186843730c14e64a9abc5e843438489_faf363446041d1c70e1b93c42b484d1cd64e14edac497e0a85cfa5b54d911db7
    - 순서: TypeSafe 직접 → OpenRouter(키가 있으면) → 둘 다 안 되면 무료 LLM 이 대신
    - 크레딧이 다 떨어져도 공장은 멈추지 않음 (무료 LLM 이 분류를 넘겨받음)
 
