@@ -563,6 +563,23 @@ def plan(fid: int, version: Optional[int] = None) -> dict:
             "settings": st, "templates": TEMPLATES, "positions": POSITIONS}
 
 
+def _short_credit(img: dict) -> str:
+    """카드 아래·캡션의 그림 출처를 짧게: 포스터(위키백과) · CJ ENM Movie 예고편 · 『책』 표지(Open Library) · 앨범(유튜브·Apple Music)."""
+    kind, src = img.get("kind"), (img.get("source") or "").strip()
+    cr = (img.get("credit") or "").strip()
+    if kind == "포스터":
+        return f"포스터: {src or '배급사'}"
+    if kind == "영화":
+        ch = cr.split("—")[0].strip() if "—" in cr else src
+        return f"장면: {ch} 예고편"
+    if kind == "책":
+        t = re.sub(r"\s*[;:(].*$", "", img.get("title") or "").strip()
+        return f"『{t[:40]}』 표지: {src}"
+    if kind == "앨범":
+        return f"앨범: {'유튜브' if '유튜브' in src else src}"
+    return cr or src
+
+
 def caption_text(p: dict, parsed_caption: str, tags: list[str], pick: Optional[dict], credits: list[str]) -> str:
     cap = (parsed_caption or p.get("caption") or "").strip()
     parts = [cap]
@@ -571,7 +588,7 @@ def caption_text(p: dict, parsed_caption: str, tags: list[str], pick: Optional[d
     if tags:
         parts.append(" ".join(dict.fromkeys(t if t.startswith("#") else "#" + t for t in tags)))
     if credits:
-        parts.append("이미지: " + " / ".join(dict.fromkeys(credits)))
+        parts.append("이미지 출처 — " + " / ".join(dict.fromkeys(credits)))
     return "\n\n".join(x for x in parts if x)
 
 
@@ -631,7 +648,7 @@ def render(fid: int, settings: Optional[dict] = None) -> dict:
             bg = load(c["auto_img"]) if img_i != c["auto_img"] and o.get("img") != "없음" else None
         credit = ""
         if img_i not in (None, "", "없음") and 0 <= int(img_i) < len(imgs):
-            credit = imgs[int(img_i)].get("credit") or imgs[int(img_i)].get("source") or ""
+            credit = _short_credit(imgs[int(img_i)])
         if tpl == "표지":
             im = _tpl_cover(bg, card, p, opt)
         elif tpl == "인용":
@@ -641,13 +658,13 @@ def render(fid: int, settings: Optional[dict] = None) -> dict:
             film_bg = load(next((i for i, x in enumerate(imgs) if x.get("kind") == "영화"), None))
             im = _tpl_quote(film_bg or bg, card, p, opt, b, cover if cover is not None else (bg if img_i is not None and imgs[int(img_i)].get("kind") == "책" else None))
             if ci is not None:
-                credit = imgs[ci].get("credit") or credit
+                credit = _short_credit(imgs[ci])
         elif tpl == "음악":
             ai = next((i for i, x in enumerate(imgs) if x.get("kind") == "앨범"), None)
             art = load(ai) if ai is not None else None
             im = _tpl_music(bg, card, p, opt, pick, art)
             if ai is not None:
-                credit = imgs[ai].get("credit") or credit
+                credit = _short_credit(imgs[ai])
         elif tpl == "마무리":
             im = _tpl_end(bg, card, p, opt)
         else:
@@ -658,7 +675,7 @@ def render(fid: int, settings: Optional[dict] = None) -> dict:
         im.save(d / name, "PNG", optimize=True)
         files.append(name)
         if credit:
-            credits.append(re.sub(r"\s*—.*$", "", credit) if "예고편" not in credit else credit.split("—")[0].strip() + " 예고편")
+            credits.append(credit)
     cap = caption_text(p, pl["caption"], pl["hashtags"], pick, credits if credits_on else [])
     (d / "caption.txt").write_text(cap, encoding="utf-8")
     guide = music_guide(pick)
