@@ -11,7 +11,7 @@ import time
 import binascii
 
 from app.core.db import REF_TOPICS
-from app.modules.reference import collect, drafts, images, instagram, links, musings, reading, store, style, themes, watcher
+from app.modules.reference import collect, drafts, filmpost, images, instagram, links, musings, reading, store, style, themes, watcher
 
 router = APIRouter(prefix="/api/references", tags=["레퍼런스"])
 
@@ -943,6 +943,100 @@ def img_original(image_id: int):
     if not p:
         raise HTTPException(404, "원본은 '채택'한 그림만 받아 둡니다.")
     return FileResponse(p, filename=p.name)
+
+
+# ---------------------------------------------------------------- 영화 게시물 (v30) — '/{ref_id}' 보다 먼저
+
+class FilmStartIn(BaseModel):
+    film: str = Field(min_length=1, max_length=200, description="영화 제목")
+    year: Optional[int] = None
+    note: Optional[str] = Field(None, max_length=1000, description="병철의 관심사")
+
+
+class FilmSuggestIn(BaseModel):
+    n: int = Field(6, ge=1, le=10)
+    kind: str = Field("섞어", description="섞어 · 최신 · 고전")
+    note: Optional[str] = Field(None, max_length=500)
+
+
+class FilmPatch(BaseModel):
+    state: Optional[str] = Field(None, description="채택 · 보관 · 후보 · 완성 (화면에서 병철만)")
+    basis: Optional[str] = None
+    note: Optional[str] = None
+    music_pick: Optional[int] = None
+
+
+class FilmRedoIn(BaseModel):
+    step: str = Field(description="조사 · 구성 · 음악·이미지 · 초고")
+
+
+def _fp(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except filmpost.FilmError as e:
+        raise HTTPException(404 if "없습니다" in str(e) and "#" in str(e) else 400, str(e)) from None
+
+
+@router.get("/filmposts")
+def fp_list(state: Optional[str] = None):
+    return filmpost.listing(state)
+
+
+@router.post("/filmposts", status_code=201)
+def fp_start(m: FilmStartIn):
+    return _fp(filmpost.start, m.film, m.year, m.note, "byeong")
+
+
+@router.post("/filmposts/suggest", status_code=202)
+def fp_suggest(m: FilmSuggestIn):
+    return _fp(filmpost.suggest_bg, m.n, m.kind, m.note)
+
+
+@router.get("/filmposts/job")
+def fp_job():
+    return filmpost.job()
+
+
+@router.post("/filmposts/tick", status_code=202)
+def fp_tick():
+    filmpost.kick()
+    return {"started": True}
+
+
+@router.get("/filmposts/{fid}")
+def fp_get(fid: int):
+    return _fp(filmpost.get, fid)
+
+
+@router.post("/filmposts/{fid}/begin")
+def fp_begin(fid: int, m: Optional[FilmPatch] = None):
+    return _fp(filmpost.begin, fid, (m.note if m else None))
+
+
+@router.post("/filmposts/{fid}/redo")
+def fp_redo(fid: int, m: FilmRedoIn):
+    return _fp(filmpost.redo, fid, m.step)
+
+
+@router.patch("/filmposts/{fid}")
+def fp_patch(fid: int, m: FilmPatch):
+    if m.state:
+        return _fp(filmpost.set_state, fid, m.state, m.basis)
+    return _fp(filmpost.update, fid, m.note, m.music_pick)
+
+
+@router.delete("/filmposts/{fid}", status_code=204)
+def fp_delete(fid: int):
+    _fp(filmpost.delete, fid)
+
+
+@router.get("/filmposts/{fid}/image/{n}", include_in_schema=False)
+def fp_image(fid: int, n: int):
+    name = _fp(filmpost.image_file, fid, n)
+    p = images.DIR / name if name else None
+    if not p or not p.exists():
+        raise HTTPException(404, "그림이 없습니다.")
+    return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
 
 
 @router.get("/{ref_id}")

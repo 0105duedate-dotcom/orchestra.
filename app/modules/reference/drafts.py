@@ -134,7 +134,8 @@ def request_draft(combo_id: int, note: Optional[str] = None, created_by: str = "
 
 
 def save_claude_version(body: str, form: str, title: str, combo_id: Optional[int] = None, piece_id: Optional[int] = None,
-                        parent_id: Optional[int] = None, note: Optional[str] = None, author: str = "claude") -> dict:
+                        parent_id: Optional[int] = None, note: Optional[str] = None, author: str = "claude",
+                        standalone: bool = False) -> dict:
     """AI 가 쓴 판을 저장한다 (author = 'claude' 또는 v21 무료 모델 'ai:회사/모델').
     - piece_id 없이: 새 글 (에세이면 combo_id, 인스타면 parent_id=에세이 id 를 준다)
     - piece_id 와 함께: '요청' 상태이거나 병철이 '다시 써 줘'를 누른 글에만 새 판을 더한다 (병철이 고치는 중인 글을 덮지 않는다)."""
@@ -169,7 +170,9 @@ def save_claude_version(body: str, form: str, title: str, combo_id: Optional[int
             else:
                 if not title:
                     raise DraftError("제목이 필요합니다.")
-                if form == "인스타":
+                if form == "인스타" and standalone and not parent_id:
+                    pass   # v30 영화 게시물: 에세이 없이 카드 게시물만 (filmpost)
+                elif form == "인스타":
                     if not parent_id:
                         raise DraftError("인스타 판은 parent_id(원래 에세이 id)가 필요합니다.")
                     par = conn.execute("SELECT * FROM ref_pieces WHERE id = ?", (parent_id,)).fetchone()

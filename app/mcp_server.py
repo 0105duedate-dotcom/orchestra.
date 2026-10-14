@@ -9,7 +9,7 @@ stdout은 MCP 통신 전용이므로 print를 쓰면 안 된다.
 import json
 import sys
 from pathlib import Path
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 
 # 데스크톱 앱은 작업 폴더를 정해 주지 않으므로 프로젝트 루트를 직접 경로에 넣는다.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -34,6 +34,7 @@ from app.modules.problem import store as problems  # noqa: E402
 from app.modules.reference import collect as ref_collect  # noqa: E402
 from app.modules.reference import drafts as ref_drafts  # noqa: E402
 from app.modules.reference import essays as ref_essays  # noqa: E402
+from app.modules.reference import filmpost as ref_film  # noqa: E402
 from app.modules.reference import instagram as ref_instagram  # noqa: E402
 from app.modules.reference import links as ref_links  # noqa: E402
 from app.modules.reference import musings as ref_musings  # noqa: E402
@@ -796,6 +797,60 @@ def style_profile(form: Annotated[Optional[PieceForm], Field(description="에세
     """문체 장부 한 장 — 초고를 쓰기 전에 읽는다: 켜진 규칙(rules), 병철 글과 Claude 초고의 버릇 숫자 비교(numbers: 늘릴 것·줄일 것),
     병철이 자주 바꾼 말(substitutions), 최근에 고친 문장 예시, 열린·지난 메모, 고친 정도 추이(trend: 낮아질수록 초고가 병철 문체에 가까움)."""
     return _ref(ref_drafts.style_profile, form)
+
+
+def _fp(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except ref_film.FilmError as e:
+        raise ToolError(str(e)) from None
+
+
+@mcp.tool()
+def filmpost_rules() -> dict:
+    """레퍼런스 게시물 규칙 (v30, 병철이 정함 — 모든 AI 가 따름): 영화로 시작 → 영화의 생각할 거리(철학·현실 비판) → 고전 문학·철학 인용으로 연결(300자 이하·출처)
+    → 국내 음악(배경음악, 영화의 생각할 거리와 맞게, 가사 옮기지 않음) → 이미지(영화 장면·포스터·앨범 표지·책 표지) · 조사는 Gemini 로 유튜브와 웹 글.
+    게시물(카드뉴스)을 만들거나 고치기 전에 읽는다."""
+    return {"rules": ref_film.RULES, "text": ref_film.rules_text(), "steps": ref_film.STEPS}
+
+
+@mcp.tool()
+def list_filmposts(
+    state: Annotated[Optional[str], Field(description="후보 · 진행 중 · 완성 · 멈춤 · 채택 · 보관 (비우면 모두)")] = None,
+) -> dict:
+    """영화 게시물 목록 (영화·단계·상태·초고 번호·규칙 점검 경고)."""
+    r = ref_film.listing(state, 40)
+    keep = ("id", "film_title", "film_year", "film_kind", "film_why", "title", "state", "step", "error", "piece_id", "warnings", "updated_at")
+    return {"items": [{k: x.get(k) for k in keep} for x in r["items"]], "counts": r["counts"], "steps": r["steps"]}
+
+
+@mcp.tool()
+def get_filmpost(filmpost_id: Annotated[int, Field(description="영화 게시물 번호")]) -> dict:
+    """영화 게시물 하나: 영화 정보·조사(유튜브 요약 상태·웹 글·근거 주소)·생각할 거리·책·철학 인용·음악(확인 여부·유튜브·앨범)·이미지·카드 구성·캡션·경고·초고 번호."""
+    return _fp(ref_film.get, filmpost_id)
+
+
+@mcp.tool()
+def start_filmpost(
+    film: Annotated[str, Field(description="영화 제목 (한국어 제목 권장)")],
+    year: Annotated[Optional[int], Field(description="개봉 연도 (같은 제목이 여럿일 때)")] = None,
+    note: Annotated[Optional[str], Field(description="병철의 관심사 — 어떤 생각할 거리를 보고 싶은지")] = None,
+) -> dict:
+    """영화 한 편으로 게시물을 시작한다 — 서버가 조사(Gemini+구글 검색·유튜브 해석 영상 요약) → 영상 기다림 → 구성 → 음악·이미지 확인 → 초고를 차례로 진행.
+    병철이 이 영화로 게시물을 만들어 달라고 할 때 쓴다. 진행은 get_filmpost 로 본다."""
+    return _fp(ref_film.start, film, year, note, authors.current(), False)
+
+
+@mcp.tool()
+def save_filmpost_part(
+    filmpost_id: Annotated[int, Field(description="영화 게시물 번호")],
+    part: Annotated[Literal["questions", "books", "music", "outline", "caption", "hashtags", "title"], Field(description="고칠 칸")],
+    value: Annotated[Any, Field(description="questions [{q, kind 철학|현실 비판, evidence, spoiler}] · books [{title, author, kind, quote(300자 이하), translator, where, link, confidence}] · "
+                                             "music [{title, artist, why, mood}] (국내 곡이 실제로 있는지 도구가 확인, 첫 곡 = 배경음악) · outline [{n, role, head, body, image}] · caption 글 · hashtags 목록 · title 글")],
+) -> dict:
+    """영화 게시물의 한 칸을 규칙대로 고쳐 쓴다 (Gemini 구성이 틀렸거나 병철이 고쳐 달라고 할 때). 인용 300자 초과·확인 안 되는 음악은 거절.
+    상태(채택·보관)는 못 바꾼다 — 병철이 화면에서만."""
+    return _fp(ref_film.save_part, filmpost_id, part, value, authors.current())
 
 
 @mcp.tool()

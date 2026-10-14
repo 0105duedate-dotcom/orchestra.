@@ -20,7 +20,8 @@ from app.core.db import get_conn
 
 CORE = ["search_notes", "add_note", "judgment_plan", "judgment_chain", "record_judgment", "list_edges", "company_relations",
         "company_reports", "list_market_views", "add_market_view", "list_problems", "search_references",
-        "list_saved_combinations", "get_dossier", "fetch_web_text", "add_youtube_video", "search_youtube_notes", "get_youtube_note"]
+        "list_saved_combinations", "get_dossier", "fetch_web_text", "add_youtube_video", "search_youtube_notes", "get_youtube_note",
+        "filmpost_rules", "list_filmposts", "get_filmpost", "start_filmpost"]
 DENY = {
     "apply_update": "코드 적용(커밋·서버 재시작)은 병철이 화면 버튼으로만 합니다.",
     "mailbox_plan": "Cowork 정기 작업 전용 도구입니다.",

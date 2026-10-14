@@ -99,9 +99,15 @@ def _style_hint() -> str:
         rules += [{"rule": r["rule"]} for r in musings.rules("켜짐")[:10]]
     except Exception:   # noqa: BLE001
         pass
+    post = ""
+    try:   # v30: 레퍼런스 게시물 규칙 — 게시물(카드뉴스)을 만들거나 고칠 때 모든 모델이 따름
+        from app.modules.reference import filmpost
+        post = "\n" + filmpost.rules_text() + "\n(영화 게시물 도구: list_filmposts · get_filmpost · start_filmpost · save_filmpost_part)\n"
+    except Exception:   # noqa: BLE001
+        pass
     if not rules:
-        return ""
-    return "\n## 병철의 문체 장부 (병철 대신 글·초고를 쓸 때 따른다)\n" + "\n".join(f"- {r['rule']}" for r in rules) + "\n"
+        return post
+    return "\n## 병철의 문체 장부 (병철 대신 글·초고를 쓸 때 따른다)\n" + "\n".join(f"- {r['rule']}" for r in rules) + "\n" + post
 
 
 # ---------------------------------------------------------------- 앞 내용

@@ -211,7 +211,7 @@
   - v22(병철 요청 2026-10-11): 모듈 카드(접기 dash-cards) + 그 아래 AI 대화창(chat.js, 'AI 대화' 탭은 없앰 — #chat 주소는 대시보드 대화창으로).
     입력 칸은 Claude 화면처럼 맨 아래 둥근 상자(sticky, 쓰는 만큼 늘어남). 최근 기억 저장소 칸·기억 카드는 뺌 — 기억 저장소는 바닥에서 돌아가고, 머리 메뉴 오른쪽 '기억 저장소' 탭에서 봄
 - reference 화면 배치(병철 요청 2026-10-11): 왼쪽 목록(nav#r-views.rside, 무리: 영어 에세이 공장 = 영어 에세이·초고·문체 장부 / 인스타그램(Meta) = 게시물·내용 연결 /
-  카드뉴스 = 이미지 모음(v28) / 자료 = 유튜브 요약(v29) / 엮기 = 주제 색인·저장한 조합·주제 지도 / 기록 = 판단 사슬) + 오른쪽 화면(.rmain). 처음 들어오면 '영어 에세이'(reference.js view 기본값).
+  카드뉴스 = 영화 게시물(v30)·이미지 모음(v28) / 자료 = 유튜브 요약(v29) / 엮기 = 주제 색인·저장한 조합·주제 지도 / 기록 = 판단 사슬) + 오른쪽 화면(.rmain). 처음 들어오면 '영어 에세이'(reference.js view 기본값).
 - 이미지 모음(v28, 병철 요청 2026-10-11 '인스타그램·카드뉴스에 자주 쓰는 배경 이미지, 글 주제·내용과 맞아떨어지는 이미지를 모으는 파이프라인'):
   app/modules/reference/images.py · 표 ref_images(스스로 만듦) · 미리보기 data/ref_images/(640px) · 채택한 원본 data/ref_images/picked/ · 화면 static/ref_images.js(#r-images).
   순서: 주제(주제 색인 ref_themes 또는 직접 적은 글) → free_llm.ask_json 이 영어 검색어 3개(배경이면 BG_STYLES 같은 단순한 배경 모양) → 찾기 Openverse(키 없음,
@@ -240,6 +240,27 @@
   request_note '[단상 문체 · 형식] 부탁') → '초고' 화면에서 고치고 워드 저장. 단상 규칙은 essay_writer.style_block·ai_engine._style_hint 에도 들어감.
   API /api/references/musings (GET 목록 · POST · /bulk · /file · /style · /learn · /job · /draft · /rules · /{id} PATCH·DELETE) — '/{ref_id}' 보다 먼저.
   MCP musing_style(읽기만, query 주면 닮은 단상 견본). AI 는 단상을 대신 쓰거나 저장하지 않는다
+- 영화 게시물(v30, 병철 요청 2026-10-14 '레퍼런스 게시물 구조 — 각각의 LLM 들도 따라야 할 규칙'): app/modules/reference/filmpost.py · 화면 static/ref_filmposts.js(레퍼런스 '카드뉴스 > 영화 게시물', #r-filmposts)
+  규칙(filmpost.RULES — 한 곳에만, rules_text()로 모든 지시문에 들어감: 조사·구성 Gemini, 초고 무료 작가, AI 대화 모델 ai_engine._style_hint, Claude 대화창 engine.system_append,
+  MCP filmpost_rules): ① 시작은 영화(최근 1년 안 개봉작 또는 평단이 찬사한 고전, 생각할 거리가 많은 것) ② 영화의 생각할 거리(철학적 질문·현실 비판, 근거 장면, 스포일러 표시)
+  ③ 그것을 담은 고전 문학·철학 책 인용으로 연결(300자 이하, 책·저자·장/쪽·번역본, 지어내지 않음 — 불확실하면 요약+확신 '하') ④ 음악 = 배경음악이면서 생각할 거리와 맞는 국내 음악
+  (가사 옮기지 않음, 실제로 있는 곡만) ⑤ 이미지 = 영화 장면·포스터·앨범 표지·책 표지(출처·크레디트, 저작물이라 게시 전 확인) ⑥ 조사 = Gemini 로 유튜브·웹 글 ⑦ 카드 순서.
+  표 ref_filmposts(스스로 만듦): film_title·film_year·film_kind 최신/고전·film_why·film JSON·title·note(병철 관심)·state 후보/진행 중/완성/멈춤/채택/보관·step·tries·error·
+  research JSON{videos(note_id)·articles·themes·intent·sources(구글 검색 근거)·queries}·questions·books·music(pick = 배경음악, verified·korean)·images(file = data/ref_images 사본)·
+  outline·caption·hashtags·warnings(check_rules)·models·piece_id(ref_pieces 인스타)·decision_note_id.
+  단계(step, advance — 서버가 10분마다 essay_scheduler._loop → kick_if_due, 화면 버튼은 kick, MCP 는 ping_server 로 서버에 알림): 조사(ask = Gemini generateContent + tools google_search,
+  JSON 모드와 못 켜서 글에서 JSON 꺼냄, groundingChunks → sources. 영화 정보·평단·생각할 거리 후보·평론 글 / yt_search = 유튜브 검색 결과 페이지(키 없음, videoRenderer: 제목·채널·길이·조회수)에서
+  제목에 영화 이름이 든 4~60분 해석·리뷰 영상 조회수 순, 채널 겹치지 않게 3편 → youtube store.add(분야 '레퍼런스', created_by ai:google/모델)) → 영상 기다림(최대 WAIT_MIN 90분)
+  → 구성(Gemini + 검색: 생각할 거리·책 인용(300자 넘으면 자름)·국내 음악 4곡·그림 바람·카드 6~9·캡션·해시태그, 유튜브 요약 본문+레퍼런스 렌즈를 재료로)
+  → 음악·이미지(check_song: 한국 iTunes Search(키 없음) 제목·가수 일치 → 앨범·연도·장르·600px 앨범 표지 + 유튜브 검색 제목 일치 → verified, korean = 가수 한글 또는 K-장르 /
+  wiki_film = 위키백과 ko→en 검색 + REST summary 대표 그림(설명에 영화/film) / 예고편 = 유튜브 검색 '예고편' 5분 이하·제목에 영화 이름 → i.ytimg maxresdefault /
+  book_cover = Google Books(한국어판 먼저) → Open Library. 그림은 images._save_thumb 로 640px 사본) → 초고(essay_writer 무료 작가 pick/_call, DRAFT_GUIDE + rules_text + style_block,
+  카드 '---' 3개 이상·500자 이상 → drafts.save_claude_version(form 인스타, standalone=True — 에세이 없이 카드 게시물만, request_note '[영화 게시물 #id]') → 완성.
+  초고 화면에서 '다시 써 줘'를 누르면 tick 이 같은 구성으로 새 판(병철 판·메모 반영). 실패 3번이면 멈춤(쉬는 중·한도는 횟수 안 셈).
+  하루 한 번(run_day 마지막 '영화 게시물' = daily): 후보 < 3 이면 suggest(5)(Gemini + 검색, 최신·고전 섞어, 이미 다룬 영화 빼고), 진행 중이 없으면 후보 하나 시작. 끄기 .env ORCHESTRA_FILMPOST_AUTO=0.
+  채택·보관은 화면에서만(채택 = 완성만, 병철 결정 note). AI 는 save_filmpost_part 로 칸만 고침(인용 300자 초과·확인 안 되는 음악 거절, 상태 못 바꿈).
+  API /api/references/filmposts(GET 목록·규칙·job·can · POST 시작 · /suggest · /job · /tick · /{id} GET·PATCH(state·basis·note·music_pick)·DELETE · /{id}/begin · /{id}/redo {step} ·
+  /{id}/image/{n}) — '/{ref_id}' 보다 먼저. MCP filmpost_rules · list_filmposts · get_filmpost · start_filmpost · save_filmpost_part (AI 대화 CORE 에 앞의 넷)
 - reference: 인스타 인기 게시물을 '디자인'과 '내용' 두 겹으로 저장하고, 디자인끼리 모으고, 다른 주제끼리 내용을 이어 새 게시물로 재조립한다
   - 주제: 영화 · 철학 · 음악 · 책 (db.REF_TOPICS). Meta가 3일마다 주제별 인기순 10개(총 40개)를 JSON 으로 준다
   - 코드: app/modules/reference/ — collect.py(JSON·엑셀 수집), store.py(저장·검색·무작위 조합), links.py(디자인 모음·내용 연결·연결 조합),

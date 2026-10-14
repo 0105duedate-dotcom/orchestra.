@@ -1,7 +1,7 @@
 """영어 에세이 공장 — 하루 한 번 자동 (스키마 v21).
 
 서버가 켜져 있으면 10분마다 확인해서, 오늘 아직 안 돌았고 run_after_hour(기본 6시)가 지났으면:
-모으기 → 분류(Jev, 없으면 무료 LLM) → 주제 짓기(무료 LLM) → 조합 → 무료 모델 초고(drafts_per_day 편). 단계마다 실패해도 다음 단계는 해 본다.
+모으기 → 분류(Jev, 없으면 무료 LLM) → 주제 짓기(무료 LLM) → 조합 → 무료 모델 초고(drafts_per_day 편) → 이미지 → 영화 게시물(v30). 단계마다 실패해도 다음 단계는 해 본다.
 끄기: .env ORCHESTRA_ESSAY_AUTO=0. v23: OpenRouter 키가 없어도 TypeSafe 키·무료 통로(Gemini·Mistral·Groq·Ollama)로 돈다.
 """
 from __future__ import annotations
@@ -28,10 +28,11 @@ def run_day(force: bool = False) -> dict:
     if not _busy.acquire(blocking=False):
         return {"busy": True}
     try:
-        from app.modules.reference import essay_writer, images
+        from app.modules.reference import essay_writer, filmpost, images
         out: dict = {}
         for step, fn in (("모으기", essays.collect), ("분류", essays.index), ("주제", essays.propose_themes),
-                         ("조합", essays.make_combos), ("초고", essay_writer.run), ("이미지", images.daily)):
+                         ("조합", essays.make_combos), ("초고", essay_writer.run), ("이미지", images.daily),
+                         ("영화 게시물", filmpost.daily)):
             if step == "분류" and not essays.can_classify():
                 out[step] = {"skipped": "Jev 키도 무료 LLM 도 없음"}
                 continue
@@ -51,6 +52,11 @@ def run_day(force: bool = False) -> dict:
 
 def _loop() -> None:
     while not _stop.wait(CHECK_EVERY_S):
+        try:   # v30 영화 게시물: 진행 중인 것·'다시 써 줘'를 10분마다 한 단계씩 (유튜브 요약을 기다리는 단계가 있어 하루 한 번으로는 느림)
+            from app.modules.reference import filmpost
+            filmpost.kick_if_due()
+        except Exception:   # noqa: BLE001
+            pass
         try:
             hour = int(essays.config().get("run_after_hour") or 6)
             if datetime.now().hour >= hour and not ran_today():
