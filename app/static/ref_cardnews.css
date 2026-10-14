@@ -1,0 +1,26 @@
+/* 카드뉴스 작업대 (v31, ref_cardnews.js) — 영화 게시물 목록 위에 띄우는 창 */
+body.cn-lock { overflow: hidden; }
+.cn-overlay { position: fixed; inset: 0; z-index: 60; background: color-mix(in srgb, #000 55%, transparent);
+              display: flex; justify-content: center; align-items: flex-start; overflow-y: auto; padding: 24px 16px; }
+.cn-box { background: var(--paper); color: var(--ink); width: min(1280px, 100%); border-radius: 6px; padding: 16px 18px 24px;
+          box-shadow: 0 10px 40px rgba(0, 0, 0, .35); }
+.cn-top { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.cn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; margin-top: 6px; }
+.cn-tile { background: var(--card); border: 1px solid var(--line); border-radius: 5px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+.cn-shot { aspect-ratio: 4 / 5; background: var(--sunk); }
+.cn-shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cn-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 28px; color: var(--muted); }
+.cn-ctl { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 5px; }
+.cn-ctl label { display: flex; align-items: center; gap: 6px; }
+.cn-ctl select { flex: 1; min-width: 0; font-size: 12px; }
+.cn-ctl input[type=range] { flex: 1; accent-color: var(--pine); }
+.cn-ctl input[type=text], .cn-ctl textarea { width: 100%; font-size: 12.5px; margin-top: 4px; background: var(--paper); border: 1px solid var(--line); border-radius: 3px; padding: 4px 6px; }
+.cn-ctl textarea { resize: vertical; line-height: 1.5; }
+.cn-ctl a.mini { text-decoration: none; margin-left: auto; }
+.cn-side { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-top: 14px; }
+.cn-side .panel { margin: 0; }
+.cn-side textarea { width: 100%; margin-top: 6px; font-size: 13px; line-height: 1.55; background: var(--card); border: 1px solid var(--line); border-radius: 3px; padding: 8px; }
+.cn-code { background: var(--sunk); border-radius: 3px; padding: 2px 8px; font-size: 12.5px; }
+.cn-steps { margin: 6px 0 0; padding-left: 18px; line-height: 1.55; }
+.cn-top a.mini, .row a.mini { text-decoration: none; }
+@media (max-width: 640px) { .cn-overlay { padding: 0; } .cn-box { border-radius: 0; padding: 12px; } .cn-grid { grid-template-columns: 1fr 1fr; } }

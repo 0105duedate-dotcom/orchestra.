@@ -7,3 +7,4 @@ logs/
 inbox/
 글모음/
 .claude/settings.local.json
+exports/

@@ -1039,6 +1039,58 @@ def fp_image(fid: int, n: int):
     return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
 
 
+# ---- 카드뉴스 (v31: 영화 게시물 → 인스타그램 카드 그림·캡션·음악 안내 — cardnews.py)
+
+class CardSettingsIn(BaseModel):
+    settings: dict = Field(default_factory=dict, description="{version, handle, credits, cards:[{tpl, img, pos, dim, head, body}]}")
+
+
+def _cn(fn, *a, **k):
+    from app.modules.reference import cardnews
+    try:
+        return fn(*a, **k)
+    except (cardnews.CardError, filmpost.FilmError) as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@router.get("/filmposts/{fid}/cards")
+def fp_cards(fid: int):
+    from app.modules.reference import cardnews
+    return _cn(cardnews.get, fid)
+
+
+@router.put("/filmposts/{fid}/cards")
+def fp_cards_save(fid: int, m: CardSettingsIn):
+    from app.modules.reference import cardnews
+    return _cn(cardnews.save_settings, fid, m.settings)
+
+
+@router.post("/filmposts/{fid}/cards/render")
+def fp_cards_render(fid: int, m: Optional[CardSettingsIn] = None):
+    from app.modules.reference import cardnews
+    if m and m.settings:
+        _cn(cardnews.save_settings, fid, m.settings)
+    return _cn(cardnews.render, fid)
+
+
+@router.post("/filmposts/{fid}/cards/export")
+def fp_cards_export(fid: int):
+    from app.modules.reference import cardnews
+    return _cn(cardnews.export, fid)
+
+
+@router.get("/filmposts/{fid}/cards/file/{name}", include_in_schema=False)
+def fp_cards_file(fid: int, name: str, dl: int = 0):
+    from app.modules.reference import cardnews
+    p = _cn(cardnews.file_path, fid, name)
+    media = {"png": "image/png", "zip": "application/zip", "txt": "text/plain; charset=utf-8"}[name.rsplit(".", 1)[-1]]
+    fname = None
+    if dl:
+        film = _cn(filmpost.get, fid)["film_title"]
+        fname = f"{film}_{name}" if name != "cards.zip" else f"{film}_카드뉴스.zip"
+    return FileResponse(p, media_type=media, filename=fname, headers={"Cache-Control": "no-store"})
+
+
 @router.get("/{ref_id}")
 def get_ref(ref_id: int):
     ref = store.get_reference(ref_id)

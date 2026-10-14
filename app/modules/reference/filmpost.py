@@ -899,10 +899,14 @@ def check_song(m: dict) -> dict:
         hits = yt_search(f"{artist} {title}", 6)
     except Exception:   # noqa: BLE001
         hits = []
-    nt, na = _norm(title), _norm(artist)
+    nt = _norm(title)
+    a_main, a_alt = _split_name(artist)   # '넥스트 (N.EX.T)' → 넥스트 / NEXT
+    names = [x for x in (_norm(a_main), _norm(a_alt), _norm(artist)) if x]
     for h in hits:
         ht, hc = _norm(h["title"]), _norm(h["channel"])
-        if nt and nt in ht and (not na or na in ht or na in hc or "topic" in hc or "official" in hc):
+        # 가수 이름이 영상 제목이나 채널에 있어야 함 — 예전엔 '…- Topic' 채널이면 누구 곡이든 통과해,
+        # 김광진 「태어나줘서 고마워」가 박정민의 같은 제목 곡으로 확인됐음 (v31)
+        if nt and nt in ht and (not names or any(n in ht or n in hc for n in names)):
             out.update({"youtube_url": h["url"], "video_id": h["video_id"], "yt_title": h["title"], "yt_channel": h["channel"]})
             out["verified"] = True
             break
@@ -1476,13 +1480,25 @@ def _step_media(p: dict) -> dict:
     except Exception:   # noqa: BLE001
         tr = []
     for h in tr[:2]:
-        for size in ("maxresdefault", "hqdefault"):
-            url = f"https://i.ytimg.com/vi/{h['video_id']}/{size}.jpg"
-            fn = _save(url)
-            if fn:
-                found.append({"kind": "영화", "title": h["title"], "url": url, "page_url": h["url"], "source": "유튜브 예고편",
-                              "credit": f"{h['channel']} — 영화 「{p['film_title']}」 예고편 장면", "file": fn})
-                break
+        # 예고편의 대표 그림(maxresdefault)은 채널이 글씨를 얹은 것이 많음 → 유튜브가 영상 중간에서 뽑아 둔 장면 그림(1·2·3)을 먼저 (v31)
+        got = 0
+        for k in (1, 2, 3):
+            for size in (f"maxres{k}", f"sd{k}", f"hq{k}"):
+                url = f"https://i.ytimg.com/vi/{h['video_id']}/{size}.jpg"
+                fn = _save(url)
+                if fn:
+                    found.append({"kind": "영화", "title": f"{h['title']} — 장면 {k}", "url": url, "page_url": h["url"], "source": "유튜브 예고편 장면",
+                                  "credit": f"{h['channel']} — 영화 「{p['film_title']}」 예고편 장면", "file": fn})
+                    got += 1
+                    break
+        if not got:
+            for size in ("maxresdefault", "hqdefault"):
+                url = f"https://i.ytimg.com/vi/{h['video_id']}/{size}.jpg"
+                fn = _save(url)
+                if fn:
+                    found.append({"kind": "영화", "title": h["title"], "url": url, "page_url": h["url"], "source": "유튜브 예고편",
+                                  "credit": f"{h['channel']} — 영화 「{p['film_title']}」 예고편 장면", "file": fn})
+                    break
     pick = next((m for m in music if m.get("pick")), None)
     if pick and not pick.get("art_url") and pick.get("video_id"):   # 음원에서 앨범 표지를 못 찾으면 곡 영상의 대표 그림
         for size in ("maxresdefault", "hqdefault"):

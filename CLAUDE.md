@@ -4,7 +4,7 @@
 ## 모듈 (요약만 — 세부 규칙·스키마·결정 이력은 docs/modules/<모듈>.md. 그 모듈을 고치거나 깊이 다룰 때만 Read 하고, 세부 변경 기록도 거기에 적는다)
 - finance(지수·캔들·포트폴리오·상관·섹터 강도·분기 실적·관계 그래프·심층 분석·거시 선행후행) → docs/modules/finance.md
 - 화면 공통(명암·스크롤바·접기)·dashboard → docs/modules/ui.md
-- reference(인스타 두 겹·이미지 모음·단상·영화 게시물·화면 배치) → docs/modules/reference.md
+- reference(인스타 두 겹·이미지 모음·단상·영화 게시물·카드뉴스 그림·화면 배치) → docs/modules/reference.md
 - 영어 에세이 공장(모으기→Jev 분류→조합→무료 모델 초고→병철 고침, Claude 는 검토만) → docs/modules/essay_factory.md
 - chat / AI 대화(Claude 구독 엔진 + 다른 회사 모델, Jev 자동 고르기) → docs/modules/chat.md
 - judgment 판단 사슬 → docs/modules/judgment.md

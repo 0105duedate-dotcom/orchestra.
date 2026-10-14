@@ -899,6 +899,26 @@ def check_quote(
 
 
 @mcp.tool()
+def render_cardnews(
+    filmpost_id: Annotated[int, Field(description="영화 게시물 번호 (초고가 있어야 함)")],
+    version: Annotated[Optional[int], Field(description="그릴 초고 판 (비우면 가장 최근 판 — 병철이 고친 판이 마지막이면 그 판)")] = None,
+) -> dict:
+    """영화 게시물 초고를 인스타그램 카드 그림(1080×1350 PNG)으로 그린다 — 카드마다 표지·글·인용(책 표지)·음악(앨범)·마무리 틀,
+    배경은 게시물이 모은 포스터·예고편 장면·책·앨범 그림. 결과는 노트북 data\\cards\\<id>\\ (card_01.png…, caption.txt, cards.zip).
+    병철이 화면 '카드뉴스 만들기'에서 고친 설정(배경·위치·글)을 그대로 씀. 음악은 인스타 앱에서 붙임(안내가 music 에)."""
+    from app.modules.reference import cardnews
+    try:
+        st = {"version": version} if version else None
+        if st:
+            cardnews.save_settings(filmpost_id, st)
+        r = cardnews.render(filmpost_id)
+    except (cardnews.CardError, ref_film.FilmError) as e:
+        raise ToolError(str(e)) from None
+    return {"files": r["files"], "version": r["version"], "caption": r["caption"], "music": r["music"],
+            "dir": f"data\\cards\\{filmpost_id}"}
+
+
+@mcp.tool()
 def redo_filmpost(
     filmpost_id: Annotated[int, Field(description="영화 게시물 번호")],
     step: Annotated[Literal["조사", "구성", "음악·이미지", "초고"], Field(description="이 단계부터 다시 (뒤 단계는 차례로 이어짐)")],

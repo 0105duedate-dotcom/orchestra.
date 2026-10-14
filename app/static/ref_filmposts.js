@@ -130,7 +130,8 @@
     const srcs = (r.sources ?? []).map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || "근거")}</a>`).join(" · ");
     const warns = (p.warnings ?? []).map(w => `<li><span class="badge">${esc(w.rule)}</span> ${esc(w.msg)}</li>`).join("");
     const models = Object.entries(p.models ?? {}).map(([k, v]) => `${esc(k)}: ${esc(v)}`).join(" · ");
-    const piece = p.piece ? `<button type="button" class="send" data-piece="${p.piece.id}">초고 #${p.piece.id} 열기</button>
+    const piece = p.piece ? `<button type="button" class="send" data-cards="${p.id}">카드뉴스 만들기</button>
+      <button type="button" class="mini" data-piece="${p.piece.id}">초고 #${p.piece.id} 열기</button>
       <span class="tiny">${esc(p.piece.status)}${p.piece.rewrite_requested ? " · 다시 써 줘 대기" : ""}</span>` : "";
     return `<div class="fp-detail">
       ${p.error ? `<p class="error">${esc(p.error)}</p>` : ""}
@@ -238,6 +239,8 @@
       if (rd) return act(() => api(`${BASE}/${rd.dataset.redo}/redo`, { method: "POST", body: { step: rd.dataset.step } }), `${rd.dataset.step} 다시`);
       if (pk) return act(() => api(`${BASE}/${pk.dataset.pick}`, { method: "PATCH", body: { music_pick: Number(pk.dataset.n) } }));
       if (pc) { document.dispatchEvent(new CustomEvent("open-piece", { detail: Number(pc.dataset.piece) })); return; }
+      const cd = t.closest("[data-cards]");
+      if (cd) { document.dispatchEvent(new CustomEvent("open-cardnews", { detail: Number(cd.dataset.cards) })); return; }
       if (tk) return act(() => api(`${BASE}/tick`, { method: "POST" }), "다음 단계 진행 중");
       if (del) {
         if (delArm !== del.dataset.del) { delArm = del.dataset.del; del.textContent = "한 번 더 누르면 지움"; return; }

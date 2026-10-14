@@ -82,6 +82,20 @@
   음악·카드를 고치면 음악 카드가 배경음악과 맞게, 채택·보관은 못 고침 ⑦ MCP redo_filmpost(id, 조사|구성|음악·이미지|초고) — 고친 칸을 살리려면 음악·이미지부터
   ⑧ 서버 지킴이(mcp_server._server_watchdog): 데스크톱 앱이 켜져 있으면 5분마다 서버를 보고 꺼져 있으면 apply_update.restart_server
   (stop.bat 이 data\server_off 를 남기면 켜지 않음, serve.py 가 켜질 때 지움, 업데이트 중·3분 안에 다른 지킴이가 켰으면 건너뜀, .env ORCHESTRA_SERVER_WATCHDOG=0 끄기)
+- 카드뉴스(v31, 병철 요청 2026-10-14 '레퍼런스 칸에서 실제로 인스타그램 카드뉴스를 — 이미지, 이미지 위의 글, 하단의 설명, 음악 삽입까지. 안 되면 복사·약간 수정으로 간단히 올릴 수 있게'):
+  app/modules/reference/cardnews.py · 화면 static/ref_cardnews.js·ref_cardnews.css(영화 게시물 상세의 [카드뉴스 만들기] → 따로 띄운 작업대 — 목록이 몇 초마다 다시 그려져도 고치던 칸이 안 지워지게)
+  · 표 ref_filmpost_cards(fid·settings JSON{version, handle, credits, cards:[{tpl 표지|글|인용|음악|마무리, img 그림 번호|없음, pos 아래|가운데|위, dim 0~0.85, head, body}]}·rendered JSON{files, caption, music, export_dir})
+  그리기 = Pillow 1080×1350(4:5) PNG: 초고(가장 최근 판 또는 고른 판)의 '---' 카드 → plan(첫 카드 표지=포스터, 따옴표 인용+책이 맞으면 인용=책 표지+명조 인용문+해설,
+  배경음악 제목이 든 카드 음악=앨범 그림, 마지막 마무리, 나머지 글=예고편 장면을 돌려 씀) → 카드마다 병철 설정으로 덮어씀 → 공통 장식(계정 표시·n/N·스포일러 띠·그림 출처 줄).
+  배경 그림은 원본 주소에서 큰 그림을 받아 data/cards/_src(미리보기 640px 는 흐림), 유튜브 4:3 그림의 검은 띠는 잘라냄. 글이 넘치면 글자를 줄이고 그래도 넘치면 줄임표.
+  글꼴: .env ORCHESTRA_CARD_FONT(·_BOLD) → config/fonts/*.ttf·otf → 윈도우 맑은 고딕(굵게)·바탕(인용) → Noto CJK.
+  결과 data/cards/<id>/card_01.png… · caption.txt(초고 캡션 + 🎵 배경음악 줄 + 해시태그 + 그림 출처) · cards.zip(+music.txt).
+  음악: 인스타 음악은 앱 안 허가 음원에서만(웹·공식 게시 API 에 음악 넣기 없음, 다른 음원을 영상에 넣으면 저작권으로 막힘) → '앱에서 음악 추가 → 검색어' 안내·복사.
+  올리기: 공식 게시 API 는 공개 주소 그림만 받아 노트북 그림은 못 올림 → zip 받기 / 구글 드라이브 동기화 폴더(X:\내 드라이브\orchestra_cards, .env ORCHESTRA_CARDS_DIR)로 보내기
+  (없으면 C:\orchestra\exports\cards — .gitignore, 탐색기 창을 엶) → 휴대폰 인스타 앱에서 여러 장 + 음악 + 캡션 붙여 넣기.
+  API /api/references/filmposts/{id}/cards (GET 계획·설정·결과 · PUT 설정 · POST /render · POST /export · GET /file/{card_NN.png|cards.zip|caption.txt}?dl=1). MCP render_cardnews.
+  같이 고침: 음악 확인이 '…- Topic' 채널이면 누구 곡이든 통과하던 것(김광진 「태어나줘서 고마워」가 박정민의 같은 제목 곡으로 확인됨) → 가수 이름이 제목·채널에 있어야 함.
+  영화 장면은 예고편 대표 그림(채널이 얹은 글씨가 많음) 대신 유튜브가 영상에서 뽑아 둔 장면 1·2·3(maxres/sd/hq{n}).
 - reference: 인스타 인기 게시물을 '디자인'과 '내용' 두 겹으로 저장하고, 디자인끼리 모으고, 다른 주제끼리 내용을 이어 새 게시물로 재조립한다
   - 주제: 영화 · 철학 · 음악 · 책 (db.REF_TOPICS). Meta가 3일마다 주제별 인기순 10개(총 40개)를 JSON 으로 준다
   - 코드: app/modules/reference/ — collect.py(JSON·엑셀 수집), store.py(저장·검색·무작위 조합), links.py(디자인 모음·내용 연결·연결 조합),
