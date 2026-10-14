@@ -542,6 +542,11 @@ def _windows(original: str) -> list[str]:
     return list(dict.fromkeys([n[:w], n[max(0, len(n) // 2 - w // 2):][:w], n[-w:]]))
 
 
+def _win_ok(text_n: str, wins: list[str]) -> bool:
+    """조각 셋 중 둘 이상(조각이 하나면 그 하나)이 들어 있으면 같은 문장 — 앞부분만 같은 다른 번역본을 막음."""
+    return bool(wins) and sum(1 for w in wins if w in text_n) >= max(1, len(wins) - 1)
+
+
 def _phrase(original: str, words: int = 9, start: int = 0) -> str:
     ws = re.findall(r"[A-Za-zÀ-ÿ'’]+|[가-힣]+", original or "")
     return " ".join(ws[start:start + words])
@@ -625,14 +630,14 @@ def _web_find(original: str, wins: list[str], start: int, tried: set, log: list,
         if h["url"] in tried:
             continue
         tried.add(h["url"])
-        if h.get("snippet") and any(w in _qnorm(h["snippet"]) for w in wins):
+        if h.get("snippet") and _win_ok(_qnorm(h["snippet"]), wins):
             return {"url": h["url"], "how": "웹 검색 결과 글"}
         try:
             text = _qnorm(_page_text(h["url"]))
         except Exception as e:   # noqa: BLE001
             log.append(f"읽기 실패 {urllib.parse.urlparse(h['url']).netloc}: {str(e)[:50]}")
             continue
-        if any(w in text for w in wins):
+        if _win_ok(text, wins):
             return {"url": h["url"], "how": "웹 글 본문"}
         log.append(f"{urllib.parse.urlparse(h['url']).netloc}: 본문 {len(text)}자에 없음")
     return None
@@ -695,7 +700,16 @@ def _wikiquote_find(original: str, wins: list[str], log: list) -> Optional[dict]
         log.append(f"{label}({lang}): {len(hits)}쪽")
         for h in hits:
             url = f"https://{lang}.{site}.org/wiki/" + urllib.parse.quote(h["title"].replace(" ", "_"))
-            return {"url": url, "how": f"{label} 「{h['title']}」"}
+            try:   # 검색은 앞 7단어만 맞춰 봄 → 문서 원문(위키 문법)에서 앞·가운데·뒤 조각까지 맞는지 (다른 번역본 막기)
+                raw = _get_text(f"https://{lang}.{site}.org/w/index.php?" + urllib.parse.urlencode({"title": h["title"], "action": "raw"}), timeout=15)
+            except Exception as e:   # noqa: BLE001
+                log.append(f"{label} 「{h['title']}」 읽기 실패: {str(e)[:40]}")
+                continue
+            raw_n = _qnorm(re.sub(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]", r"\1", raw))
+            hit_n = sum(1 for w in wins if w in raw_n)
+            if hit_n >= max(1, len(wins) - 1):
+                return {"url": url, "how": f"{label} 「{h['title']}」 (조각 {hit_n}/{len(wins)})"}
+            log.append(f"{label} 「{h['title']}」: 앞부분만 같고 문장은 다름(다른 번역본?) {hit_n}/{len(wins)}")
     return None
 
 
@@ -718,7 +732,7 @@ def verify_quote(original: str, title: str, author: str, log: Optional[list] = N
     if not _has_hangul(original):
         g = _gutenberg_text(title, author, log)
         if g:
-            if any(w in _qnorm(g[1]) for w in wins):
+            if _win_ok(_qnorm(g[1]), wins):
                 return {"url": g[0], "how": "구텐베르크 원문 전문"}
             log.append("구텐베르크 전문에는 없음(다른 번역본)")
     n_words = len(re.findall(r"[A-Za-zÀ-ÿ'’]+|[가-힣]+", original))
