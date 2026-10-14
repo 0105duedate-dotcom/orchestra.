@@ -818,7 +818,7 @@ def _step_research(p: dict) -> dict:
     research = {"videos": videos, "articles": arts, "themes": data.get("themes") or [],
                 "intent": data.get("intent") or "", "sources": use["sources"][:20], "queries": use["queries"],
                 "grounded": use["grounded"], "at": _now(), "yt_candidates": len(cands),
-                "web_read": [{"title": a["title"], "url": a["url"], "via": a["via"]} for a in found]}
+                "web_read": [{"title": a["title"], "url": a["url"], "site": a.get("site"), "via": a["via"], "excerpt": a["text"][:1200]} for a in found]}
     models = {**(p.get("models") or {}), "조사": use["model"]}
     _set(p["id"], film=film_info, film_year=year_n, film_kind=film_info.get("kind") if film_info.get("kind") in ("최신", "고전") else p.get("film_kind"),
          research=research, models=models, step="영상 기다림" if any(v.get("note_id") for v in videos) else "구성", step_at=_now())
@@ -834,6 +834,15 @@ def _wait_done(p: dict) -> tuple[bool, str]:
     if datetime.now() - since > timedelta(minutes=WAIT_MIN):
         return True, f"{WAIT_MIN}분 기다림 — 끝난 {states.count('완료')}편으로 진행"
     return False, f"유튜브 요약 {states.count('완료')}/{len(vids)} 끝남"
+
+
+def _txt(x: Any, n: int) -> str:
+    """글이든 dict·list 든 글자로 (렌즈 층 body 는 dict, 요약은 글 또는 dict)."""
+    if x is None:
+        return ""
+    if not isinstance(x, str):
+        x = json.dumps(x, ensure_ascii=False)
+    return x[:n]
 
 
 def _video_material(p: dict, max_chars: int = 9000) -> str:
@@ -852,10 +861,10 @@ def _video_material(p: dict, max_chars: int = 9000) -> str:
         lens = next((l for l in (n.get("lenses") or []) if l.get("area") == "레퍼런스"), None)
         lens_body = ""
         if lens and lens.get("layers"):
-            lens_body = (lens["layers"][-1].get("body") or "")[:1800]
-        claims = "; ".join((c.get("text") or c.get("claim") or "")[:120] for c in (d.get("claims") or [])[:6])
+            lens_body = _txt(lens["layers"][-1].get("body"), 1800)
+        claims = "; ".join(_txt(c.get("text") or c.get("claim") if isinstance(c, dict) else c, 120) for c in (d.get("claims") or [])[:6])
         out.append(f"### 영상 「{n.get('title_ko') or v.get('title')}」 ({v.get('channel')}, {v.get('url')})\n"
-                   f"요약: {(n.get('summary') or '')[:1500]}\n주장: {claims}\n레퍼런스 렌즈: {lens_body}")
+                   f"요약: {_txt(n.get('summary'), 1500)}\n주장: {claims}\n레퍼런스 렌즈: {lens_body}")
     return "\n\n".join(out)[:max_chars]
 
 
@@ -865,7 +874,7 @@ COMPOSE_PROMPT = """너는 병철의 인스타그램 레퍼런스 게시물(카�
 ## 영화
 {film}
 
-## 조사 — 웹 글 (Gemini 가 구글 검색으로 찾은 것)
+## 조사 — 웹 글 (웹 검색으로 찾아 읽은 글 · Gemini 검색 근거)
 {articles}
 
 ## 조사 — 유튜브 해석·리뷰 영상 (Gemini 가 영상을 보고 정리한 것)
@@ -900,6 +909,9 @@ def _step_compose(p: dict) -> dict:
             f"한 줄: {f.get('logline') or ''}\n평단: {f.get('reception') or ''}\n감독의 의도: {r.get('intent') or ''}")
     arts = "\n".join(f"- {a.get('title')} — {a.get('site') or ''} {a.get('author') or ''} ({a.get('url') or ''}): {a.get('point') or ''}"
                      for a in (r.get("articles") or [])[:10]) or "(없음)"
+    ex = "\n\n".join(f"[{w.get('site') or ''}] {w.get('title')} ({w.get('url')})\n{w.get('excerpt')}" for w in (r.get("web_read") or []) if w.get("excerpt"))
+    if ex:
+        arts += "\n\n### 실제로 읽은 글의 본문 일부\n" + ex[:7000]
     themes = "\n".join(f"- {t.get('q')} [{t.get('kind') or ''}] 근거: {t.get('evidence') or ''}" for t in (r.get("themes") or [])[:6]) or "(없음)"
     data, use = ask(COMPOSE_PROMPT.format(rules=rules_text(), film=film, articles=arts, videos=_video_material(p) or "(영상 요약 없음)",
                                           themes=themes, qmax=QUOTE_MAX, note=f"\n병철의 관심: {p['note']}" if p.get("note") else ""),
