@@ -55,6 +55,7 @@ DEFAULT = {
     "honor_requests": True,
     "request_min": 0.8,
     "db_min": 0.5,          # v22: Jev 가 'orchestra 자료가 필요하다'고 볼 확률이 이 이상이면 도구 + 압축본, 아니면 도구 없이 바로 답
+    "effort_cap": "high",   # 2026-10-14: 자동 고르기가 넘지 않을 노력 정도 (max 는 병철이 모델을 콕 집을 때만)
     "area_min": 0.5,        # 분야(기억·금융·레퍼런스·문제·판단)마다 이 이상이면 그 분야 압축본을 붙임
 }
 _OLD_TARGET = {"free": "free", "haiku": "claude:haiku", "sonnet": "claude:sonnet", "opus": "claude:opus"}
@@ -344,6 +345,13 @@ def decide(tid: int, text: str) -> dict:
         areas = [max(area_p, key=area_p.get)] if area_p else []
     out["db"] = {"need": need, "p": round(tools_p, 2), "areas": areas, "area_p": area_p}
     why.append("자료: " + ("·".join(digest.AREAS[a] for a in areas) + " 압축본 + 도구" if need else "안 봄(바로 답)"))
+    # 토큰 절약(2026-10-14): 자동으로는 노력을 effort_cap(기본 high)보다 높이지 않는다 — 'max' 는 생각 토큰이 몇 배.
+    # 병철이 모델을 콕 집어 부탁한 경우(requested)는 Jev 가 고른 그대로.
+    cap = c.get("effort_cap") or "high"
+    order = [e["name"] for e in efforts]
+    if not out.get("requested") and effort in order and cap in order and order.index(effort) > order.index(cap):
+        why.append(f"노력 {EFFORT_KO.get(effort, effort)}→{EFFORT_KO.get(cap, cap)}(자동 상한)")
+        effort = cap
     if key == M.CLAUDE_KEY:
         out.update(key=key, claude_model=sub, effort=effort, effort_label=EFFORT_KO.get(effort, effort),
                    label=f"{label} · 노력 {EFFORT_KO.get(effort, effort)}",

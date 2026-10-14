@@ -1,0 +1,108 @@
+# 레퍼런스(reference) — 화면 배치·이미지 모음·단상·영화 게시물·인스타 두 겹
+(CLAUDE.md 에서 옮긴 세부 — 2026-10-14 토큰 절약. 이 모듈의 세부를 바꾸면 여기에 적는다)
+
+- reference 화면 배치(병철 요청 2026-10-11): 왼쪽 목록(nav#r-views.rside, 무리: 영어 에세이 공장 = 영어 에세이·초고·문체 장부 / 인스타그램(Meta) = 게시물·내용 연결 /
+  카드뉴스 = 영화 게시물(v30)·이미지 모음(v28) / 자료 = 유튜브 요약(v29) / 엮기 = 주제 색인·저장한 조합·주제 지도 / 기록 = 판단 사슬) + 오른쪽 화면(.rmain). 처음 들어오면 '영어 에세이'(reference.js view 기본값).
+- 이미지 모음(v28, 병철 요청 2026-10-11 '인스타그램·카드뉴스에 자주 쓰는 배경 이미지, 글 주제·내용과 맞아떨어지는 이미지를 모으는 파이프라인'):
+  app/modules/reference/images.py · 표 ref_images(스스로 만듦) · 미리보기 data/ref_images/(640px) · 채택한 원본 data/ref_images/picked/ · 화면 static/ref_images.js(#r-images).
+  순서: 주제(주제 색인 ref_themes 또는 직접 적은 글) → free_llm.ask_json 이 영어 검색어 3개(배경이면 BG_STYLES 같은 단순한 배경 모양) → 찾기 Openverse(키 없음,
+  license_type=commercial,modification 만) + Pexels(PEXELS_API_KEY)·Unsplash(UNSPLASH_ACCESS_KEY)·Pixabay(PIXABAY_API_KEY) 는 .env 에 키가 있을 때만 → 미리보기 받기 →
+  Gemini(무료 통로, 그림을 봄)가 6장씩 한 번에 0~10점 + 이유 + 글자 얹을 빈 자리(그림에 글자·로고 있으면 4점 이하, 429 면 25초 쉬고 한 번 더) → 후보/채택/버림.
+  인스타그램·페이스북 게시물 그림은 긁지 않는다. CC BY 류는 attribution(저작자 표시 문구)을 게시할 때 함께.
+  API /api/references/images(목록) · POST images/collect(뒤에서, 409=도는 중) · GET images/job · PATCH images/{id} {state} · POST images/{id}/judge · GET images/{id}/thumb|original
+  ('/{ref_id}' 보다 먼저 등록해야 함). 하루 한 번: essay_scheduler.run_day 마지막 단계 '이미지' = images.daily(이미지가 적은 주제 2개 × 내용·배경).
+  v29(병철 2026-10-12 '인스타그램의 디자인 모음 및 가져오기는 메타가 활용 불가능하니 지워도 될 듯'): '디자인 모음 · 가져오기' 화면(#r-design·#r-import·#r-drop, 이미지 올리기·Ctrl+V)을 화면에서 뺌.
+  서버 API(/import·/fetch·/inbox·/design-groups·/watcher)·inbox 자동 가져오기·MCP 도구는 그대로(지운 화면은 커밋 a23f7f9 의 index.html·reference.js).
+  '읽어 줘 대기열'(#r-readq)은 영어 에세이 화면 위 칸(#r-readqp)으로 옮김. 찾기·거르기·수집 묶음(#r-filter)·주제 조합(#r-combo)은 '게시물' 화면에만. 좁은 화면은 왼쪽 목록이 위 가로줄로
+  v29.5(병철 2026-10-12 '이미지가 겹치는 게 너무 잦다 — 이전 이미지를 뺀 나머지만'): 원인 = 겹침 거르기가 같은 주제·용도 안에서만, 검색은 늘 첫 쪽,
+  LLM 이 쉬면 모든 주제가 같은 기본 배경 검색어 → 68장 중 서로 다른 그림 16장. 이제 ① 이미 모은 그림은 주제·용도·상태(버림 포함) 상관없이 다시 안 받음
+  (출처 번호 · 미리보기 sha256 · dHash 64비트 해밍 ≤ 6 = 다른 곳·크기로 올라온 같은 사진, ref_images.phash 칸 — Pillow 필요, requirements 에 pillow)
+  ② 새 그림이 모자라면 MAX_PAGES(5)쪽까지 넘김 ③ make_queries 가 그 주제에 쓴 검색어를 LLM 에 알려 다른 각도를 받고, LLM 이 없으면 덜 쓴 배경 모양 + 주제에 묶인 글의 영어 낱말
+  v29.5.1: 한 번 모으기가 6분 넘게 걸려(미리보기를 한 장씩 받음) '안 돈다'고 보였음 → 미리보기 6개씩 동시에 받기, 찾기 시간 SEARCH_BUDGET_S(150초) 상한,
+  collect(progress=…) 가 단계(① 검색어 ② n쪽 찾는 중·새 그림 k/24 ③ Gemini 보는 중)를 _IMG_JOB.stage 로 → 화면에 표시
+  ④ 처음 열 때(_conn 첫 호출) 예전 중복은 채택한 것·처음 것만 남기고 후보는 '버림'(fit_reason '중복 — #id 와 같은 그림'). collect 결과에 skipped_seen·pages
+- 단상(v29.5, 병철 요청 2026-10-12 '내가 따로 쓴 단상들을 저장하고, 그 문체를 학습해서 초안'): app/modules/reference/musings.py · 화면 static/ref_musings.js(레퍼런스 '내 글 > 단상', #r-musings)
+  표(스스로 만듦): ref_musings(title·body·written_on·tags JSON·source 직접/붙여넣기/파일·chars) · ref_musing_rules(category·rule·example·켜짐/꺼짐·created_by) · ref_musing_learns
+  넣기: 한 편씩 / 여러 편 '---' 로 나눠 붙여넣기(각 편 첫 줄 '제목: …' '날짜: …') / .txt·.md·.docx 파일. 같은 본문은 거절
+  문체(머신러닝 아님): ① 버릇 숫자 style.mean_metrics ② 자주 쓰는 말(단상 둘 이상에 나온 두 어절) ③ 규칙 — free_llm.ask_json 이 단상(최근부터 14,000자)을 읽고 8~14개
+  (규칙 + 실제 예문). 다시 배우면 모델이 적은 켜진 규칙만 바꾸고 병철이 적거나 고친 규칙(created_by byeong)·꺼 둔 규칙은 남김. 3편 이상 + 새 단상 3편마다 저절로(뒤에서)
+  초안: musings.draft(prompt, 단상|에세이, continue_ids, writer) → 영어 에세이 공장의 무료 작가(essay_writer.pick/_call, 막히면 다음) 가 DRAFT_GUIDE + style_section
+  (요약·규칙·버릇 숫자·자주 쓰는 말) + 견본 단상(부탁과 2글자 조각 코사인으로 가장 닮은 것 + 최근 것, 원문) + 이어 쓸 단상을 읽고 씀 → drafts.save_claude_version(form 에세이,
+  request_note '[단상 문체 · 형식] 부탁') → '초고' 화면에서 고치고 워드 저장. 단상 규칙은 essay_writer.style_block·ai_engine._style_hint 에도 들어감.
+  API /api/references/musings (GET 목록 · POST · /bulk · /file · /style · /learn · /job · /draft · /rules · /{id} PATCH·DELETE) — '/{ref_id}' 보다 먼저.
+  MCP musing_style(읽기만, query 주면 닮은 단상 견본). AI 는 단상을 대신 쓰거나 저장하지 않는다
+- 영화 게시물(v30, 병철 요청 2026-10-14 '레퍼런스 게시물 구조 — 각각의 LLM 들도 따라야 할 규칙'): app/modules/reference/filmpost.py · 화면 static/ref_filmposts.js(레퍼런스 '카드뉴스 > 영화 게시물', #r-filmposts)
+  규칙(filmpost.RULES — 한 곳에만, rules_text()로 모든 지시문에 들어감: 조사·구성 Gemini, 초고 무료 작가, AI 대화 모델 ai_engine._style_hint, Claude 대화창 engine.system_append,
+  MCP filmpost_rules): ① 시작은 영화(최근 1년 안 개봉작 또는 평단이 찬사한 고전, 생각할 거리가 많은 것) ② 영화의 생각할 거리(철학적 질문·현실 비판, 근거 장면, 스포일러 표시)
+  ③ 그것을 담은 고전 문학·철학 책 인용으로 연결(300자 이하, 책·저자·장/쪽·번역본, 지어내지 않음 — 불확실하면 요약+확신 '하') ④ 음악 = 배경음악이면서 생각할 거리와 맞는 국내 음악
+  (가사 옮기지 않음, 실제로 있는 곡만) ⑤ 이미지 = 영화 장면·포스터·앨범 표지·책 표지(출처·크레디트, 저작물이라 게시 전 확인) ⑥ 조사 = Gemini 로 유튜브·웹 글 ⑦ 카드 순서.
+  표 ref_filmposts(스스로 만듦): film_title·film_year·film_kind 최신/고전·film_why·film JSON·title·note(병철 관심)·state 후보/진행 중/완성/멈춤/채택/보관·step·tries·error·
+  research JSON{videos(note_id)·articles·themes·intent·sources(구글 검색 근거)·queries}·questions·books·music(pick = 배경음악, verified·korean)·images(file = data/ref_images 사본)·
+  outline·caption·hashtags·warnings(check_rules)·models·piece_id(ref_pieces 인스타)·decision_note_id.
+  단계(step, advance — 서버가 10분마다 essay_scheduler._loop → kick_if_due, 화면 버튼은 kick, MCP 는 ping_server 로 서버에 알림): 조사(ask = Gemini generateContent + tools google_search,
+  JSON 모드와 못 켜서 글에서 JSON 꺼냄, groundingChunks → sources. 영화 정보·평단·생각할 거리 후보·평론 글 / yt_search = 유튜브 검색 결과 페이지(키 없음, videoRenderer: 제목·채널·길이·조회수)에서
+  제목에 영화 이름이 든 4~60분 해석·리뷰 영상 조회수 순, 채널 겹치지 않게 3편 → youtube store.add(분야 '레퍼런스', created_by ai:google/모델)) → 영상 기다림(최대 WAIT_MIN 90분)
+  → 구성(Gemini + 검색: 생각할 거리·책 인용(300자 넘으면 자름)·국내 음악 4곡·그림 바람·카드 6~9·캡션·해시태그, 유튜브 요약 본문+레퍼런스 렌즈를 재료로)
+  → 음악·이미지(check_song: 한국 iTunes Search(키 없음) 제목·가수 일치 → 앨범·연도·장르·600px 앨범 표지 + 유튜브 검색 제목 일치 → verified, korean = 가수 한글 또는 K-장르 /
+  wiki_film = 위키백과 ko→en 검색 + REST summary 대표 그림(설명에 영화/film) / 예고편 = 유튜브 검색 '예고편' 5분 이하·제목에 영화 이름 → i.ytimg maxresdefault /
+  book_cover = Google Books(한국어판 먼저) → Open Library. 그림은 images._save_thumb 로 640px 사본) → 초고(essay_writer 무료 작가 pick/_call, DRAFT_GUIDE + rules_text + style_block,
+  카드 '---' 3개 이상·500자 이상 → drafts.save_claude_version(form 인스타, standalone=True — 에세이 없이 카드 게시물만, request_note '[영화 게시물 #id]') → 완성.
+  초고 화면에서 '다시 써 줘'를 누르면 tick 이 같은 구성으로 새 판(병철 판·메모 반영). 실패 3번이면 멈춤(쉬는 중·한도는 횟수 안 셈).
+  하루 한 번(run_day 마지막 '영화 게시물' = daily): 후보 < 3 이면 suggest(5)(Gemini + 검색, 최신·고전 섞어, 이미 다룬 영화 빼고), 진행 중이 없으면 후보 하나 시작. 끄기 .env ORCHESTRA_FILMPOST_AUTO=0.
+  채택·보관은 화면에서만(채택 = 완성만, 병철 결정 note). AI 는 save_filmpost_part 로 칸만 고침(인용 300자 초과·확인 안 되는 음악 거절, 상태 못 바꿈).
+  API /api/references/filmposts(GET 목록·규칙·job·can · POST 시작 · /suggest · /job · /tick · /{id} GET·PATCH(state·basis·note·music_pick)·DELETE · /{id}/begin · /{id}/redo {step} ·
+  /{id}/image/{n}) — '/{ref_id}' 보다 먼저. MCP filmpost_rules · list_filmposts · get_filmpost · start_filmpost · save_filmpost_part (AI 대화 CORE 에 앞의 넷)
+  v30.1~v30.6: ask 는 검색 429/400 이면 그 모델만 _SEARCH_COOL(1h/24h) → 다른 모델로 검색 → 그래도 안 되면 검색 없이(JSON 모드). 403/404/429/5xx 는 Y._cool 후 다음 모델.
+  검색 근거(grounded) 없이 쓴 답의 글 주소·책 출처는 지우고 '확인 안 됨'. 최신 후보는 recent_pool(위키백과 '{y} in film'·한국 박스오피스 1위 목록·한국 영화 목록, 연락처 UA)로 거르고
+  연도가 [올해-1, 올해] 밖이면 버림. 쉬는 중·한도·429·바쁩니다 는 실패 횟수에 안 셈.
+  v30.7 웹 글(키 없음): _step_research 가 먼저 read_articles(['영화 X 평론', 'X 해석 철학 의미', '<영문 제목> film review essay']) — web_search = DuckDuckGo HTML(POST html.duckduckgo.com/html,
+  a.result__a 의 uddg) → 안 되면 Bing(li.b_algo h2 a), 유튜브·SNS 제외 → reading.fetch_web_text 로 본문 400자 이상인 5편 읽어 RESEARCH_PROMPT '찾아 읽은 글'에 넣음.
+  검색 근거가 없으면 실제로 읽은 글 주소만 남기고, 답에 빠진 읽은 글은 read=True 로 덧붙임(화면 '본문 읽음'). research.web_read 에 읽은 목록.
+- reference: 인스타 인기 게시물을 '디자인'과 '내용' 두 겹으로 저장하고, 디자인끼리 모으고, 다른 주제끼리 내용을 이어 새 게시물로 재조립한다
+  - 주제: 영화 · 철학 · 음악 · 책 (db.REF_TOPICS). Meta가 3일마다 주제별 인기순 10개(총 40개)를 JSON 으로 준다
+  - 코드: app/modules/reference/ — collect.py(JSON·엑셀 수집), store.py(저장·검색·무작위 조합), links.py(디자인 모음·내용 연결·연결 조합),
+    reading.py(웹 글 읽기·저장), themes.py(내용 주제 색인·저장한 조합·주제 지도), router.py
+  - 테이블 refs(design_desc·content_desc·keywords·rank·batch·seen_count·medium·site 등) · ref_axes · ref_links(design/content/insight) (스키마 v6, v8)
+  - 수집: C:\orchestra\inbox\<수집일>\ 에 .json(통합 1개 또는 주제별 여러 개, 파일 이름으로 주제 짐작) + 이미지. 양식 inbox\_양식\목록.json.
+    Meta 다운로드 링크: 화면 '링크로 받기' / MCP fetch_meta_links / tools/fetch_meta.py (collect.fetch_to_inbox). JSON 붙여넣기도 됨
+    자동 가져오기(watcher.py): 서버가 켜져 있으면 5분마다 ① 다운로드·문서 폴더(.env ORCHESTRA_WATCH_DIRS)의 Meta JSON(이름+내용 검사, 7일 이내)을
+    inbox\<받은 날짜>\ 로 옮기고, Google Drive 동기화 폴더(ORCHESTRA_DRIVE_DIR, 없으면 X:\내 드라이브\orchestra_meta 자동 탐색)에서는
+    복사만(data\drive_seen.json 으로 중복 방지) ② 1분간 안 바뀐 묶음을 가져옴. 오류 시 _가져오기_오류.txt, 끄기 .env ORCHESTRA_AUTO_IMPORT=0
+    가져오면 inbox\_가져옴\ 으로 옮김
+    who=meta 로 저장, 새로 들어오면 meta/수집 note. 이미 있는 게시물(같은 링크·이미지)은 새로 만들지 않고 순위·재등장 횟수만 갱신
+  - 인스타그램 직접 수집(instagram.py): 공식 Graph API 해시태그 인기 게시물(top_media). .env IG_USER_ID·IG_ACCESS_TOKEN 이 있으면
+    watcher 가 IG_COLLECT_DAYS(기본 3)일마다 주제별 좋아요 순 10개 + 이미지를 inbox 로 모아 가져옴. 해시태그 config/instagram_hashtags.json(7일 30개 한도)
+    config 의 "계정"(주제별 지켜볼 프로페셔널 계정)은 비즈니스 디스커버리로 최근 30일 게시물을 후보에 더함(게시자 이름 남음).
+    설정 방법 config/인스타그램_API_설정방법.txt. 캡션 해시태그 → 키워드. 디자인·내용 설명은 Claude가 채움
+  - 연결: 가져올 때 자동 계산(links.update_links) — 글자 2~3조각 TF-IDF 코사인 + 키워드 자카드. 내용 연결은 서로 다른 주제끼리만
+    자동 연결은 글자가 겹쳐야 찾으므로, 뜻으로 이어지는 연결은 Claude가 MCP add_insight_link 로 이유와 함께 단다(조합에서 더 무겁게 쓰임)
+  - 디자인 모음: links.design_groups (대표 뽑기 방식, 줄줄이 이어지는 거대 묶음 방지)
+  - 조합: links.linked_combination(연결을 따라, 이유·디자인 참고 포함) / store.make_combinations(무작위). 서로 다른 주제 3개 이상 × 주제당 1~2개
+  - 이미지 사본은 data/references/ (git 제외, 개인 참고용, 외부 공유 금지)
+  - 글(스키마 v8): refs.medium = 게시물 | 글. 글 = Claude 가 읽은 웹 인문학·철학 글 (source='web', site=실린 곳).
+    원문 전체는 저장하지 않는다: 링크 + Claude 가 쓴 요약(content_desc) + 300자 이하 인용(caption) + 키워드
+    reading.py: fetch_web_text(노트북에서 본문 뽑기, 표준 라이브러리) / save_reading / 읽어 줘 대기열(data/reading_queue.json)
+    읽을 곳 config/reading_sources.json (20곳, 2026-09 영화·음악·책 사이트 추가). 브라우저: 크롬 확장은 미연결, 데스크톱 앱 브라우저 창으로 읽을 수 있음(사이트마다 허용)
+    정기 작업: 'orchestra 인문학 글 읽기 (매일)' → v21부터 '영어 에세이 검토'(새 주제 제안·대기열만, 직접 수집 안 함) / 'orchestra 레퍼런스 정리 (3일마다)' 는 가져오기·설명·색인·조합만(읽기 없음)
+    정기 작업은 노트북 도구(orchestra-memory)를 쓰므로 반드시 '이 컴퓨터 필요'(requires_local_device)로 만든다 — 클라우드 전용이면 도구가 없음
+    reading_plan: recent_readings 80개(주소 포함, 다시 읽지 않게) · readings_by_topic
+  - 내용 주제 색인(themes.py): ref_themes(이름·설명·큰 주제) · ref_theme_items(게시물/글 ↔ 주제, 이유, 비중 1/0.5)
+    종류(영화·철학·음악·책)=매체, 주제=무엇을 말하나. 서로 다른 종류가 3개 이상 모인 주제 = '글감'
+  - 저장한 조합: ref_combos(제목·종합 설명 synthesis·글쓰기 방향 angle·상태 후보/채택/보관) · ref_combo_items(구성품 + 역할 role) · ref_combo_themes
+    채택·보관은 화면 버튼에서만(채택은 byeong 결정 note). Claude 는 save_combination / describe_combination
+  - 주제 지도: themes.graph → 화면 static/ref_index.js (cytoscape, 중심을 고르면 동심원). API /api/references/themes·saved-combos·map·reading
+  - MCP: reading_plan, fetch_web_text, save_reading, list_themes, view_theme, set_theme, merge_themes, index_reference,
+    list_unindexed_references, save_combination, describe_combination, list_saved_combinations
+  - 초고와 문체 장부(v15, drafts.py·style.py, 화면 static/ref_drafts.js '초고'·'문체 장부'): 병철 요청 2026-09
+    하루 한 편: 조합(글감) → 에세이·칼럼(2,000~3,000자) → 같은 내용을 인스타 게시물(카드 5~10장, 카드 사이 '---', 마지막 '캡션:')로 다시 엮음 = 글 두 편
+    ref_pieces(form 에세이/인스타, 인스타는 parent_id=에세이, status 요청/초고/고치는 중/다 고침/보관, rewrite_requested) ·
+    ref_piece_versions(n, author claude/byeong — 번갈아 쌓임. 병철 판은 Claude 가 정리(reviewed_at)하기 전까지 같은 줄을 고쳐 씀) ·
+    ref_piece_comments(quote = 고른 부분, comment, 열림/반영/닫힘) · ref_style_rules(문체 장부: form 비면 공통, category, rule, examples, evidence, source, 켜짐/꺼짐)
+    Claude 는 '요청'된 글이나 병철이 '메모대로 다시 써 줘'를 누른 글에만 새 판을 씀(고치는 중인 글을 덮지 않음). 새 판을 쓰면 열린 메모는 '반영'
+    학습 = 머신러닝이 아님: style.compare 가 Claude 판과 병철 판을 문장 단위로 맞춤(같음/고침/나눔/합침/지움/보탬, 고친 문장은 어절 단위),
+    치환 쌍(자주 바꾼 말), 버릇 숫자(문장 길이·끝맺음·~것이다·접속어·강조어·얼버무림·1인칭·피동 등). '고친 정도' edit_ratio 추이가 내려가면 가까워지는 것
+    Claude 정기 작업 'orchestra 초고 쓰기 (매일)' → v21부터 '초고 검토': draft_plan → reviews(style_diff → add_style_rule/reinforce_style_rule → mark_style_reviewed)만.
+    새 글·다시 쓰기는 무료 모델 작가(아래 '영어 에세이 공장')
+    병철은 화면에서: 조합 카드 [초고 요청]/[초고 보기], 두 칸(Claude 초고 | 내가 고친 글) 나란히, 글자 골라 메모, 저장·다 고침·다시 써 줘·보관, 비교,
+    문체 장부(규칙 켜기/끄기·직접 적기, 버릇 숫자, 자주 바꾼 말, 추이)
+    MCP: draft_plan, get_draft, save_draft, style_profile, style_diff, add_style_rule, reinforce_style_rule, mark_style_reviewed

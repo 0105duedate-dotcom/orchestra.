@@ -149,6 +149,9 @@ def send(tid: int, text: str, models: Optional[list[str]] = None, claude_model: 
         if t["title"] == "새 대화":
             upd["title"] = re.sub(r"\s+", " ", text)[:40]
         t = store.update_thread(tid, **upd)
+        if M.CLAUDE_KEY in run_keys:   # 2026-10-14 토큰 절약: 모델이 바뀌거나 세션이 길면 새 세션 + 요약
+            routed = bool(route and route["key"] == M.CLAUDE_KEY and M.CLAUDE_KEY not in keys)
+            engine.maybe_new_session(tid, (route.get("claude_model") or t["model"] or None) if routed else (t["model"] or None))
         to_claude = claude_text(tid, text) if M.CLAUDE_KEY in run_keys else None
         if to_claude is not None and route and route.get("db") is not None:
             to_claude = db_preamble(route["db"]) + to_claude
@@ -193,6 +196,7 @@ def start_failover(tid: int, turn_id: int, nxt: dict, handoff: Optional[dict] = 
         db = ((msg or {}).get("meta") or {}).get("route", {}).get("db") if msg else None
         pre = db_preamble(db) if db is not None else ""
         tail = ("\n\n" + ai_engine.handoff_text(handoff)) if handoff else ""
+        engine.maybe_new_session(tid, nxt.get("claude_model") or None)
         return engine.start_claude(tid, pre + claude_text(tid, body, upto=turn_id) + tail, nxt.get("claude_model") or None, turn_id,
                                    effort=nxt.get("effort"))
     return ai_engine.start(tid, nxt["key"], turn_id, handoff)

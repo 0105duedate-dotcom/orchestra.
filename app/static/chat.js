@@ -268,7 +268,7 @@
     const x = r.result || {};
     const bits = [];
     if (x.duration_s != null) bits.push(`${x.duration_s}초`);
-    if (isClaudeRun(r)) { if (x.turns) bits.push(`${x.turns}번 오감`); if (x.auth === "api" && x.cost_usd != null) bits.push(`$${Number(x.cost_usd).toFixed(3)}`); }
+    if (isClaudeRun(r)) { if (x.turns) bits.push(`${x.turns}번 오감`); if (x.tokens_in) bits.push(`읽음 ${(x.tokens_in / 1000).toFixed(0)}k(캐시 ${Math.round(100 * (x.tokens_cached || 0) / x.tokens_in)}%) · 씀 ${((x.tokens_out || 0) / 1000).toFixed(1)}k`); if (x.auth === "api" && x.cost_usd != null) bits.push(`$${Number(x.cost_usd).toFixed(3)}`); }
     else {
       if (x.tool_calls) bits.push(`도구 ${x.tool_calls}번`);
       if (x.writes) bits.push(`<b>저장 ${x.writes}</b>`);

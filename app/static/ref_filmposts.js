@@ -122,7 +122,7 @@
     const cards = (p.outline ?? []).map(c => `<li><span class="badge">${esc(c.role ?? "")}</span> <b>${esc(c.head ?? "")}</b>
       <div class="tiny">${esc(c.body ?? "")}</div>${c.image && c.image !== "없음" ? `<div class="tiny">그림: ${esc(c.image)}</div>` : ""}</li>`).join("");
     const arts = (r.articles ?? []).map(a => `<li>${a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title || a.url)}</a>` : esc(a.title)}
-      <span class="tiny">${esc([a.site, a.author].filter(Boolean).join(" · "))}</span>${a.unverified ? ' <span class="badge fp-clay">검색 확인 안 됨</span>' : ""}
+      <span class="tiny">${esc([a.site, a.author].filter(Boolean).join(" · "))}</span>${a.unverified ? ' <span class="badge fp-clay">검색 확인 안 됨</span>' : ""}${a.read ? ' <span class="badge">본문 읽음</span>' : ""}
       <div class="tiny">${esc(a.point ?? "")}</div></li>`).join("");
     const srcs = (r.sources ?? []).map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || "근거")}</a>`).join(" · ");
     const warns = (p.warnings ?? []).map(w => `<li><span class="badge">${esc(w.rule)}</span> ${esc(w.msg)}</li>`).join("");

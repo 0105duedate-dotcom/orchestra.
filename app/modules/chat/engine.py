@@ -269,7 +269,7 @@ Cowork 에서 병철과 나눈 대화와 기억은 이어지지 않는다 — �
 ## orchestra 자료
 - mcp__{MCP}__* 도구: 기억 저장소(search_notes, add_note), 금융(company_reports, company_quarters, dossier_facts, get_dossier, list_edges, company_relations,
   us_index_quotes, macro_lead_lag ...), 레퍼런스(search_references, list_themes, get_draft ...), 문제 정의(list_problems).
-- 코드 구조와 규칙은 CLAUDE.md (C:\\orchestra). 숫자를 말할 땐 도구 값과 기준 시점을 밝힌다.
+- 코드 구조와 규칙은 CLAUDE.md (C:\\orchestra), 모듈 세부는 docs/modules/<모듈>.md(필요할 때만 읽기). 숫자를 말할 땐 도구 값과 기준 시점을 밝힌다.
 
 ## 오래 걸리는 조사는 Cowork 에 넘긴다
 - 기업 심층 분석('○○ 심층 분석해줘'), 여러 회사 관계 탐구, Bigdata.com 같은 커넥터가 필요한 조사, 10분 넘게 걸릴 일은
@@ -301,6 +301,50 @@ Cowork 에서 병철과 나눈 대화와 기억은 이어지지 않는다 — �
 - kind=결정 은 병철만 내린다: 병철이 분명히 "결정으로 기록해줘"라고 할 때만 record_my_decision (화면 허락 필요). add_note 로는 결정을 쓰지 않는다.
 - 사라·팔라·목표 비중 같은 투자 판단은 하지 않는다. 기업 관계는 항상 '후보'로만 올린다. 원문을 길게 옮기지 않는다(인용 300자 이하).
 """
+
+
+# ---------------------------------------------------------------- 세션 갈아타기 (토큰 절약, 2026-10-14)
+# 이어 말하기(resume)는 매번 지난 대화 전체(도구 결과 포함)를 다시 읽는다. 대화가 길어지면 한 번 묻는 데 드는 토큰이 계속 커지고,
+# 모델을 바꾸면(Haiku↔Sonnet↔Opus) 프롬프트 캐시가 모델마다 따로라 그 전체를 캐시 없이 다시 읽는다.
+# 그래서 ① 모델이 바뀌거나 ② 세션 누계가 SESSION_COST_MAX 를 넘거나 ③ 세션 안 답이 SESSION_RUNS_MAX 번을 넘으면
+# 새 세션으로 시작하고, 지난 말은 dispatch.claude_text 가 병철 말·답 요약(최대 12,000자)으로 붙인다.
+SESSION_COST_MAX = float(os.environ.get("ORCHESTRA_SESSION_COST_MAX") or 3.0)   # 달러 환산(구독이면 사용량 지표)
+SESSION_RUNS_MAX = int(os.environ.get("ORCHESTRA_SESSION_RUNS_MAX") or 10)
+
+
+def session_stats(tid: int, sid: str, exclude_run: Optional[int] = None) -> dict:
+    """이 세션에서 끝난 Claude 답들 → {"runs", "cost"(누계), "model"(마지막 답의 세부 모델 칸)}."""
+    rs = [r for r in store.runs(tid) if (r.get("engine") or "claude") == "claude" and r["id"] != exclude_run
+          and isinstance(r.get("result"), dict) and r["state"] == "끝"]
+    if not rs:
+        return {"runs": 0, "cost": 0.0, "model": None}
+    last = rs[-1]
+    same = [r for r in rs if r["result"].get("session_id") == sid]
+    if same:
+        x = same[-1]["result"]
+        return {"runs": len(same), "cost": float(x.get("cost_session") or 0), "model": same[-1].get("model") or ""}
+    # 예전 기록(session_id 를 안 남김): cost_usd 가 곧 세션 누계였다
+    return {"runs": len(rs), "cost": float(last["result"].get("cost_usd") or 0), "model": last.get("model") or ""}
+
+
+def maybe_new_session(tid: int, next_model: Optional[str]) -> Optional[str]:
+    """새 세션이 나은지 보고, 그렇다면 thread 의 session_id 를 비우고 이유를 돌려준다(대화에 한 줄 남김)."""
+    t = store.get_thread(tid)
+    sid = t.get("session_id") or ""
+    if not sid:
+        return None
+    st = session_stats(tid, sid)
+    why = None
+    if st["model"] is not None and (st["model"] or "") != (next_model or ""):
+        why = f"모델이 바뀜({st['model'] or '기본'}→{next_model or '기본'}) — 캐시가 모델마다 따로라 지난 대화 전체를 다시 읽게 됨"
+    elif st["cost"] >= SESSION_COST_MAX:
+        why = f"대화가 길어짐(세션 누계 ${st['cost']:.2f})"
+    elif st["runs"] >= SESSION_RUNS_MAX:
+        why = f"대화가 길어짐(답 {st['runs']}번)"
+    if why:
+        store.update_thread(tid, session_id="")
+        store.add_message(tid, "system", f"토큰 절약: 새 Claude 세션으로 이어 갑니다 — {why}. 앞 대화는 요약으로 넘깁니다.")
+    return why
 
 
 def _env() -> dict:
@@ -620,7 +664,15 @@ async def _run(run_id: int, tid: int, text: str, model: Optional[str], retry_fre
     if result is not None:
         if result.session_id:
             store.update_thread(tid, session_id=result.session_id)
-        res = {"duration_s": round((result.duration_ms or 0) / 1000, 1), "turns": result.num_turns, "cost_usd": result.total_cost_usd,
+        # 2026-10-14: total_cost_usd 는 이어 말한 세션 전체의 누계 → 이번 실행 몫(cost_usd)과 누계(cost_session)를 따로 남긴다
+        sid = result.session_id or store.get_thread(tid).get("session_id") or ""
+        total = float(result.total_cost_usd or 0)
+        prev = session_stats(tid, sid, exclude_run=run_id) if (sid and not retry_fresh and thread.get("session_id") == sid) else {"cost": 0.0}
+        u = result.usage or {}
+        res = {"duration_s": round((result.duration_ms or 0) / 1000, 1), "turns": result.num_turns,
+               "cost_usd": round(max(0.0, total - prev["cost"]), 6), "cost_session": round(total, 6), "session_id": sid,
+               "tokens_in": int(u.get("input_tokens") or 0) + int(u.get("cache_read_input_tokens") or 0) + int(u.get("cache_creation_input_tokens") or 0),
+               "tokens_cached": int(u.get("cache_read_input_tokens") or 0), "tokens_out": int(u.get("output_tokens") or 0),
                "is_error": result.is_error, "subtype": result.subtype, "model": info.get("model"), "auth": auth_mode(),
                "effort": info.get("effort")}
         if result.is_error and not stopped:

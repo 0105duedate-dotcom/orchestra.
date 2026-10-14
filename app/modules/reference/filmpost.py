@@ -352,6 +352,92 @@ def yt_search(query: str, n: int = 12) -> list[dict]:
     return parse_search(C._get(url, missing=""), n)
 
 
+# ---------------------------------------------------------------- 웹 글 찾기 (키 없음 — Gemini 구글 검색이 한도일 때도 실제 글을 읽게)
+
+_BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36"
+_SKIP_SITES = ("youtube.com", "youtu.be", "instagram.com", "facebook.com", "tiktok.com", "x.com", "twitter.com", "pinterest.")
+
+
+def _clean_html(t: str) -> str:
+    import html as H
+    return re.sub(r"\s+", " ", H.unescape(re.sub(r"<[^>]+>", " ", t or ""))).strip()
+
+
+def _ddg(q: str) -> list[dict]:
+    import httpx
+    r = httpx.post("https://html.duckduckgo.com/html/", data={"q": q, "kl": "kr-kr"},
+                   headers={"User-Agent": _BROWSER_UA, "Accept-Language": "ko,en;q=0.8"}, timeout=20, follow_redirects=True)
+    if r.status_code >= 400:
+        raise FilmError(f"DuckDuckGo {r.status_code}")
+    out = []
+    for m in re.finditer(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>(.*?)(?=<a[^>]+class="result__a"|$)', r.text, re.S):
+        href, title, rest = m.group(1), _clean_html(m.group(2)), m.group(3)
+        u = urllib.parse.parse_qs(urllib.parse.urlparse(href.replace("&amp;", "&")).query).get("uddg", [href])[0]
+        if u.startswith("//"):
+            u = "https:" + u
+        sn = re.search(r'class="result__snippet"[^>]*>(.*?)</a>', rest, re.S)
+        if u.startswith("http") and "duckduckgo.com" not in u:
+            out.append({"url": u, "title": title, "snippet": _clean_html(sn.group(1)) if sn else "", "via": "DuckDuckGo"})
+    return out
+
+
+def _bing(q: str) -> list[dict]:
+    import httpx
+    r = httpx.get("https://www.bing.com/search?" + urllib.parse.urlencode({"q": q, "setlang": "ko", "cc": "KR"}),
+                  headers={"User-Agent": _BROWSER_UA, "Accept-Language": "ko,en;q=0.8"}, timeout=20, follow_redirects=True)
+    if r.status_code >= 400:
+        raise FilmError(f"Bing {r.status_code}")
+    out = []
+    for blk in r.text.split('<li class="b_algo"')[1:]:
+        m = re.search(r'<h2[^>]*>\s*<a[^>]+href="(https?://[^"]+)"[^>]*>(.*?)</a>', blk, re.S)
+        if not m:
+            continue
+        sn = re.search(r"<p[^>]*>(.*?)</p>", blk, re.S)
+        out.append({"url": m.group(1).replace("&amp;", "&"), "title": _clean_html(m.group(2)),
+                    "snippet": _clean_html(sn.group(1)) if sn else "", "via": "Bing"})
+    return out
+
+
+def web_search(q: str, n: int = 8) -> list[dict]:
+    """검색 결과 페이지(키 없음): DuckDuckGo HTML → 안 되면 Bing. 유튜브·SNS 는 뺌."""
+    for fn in (_ddg, _bing):
+        try:
+            hits = [h for h in fn(q) if not any(sk in h["url"] for sk in _SKIP_SITES)]
+        except Exception:   # noqa: BLE001
+            hits = []
+        if hits:
+            return hits[:n]
+    return []
+
+
+def read_articles(queries: list[str], k: int = 5, max_chars: int = 3500) -> list[dict]:
+    """여러 검색어로 찾은 글 중 앞의 k편을 실제로 읽음 (본문 일부) — Gemini 에 재료로, 주소는 진짜."""
+    from app.modules.reference import reading
+    seen, hits = set(), []
+    for q in queries:
+        for h in web_search(q, 8):
+            key = re.sub(r"[?#].*$", "", h["url"]).rstrip("/")
+            if key in seen:
+                continue
+            seen.add(key)
+            hits.append(h)
+        time.sleep(0.6)
+    out = []
+    for h in hits:
+        if len(out) >= k:
+            break
+        try:
+            page = reading.fetch_web_text(h["url"], max_chars=max_chars, timeout=20)
+            text = (page.get("text") or "").strip()
+        except Exception:   # noqa: BLE001 — 로그인·자바스크립트 글은 건너뜀
+            continue
+        if len(text) < 400:
+            continue
+        out.append({**h, "site": page.get("site") or urllib.parse.urlparse(h["url"]).netloc, "author": page.get("author"),
+                    "title": page.get("title") or h["title"], "text": text})
+    return out
+
+
 # ---------------------------------------------------------------- 그림 · 음원 찾기 (키 없음)
 
 def _ua() -> str:
@@ -636,11 +722,15 @@ RESEARCH_PROMPT = """너는 병철의 인스타그램 레퍼런스 게시물을 
 
 영화: 「{film}」{year}
 {note}
+## 찾아 읽은 글 (웹 검색 결과에서 실제로 읽은 본문 일부)
+{found}
+
 조사할 것:
 1) 영화 기본 정보 (원제, 감독, 나라, 개봉 연도, 상영 시간, 한 줄 소개 — 스포일러 없이)
 2) 평단·관객 반응 (주요 평론가·매체·영화제 수상, 짧게)
 3) 이 영화의 생각할 거리 후보 3~5개 — 철학적 질문 또는 현실 비판. 무엇이 그 생각을 일으키는지(장면·설정·인물의 선택)
-4) 이 영화를 깊이 읽은 글 4~8편 — 평론·인터뷰·철학/사회 해설 (한국어와 영어 섞어서). 제목·매체·글쓴이·주소·핵심 한두 문장(네 말로)
+4) 이 영화를 깊이 읽은 글 4~8편 — 평론·인터뷰·철학/사회 해설 (한국어와 영어 섞어서). 제목·매체·글쓴이·주소·핵심 한두 문장(네 말로).
+   아래 '찾아 읽은 글'이 있으면 그 글들을 먼저 쓰고 주소는 그대로 옮긴다(주소를 지어내지 않는다).
 5) 감독·배우 인터뷰에서 감독이 밝힌 의도가 있으면 (짧게, 출처와 함께)
 JSON 하나로만 답하라:
 {{"film": {{"title": "", "original_title": "", "director": "", "country": "", "year": 2025, "runtime_min": 0, "logline": "", "kind": "최신|고전",
@@ -653,7 +743,14 @@ JSON 하나로만 답하라:
 def _step_research(p: dict) -> dict:
     film = p["film_title"]
     year = f" ({p['film_year']})" if p.get("film_year") else ""
-    data, use = ask(RESEARCH_PROMPT.format(rules=rules_text(short=True), film=film, year=year,
+    f0 = p.get("film") or {}
+    eng = f0.get("english_title") or f0.get("original_title") or ""
+    try:
+        found = read_articles([f"영화 {film} 평론", f"{film} 해석 철학 의미", f"{eng} film review essay".strip()], k=5)
+    except Exception:   # noqa: BLE001
+        found = []
+    found_txt = "\n\n".join(f"[{i + 1}] {a['title']} — {a['site']} ({a['url']})\n{a['text'][:2500]}" for i, a in enumerate(found)) or "(없음)"
+    data, use = ask(RESEARCH_PROMPT.format(rules=rules_text(short=True), film=film, year=year, found=found_txt,
                                            note=f"병철의 관심: {p['note']}" if p.get("note") else ""), max_tokens=10000)
     data = data if isinstance(data, dict) else {}
     f = data.get("film") or {}
@@ -703,11 +800,18 @@ def _step_research(p: dict) -> dict:
     except Exception:   # noqa: BLE001
         pass
     arts = data.get("articles") or []
-    if not use["grounded"]:   # 검색 없이 쓴 답의 주소는 지어낸 것일 수 있음 → 주소를 빼고 '확인 안 됨'
-        arts = [{**a, "url": None, "unverified": True} for a in arts]
+    real = {re.sub(r"[?#].*$", "", a["url"]).rstrip("/") for a in found}
+    if not use["grounded"]:   # 검색 근거 없이 쓴 답의 주소는 지어낸 것일 수 있음 → 실제로 읽은 글의 주소만 남기고 나머지는 '확인 안 됨'
+        arts = [a if a.get("url") and re.sub(r"[?#].*$", "", a["url"]).rstrip("/") in real else {**a, "url": None, "unverified": True}
+                for a in arts]
+    have = {re.sub(r"[?#].*$", "", a.get("url") or "").rstrip("/") for a in arts}
+    for a in found:   # 읽었는데 답에 빠진 글도 목록에
+        if re.sub(r"[?#].*$", "", a["url"]).rstrip("/") not in have:
+            arts.append({"title": a["title"], "site": a["site"], "author": a.get("author"), "url": a["url"], "point": a.get("snippet") or "", "read": True})
     research = {"videos": videos, "articles": arts, "themes": data.get("themes") or [],
                 "intent": data.get("intent") or "", "sources": use["sources"][:20], "queries": use["queries"],
-                "grounded": use["grounded"], "at": _now(), "yt_candidates": len(cands)}
+                "grounded": use["grounded"], "at": _now(), "yt_candidates": len(cands),
+                "web_read": [{"title": a["title"], "url": a["url"], "via": a["via"]} for a in found]}
     models = {**(p.get("models") or {}), "조사": use["model"]}
     _set(p["id"], film=film_info, film_year=year_n, film_kind=film_info.get("kind") if film_info.get("kind") in ("최신", "고전") else p.get("film_kind"),
          research=research, models=models, step="영상 기다림" if any(v.get("note_id") for v in videos) else "구성", step_at=_now())

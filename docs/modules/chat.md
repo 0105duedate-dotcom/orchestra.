@@ -1,0 +1,101 @@
+# AI 대화창(chat) — Claude 엔진·여러 회사 모델·Jev 자동 고르기
+(CLAUDE.md 에서 옮긴 세부 — 2026-10-14 토큰 절약. 이 모듈의 세부를 바꾸면 여기에 적는다)
+
+- chat: 오케스트라 안의 Claude 대화창(v17, 병철 요청 2026-09-26) — 화면 static/chat.js, v22 부터 대시보드 아래 대화창(v19 부터 여러 회사 모델, 아래 'AI 대화'), 코드 app/modules/chat/
+  - 엔진(engine.py): 노트북의 Claude Code 를 Agent SDK(claude-agent-sdk, requirements.txt — 윈도우 휠에 claude.exe 가 들어 있음)로 부름.
+    인증 기본 = 병철의 Claude 구독 로그인(%USERPROFILE%\.claude\.credentials.json 또는 .env CLAUDE_CODE_OAUTH_TOKEN). 구독 모드에선 ANTHROPIC_API_KEY 를
+    빈 값으로 넘겨 API 요금이 나가지 않게 함. .env ORCHESTRA_CHAT_AUTH=api 면 ANTHROPIC_API_KEY(종량제). 로그인: tools\claude_login.bat
+    (Anthropic 도움말 2026-06: 본인 프로젝트에서 본인 구독으로 Agent SDK 사용 가능, 남에게 제공하는 제품에 구독 로그인은 금지 — 정책 바뀌면 api 로)
+  - Claude 실행 파일(v22, 2026-10-11): 윈도우 .venv 의 claude-agent-sdk 0.2.160 은 claude.exe 가 빠진 py3-none-any 판이라 대화창 Claude 가 한 번도 돌지 못했음(CLINotFoundError).
+    engine.find_cli: .env ORCHESTRA_CLAUDE_CLI → SDK _bundled → PATH claude.exe → %USERPROFILE%\.local\bin\claude.exe(공식 설치) → %APPDATA%\Claude\claude-code\<판>\claude.exe
+    (데스크톱 앱이 받아 둔 것, 가장 새 판) 순으로 찾아 ClaudeAgentOptions(cli_path=…)로 넘김. 없으면 tools\claude_install.bat(공식 install.ps1 → 로그인) 안내.
+    status 의 cli_from 이 어디서 찾았는지 알려 줌
+  - 한 번 답 = 따로 스레드(윈도우는 ProactorEventLoop) + ClaudeSDKClient. cwd=C:\orchestra, setting_sources=['project'](CLAUDE.md 읽음),
+    MCP 는 orchestra-memory 를 이름 'orchestra' 로(strict), system_prompt = claude_code 프리셋 + engine.system_append(병철 소개·규칙·thread_id).
+    이어 말하기 = chat_threads.session_id 로 resume (세션을 못 찾으면 새로 시작하고 알림). 답은 글자가 오는 대로(StreamEvent) DB 에 쌓고 화면이 1초마다 가져감.
+    창 없는 서버가 claude.exe 를 띄울 때 까만 창이 안 뜨게 anyio.open_process 에 CREATE_NO_WINDOW 를 끼움
+  - 도구 권한(engine.policy, PreToolUse 훅 + can_use_tool): 읽기·검색·웹·orchestra 도구 = 바로 / 파일 고치기·명령 실행·record_my_decision·다른 MCP =
+    병철이 화면에서 [허락](chat_approvals, 15분 넘으면 하지 않음, 거절 이유는 Claude 에게 전달) / .env 등 비밀값, C:\orchestra 밖·data·.git·.venv·logs 고치기,
+    환경변수 보는 명령, MCP apply_update·우편함 처리 도구 = 막음. 허락·거절은 대화에 system 줄로 남음
+  - 대화창에서 고친 코드는 Claude 가 커밋하지 않음 — 화면 [업데이트 적용](POST /api/chat/apply-update → tools/apply_update.py: 커밋 → 패키지 설치 → 서버 → (선택) 앱)
+  - Cowork 우편함(chat_mailbox): 오래 걸리는 조사(심층 분석·관계 탐구·커넥터가 필요한 것)는 대화창 Claude 가 MCP queue_for_cowork 로,
+    또는 병철이 [Cowork 에 맡기기]로 넣음 → Cowork 정기 작업 'orchestra 대화창 우편함 (매시간)'이 mailbox_plan → claim_mailbox → 조사 → answer_mailbox
+    → 같은 대화에 'Cowork 답'(role=cowork, 자료 목록)으로 달림. 3시간 넘게 '처리 중'이면 다시 차례
+  - 테이블(v17): chat_threads(title, session_id, model, archived) · chat_messages(role user/assistant/tool/error/cowork/system, body, meta JSON) ·
+    chat_runs(도는 중/끝/실패/멈춤, result JSON: 걸린 시간·오간 횟수·모델) · chat_approvals · chat_mailbox. 서버가 켜질 때 '도는 중'은 '실패'로 정리
+  - API /api/chat: status · threads(GET/POST, PATCH 이름·모델·보관, DELETE) · threads/{id}?after= · send(to_cowork) · stop · approvals/{id} ·
+    mailbox/{id}/cancel · apply-update · update-status. MCP: queue_for_cowork(대화창용), mailbox_plan·claim_mailbox·answer_mailbox(Cowork 정기 작업용)
+  - Cowork 채팅과 대화·기억이 이어지지 않음. 모델 고르기: 기본/Sonnet/Opus/Haiku(대화마다)
+
+- AI 대화 — 여러 회사 모델(v19, 병철 요청 2026-10-10): 'Claude 와 대화' 탭을 'AI 대화'로. Claude 구독 엔진 + OpenRouter(키 하나로 여러 회사)
+  - 목적: 병철과 Claude 가 쌓은 orchestra DB 를 다른 회사 모델(GPT·Gemini·Grok·DeepSeek·Qwen 등)도 읽고, 자기 이름표로 더 쌓게. 한 모델 / 여럿 함께(최대 4, 같은 질문에 나란히)
+  - 이름표(app/core/authors.py): who·created_by = byeong | claude | meta | 'ai:<회사>/<모델>'(OpenRouter 모델 이름 소문자, ':free' 같은 꼬리 뺌).
+    v19 이관이 20개 테이블의 CHECK 를 "기존 셋 OR GLOB 'ai:*'" 로 넓힘(writable_schema — 테이블을 다시 만들지 않음, db._loosen_who_checks).
+    MCP 도구는 authors.current() 로 쓴 이를 정함: 따로 뜬 MCP 서버(Cowork·데스크톱 앱) = 'claude', 대화창이 다른 모델 대신 부를 때 = authors.acting('ai:…').
+    모든 쓰기 경로의 이름표 검사는 authors.valid / is_ai(Claude 든 다른 모델이든 AI 쪽 판). 판단 사슬: AI 판 = who != byeong, 고치기(amend)는 쓴 모델만.
+    화면 글자는 app.js 의 window.whoLabel/whoClass(/api/chat/names — 병철이 붙인 이름), CSS .who.ai/.name.ai(금색). /api/notes 응답 who 는 str, /api/meta who_filter 에 'ai'
+  - 통로(app/modules/chat/providers.py, config/ai_providers.json): OpenAI 방식 /chat/completions 스트리밍(SSE). 지금은 openrouter 하나(.env OPENROUTER_API_KEY).
+    body.provider = {data_collection: deny(.env ORCHESTRA_AI_DATA_COLLECTION=allow 로 풂), require_parameters: true}, usage.include, max_tokens 8000.
+    새 통로 = json 에 한 칸(base_url·key_env·vendor). 오류는 providers.friendly 가 한국어로(401 키·402 잔액·키 한도·404 조건 맞는 제공사 없음·429·5xx·문맥 초과)
+  - 모델(models.py): ai_models(key '통로:회사/모델', label, company, enabled, sort, 가격 100만 토큰당 달러, context_length, tools).
+    catalog = OpenRouter /models 를 data/ai_catalog_openrouter.json 에 24시간 보관, 도구(tools) 지원 모델만 넣을 수 있음. 키가 처음 생기면 featured 회사마다 최신 도구 모델 하나(Claude 는 뺌).
+    비용: 답마다 chat_runs.result.cost_usd(OpenRouter usage.cost, 없으면 가격×토큰 어림 estimated). 이번 달 합이 ORCHESTRA_AI_MONTHLY_USD(기본 10)를 넘으면 새 답 시작 안 함·도중이면 멈춤.
+    키 잔액 /key 를 5분 보관(키 값은 절대 내보내지 않음)
+  - 도구 다리(tools.py): 같은 프로세스에서 app.mcp_server 의 MCP 도구를 그대로 부름(규칙이 Claude 와 같음: 판단 필수·후보만·결정 금지).
+    모델에게는 CORE 15개 + orchestra_find_tools(찾기·인자 설명) + orchestra_call(부르기)만 보여 줌(89개 설명 전부는 7만 자라 비쌈). $ref 풀고 Optional 은 한 타입으로.
+    DENY: apply_update, 우편함 처리 3개, record_my_decision, 대량 수집(instagram_collect_now·fetch_meta_links·import_*·refresh_finance), 초고·문체 장부 4개(Claude 몫).
+    쓰기 도구(add_·save_·record_·propose_·set_·update_… 접두어)는 ai_writes 에 누가·무엇을·결과(성공/실패) 남김
+  - 엔진(ai_engine.py): 한 모델 = 한 run(chat_runs.engine='openrouter', model=키, turn_id=병철 말 id). 스레드에서 스트리밍 → 도구 부르기 → 결과 돌려주기, 최대 14번,
+    마지막 번은 tool_choice none. reasoning_details 는 다음 요청에 되돌려 줌. 지시문 = 병철 소개 + orchestra 지도 + Claude 와 같은 규칙 + 이름표·thread_id.
+    앞 내용(history): 내 답 = assistant, 다른 모델·Claude·Cowork 답 = 다음 병철 말 앞 '[참고 — 다른 모델의 답: 이름]'(하나 2,000자, 병철이 고른 답 표시),
+    같은 차례의 다른 모델 답은 넣지 않음, 전체 4만 자(오래된 것부터 뺌, 합치기 전에)
+  - 나눠 주기(dispatch.py): send(tid, text, models, claude_model) — 검사(최대 4·켜짐·키) → participants 기억 → 병철 말 1개 → 모델마다 시작.
+    Claude 구독 엔진은 자기 세션만 기억하므로 지난 Claude 답 뒤의 다른 모델·Cowork 답을 이번 말 앞에 붙여 보냄(claude_text). engine.start_claude/stop_run, engine.stop = 모두 멈춤
+  - 테이블(v19): chat_runs 에 engine·model·turn_id, chat_threads.participants(JSON, 비면 None), ai_models, ai_writes, chat_picks(turn_id → '이 답이 낫다' run)
+  - API /api/chat: send 에 models[], GET threads/{id} 에 runs·active·picks(순서: 도는 것 → 메시지 → run), POST runs/{id}/stop, POST turns/{id}/pick,
+    GET/POST models, PATCH/DELETE models/{key:path}, GET models/catalog, POST models-refresh-prices, GET usage, GET ai-writes, GET names
+  - 화면(static/chat.js): [한 모델|여럿 함께] + 모델 칩(회사 색), Claude 를 고르면 세부 모델 선택, 여럿이면 차례마다 칸을 나란히(좁은 화면은 세로) — 칸마다 도구·비용·[멈춤]·[이 답이 낫다].
+    [모델 관리]: 키·잔액·이번 달 비용(모델별)·고른 횟수·내 모델(켜기·이름·빼기)·모델 찾기(회사·이름, 넣기)·다른 모델이 쓴 것. 전역 CSS 'header' 가 sticky 라 칸 머리는 div(.chcolhead)
+  - 앱 전용 모델(v22, 2026-10-11): OpenRouter 가 일부 무료 모델(예: thinkingmachines/inkling-small:free)을 openrouter.ai/apps 의 에이전트 앱에서만 쓰게 막음
+    (403 'only available on agentic harnesses'). 다른 앱 행세(머리말 위조)는 하지 않는다 — providers.is_app_only → APP_ONLY_MSG,
+    models.block_app_only: data/ai_seeded.json 'app_only' 에 적고 내 모델에서 끔, 켜진 OpenRouter 모델이 없으면 다른 회사의 최신 무료 도구 모델 하나를 대신 넣음.
+    heal_app_only(overview 때)가 예전 실패 기록도 정리. 모델 찾기에 '앱 전용 — 못 씀', add_model 거절, 영어 에세이 작가도 같은 오류면 끄고 free_catalog 에서 뺌
+  - 막히면 다른 모델로(v22, 병철 요청 2026-10-11): 다른 회사 모델이 답하다 providers.switch_reason 에 걸리면(429 요청 몰림·하루 한도, 5xx 바쁨, 404 서비스 없음,
+    403 거절, 앱 전용) 그 모델을 models.cool 로 쉬게 하고(15분·하루 한도 6시간·바쁨 5분·없음 1시간, 서버 메모리) ai_engine._switch →
+    autoroute.failover: 후보 = 다른 무료 도구 모델(내 모델 먼저, 목록에서 채워 최대 5, 쉬는·앱 전용·이번 차례에 쓴 것·typesafe 제외) + 이번 차례에 안 쓴 구독 Claude
+    (자동이 고른 칸이 Claude 면 그 세부 모델, 아니면 Haiku). Jev choice 로 하나 고름(못 부르면 목록 순서) → dispatch.start_failover 가 같은 병철 말에 다시 답.
+    한 차례 최대 MAX_SWITCH(3)번, 이미 도구로 저장(writes)한 뒤 실패면 바꾸지 않음(두 번 저장 방지). 대화에 system 줄 '○○ 이 막혀 ○○ 로 바꿔 다시 묻습니다'.
+    자동 고르기(_free_model·_resolve)도 쉬는 모델·앱 전용 모델을 건너뜀
+  - 무료 모델 미리 시험(v22, chat/probe.py, data/ai_probe.json): 서버가 켜지면 20초 뒤 + 6시간마다, 무료 도구 모델마다 대화창과 같은 모양(도구 1개+tool_choice+
+    max_tokens+require_parameters)으로 짧게 물음 → ok / loose(tool_choice 빼면 됨 → providers.stream 이 늘 뺌) / bad(드러냄, 사흘 뒤 다시) / unknown(429 등, 다음에).
+    대화 중 404 도 같은 처리(tool_choice 빼고 한 번 더 → 안 되면 bad). models.unusable = 앱 전용 or bad → 자동 고르기·막힘 대신 후보·대신 넣기·모델 찾기 목록에서 빠짐,
+    내 모델에 켜져 있으면 끔(hide_everywhere). 초고 작가는 도구를 안 쓰므로 bad 라도 그대로(앱 전용만 끔). 무료 후보는 시험 ok 인 것부터.
+    ORCHESTRA_AI_DATA_COLLECTION=allow 여도 404 가 나는 것은 데이터 정책이 아니라 도구 조건 때문 — friendly 문구도 그렇게 고침
+  - 자료를 볼까 + DB 압축본(v22, 병철 요청 2026-10-11): 자동(Jev)이 tools(자료 필요?)와 분야 5개(기억·금융·레퍼런스·문제·판단, digest.AREA_JEV) 예/아니오를 함께 물음.
+    need = tools ≥ db_min(0.5) 또는 한 분야 ≥ 0.8 또는 코드 수정 → route.db {need, p, areas, area_p}, 이유 줄에 '자료: 금융 압축본 + 도구' / '안 봄(바로 답)'.
+    need=False → 다른 회사 모델은 light_prompt + 도구 없음(빠르고 쌈), Claude 는 말 앞에 '도구 없이 바로 답해도 됨'. need=True → digest.build(areas)
+    (chat/digest.py: 분야마다 숫자·이름·최근 것 ~1,500자, 10분 보관, 계좌는 넣지 않음)를 지시문(Claude 는 말 앞)에 붙이고 도구도 줌.
+    병철이 모델을 직접 고르면 route 가 없으므로 늘 도구 + 압축본 전체. 막혀서 바꿔 물을 때도 같은 route.db 를 따름
+  - 설정 안내 config/OpenRouter_설정방법.txt (가입·충전·키 한도·개인정보·.env). 시험: 가짜 OpenRouter SSE 서버로 끝에서 끝까지(스크래치패드 or/)
+  - 자동 고르기(v21 보완, 병철 요청 2026-10-11, autoroute.py): 병철이 따로 고르지 않으면 '자동'(키 auto)이 기본(autoroute.default_keys —
+    models 도 participants 도 없으면 ['auto'], OpenRouter 키가 없으면 Claude). 칩으로 직접 고르면 그것이 '특별한 요청'(대화마다 participants 로 기억, Jev 안 부름).
+    화면은 브라우저에 기억한 예전 고르기를 쓰지 않음 — 새 대화·고른 적 없는 대화 = 자동.
+    보낼 때 Jev 가 병철 말(+최근 대화 1,500자)을 읽고 level·effort(score, 칸 설명 = 표의 jev 문장들) · code·tools(noul) ·
+    ask(choice: 글 안에서 'Opus 로 답해줘'처럼 모델을 콕 집었나, 확신 request_min 0.8 이상이면 그 모델 — 주제로만 말한 건 아님)
+    칸 표 = config ai_providers.json router.levels [{name, target, jev, below?}] — 칸을 늘리려면 한 줄 더(쉬운 칸부터 순서), 코드는 그대로(Jev 질문·화면 안내가 따라감).
+    지금 표: 기초 free · 보통 claude:haiku · 어려움 claude:sonnet · 아주 어려움 claude:opus. 점수는 반올림으로 칸(below 를 주면 그 문턱).
+    target: free(도구 쓰는 ':free' 모델 자동 — 내 모델 → 없으면 목록에서 골라 넣음) · 'openrouter:회사/모델:free' · claude · claude:haiku|sonnet|opus.
+    router.allow = 자동이 고를 수 있는 종류, 지금 ["free","claude"] = 무료 LLM + 구독 Claude 만(병철 결정). 유료 OpenRouter 모델 칸은 allow 에 "paid" 를 넣어야 쓰임.
+    고른 칸을 쓸 수 없으면 위 칸 → 없으면 아래 칸 → 그래도 없으면 Claude 기본. 코드를 고쳐야 하면(code≥0.6) Claude 만 → 최소 code_min(claude:sonnet).
+    efforts [{name low|medium|high|xhigh|max, jev}] → Claude Agent SDK ClaudeAgentOptions.effort(설치된 SDK 에 없으면 뺌, engine.effort_supported).
+    Jev 를 못 부르면 대화의 Claude 기본으로(fallback). 결정은 병철 말 meta.route(target·requested·why, 화면 '.chroute' 한 줄).
+    Claude 를 따로 함께 골랐으면 같은 Claude 는 한 번만. 대화의 Claude 기본 모델(thread.model)은 바꾸지 않음. GET /route-preview, GET /models 의 router(칸 표 요약)
+  - 대표 모델 자동 채우기는 처음 한 번만(data/ai_seeded.json 'ai_models'·'essay_writers'). 병철이 하나라도 빼면 다시 채우지 않음
+    (2026-10-11 버그: 전부 빼면 처음처럼 다시 들어옴). 다시 넣기는 [모델 관리] → [대표 모델 다시 넣기](POST /models-seed)
+
+- 토큰 절약(2026-10-14, 병철 요청 '토큰 사용 효율 최적화'):
+  ① 세션 갈아타기 engine.maybe_new_session(dispatch.send·start_failover 에서 claude_text 직전): 직전 Claude 답과 세부 모델이 다르거나(캐시가 모델마다 따로)
+     세션 누계 ≥ SESSION_COST_MAX($3, .env ORCHESTRA_SESSION_COST_MAX) 또는 세션 안 답 ≥ SESSION_RUNS_MAX(10) 이면 session_id 를 비우고 시스템 한 줄.
+     앞 대화는 claude_text 가 병철 말·Claude 답(각 2,500자, 합 12,000자)으로 넘김. 예전 thread 2 는 세션 누계 $22.8 까지 이어 말하고 있었음.
+  ② chat_runs.result: cost_usd = 이번 실행 몫(예전엔 세션 누계였음), cost_session = 누계, session_id, tokens_in(입력+캐시)·tokens_cached·tokens_out. 화면 실행 줄에 '읽음 Nk(캐시 %) · 씀 Nk'.
+  ③ autoroute effort_cap(기본 high): 자동 고르기는 노력 'max' 를 쓰지 않음(병철이 모델을 콕 집은 requested 는 예외). config router.effort_cap 으로 바꿈.

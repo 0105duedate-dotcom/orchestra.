@@ -42,6 +42,37 @@ from app.modules.reference import reading as ref_reading  # noqa: E402
 from app.modules.reference import themes as ref_themes  # noqa: E402
 from app.modules.reference import store as refs  # noqa: E402
 
+# ---- 토큰 절약 (2026-10-14): 도구 결과를 모델에 넘길 때 JSON 들여쓰기·빈 값(null)을 빼고, 목록은 한 덩어리로.
+# MCP 기본은 indent=2 + 목록 항목마다 따로 → 같은 내용이 20~30% 더 많은 토큰. 이미지·글 블록은 그대로 둔다.
+from mcp.server.mcpserver.utilities import func_metadata as _fm  # noqa: E402
+import pydantic_core as _pc  # noqa: E402
+
+
+def _drop_none(v: Any) -> Any:
+    if isinstance(v, dict):
+        return {k: _drop_none(x) for k, x in v.items() if x is not None}
+    if isinstance(v, (list, tuple)):
+        return [_drop_none(x) for x in v]
+    return v
+
+
+_orig_convert = getattr(_fm, "_convert_to_content", None)   # mcp 판이 바뀌어 이름이 없으면 패치를 건너뜀
+
+
+def _compact_convert(result: Any):
+    if isinstance(result, str):
+        return [_fm.TextContent(type="text", text=result)]
+    if isinstance(result, (dict, list, tuple, BaseModel)):
+        items = result if isinstance(result, (list, tuple)) else [result]
+        if not any(isinstance(x, (_fm.ContentBlock, _fm.Image, _fm.Audio)) for x in items):
+            data = _pc.to_jsonable_python(result, fallback=str)
+            return [_fm.TextContent(type="text", text=json.dumps(_drop_none(data), ensure_ascii=False, separators=(",", ":")))]
+    return _orig_convert(result)
+
+
+if _orig_convert is not None:
+    _fm._convert_to_content = _compact_convert
+
 Who = str   # byeong | claude | meta | ai:회사/모델 (v19 이름표)
 Kind = Literal["질문", "제안", "결정", "반박", "메모", "결론", "수집"]
 ClaudeKind = Literal["질문", "제안", "반박", "메모", "결론", "수집"]
@@ -1203,9 +1234,16 @@ def log_edge_research(
 def list_edges(
     status: Annotated[Optional[Literal["후보", "채택", "기각"]], Field(description="상태로 거르기")] = None,
     ticker: Annotated[Optional[str], Field(description="이 회사가 낀 관계만")] = None,
+    limit: Annotated[int, Field(ge=1, le=500, description="최근 것부터 몇 개")] = 40,
+    detail: Annotated[bool, Field(description="True 면 근거·출처·메모까지 전부 (기본은 한 줄 요약만)")] = False,
 ) -> list[dict]:
-    """기업 관계 목록. sentence = 사람이 읽는 한 줄 (예: '마이크론 → 엔비디아 : HBM 메모리 공급')."""
-    return fin.list_edges(status, ticker)
+    """기업 관계 목록(최근 것부터). sentence = 사람이 읽는 한 줄 (예: '마이크론 → 엔비디아 : HBM 메모리 공급').
+    기본은 한 줄 요약만 — 근거(why·note·source_url)가 필요하면 ticker 로 좁혀 detail=True."""
+    rows = fin.list_edges(status, ticker)[:limit]
+    if detail:
+        return rows
+    keep = ("id", "src", "dst", "kind", "status", "confidence", "as_of", "sentence")
+    return [{k: r.get(k) for k in keep} for r in rows]
 
 
 # ---- 기업 심층 분석 (v16): 병철이 채팅에서 요청한 회사만. 판(version)마다 9개 칸 + 한눈에 요약

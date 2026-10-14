@@ -1,0 +1,201 @@
+# 금융(finance)
+(CLAUDE.md 에서 옮긴 세부 — 2026-10-14 토큰 절약. 이 모듈의 세부를 바꾸면 여기에 적는다)
+
+- finance: 미국 주요 지수(+캔들), 내 포트폴리오·종목 간 상관, 섹터 상대강도(거시×혁신), 해외상장사 분기 실적 궤적, 기업 관계 그래프, 기업 심층 분석, 거시 선행·후행(서버·MCP 만) (스키마 v7, v9~v16, v20)
+  - 코드: app/modules/finance/ — collect.py(FRED·토스증권·Alpha Vantage·Stooq·SEC 받기), analysis.py(통계, 표준 라이브러리만), store.py(조회·가이던스·가중치·관계·견해), scheduler.py(하루 한 번 + 지수 3시간마다), router.py
+  - 출처(.env, 설정법 config/금융_API_설정방법.txt): FRED_API_KEY 있으면 FRED 공식 API(없으면 키 없는 CSV — 2026-09 막힘 확인).
+    가격은 TOSS_CLIENT_ID·TOSS_CLIENT_SECRET(토스증권 Open API 일봉→월말 종가, 처음 15년·이후 1년) → ALPHAVANTAGE_API_KEY → Stooq(막힘) 순
+    collect.source_status() 가 쓰는 출처를 알려 줌(키 값은 절대 내보내지 않음). 네트워크 오류는 모두 FinanceError 로
+  - 견해(fin_views, v9): 거시/섹터/기업 × 기관·애널리스트·관점(긍정/중립/부정/혼합)·요약·숫자·출처·링크·기준일.
+    Claude 가 커넥터(Bigdata.com·Pinegap·FactSet 등)나 웹 검색으로 읽고 MCP add_market_view 로 넣음(원문 복사 금지, 요약). 화면 각 칸 아래 표시
+  - 설정 config/finance.json (거시 지표·섹터 ETF·관심 기업). 미국 10-Q 공시 기업만 (외국 20-F 는 분기 숫자 없음)
+  - .env SEC_USER_AGENT=이름 이메일 이 있어야 SEC 가 받아 줌. 자동 받기: 새벽 4시 이후 하루 한 번 (ORCHESTRA_FIN_AUTO=0 이면 끔)
+  - 테이블 fin_series·fin_obs(월별) · fin_companies·fin_quarters(분기, derived=누적값에서 빼서 만든 값) · fin_guidance · fin_edges·fin_pairs·fin_names · fin_daily(지수 일별) · fin_settings
+  - 실적 발표 표(스키마 v10, reports.py): fin_reports 한 줄 = 회사가 발표한 분기 하나 (회사의 회계연도 fy·fq 기준, 달력 분기 아님)
+    발표 수치 = 그 분기를 처음 보고한 10-Q/10-K 의 값(SEC companyfacts 를 접수번호 accn + 보고 기간 끝으로 골라냄, 나중에 고친 값 아님)
+    4분기 = 1년 − 3분기 보고서의 9개월 누적(derived). 실적발표일 = 분기 끝~10-Q 제출 사이 마지막 8-K 항목 2.02 제출 시각(미국 동부, 장전/장중/장후)
+    주식분할: 발표 당시 희석 주식 수가 2·3·5·10·20배로 뛰면 분할로 보고 split_factor 로 지금 기준 EPS 계산 (주식 수 없으면 순이익÷EPS)
+    매출 태그 순서 RevenuesNetOfInterestExpense(은행) → Revenues → RevenueFromContract… / 순이익 NetIncomeLoss → ProfitLoss(AVGO)
+    매출 태그 후보는 rev_alts(v11)에 모두 남기고, Alpha Vantage 재무제표와 0.5% 안으로 맞는 태그를 회사 전체에 씀(XOM → 판매수입 기준)
+    SEC 원본 숫자가 없을 때만 AV 재무제표 값을 prov(v11)로 임시 표시 '(AV)'. 토스증권 화면과 대조(2026-09-23): 매출·순이익은 15개 중 XOM 외 모두 일치,
+    영업이익은 자료 회사가 매각 이익 등을 달리 넣어 INTC·MRVL·GOOGL·NVDA·MSFT 일부 분기가 다름(SEC 원본이 회사 공시 그대로)
+    10-Q 전 발표(은행)·companyfacts 에 숫자가 아직 없는 서류(2026-08 XOM 2분기)도 줄은 만들고 notes 에 적음
+    Alpha Vantage(무료 키 하루 25번 → config alphavantage_daily 기본 20, fin_settings av_budget 로 셈, 호출 간격 13초, 'premium' 문구는 그 호출만 실패):
+    EARNINGS_ESTIMATES(앞으로의 추정치) · INCOME_STATEMENT(대조) · EARNINGS_CALENDAR(예정일). EARNINGS 는 부르지 않음
+    응답은 fin_av_cache 에 보관, reports.apply_av 가 네트워크 없이 합침. 받을 순서는 reports.av_plan (처음·새 실적 후 우선, 같은 날 두 번 안 받음)
+    컨센서스(v12, fin_estimates): 지난 분기 컨센서스는 두지 않는다(병철 요청 2026-09). 아직 발표 안 된 기간만 —
+    다음 분기·그다음 분기(발표 예정일 포함) · 이번 회계연도(진행 중) · 다음 회계연도. 평균·최고~최저·애널리스트 수·30/90일 전 평균·30일 올림/내림 수
+    fin_reports 의 eps_adj·eps_est·rev_est 열은 v12 부터 비워 둠(옛 열, 쓰지 않음). 화면 ③ '앞으로의 컨센서스 — 추정치' 표(다음 회계연도 줄 강조)
+    검증(verdict): 두 출처 일치(SEC vs AV 재무제표 1% 안) / 정의 차이 / 확인 필요(EPS×주식≠순이익 15% 넘게, 이익>매출) / 대조 전
+    지수 편입: 위키백과 S&P 500 표(30일마다, fin_settings index_members). Nasdaq-100 위키 표는 2026-09 사라짐 → QQQ 보유 종목(AV ETF_PROFILE 한 번)
+    토스증권 Open API 에는 실적·컨센서스가 없음(2026-09 확인)
+    법인 바뀐 회사: collect.PRIOR_CIKS(XOM 2026 새 CIK 0002115436 ← 옛 0000034088). 옛 CIK 의 분기(새 CIK 첫 분기 이전)를 합쳐 notes '옛 법인' 표시
+    API /companies/{t}/reports(reports·estimates·next_announce) · POST /companies/{t}/verify, 새로 받기 part=consensus
+  - 거시 그래프: 2010년 이전은 6개월 평균 한 점, 이후 월별 (화면만, 계산은 월별)
+  - 미국 주요 지수(v14, fin_daily 일별 종가): 나스닥 종합 NASDAQCOM·S&P 500 SP500·다우 DJIA = FRED 일별(키 있으면 API, 없으면 CSV),
+    러셀 2000 = IWM ETF 종가로 대신(FRED 2019년에 러셀 뺌, 토스 Open API 는 코스피·코스닥만, AV INDEX_DATA 는 유료) — 화면·MCP 에 '대신' 표시 필수.
+    collect.refresh_indices: 최근 약 14개월 일별 → fin_daily, 하루 한 번 월별 계열(fin_series kind=macro, '(월평균)'/'(IWM 월말)')도 만들어 거시 선행·후행에 들어감.
+    미국 동부 16:15 전이면 오늘 줄은 버림(장중 값 방지). 서버가 3시간마다(scheduler INDEX_EVERY_HOURS) 확인, fin_settings indices_at.
+    store.index_quotes: 종가·전일 대비·1개월(21거래일 전)·올해(지난해 마지막 종가 대비)·60거래일 선. 화면 금융 탭 맨 위 네 칸(한국식: 오름 빨강·내림 파랑) — v20 부터 칸 안은 작은 캔들(ETF 일봉 40개), 누르면 바로 아래 '지수 캔들'이 그 지수로.
+    config finance.json "indices" 로 목록 바꿀 수 있음. API GET /indices, 새로 받기 part=indices
+  - ① 내 포트폴리오 · 상관 + 맨 위 지수 캔들(v20, 병철 요청 2026-10-10, portfolio.py · 화면 static/fin_portfolio.js). ① 거시 선행·후행 화면은 이때 뺐다
+    (병철: '거시경제 대시보드 제거' — /macro/* API·MCP macro_lead_lag 는 그대로, 지운 화면은 커밋 f94341a 의 index.html·finance.js 에 있음)
+    - fin_ohlc(symbol, date, 시가·고가·저가·종가·거래량): 토스증권 /api/v1/candles adjusted=true(미국은 5% 넘는 분할 등만 고침), 200개씩 과거로.
+      portfolio.ensure_ohlc(symbol, years): 처음은 years 해까지, 그다음은 3시간마다 최근 것만(fin_settings 'ohlc:티커' = checked·from·error). 미국 16:15(동부)·국내 15:40 전 오늘 봉은 버림
+      토스 키 없으면 Alpha Vantage(최근 100일)·Stooq. 없는 종목은 '토스증권에 없는 종목'
+    - 캔들: 지수 자체의 시가·고가·저가는 무료 출처가 없음(FRED 종가만·토스 미국 지수 없음·AV 지수 유료) → 지수를 따라가는 ETF 로 '대신'
+      (collect.INDEX_DEFAULT candle: 나스닥 종합 ONEQ·S&P 500 SPY·다우 DIA·러셀 IWM, 화면에 '지수 자체가 아니라 ○○ ETF' 고정 문구, 맨 위 숫자는 FRED 지수 종가 그대로).
+      portfolio.candles(symbol, tf d/w/m, n): 주봉 = ISO 주(월~금), 월봉 = 달. 이동평균 5·10·20·60·120·200 = 그 봉 종가의 단순 평균, 전체 기간으로 계산한 뒤 자름.
+      받는 해 TF_YEARS d 3·w 10·m 25. 지수 ETF 는 25년치(처음 1~2분, index_candles 가 비면 뒤에서 받기 시작). Chart.js 막대 두 겹(꼬리=고가~저가, 몸통=시가~종가)+선+거래량, 플러그인 없음
+    - 내 계좌: 토스증권 Open API GET /api/v1/accounts → /api/v1/holdings(머리말 X-Tossinvest-Account=accountSeq) — 읽기만, 주문 API 는 절대 부르지 않음.
+      환율 /api/v1/exchange-rate midRate(없으면 FRED DEXKOUS), 1시간 보관(fin_settings usdkrw). 계좌 번호는 끝 4자리만(****1234).
+      fin_portfolio_days(day=한국 날짜 하나에 한 줄, source toss/manual, summary·items JSON) → 계좌 수익률 추이. 30분 넘었으면 화면을 열 때 새로, 3시간마다 scheduler 도.
+      계좌 조회가 막히면(401·403 권한, 키 없음) 화면 '보유 종목 직접 적기'(fin_settings portfolio_manual: 티커·수량·평균단가·통화) → 최근 종가로 평가.
+      히트맵: 넓이 = 평가금액(원화 환산), 색 = FINVIZ 색(v22 병철 요청: 오름 초록·내림 빨강, 7단계 #f63538 #bf4045 #8b444e #414554 #35764e #2f9e4f #30cc5a 를 RGB 보간,
+      총 수익률 ±30%·오늘 ±3% 에서 끝 색, 칸 글자 흰색). 카드·표의 숫자는 그대로 한국식(오름 빨강). squarified treemap 을 JS 로 직접. 칸·표 줄을 누르면 그 종목 캔들
+      계좌 정보는 MCP 로 내보내지 않음(다른 회사 모델도 MCP 를 씀)
+    - 상관계수 실험실: 종목 모음(내 계좌 ★·관심 기업·직접 넣은 종목 fin_settings corr_extra) ↔ 바구니(최대 20, 브라우저 localStorage corr:basket)를 HTML 드래그로.
+      바구니 칩/표 머리 위에 놓으면 서로 바꿈(모음에서 오면 그 자리 종목을 밀어냄), 밖으로 끌어내면 빠짐, 누르기만 해도 넣고 빼기. 저장한 바구니 fin_settings corr_baskets
+      portfolio.correlation: 모든 종목이 함께 거래된 날만, 일간 로그 수익률의 표본 공분산 → 상관 행렬·연 변동성(×√252)·기간 수익률·평균 상관·가장 닮은/따로 노는 짝.
+      비중별(같은 비중·내 계좌 비중·직접·최소 분산) 바구니 변동성·종목 변동성 평균·분산 비율·위험 기여도(wᵢ(Σw)ᵢ/wᵀΣw).
+      최소 분산 = 공매도 없이 한 종목 최대 cap 아래 wᵀΣw 최소(FISTA 투영 경사 하강 + 상한 있는 단체 투영). '추천 아님' 문구 고정(portfolio.NOT_ADVICE)
+      correlation_pair: 굴러가는 20/60/120일 상관 + 처음=100 가격. 국내·미국 섞이면 시차 때문에 상관이 낮게 나온다고 표시
+      공유 지수 빼고 보기(v22, 병철 요청 2026-10-11 '지수가 오르면 다 같이 오르니 그 몫을 빼야 유의미'): adjust = raw | excess(r − 지수) | beta(r − α − β·지수, 기본).
+      지수(portfolio.shared_benchmark, bench=auto): 미국 종목이 모두 나스닥 100(fin_universe.indexes NDX100) → QQQ, 아니면 SPY(밖 종목이 있어도 가장 넓은 시장),
+      국내 → 069500(KODEX 200, 코스피 200 대신), 섞이면 종목마다 자기 나라 지수. 모두 같은 GICS 섹터면 섹터 ETF 힌트(GICS_ETF). bench 에 ETF 티커를 주면 모두 그것.
+      ETF 일봉도 ensure_ohlc(토스). 상관 행렬만 조정 수익률, 비중·바구니 변동성은 늘 원래 수익률. 결과에 matrix_raw·avg_corr_raw·beta·r2(%)·idio_vol(고유 변동성)·
+      pairs_market(지수를 빼자 상관이 가장 많이 준 짝 = 시장 탓). pair 는 bench='A지수,B지수'로 표와 같은 기준, beta 모드 누적 그래프는 r − β·m(α 남김, 상관은 같음).
+      화면 [원래 수익률|지수 빼기|베타 보정] + 기준 지수 고르기(GET /corr/bench), 칸에 '원래 0.xx' 작게. localStorage corr:adjust·corr:bench. MCP price_correlation 에 adjust·bench
+    - API /index-candles · /candles · /portfolio(refresh=auto|now|no) · PUT /portfolio/manual · /corr · /corr/pair · /corr/pool · POST·DELETE /corr/extra · PUT /corr/baskets.
+      scheduler: part indices = 지수 종가 + 지수 캔들 + 계좌(portfolio.refresh_market), candles = 캔들·계좌만(하루 한 번 all 뒤에도)
+  - 시장 지표 띠(v23, 병철 요청 2026-10-11, markets.py · 화면 static/fin_markets.js·fin_markets.css): 금융 탭 맨 위 '지수 · 원자재 · 환율 · 금리' 칸 → 누르면 아래 큰 차트(fin_portfolio CandleBox, 심볼 'M:아이디')
+    병철은 '토스증권 API 로 지수·원자재·환율·미국채 일봉을 받으면 된다'고 했으나, 2026-10 공식 문서상 토스 시장 지표 일봉(/api/v1/market-indicators/{심볼}/candles)은
+    8개 심볼(KOSPI·KOSDAQ·KR_BOND_* 국고채)뿐이고 해외 지수·원자재·미국채는 없음, 환율은 /exchange-rate 현재값만. 그래서 항목마다 출처를 앞에서부터:
+    toss_ind(토스 진짜 지표, 하루 한 번 후보 심볼 47개를 실제로 물어봄 — markets.toss_catalog, fin_settings toss_ind_catalog. 토스가 열면 자동 전환)
+    → etf(따라가는 ETF 토스 일봉, '대신' 표시 — GLD·SLV·USO·UNG·CPER·SPY·ONEQ·QQQ·DIA·IWM·SOXX) → fred(일별 값만 → 선 + 이동평균, 화면 line=true).
+    항목 MARKETS(config finance.json "markets" 로 바꿀 수 있음): 지수 9(코스피·코스닥·S&P·나스닥 종합·나스닥 100·다우·러셀·반도체·VIX) · 원자재 7 · 환율 4(원/달러 DEXKOUS·달러 지수 DTWEXBGS·엔·위안) ·
+    금리 7(미국채 3개월·2·10·30년 DGS*, 10년−2년 T10Y2Y, 국고채 3·10년 토스). 금리는 변화를 bp 로. 저장 fin_ohlc 키 'TI:심볼'·'FRED:아이디'·ETF 티커(공용), fin_settings 'ohlc:키'.
+    3시간마다 scheduler part indices(markets.refresh_market_all = 지수 종가·캔들·계좌 + 시장 지표). API GET /markets · /markets/candles?id&tf&n · POST /markets/refresh?probe. MCP market_indicators(읽기만)
+  - ① 바구니 실험실 + 화면 배치(v25, 병철 요청 2026-10-11 '상관계수 실험실에서 파생 — 바구니 종목 비중을 능동적으로 조절, 기준 지수 S&P 500, 3·6·9·12·24개월 상회/하회, ⑦을 ①에 통합, 레퍼런스처럼 왼쪽 목록'):
+    금융 하위 화면 목록 = 레퍼런스와 같은 .rlayout/.rside 왼쪽 세로 목록(①~⑥, ⑦ 없음 — 자동 구성 패널들은 ① #fv-portfolio 안 '자동 구성' 아래로, finance.js 가 ① 을 열 때 finoptim 도 보냄).
+    실험실(fin_portfolio.js lab): 왼쪽 .bpool = 찾기 칸 + 내 계좌·관심 기업·직접 넣은·저장한 바구니·S&P 500 섹터별(/corr/pool sp500 = optimizer.universe) — 끌어서/눌러서 바구니로.
+    바구니 줄마다 비중 막대(0~100, 0.5)·숫자·−/+(1%p)·위험 기여. 한 종목을 바꾸면 나머지가 지금 비율대로 늘거나 줄어 합 100 (setW). 비중 한 번에: 같은 비중 / 최소 분산(/corr sets.minvar, 한 종목 최대) / 내 계좌 비중.
+    localStorage corr:w(%, 종목별) · corr:range · corr:showstocks · corr:poolopen (옛 corr:custom·corr:wmode 는 처음 한 번 이어 씀). 줄 위에 놓기 = 그 종목과 바꾸기(비중 이어받음), 아래 점선 칸 = 더하기.
+    가격: GET /basket/prices?symbols=&months=24 (portfolio.basket_prices — 종목 + SPY 종가를 SPY 거래일에 맞춤, 빈 날 앞 값 5일까지) 를 바구니가 바뀔 때만 한 번 받고,
+    비중이 바뀌면 화면에서 바로: 기간 첫날(달력으로 N개월 전 이후 첫 거래일)에 비중대로 사서 그대로 들고 간 값 vs SPY(처음 = 100) 선 그래프, 기간별 표(수익·차이 상회/하회·최대 낙폭 덜/더 빠짐·변동성),
+    최근 252거래일 로그 수익률 공분산으로 바구니 변동성·분산 비율·위험 기여. 기준 지수는 늘 S&P 500(BASKET_BENCH = SPY) — 상관 표의 '뺄 지수'(c-bench)와 따로. 상관 표(/corr)는 바구니·기간·보는 방식·한 종목 최대가 바뀔 때만.
+    저장한 바구니는 weights(%) 까지. 자동 구성 결과 [바구니에 담기] = window.finLab.load(큰 비중 20종목, 비중).
+    고친 것(v25 '직접 조건 맞출 때 업데이트가 안 됨'): ⑦ 막대·스위치·성향을 바꿔도 [구성하기]를 다시 눌러야만 바뀌던 것 → 0.9초 뒤 자동 계산(autoRun) / 직접 맞춘 조건이 결과에 '중간'으로 적히던 것 → '직접'(optimizer._params) /
+    직접 정하기 숫자가 칸을 벗어나야 반영되던 것 → input 때마다 / 바구니에서 빠진 종목의 짝 그래프가 열려 있던 것 → 닫음.
+  - ① 바구니 실험실 v27(병철 요청 2026-10-11 '계좌 총액을 적고 그 안에서 종목 선택, 비중은 주식 수로, 주식 수 · 금액 · 비율 순, 머신러닝 부분 제거'):
+    계좌 총액(#c-acct, 원/달러 — localStorage corr:total·corr:cur) 안에서 종목마다 주식 수(corr:sh, −/+ 한 주 · 숫자 칸, '미국 주식 소수점' 켜면 0.01주).
+    줄 = 종목·1주 값(최근 종가, 미국은 × USDKRW — /basket/prices 의 fx·currency) | 주식 수 | 금액 | 비율(총액 대비) | 위험 기여, 맨 아래 현금 = 총액 − 담은 금액(음수면 빨강 경고, + 는 남은 현금으로 못 사면 꺼짐).
+    한 번에: 같은 금액으로 채우기 / 최소 분산으로 채우기(/corr sets.minvar) = allocate(목표 비중 → 내림 → 남은 돈으로 목표보다 가장 모자란 종목에 한 주씩) / 내 계좌 수량 그대로 / 모두 0주.
+    성과 그래프·기간표는 금액 비율로 그대로 들고 간 값, '남은 현금도 계좌 수익에 넣기'(corr:cashin, 기본 켬)면 현금 0% 를 섞은 계좌 전체. 새로 담은 종목 = 남은 현금 안에서 총액/n, 줄 위에 놓아 바꾼 종목 = 앞 종목 금액을 이어받음.
+    저장한 바구니 = weights(%) + shares + total + cur (v25 비중만 있는 바구니는 지금 총액 안에서 주식 수로 나눔). [내 계좌 종목 모두] = 보유 수량 그대로 + 총액 = 평가금액.
+    '자동 구성'(옛 ⑦) 화면은 v27 에서 뺌(병철: 머신러닝 부분은 불필요 — fin_optim.js·fin_optim.css 는 index.html 에서 안 읽음, optimizer.py·/optimizer API·scheduler optuni 는 남김 — S&P 500 일봉 이어 받기용).
+    ML 실험(워크포워드, 2026-10-11 Cowork 세션)은 앱에 넣지 않았고 노트북 사본 data/ml_export 도 지움.
+  - 대화창 자동 허락(v27, 병철 '로컬에서 돌리는 기업분석 요청에서 계속 내 허락을 받게 되는데 자동화'): app/modules/chat/autoallow.py · data/chat_autoallow.json.
+    종류 edit(C:\orchestra 안 파일 고치기) · bash(명령) · read(밖 파일 읽기), 대화마다 + 새 대화 기본값. 대화창 머리 아래 #ch-auto 칸, 허락 카드 [허락 + 이 대화에서 계속](POST /approvals/{id} always).
+    켜도 묻는 것 = DANGER_CMD(지우기·git push/reset/commit/clean·설치·프로세스 끄기·레지스트리 등) · orchestra.db 를 mode=ro 없이 여는 명령 · record_my_decision · 다른 MCP. 막는 것(engine.policy deny)은 그대로.
+    자동으로 허락한 것도 chat_approvals 에 state '허락' + reason '자동 허락 — …'(표의 state CHECK 때문) — 대화 칸에 건수. 노트북 Claude 의 도구 결과(~/.claude/projects/*/tool-results)·임시 폴더 읽기는 늘 묻지 않음.
+  - 답하다 끊길 때 다른 모델이 이어 답하기(v28, 병철 요청 2026-10-11 'Jev 혹은 OpenRouter 가 답하는 중에 토큰을 소진해 답을 못할 때, 그 기억을 넘겨받은 채로 다른 모델이'):
+    providers.switch_reason 이 잔액·키 한도 소진(402·credits·key limit → CREDIT_OUT, 6시간 쉼) · 대화가 너무 김(400/413 context → CONTEXT_OUT, 더 길게 읽는 모델만 후보 — autoroute.failover)도 바꿈.
+    ai_engine._run: 끊기면 지금까지 쓴 글(partial 6000자) · 쓴 도구와 결과(최근 10개, 결과 1500자) · 이미 한 쓰기(writes)를 make_handoff 로 묶어 _switch → dispatch.start_failover(…, handoff).
+    다음 모델은 마지막 사용자 말 뒤에 handoff_text('앞 모델이 여기까지 … 같은 도구를 다시 부르지 말고 이어서')를 받음. 쓰기를 이미 했어도 넘김(예전엔 writes==0 일 때만).
+    finish=length(답 길이 한도)면 같은 모델이 '이어 쓰세요'로 2번까지 이어 씀. Claude(engine.py): max_turns 에 걸리면 같은 세션 resume 로 CONT_TEXT 2번까지,
+    구독 사용량 한도면 이번 run 의 메시지로 handoff 를 만들어 OpenRouter/무료 모델로(after_fail). 넘긴 기억은 메시지 meta.failover.handoff 에 남음.
+  - 심층 분석 다 쓰면 바로 알림(v28, 병철 '기업심층분석이 완료된 후 웹사이트에 저장하는 작업이 완료 직후 바로'): dossier.finish_version → announce_finished:
+    그 종목을 적은 열린 우편함 요청(대기·처리 중)의 대화에 'cowork' 메시지(금융 ⑤ 링크 + 한눈에 요약 + 아직 쓰는 중인 종목). 요청한 종목이 다 끝나면 answer_mailbox 를 '(자동) …'으로
+    바로 답함(Cowork 가 나중에 자기 답으로 덮어쓸 수 있게 store.answer_mailbox 는 '(자동)' 답만 바꿔 쓰기 허용).
+  - LLM 가격(v27 점검 2026-10-11): OpenRouter 100만 토큰당 = pricing × 1e6 (실제 값과 대조해 맞음), 답 비용 = usage.cost(실제), Claude 구독 run 의 total_cost_usd 는 API 환산값이라 화면·합계에 안 씀(auth=api 일 때만).
+    고친 것: 1달러 아래 가격이 소수 둘째 자리에서 잘리던 것($0.042 → 0.04) → 유효숫자, 0 = '무료' / 목록을 새로 받을 때 '내 모델' 가격도 새로(refresh_prices) / Jev(대화 자동 고르기 · 에세이 분류) 비용을 이번 달 합계·한도에 넣음.
+  - 자동 구성 = 옛 ⑦ 포트폴리오 구성기(v24 — v25 부터 ① 안, 병철 요청 2026-10-11 '포트폴리오 이론으로 적당한 변동성·하방·상단 수익률', optimizer.py · 화면 static/fin_optim.js·fin_optim.css):
+    병철이 정한 틀 — 고를 곳 = S&P 500 편입 종목(fin_universe indexes S&P500, 위키 BRK-B → 토스 BRK.B) + SPY + 국채 ETF BIL·SHY·IEF·TLT 까지만.
+    하방 = 바구니 CVaR 95%(가장 나쁜 5% 날 평균 손실) ≤ SPY CVaR × down(기본 1.0 'S&P 500 보다 더 빠지지 않게', 막대로 0.5~1.5). 상단 = 기대 수익 ≥ S&P 500 기대 + excess(기본 3%p — 병철 'S&P 500 기준 3%' 를 이렇게 해석).
+    목표 = 성향 3단계(PRESETS 안정·중간·공격) + 막대 직접. 일봉 = portfolio.ensure_ohlc(5.6년, 토스 수정주가), [후보 일봉 받기] 뒤에서(처음 15~25분, optimizer.job 진행률),
+    한 번 받은 뒤엔 scheduler 하루 한 번 part optuni(optimizer.nightly). 기대 수익 = 무위험(FRED:DGS3MO) + β×erp(시장 위험 프리미엄 기본 5%p) + trust(기본 0.4)×α(과거 초과 성과)
+    — 처음엔 과거 평균 섞기였으나 1년 평균이 음수인 해엔 'S&P+3%' 가 국채만으로 채워지는 문제 → 시장 모형 + α 수축으로 바꿈(SPY 기대 = 무위험 + erp 로 고정).
+    공분산 ×252, 대각 쪽 10% 수축. 후보 = 섹터마다 (μ−무위험)/변동성 상위 per_sector(5) + SPY·국채. 효율적 투자선 = γ 14개(10^-0.6~10^2.6) '기대 − γ/2 분산' 최대
+    (FISTA 투영 경사 상승: 주식 상한 max_w, SPY·국채 fund_max 60%, 섹터 sector_max·국채 min_bond 는 매번 _repair 로 맞춤 — 정확한 투영은 아님) + 하방 경계 근처 5번 이분.
+    고르기: 하방 한도 안 & 목표 넘음 → 변동성 최소(목표 달성) / 하방 안에서 기대 최대(상단 목표 미달) / 가장 덜 빠지는 점(하방 한도 초과). 0.5% 미만 비중은 빼고 다시 맞춤.
+    결과 = 카드(기대·변동성·CVaR·최대 낙폭·하락/상승 포착률·기간 실제 수익 vs SPY), 효율적 투자선 점그림, 계산 기간 누적선, 섹터 띠, 비중표(μ·과거 연 수익·α·β·변동성·위험 기여), fin_settings opt_last.
+    워크포워드 백테스트(뒤에서): 63거래일마다 그때까지의 lookback 만으로 다시 정하고 그대로 들고 감(값 따라 비중 흐름), 1~3년, fin_settings opt_backtest.
+    고정 문구 optimizer.NOT_ADVICE(추천 아님·생존 편향·거래 비용 없음). [상관 실험실 바구니로 저장] = corr_baskets 에 큰 비중 20개 + weights.
+    API GET /optimizer · POST /optimizer/data · POST /optimizer/run(OptParams) · POST /optimizer/backtest {params, years}. 계좌 정보는 쓰지 않음, MCP 도구 없음
+    v24.1(병철 2026-10-11 '지수펀드 포함/미포함 선택, 목표는 지수보다 덜 빠지고 더 버는 포트폴리오'): include_index(기본 켬, 끄면 SPY 를 후보에서만 뺌 — 비교 기준·rm 은 그대로 SPY),
+    mdd_check(기본 켬 — 하방 한도에 최대 낙폭 ≤ SPY 낙폭 × down 도), pick safe(목표 넘는 것 중 변동성 최소)/max(하방 안 & 목표 넘는 것 중 기대 최대). 세 값은 성향을 바꿔도 유지.
+    결과 goal {less_drop(CVaR·MDD 둘 다 ≤ SPY), more_earn(기대 ≥ SPY+excess), beat_index_hist} → 화면 배지. 백테스트 goal {less_drop, more_earn(누적), win_ret·win_drop(63일 구간 승률 %), win_down_months(지수 내린 구간에서 나았던 %)}
+    + 구간마다 seg_ret·seg_spy·seg_mdd·seg_mdd_spy. 일봉 있는 주식 < MIN_STOCKS(30) 이면 계산 거부, 80% 미만이면 warning 문구.
+  - 6a: 변환(yoy 등) → ADF 단위근(-2.86) → 교차상관 ±12개월 → 네 관문 판정 → 그랜저(참고용). 6c 혁신 강도는 '대리지표일 뿐' 경고 고정
+    네 관문(2026-09 병철 요청으로 보수적으로): ① 자기상관 보정 — 유효 표본 수(Pyper·Peterman 1998) + t 분포 + 본페로니(25개 시차)
+    ② 사전 백색화 — A 에 AR(1~4, AIC) 맞춰 A·B 둘 다 걸러낸 뒤 같은 방향·기준 넘음(시차 ±1 허용) ③ 앞·뒤 절반 같은 방향·절반 이상 크기 ④ |r|≥0.3
+    판정 verdict: 넷 다 = 뚜렷함(significant), 2~3개 + ①·② 중 하나 = 약함, 나머지 = 우연일 수 있음. 가짜 자료 시험: 서로 무관한 AR(0.98) 60쌍 → 뚜렷함 0, 약함 1
+    그랜저는 두 지표가 ADF 통과했을 때만, p<0.01 (analysis.GRANGER_ALPHA). t 임계값은 lru_cache
+    변환은 A·B 따로(mode, mode_b). auto = 단위가 %·%p 면 원래 값, 아니면 전년 대비 % (analysis.suggest_mode). 차트는 기본 좌우 두 축(실제 값, chart.a_raw/b_raw), 0~1 눌러 담기·B 축 뒤집기 선택
+  - 관계(fin_edges, v13 에서 다시 만듦): 종류 공급·경쟁·파트너·합작·투자 + item(무엇을, 필수).
+    화살표 = 물건·돈이 흐르는 쪽: 공급 = src 가 dst 에 item 을 판다 (MU→NVDA 'HBM 메모리'), 투자 = src 가 dst 주식을 산다(워런트 포함).
+    경쟁·파트너·합작은 방향 없음(중복 검사도 양방향). 옛 규칙('src 에게 dst 가 무엇인가')의 '공급'은 v13 이관 때 두 끝을 바꿨고 '고객'은 '공급'이 됨
+    같은 두 회사가 여러 줄 가능(엔비디아→메타 GPU 공급 + 메타 자체 칩 MTIA 와 경쟁). store.company_relations(t) = 상대마다 역할(고객·공급사·경쟁사·제휴·투자)
+    회사 한국어 이름: fin_names(v13) → store.KNOWN_NAMES → fin_companies.name → 티커. 문장: store.edge_sentence ('마이크론 → 엔비디아 · 공급 : HBM')
+    관계는 항상 '후보'로 생김. 채택·기각은 store.decide_edge() 하나뿐, 화면 버튼에서만, 근거 필수 → byeong 결정 note.
+    Claude 는 후보의 설명(item·why·note·출처·위치·시점·신뢰도)만 update_edge_candidate 로 고칠 수 있음(두 회사·종류·상태는 못 바꿈).
+    이미 채택·기각된 관계는 비어 있는 item·why 만 채울 수 있음(결정·병철이 본 내용은 그대로). 화면 PATCH(by=byeong)는 상태와 상관없이 설명 수정
+    why(v14): 왜 이 관계인가 — 쉬운 말 한두 문장(공급: 왜 이 회사에서 사나, 경쟁: 어디서 왜 부딪히나, 제휴·투자: 왜 손잡나). MCP 에선 필수(10자 이상).
+    fin_pairs(v14, a<b): 두 회사 사이 관계 전체를 한두 문장으로(예: 메타 ↔ 엔비디아 '지금은 고객, 일부는 대체자'). set_pair_summary, 없으면 why 를 이어 붙인 자동 요약.
+    store.relation_pairs: 두 회사 선을 하나로 묶음(kinds, flow ab/ba/both, mixed=종류 둘 이상). relation_explanations(center, only_mixed) → 화면 맨 아래 '관계 설명'
+    '공시'는 출처 링크 필수. 가장 강한 근거는 10-K 고객 집중도(매출 10% 이상)·공급사·경쟁 문단
+    범위(v15, fin_universe, 병철 요청 2026-09): 관계도는 S&P 500·나스닥 100 회사끼리만. 위키백과 S&P 500 표(이름·GICS 섹터·세부 업종·CIK) +
+    나스닥 100(위키 표 없으면 QQQ 보유 종목) → collect._save_universe (30일마다, 목록이 비면 바로). 같은 회사 다른 주식은 CIK 로 묶어 긴 티커(GOOGL·FOXA·NWSA)
+    나스닥 100 에만 있는 회사의 섹터는 collect.EXTRA_SECTORS (없으면 '업종 모름'). store.norm_ticker(GOOG→GOOGL), store.universe(), research_coverage()
+    Claude 의 add_edge_candidate 는 두 끝이 범위 안일 때만 받음(병철이 화면에서 올리는 것은 제한 없음). 범위 목록이 비어 있으면 거르지 않음
+    graph/relation_explanations: scope=in(기본, 범위 밖 회사가 낀 관계 숨김)/all, sector(한국어 GICS 섹터, 한쪽 끝이라도), 전체 보기는 관계 많은 150곳까지
+    관계 탐구(v12, fin_edge_research): Claude 정기 작업 '기업 관계 탐구 (매일 아침)'. edge_research_plan(8) 이 같은 세부 업종끼리 묶어 줌 —
+    안 본 관심 기업이 든 업종 → 안 본 회사가 많은 업종 → 같은 섹터 다른 업종으로 채움, 다 봤으면 오래전에 본 순. cluster(섹터·업종·peers)·coverage(진행률)
+    10-K 고객·공급·경쟁 문단, Bigdata.com, 웹 검색을 보고 add_edge_candidate(why 포함) → set_pair_summary(여러 겹이면) → log_edge_research.
+    edge_research_plan 의 missing_item·missing_why 도 채움. 규칙은 store.EDGE_RULES. 화면: 범위·섹터 고르기, 탐구 기록 위 진행률 막대
+    그래프: 두 회사 = 선 하나(여러 겹은 굵은 검은 선 '공급+경쟁', 양쪽 흐름이면 양쪽 화살표, 투자는 마름모, 추정은 점선). 선을 누르면 작은 카드(요약·관계마다 왜),
+    좁은 화면은 그래프 아래에 펼침. 카드의 링크 → 맨 아래 '관계 설명'(data-fold edge-explain, 여러 겹 먼저, 모두 펼치기·접기, 8쌍 넘으면 fold.js 로 접힘)
+    중심을 고르고 1단계면 중심과 직접 이어진 선만 그림(별 모양), 2단계부터 이웃끼리도
+    고른 회사만 펼쳐 보기(v22, 병철 요청 2026-10-11, 화면 static/fin_graph.js): 전체 관계도는 <details id=e-fullwrap> 에 접어 둠(열 때만 그림).
+    왼쪽 회사 모음(GET /graph/pool = store.focus_pool: 심층 분석 → 관심 기업 → 유의미한 관계 많은 순)을 오른쪽 큰 칸에 끌어 놓으면(누르기도 됨, 최대 6, localStorage graph:centers)
+    GET /graph/focus(store.focus_graph, scope 기본 all): 고른 회사와 직접 이어진 관계만, 유의미 = 채택 또는 공시 근거 또는 고른 회사끼리(약한 관계도 켜면 후보·추정까지),
+    점수(채택4·공시3·여러 겹2·관심1·왜1·줄 수) 순 회사마다 per_center(12)곳. 이웃마다 중심에서 본 역할 → side: 공급사 left · 고객 right · 경쟁사 bottom · 제휴·합작·투자 top.
+    한 회사 = 역할 자리 preset 을 가운데 한 점에서 펼치는 애니메이션 + 자리 이름, 여러 회사 = 가로 한 줄 + 둘 이상과 얽힌 회사는 그 사이 세로줄(shared).
+    회사를 누르면 그 회사도 펼침, 선 = 관계 카드, 아래 역할별 목록. 맨 아래 '관계 설명'도 고른 회사들을 따름(relations-explain center 쉼표 여러 개). finUI.showGraph = 여기에 펼침
+  - 기업 심층 분석(v16, dossier.py, 화면 static/fin_dossier.js '⑤ 기업 심층 분석'): 병철 요청 2026-09. 병철이 채팅에서 '○○ 심층 분석해줘'라고 할 때만
+    (Claude 가 스스로 고르지 않음), 미국 공시 기업만(10-Q 분기 숫자 없으면 거절). 시간이 걸려도 철저히.
+    fin_dossiers(ticker, status 분석 중/멈춤, note=요청 때 관심사, peers=동종 회사 JSON) · fin_dossier_versions(판: n, trigger 요청/실적/다시,
+    state 작성 중/완성, as_of_period·as_of_end=기준 분기, summary=한눈에 요약, changes=지난 판과 달라진 것, facts=그때 숫자 스냅숏 JSON) ·
+    fin_dossier_sections(판마다 9칸: business 사업 구조·매출 구성 / financials 재무제표 흐름 / industry 업종 특성 / moat 기술적 해자 /
+    relations 다른 기업과의 관계 / management 경영진·자본 배분 / analysts 애널리스트 보고서 / risks 리스크와 반대 논리 / valuation 밸류에이션·체크포인트,
+    body 마크다운, delta, sources JSON, carried=지난 판에서 그대로 가져옴)
+    흐름: add_dossier → dossier_facts(숫자·컨센서스·관계·견해·지난 판·칸 안내·규칙) → start_dossier_version → save_dossier_section ×9(150자 이상)
+    → finish_dossier_version(요약, 2판부터 changes 필수). 요청·다시 판은 9칸 모두 새로, 실적 판은 dossier.MUST_ON_REPORT(재무·애널리스트·리스크·밸류에이션) 새로.
+    숫자는 dossier.py 가 계산: financials(분기 흐름·YoY·마진·비용 비율·현금 전환·재고일수·매출채권 회수일수·순현금, TTM, 회계연도, signals=설명이 필요한 변화),
+    valuation(시가총액=최근 종가×표지 발행 주식 수(없으면 희석 주식 수), PER·선행 PER(다음 FY EPS 컨센서스)·PSR·EV/EBITDA·FCF 수익률,
+    과거 분기 말 PER·PSR — 그때 주가 × 그때 주식 수(분할 전 주가와 짝), 동종 회사 최대 6곳). 주가 = fin_daily 'PX:티커'(토스 일봉 3년, 4일 넘으면 새로)
+    SEC 새 지표(v16 collect.METRIC_TAGS): sga·sbc·da·buyback·dividends(흐름), cash·st_invest·debt·equity·receivables(잔액, INSTANT),
+    shares_out(dei EntityCommonStockSharesOutstanding, 표지 날짜 기준, 여러 종류 주식은 합산). 없으면 dossier.ensure_company 가 바로 받음
+    관계 예외: 한쪽이 심층 분석 회사면 Claude 도 범위 밖 회사(TSMC 등)와의 관계를 올릴 수 있음(store.dossier_tickers). 전체 관계도(scope=in)는 그대로,
+    ⑤ 화면의 관계 칸은 그 회사 중심 scope=all(작은 별 그래프 + 설명 목록), [④ 관계 그래프에서 보기] = window.finUI.showGraph
+    실적 뒤 자동 갱신: 심층 분석 회사는 fin_companies 에 들어가 매일 SEC 로 새로 받음 → dossier_plan 의 due(새 분기 숫자가 지난 판 기준 분기보다 뒤,
+    작성 중인 판, 완성 판 없음, 120일 넘음) → Claude 정기 작업 'orchestra 심층 분석 갱신 (실적 뒤)'. 화면에서 멈춤이면 건너뜀
+    화면: 목록 카드 → 판 고르기 · 한눈에 요약 · 달라진 것 · 칸 바로 가기 · 숫자(그래프 4개·TTM 표·회계연도 표) · 밸류에이션 표·PER 추이 ·
+    동종 회사 바꾸기 · 관계 · 9칸(접기). 등록·글쓰기는 채팅(MCP)으로만, 화면은 멈춤·동종 회사·지우기(두 번 누름)
+    API GET /dossiers, GET/PATCH/DELETE /dossiers/{t}. MCP add_dossier, set_dossier, list_dossiers, dossier_plan, dossier_facts,
+    start_dossier_version, save_dossier_section, finish_dossier_version, get_dossier. 사라·팔라 판단은 쓰지 않음(dossier.RULES)
+    미루기 금지(v29.4, 병철 2026-10-12 '다음 판 같은 소리 하지 말고 매번 다 채워'): dossier.DEFER_WORDS('다음 판'·'확인하지 못'·'채울 것' 등)가
+    든 칸은 save_section 이 거절. 출처가 막히면 다른 출처로 끝까지, 회사가 공시하지 않으면 '공시하지 않음'과 이유.
+    고친 버그(v29.4, SPCX): ① 주식 종류(A·B주)를 '종류 축'으로만 적은 회사는 companyfacts 에 표지 발행 주식 수(dei)가 없어 2분기 가중평균
+    58.6억 주로 시가총액이 절반 아래(9,533억)로 나옴 → collect.cover_shares 가 최근 10-Q·10-K 본문(inline XBRL)의
+    dei:EntityCommonStockSharesOutstanding 을 종류마다 더함(parse_cover_shares, 최근 2건, 이미 있으면 안 받음), METRICS_V 27 로 올려 한 번씩 다시 받음
+    ② 1년치(TTM)가 없으면 EV 가 시가총액과 같던 것 → 최근 분기 말 잔액으로 ③ TTM 없을 때 valuation.run_rate(최근 분기 × 4: PSR·EV/EBITDA, 화면에 '연환산' 줄)
+    ④ 실적 표에 지난해 분기가 없으면 같은 서류의 비교 기간 값으로 YoY(yoy_from) ⑤ ETF 자료의 이름 'n/a' 는 이름으로 안 씀(store.company_names·_save_universe)
+    ⑥ 새로 등록한 회사는 연간 컨센서스가 없어 선행 PER 이 비던 것 → dossier.ensure_consensus(facts 때, 없으면 Alpha Vantage 최대 3번, 같은 날 두 번 안 부름)
+  - 혁신 가중치 변경도 화면에서만, 근거 필수 → byeong 결정 note
+  - MCP: finance_status, refresh_finance, list_finance_series, macro_lead_lag(_table), company_quarters, company_reports, verify_company, add_finance_company,
+    add_guidance, sector_strength, add_edge_candidate(항상 후보, why 필수), update_edge_candidate, set_pair_summary, company_relations, list_edges,
+    edge_research_plan, log_edge_research, add_market_view, list_market_views, us_index_quotes, 심층 분석 9개(위),
+    price_candles·price_correlation(v20, 읽기만 — 계좌 비중은 빼고 돌려줌).
+    결정·가중치 도구는 MCP에 만들지 않는다
