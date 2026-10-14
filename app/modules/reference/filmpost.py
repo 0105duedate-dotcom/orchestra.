@@ -790,6 +790,11 @@ def verify_books(books: list[dict], questions: list[dict], film: str, outline: O
         b["check_log"] = vlog[-16:]
         if v:
             b.update({"confidence": "상", "verified_url": v["url"], "verified_how": v["how"], "check": "확인됨"})
+            tr = (b.get("translator") or "").strip()
+            if _has_hangul(q) and not _has_hangul(orig) and "옮김" not in tr:
+                # 확인한 것은 원문(영어)뿐 — 한국어 문장은 AI 가 옮긴 것이므로 출판 번역자 이름을 붙이지 않음 (v30.9.10)
+                b["translator_claimed"] = tr or None
+                b["translator"] = "원문에서 옮김" + (f" (출판 번역: {tr} — 문장은 다를 수 있음)" if tr else "")
             continue
         if q and (b.get("confidence") or "") == "상" and orig:
             b["check"] = "못 찾음"   # 상으로 적었지만 검색으로 못 찾음 — 경고로 남김(판본 차이일 수 있음)
@@ -974,9 +979,10 @@ def _split_name(s: str) -> tuple[str, str]:
     return main, (inner[0].strip() if inner else "")
 
 
-def book_cover(title: str, author: str) -> Optional[dict]:
-    """책 표지: Google Books(한국어판 먼저, 저자 있이 → 없이) → 원제로 → Open Library."""
+def book_cover(title: str, author: str, title_en: str = "") -> Optional[dict]:
+    """책 표지: Google Books(한국어판 먼저, 저자 있이 → 없이) → 원제로 → Open Library(원제·저자 영어 이름)."""
     t_ko, t_en = _split_name(title)
+    t_en = t_en or (title_en or "").strip()
     a_ko, a_en = _split_name(author)
     a_ko = a_ko.split()[-1] if a_ko and not _has_hangul(a_ko) else a_ko   # 'Hannah Arendt' → 'Arendt'
     tries = [("ko", t_ko, a_ko), ("ko", t_ko, ""), (None, t_en or t_ko, (a_en or a_ko).split()[-1] if (a_en or a_ko) else "")]
@@ -1339,7 +1345,7 @@ COMPOSE_PROMPT = """너는 병철의 인스타그램 레퍼런스 게시물(카�
 6) 게시물 제목, 캡션(3~5문장), 해시태그 8~12개.
 JSON 하나로만 답하라:
 {{"title": "", "questions": [{{"q": "", "kind": "철학|현실 비판", "evidence": "", "spoiler": false}}],
- "books": [{{"title": "", "author": "", "kind": "고전 문학|철학", "year": "", "quote": "", "original": "", "quote_lang": "ko", "translator": "", "where": "",
+ "books": [{{"title": "한국어 책 이름", "title_en": "원제 또는 영어판 제목", "author": "한국어 이름 (영어 이름)", "kind": "고전 문학|철학", "year": "", "quote": "", "original": "", "quote_lang": "ko", "translator": "", "where": "",
    "summary": "", "link": "", "question": 1, "confidence": "상|중|하", "source_url": ""}}],
  "music": [{{"title": "", "artist": "", "album": "", "year": "", "why": "", "mood": ""}}],
  "images": [{{"kind": "영화|포스터|앨범|책", "what": ""}}],
@@ -1444,6 +1450,10 @@ def _step_media(p: dict) -> dict:
         checked = repair_music(p, checked) + checked
     music = _order_music(checked)
     ok = [m for m in music if m.get("verified") and m.get("korean")]
+    dropped = []
+    if ok:   # 확인된 곡이 있으면 못 찾은 후보는 목록에서 빼고 조사 기록에만 (화면 경고가 없는 곡으로 채워지지 않게)
+        dropped = [{k: m.get(k) for k in ("title", "artist", "why")} for m in music if m not in ok]
+        music = ok
     imgs = [i for i in (p.get("images") or []) if i.get("wish")]   # 바라는 그림 목록은 남겨 둠
     found = []
     f = p.get("film") or {}
@@ -1483,7 +1493,7 @@ def _step_media(p: dict) -> dict:
                           "page_url": m.get("itunes_url"), "source": "Apple Music(iTunes 한국)",
                           "credit": f"{m.get('artist')} 「{m.get('album') or m.get('title')}」 앨범 표지", "file": _save(m["art_url"])})
     for b in (p.get("books") or [])[:3]:
-        c = book_cover(b.get("title") or "", b.get("author") or "")
+        c = book_cover(b.get("title") or "", b.get("author") or "", b.get("title_en") or "")
         if c:
             found.append({"kind": "책", "title": c["title"], "url": c["url"], "page_url": c.get("page_url"), "source": c["source"],
                           "credit": f"{c.get('credit') or b.get('author') or ''} 「{c['title']}」 표지", "file": _save(c["url"])})
@@ -1491,7 +1501,9 @@ def _step_media(p: dict) -> dict:
     for x in found:
         x["license"] = "저작물 — 개인 참고용 사본, 게시 전 사용 범위 확인"
     warns = check_rules({**p, "music": music, "images": found})
-    _set(p["id"], music=music, images=found + imgs, outline=p.get("outline") or [], warnings=warns, step="초고", step_at=_now())
+    r0 = p.get("research") or {}
+    _set(p["id"], music=music, images=found + imgs, outline=p.get("outline") or [], warnings=warns, step="초고", step_at=_now(),
+         research={**r0, "music_dropped": (r0.get("music_dropped") or []) + dropped, "media_log": _WEB_LOG[-20:]})
     return {"music_ok": len(ok), "images": len(found), "warnings": len(warns)}
 
 
@@ -1875,6 +1887,11 @@ def save_part(fid: int, part: str, value: Any, by: str = "claude") -> dict:
         value = _order_music([check_song(m) for m in value])
         if not any(m.get("pick") for m in value):
             raise FilmError("확인되는 국내 곡이 하나도 없습니다 (유튜브·한국 iTunes 에서 제목·가수로 찾지 못함) — 규칙 4")
+        gone = [m for m in value if not (m.get("verified") and m.get("korean"))]
+        if gone:   # 못 찾은 곡은 빼고 알려 줌
+            extra["research"] = {**(p.get("research") or {}), "music_dropped": ((p.get("research") or {}).get("music_dropped") or [])
+                                 + [{k: m.get(k) for k in ("title", "artist", "why")} for m in gone]}
+            value = [m for m in value if m not in gone]
         extra["outline"] = _sync_music_card(p.get("outline") or [], next(m for m in value if m.get("pick")))
     if part == "outline":
         value = _sync_music_card(value, next((m for m in p.get("music") or [] if m.get("pick")), None))
@@ -1887,6 +1904,8 @@ def save_part(fid: int, part: str, value: Any, by: str = "claude") -> dict:
     out = {"id": fid, "part": part, "state": p["state"], "step": p.get("step"), "warnings": p.get("warnings") or []}
     if part == "music":
         out["music"] = [{k: m.get(k) for k in ("title", "artist", "verified", "korean", "pick", "youtube_url", "album")} for m in p["music"]]
+        if extra.get("research"):
+            out["dropped"] = [f"{m.get('artist')} 「{m.get('title')}」 — 음원·유튜브에서 못 찾아 뺌" for m in gone]
     if part == "books":
         out["books"] = [{k: b.get(k) for k in ("title", "check", "confidence")} for b in p["books"]]
     return out
