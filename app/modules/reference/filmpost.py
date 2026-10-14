@@ -381,6 +381,23 @@ def _ddg(q: str) -> list[dict]:
     return out
 
 
+def _bing_real(u: str) -> str:
+    """Bing 의 건너가기 주소(bing.com/ck/a?...&u=a1<base64>) → 진짜 주소. (v30.9 — 이걸 안 풀어 모든 결과가 bing.com 한 곳으로 겹쳤음)"""
+    import base64
+    if "bing.com/ck/" not in u:
+        return u
+    v = (urllib.parse.parse_qs(urllib.parse.urlparse(u).query).get("u") or [""])[0]
+    if v.startswith("a1"):
+        b = v[2:]
+        try:
+            real = base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)).decode("utf-8", "replace")
+            if real.startswith("http"):
+                return real
+        except Exception:   # noqa: BLE001
+            pass
+    return u
+
+
 def _bing(q: str) -> list[dict]:
     import httpx
     r = httpx.get("https://www.bing.com/search?" + urllib.parse.urlencode({"q": q, "setlang": "ko", "cc": "KR"}),
@@ -393,7 +410,7 @@ def _bing(q: str) -> list[dict]:
         if not m:
             continue
         sn = re.search(r"<p[^>]*>(.*?)</p>", blk, re.S)
-        out.append({"url": m.group(1).replace("&amp;", "&"), "title": _clean_html(m.group(2)),
+        out.append({"url": _bing_real(m.group(1).replace("&amp;", "&")), "title": _clean_html(m.group(2)),
                     "snippet": _clean_html(sn.group(1)) if sn else "", "via": "Bing"})
     return out
 
@@ -416,21 +433,40 @@ def _ddg_lite(q: str) -> list[dict]:
     return out
 
 
-def _ddg_get(q: str) -> list[dict]:
-    """같은 DuckDuckGo HTML 을 GET 으로 (POST 가 막힌 날이 있었음 — v30.9)."""
-    import httpx
-    r = httpx.get("https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": q, "kl": "kr-kr"}),
-                  headers={"User-Agent": _BROWSER_UA, "Accept-Language": "ko,en;q=0.8"}, timeout=20, follow_redirects=True)
-    if r.status_code >= 400:
-        raise FilmError(f"DuckDuckGo GET {r.status_code}")
+def _get_text(url: str, timeout: int = 20) -> str:
+    """urllib 로 GET (reading.fetch_web_text 와 같은 방식 — httpx 요청은 DuckDuckGo 가 빈 쪽을 주는 날이 있었음, v30.9)."""
+    import urllib.request
+    from app.modules.reference import reading
+    req = urllib.request.Request(url, headers={"User-Agent": reading.UA, "Accept-Language": "ko,en;q=0.8", "Accept-Encoding": "identity"})
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        raw = res.read(2_000_000)
+        cs = res.headers.get_content_charset() or "utf-8"
+    return raw.decode(cs, errors="replace")
+
+
+def _ddg_links(html_text: str, via: str) -> list[dict]:
     out = []
-    for m in re.finditer(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', r.text, re.S):
-        href, title = m.group(1).replace("&amp;", "&"), _clean_html(m.group(2))
+    for m in re.finditer(r'<a\b[^>]*class="result__a"[^>]*>(.*?)</a>', html_text, re.S):
+        tag = m.group(0)
+        hm = re.search(r'href="([^"]+)"', tag)
+        if not hm:
+            continue
+        href = hm.group(1).replace("&amp;", "&")
         u = urllib.parse.parse_qs(urllib.parse.urlparse(href).query).get("uddg", [href])[0]
         if u.startswith("//"):
             u = "https:" + u
         if u.startswith("http") and "duckduckgo.com" not in u:
-            out.append({"url": u, "title": title, "snippet": "", "via": "DuckDuckGo"})
+            out.append({"url": u, "title": _clean_html(m.group(1)), "snippet": "", "via": via})
+    return out
+
+
+def _ddg_get(q: str) -> list[dict]:
+    """DuckDuckGo HTML 을 urllib GET 으로 (노트북에서 결과가 나오는 방식)."""
+    t = _get_text("https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": q}))
+    out = _ddg_links(t, "DuckDuckGo")
+    if not out:
+        tm = re.search(r"<title>(.*?)</title>", t, re.S)
+        _WEB_LOG.append(f"DuckDuckGo 빈 쪽: {_clean_html(tm.group(1))[:40] if tm else len(t)}")
     return out
 
 
@@ -438,10 +474,10 @@ _WEB_LOG: list[str] = []   # 마지막 검색들의 엔진별 결과 (조사 기
 
 
 def web_search(q: str, n: int = 8) -> list[dict]:
-    """검색 결과 페이지(키 없음): DuckDuckGo HTML(POST → GET) → DuckDuckGo lite → Bing. 유튜브·SNS 는 뺌."""
-    for fn in (_ddg, _ddg_get, _ddg_lite, _bing):
+    """검색 결과 페이지(키 없음): DuckDuckGo HTML(urllib GET) → Bing(건너가기 주소 풂) → DuckDuckGo POST → lite. 유튜브·SNS·bing.com 은 뺌."""
+    for fn in (_ddg_get, _bing, _ddg, _ddg_lite):
         try:
-            hits = [h for h in fn(q) if not any(sk in h["url"] for sk in _SKIP_SITES)]
+            hits = [h for h in fn(q) if not any(sk in h["url"] for sk in _SKIP_SITES) and "bing.com/" not in h["url"]]
             _WEB_LOG.append(f"{fn.__name__} '{q[:30]}': {len(hits)}")
         except Exception as e:   # noqa: BLE001
             hits = []
@@ -514,65 +550,106 @@ def _phrase(original: str, words: int = 9, start: int = 0) -> str:
 _GUT_CACHE: dict = {}
 
 
-def _gutenberg_text(title: str, author: str) -> Optional[tuple[str, str]]:
-    """구텐베르크(gutendex, 키 없음)에서 영어 전문 → (주소, 본문). 저자 성이 맞는 책만."""
+def _same_name(a: str, b: str) -> bool:
+    """저자 성 비교 — 음역 차이(Dostoevsky/Dostoyevsky, Virgil/Vergilius)를 넘게: 앞 4글자 또는 닮음 0.75 이상."""
+    import difflib
+    a, b = _qnorm(a), _qnorm(b)
+    if not (a and b):
+        return False
+    n = min(len(a), len(b))
+    return a[:4] == b[:4] or difflib.SequenceMatcher(None, a, b).ratio() >= 0.75 or \
+        (n >= 5 and difflib.SequenceMatcher(None, a[:n], b[:n]).ratio() >= 0.8)
+
+
+def _gutenberg_text(title: str, author: str, log: Optional[list] = None) -> Optional[tuple[str, str]]:
+    """구텐베르크(gutendex, 키 없음)에서 영어 전문 → (주소, 본문). 저자 이름이 닮은 책만."""
     import httpx
+    log = log if log is not None else []
     t_ko, t_en = _split_name(title)
     a_ko, a_en = _split_name(author)
-    last = ((a_en or a_ko).split() or [""])[-1].lower()
+    names = [x for x in re.findall(r"[A-Za-z]+", f"{a_en} {a_ko}") if len(x) >= 4]
     q = t_en or (t_ko if not _has_hangul(t_ko) else "")
-    if not q or not last or _has_hangul(last):
+    if not q or not names:
+        log.append("구텐베르크: 영어 제목·저자가 없어 건너뜀")
         return None
-    key = (q.lower(), last)
+    key = q.lower()
     if key in _GUT_CACHE:
         return _GUT_CACHE[key]
     out = None
     try:
-        j = _http_json("https://gutendex.com/books?" + urllib.parse.urlencode({"search": f"{q} {last}", "languages": "en"}), timeout=30)
-        for b in (j.get("results") or [])[:5]:
-            if not any(last in (a.get("name") or "").lower() for a in b.get("authors") or []):
+        j = _http_json("https://gutendex.com/books?" + urllib.parse.urlencode({"search": q, "languages": "en"}), timeout=40)
+        res = j.get("results") or []
+        log.append(f"구텐베르크 '{q[:30]}': {len(res)}권")
+        for b in res[:8]:
+            anames = re.findall(r"[A-Za-z]+", " ".join(a.get("name") or "" for a in b.get("authors") or []))
+            if not any(_same_name(x, y) for x in names for y in anames if len(y) >= 4):
                 continue
             fm = b.get("formats") or {}
             url = next((u for k, u in fm.items() if k.startswith("text/plain") and not u.endswith(".zip")), None)
             if not url:
                 continue
-            r = httpx.get(url, headers={"User-Agent": _ua()}, timeout=60, follow_redirects=True)
+            r = httpx.get(url, headers={"User-Agent": _ua()}, timeout=90, follow_redirects=True)
+            log.append(f"구텐베르크 #{b.get('id')} 받음 {r.status_code} {len(r.text)}자")
             if r.status_code < 400 and len(r.text) > 20000:
                 out = (f"https://www.gutenberg.org/ebooks/{b.get('id')}", r.text)
                 break
     except Exception as e:   # noqa: BLE001
-        _WEB_LOG.append(f"구텐베르크 '{q[:30]}': {str(e)[:60]}")
+        log.append(f"구텐베르크 '{q[:30]}': {type(e).__name__} {str(e)[:60]}")
     _GUT_CACHE[key] = out
     return out
 
 
-def verify_quote(original: str, title: str, author: str) -> Optional[dict]:
-    """원문 조각이 실제 글에 있는지. 있으면 {url, how}."""
+def _page_text(url: str) -> str:
+    """확인용으로 페이지 글자 전부(본문 뽑기 없이 태그만 지움 — 인용이 옆 칸·각주에 있어도 찾게). HTML·글자 문서만."""
+    import html as H
+    import httpx
+    r = httpx.get(url, headers={"User-Agent": _BROWSER_UA, "Accept-Language": "en,ko;q=0.8"}, timeout=20, follow_redirects=True)
+    if r.status_code >= 400:
+        raise FilmError(f"응답 {r.status_code}")
+    ct = r.headers.get("content-type", "")
+    if "html" not in ct and "text" not in ct:
+        raise FilmError(f"글 문서가 아님 ({ct[:30]})")
+    t = r.text[:3_000_000]
+    t = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", t, flags=re.S | re.I)
+    return H.unescape(re.sub(r"<[^>]+>", " ", t))
+
+
+def verify_quote(original: str, title: str, author: str, log: Optional[list] = None) -> Optional[dict]:
+    """원문 조각이 실제 글에 있는지. 있으면 {url, how}. log 에 단계마다 무엇을 봤는지 남김."""
+    log = log if log is not None else []
     wins = _windows(original)
     if not wins:
+        log.append("원문이 너무 짧음")
         return None
     if not _has_hangul(original):
-        g = _gutenberg_text(title, author)
-        if g and any(w in _qnorm(g[1]) for w in wins):
-            return {"url": g[0], "how": "구텐베르크 원문 전문"}
-    from app.modules.reference import reading
+        g = _gutenberg_text(title, author, log)
+        if g:
+            if any(w in _qnorm(g[1]) for w in wins):
+                return {"url": g[0], "how": "구텐베르크 원문 전문"}
+            log.append("구텐베르크 전문에는 없음(다른 번역본)")
     tried = set()
-    for start in (0, max(0, len(re.findall(r"\w+", original)) // 2 - 4)):
+    n_words = len(re.findall(r"[A-Za-zÀ-ÿ'’]+|[가-힣]+", original))
+    for start in dict.fromkeys((0, max(0, n_words // 2 - 4))):
         ph = _phrase(original, 8, start)
         if len(ph) < 15:
             continue
-        for h in web_search(f"\"{ph}\"", 6)[:4]:
+        before = len(_WEB_LOG)
+        hits = web_search(f"\"{ph}\"", 8)
+        log.append(f"검색 \"{ph[:40]}\": {len(hits)}건 ({'; '.join(_WEB_LOG[before:])[:120]})")
+        for h in hits[:5]:
             if h["url"] in tried:
                 continue
             tried.add(h["url"])
             if h.get("snippet") and any(w in _qnorm(h["snippet"]) for w in wins):
                 return {"url": h["url"], "how": "웹 검색 결과 글"}
             try:
-                page = reading.fetch_web_text(h["url"], max_chars=400000, timeout=20)
-            except Exception:   # noqa: BLE001
+                text = _qnorm(_page_text(h["url"]))
+            except Exception as e:   # noqa: BLE001
+                log.append(f"읽기 실패 {urllib.parse.urlparse(h['url']).netloc}: {str(e)[:50]}")
                 continue
-            if any(w in _qnorm(page.get("text")) for w in wins):
+            if any(w in text for w in wins):
                 return {"url": h["url"], "how": "웹 글 본문"}
+            log.append(f"{urllib.parse.urlparse(h['url']).netloc}: 본문 {len(text)}자에 없음")
         time.sleep(0.5)
     return None
 
@@ -614,7 +691,9 @@ def verify_books(books: list[dict], questions: list[dict], film: str, outline: O
         q, orig = (b.get("quote") or "").strip(), (b.get("original") or "").strip()
         if b.get("check") == "확인됨" and q:
             continue
-        v = verify_quote(orig, b.get("title") or "", b.get("author") or "") if (q and orig) else None
+        vlog: list = []
+        v = verify_quote(orig, b.get("title") or "", b.get("author") or "", vlog) if (q and orig) else None
+        b["check_log"] = vlog[-10:]
         if v:
             b.update({"confidence": "상", "verified_url": v["url"], "verified_how": v["how"], "check": "확인됨"})
             continue

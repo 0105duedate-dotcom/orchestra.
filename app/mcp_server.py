@@ -885,6 +885,19 @@ def save_filmpost_part(
 
 
 @mcp.tool()
+def check_quote(
+    original: Annotated[str, Field(description="인용의 원문 그대로 (원어 또는 널리 쓰이는 영어 번역본 문장)")],
+    title: Annotated[str, Field(description="책 이름 (원제를 괄호로 함께 주면 좋음)")],
+    author: Annotated[str, Field(description="저자 (영어 이름을 괄호로 함께)")],
+) -> dict:
+    """인용이 실제로 그 책에 있는지 확인 (영화 게시물 규칙 ③): 구텐베르크 전문 → 웹 검색으로 찾은 글 본문에서 원문 조각을 찾는다.
+    책 인용을 save_filmpost_part 로 넣기 전에 써 본다. found=False 면 인용 대신 요지로 쓰거나 다른 대목을 찾는다. 1분쯤 걸릴 수 있음."""
+    log: list = []
+    v = ref_film.verify_quote(original, title, author, log)
+    return {"found": bool(v), **(v or {}), "log": log}
+
+
+@mcp.tool()
 def redo_filmpost(
     filmpost_id: Annotated[int, Field(description="영화 게시물 번호")],
     step: Annotated[Literal["조사", "구성", "음악·이미지", "초고"], Field(description="이 단계부터 다시 (뒤 단계는 차례로 이어짐)")],
