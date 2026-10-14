@@ -67,7 +67,9 @@
   ③ 초고 검사 draft_problems — 따옴표(" “ 「 『) 속 18자 넘는 문장은 책 인용·원문·근거 장면·곡 이름에 있어야 함(지어낸 인용이면 그 초고 버리고 다음 작가),
   영화 제목·배경음악 곡 제목이 있어야 함 ④ 조사에 영화 위키백과 문서 본문(wiki_film_text, 한국어→영어, 같은 해 ±1 영화만)을 읽은 글 맨 앞에
   ⑤ DuckDuckGo GET 도 시도 · 확인할 때 페이지는 태그만 지운 전체 글자(_page_text), 구텐베르크 저자는 음역 차이를 넘게(_same_name), 책마다 check_log · MCP check_quote(원문·책·저자 → found·log)
-  v30.9.1: 노트북 서버의 httpx 요청에 DuckDuckGo 가 0건 → urllib GET(_ddg_get)을 먼저, Bing 결과의 bing.com/ck 건너가기 주소를 진짜 주소로 풂(_bing_real — 안 풀면 모든 결과가 한 주소로 겹쳐 1편만 읽혔음) ⑥ save_filmpost_part 는 결과를 짧게(바뀐 칸·경고), 책 인용엔 original 필수 → check '대기' → 서버 tick 이 먼저 verify_pending,
+  v30.9.1: 노트북 서버의 httpx 요청에 DuckDuckGo 가 0건 → urllib GET(_ddg_get)을 먼저, Bing 결과의 bing.com/ck 건너가기 주소를 진짜 주소로 풂(_bing_real — 안 풀면 모든 결과가 한 주소로 겹쳐 1편만 읽혔음)
+  v30.9.2~3: 인용 확인 순서 = Google Books 본문 검색("앞·가운데 7단어", 그 저자의 책이 나오면 확인) → 위키인용집(en·ko) → 웹 검색 → 구텐베르크 → 웹 검색(가운데).
+  웹 검색(DuckDuckGo·Bing)은 노트북 IP 에서 빈 쪽·1건만 주는 때가 많아 API 를 먼저. MCP check_quote 는 quick(웹 글 2편까지, 노트북 연결 60초 제한) ⑥ save_filmpost_part 는 결과를 짧게(바뀐 칸·경고), 책 인용엔 original 필수 → check '대기' → 서버 tick 이 먼저 verify_pending,
   음악·카드를 고치면 음악 카드가 배경음악과 맞게, 채택·보관은 못 고침 ⑦ MCP redo_filmpost(id, 조사|구성|음악·이미지|초고) — 고친 칸을 살리려면 음악·이미지부터
   ⑧ 서버 지킴이(mcp_server._server_watchdog): 데스크톱 앱이 켜져 있으면 5분마다 서버를 보고 꺼져 있으면 apply_update.restart_server
   (stop.bat 이 data\server_off 를 남기면 켜지 않음, serve.py 가 켜질 때 지움, 업데이트 중·3분 안에 다른 지킴이가 켰으면 건너뜀, .env ORCHESTRA_SERVER_WATCHDOG=0 끄기)

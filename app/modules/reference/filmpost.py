@@ -638,16 +638,69 @@ def _web_find(original: str, wins: list[str], start: int, tried: set, log: list,
     return None
 
 
+def _author_names(author: str) -> list[str]:
+    a_ko, a_en = _split_name(author)
+    return [x for x in re.findall(r"[A-Za-z]+|[가-힣]+", f"{a_en} {a_ko}") if len(x) >= 2]
+
+
+def _books_find(original: str, author: str, log: list) -> Optional[dict]:
+    """Google Books 본문 검색(키 없음): 정확한 구절("…")이 그 저자의 책 본문에 있으면 확인. 책 표지 찾기와 같은 API."""
+    names = _author_names(author)
+    for start in (0, max(1, len(re.findall(r"[A-Za-zÀ-ÿ'’]+|[가-힣]+", original)) // 2 - 3)):
+        ph = _phrase(original, 7, start)
+        if len(ph) < 15:
+            continue
+        try:
+            j = _http_json("https://www.googleapis.com/books/v1/volumes?" + urllib.parse.urlencode({"q": f"\"{ph}\"", "maxResults": 10}), timeout=15)
+        except Exception as e:   # noqa: BLE001
+            log.append(f"Google Books: {str(e)[:60]}")
+            continue
+        items = j.get("items") or []
+        log.append(f"Google Books \"{ph[:30]}\": {len(items)}권")
+        for it in items:
+            vi = it.get("volumeInfo") or {}
+            au = re.findall(r"[A-Za-z]+|[가-힣]+", " ".join(vi.get("authors") or []))
+            if any(_same_name(x, y) for x in names for y in au if len(x) >= 4 and len(y) >= 4) or \
+               any(x == y for x in names for y in au if _has_hangul(x)):
+                return {"url": vi.get("infoLink") or vi.get("canonicalVolumeLink"), "how": f"Google Books 본문 검색 — 『{vi.get('title')}』"}
+        time.sleep(0.4)
+    return None
+
+
+def _wikiquote_find(original: str, wins: list[str], log: list) -> Optional[dict]:
+    """위키인용집(영어·한국어) 본문 검색 — 이름난 문장은 대개 여기 출처와 함께 있음."""
+    ph = _phrase(original, 7, 0)
+    if len(ph) < 15:
+        return None
+    for lang in (("ko", "en") if _has_hangul(original) else ("en",)):
+        try:
+            j = _http_json(f"https://{lang}.wikiquote.org/w/api.php?" + urllib.parse.urlencode(
+                {"action": "query", "list": "search", "srsearch": f"\"{ph}\"", "srwhat": "text", "srlimit": 3, "format": "json"}), timeout=15)
+        except Exception as e:   # noqa: BLE001
+            log.append(f"위키인용집({lang}): {str(e)[:60]}")
+            continue
+        hits = (j.get("query") or {}).get("search") or []
+        log.append(f"위키인용집({lang}): {len(hits)}쪽")
+        for h in hits:
+            url = f"https://{lang}.wikiquote.org/wiki/" + urllib.parse.quote(h["title"].replace(" ", "_"))
+            return {"url": url, "how": f"위키인용집 「{h['title']}」"}
+    return None
+
+
 def verify_quote(original: str, title: str, author: str, log: Optional[list] = None, quick: bool = False) -> Optional[dict]:
-    """원문 조각이 실제 글에 있는지. 있으면 {url, how}. 순서: 웹 검색(앞 8단어) → 구텐베르크 전문 → 웹 검색(가운데 8단어).
+    """원문 조각이 실제 글에 있는지. 있으면 {url, how}. 순서: Google Books 본문 검색(그 저자의 책) → 위키인용집 → 웹 검색(앞 8단어)
+    → 구텐베르크 전문 → 웹 검색(가운데 8단어). (웹 검색은 노트북에서 막히는 날이 있어 API 를 먼저 — v30.9.3)
     quick=True(MCP — 노트북 연결이 60초에 끊김)면 웹 검색 한 번·글 3편만. log 에 단계마다 무엇을 봤는지."""
     log = log if log is not None else []
     wins = _windows(original)
     if not wins:
         log.append("원문이 너무 짧음")
         return None
+    v = _books_find(original, author, log) or _wikiquote_find(original, wins, log)
+    if v:
+        return v
     tried: set = set()
-    v = _web_find(original, wins, 0, tried, log, pages=3 if quick else 4)
+    v = _web_find(original, wins, 0, tried, log, pages=2 if quick else 4)
     if v or quick:
         return v
     if not _has_hangul(original):
