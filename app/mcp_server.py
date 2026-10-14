@@ -885,6 +885,24 @@ def save_filmpost_part(
 
 
 @mcp.tool()
+def redo_filmpost(
+    filmpost_id: Annotated[int, Field(description="영화 게시물 번호")],
+    step: Annotated[Literal["조사", "구성", "음악·이미지", "초고"], Field(description="이 단계부터 다시 (뒤 단계는 차례로 이어짐)")],
+) -> dict:
+    """영화 게시물을 한 단계부터 다시 진행시킨다 (서버가 뒤에서). 조사·구성부터 다시 하면 그 뒤 칸(생각할 거리·책·음악·카드)은 새로 쓰인다 —
+    save_filmpost_part 로 고친 칸을 살리려면 '음악·이미지'(음악 확인·그림 다시 찾기) 또는 '초고'부터.
+    초고가 이미 있으면 '초고'는 안 됨(병철이 초고 화면에서 '다시 써 줘'). 채택·보관된 게시물은 못 건드림."""
+    p = _fp(ref_film.get, filmpost_id)
+    if p["state"] in ("채택", "보관"):
+        raise ToolError(f"#{filmpost_id} 는 '{p['state']}' 상태 — 병철이 화면에서만 바꿉니다")
+    if step == "초고" and p.get("piece_id"):
+        raise ToolError(f"초고 #{p['piece_id']} 가 이미 있습니다 — 초고 화면에서 '다시 써 줘'")
+    ref_film._set(filmpost_id, state="진행 중", step=step, tries=0, error=None, step_at=ref_film._now())
+    pinged = ref_film.ping_server()
+    return {"id": filmpost_id, "state": "진행 중", "step": step, "server": "알림" if pinged else "꺼져 있음 — 서버 지킴이가 켜면 10분 안에 이어 감"}
+
+
+@mcp.tool()
 def musing_style(
     query: Annotated[Optional[str], Field(description="(선택) 이 말과 닮은 단상을 견본으로 몇 편 함께 돌려줌")] = None,
 ) -> dict:
@@ -1722,7 +1740,48 @@ def list_youtube_channels(area: Annotated[Optional[YtArea], Field(description="�
                       for x in r["items"]]}
 
 
+def _server_watchdog() -> None:
+    """서버 지킴이 (v30.9, 2026-10-14 서버가 6시간 꺼져 영화 게시물이 멈췄던 일): 데스크톱 앱이 켜져 있는 동안(이 MCP 프로세스)
+    5분마다 웹 서버(127.0.0.1:8000)를 보고, 꺼져 있으면 켠다. stop.bat 으로 일부러 끈 때(data\\server_off)와
+    업데이트 적용 중(update_result 의 state '도는 중')에는 켜지 않는다. 끄기: .env ORCHESTRA_SERVER_WATCHDOG=0"""
+    import os
+    import threading
+    import time as _t
+
+    root = Path(__file__).resolve().parents[1]
+
+    def loop() -> None:
+        _t.sleep(60)
+        while True:
+            try:
+                if (os.environ.get("ORCHESTRA_SERVER_WATCHDOG") or "").strip() != "0" and not (root / "data" / "server_off").exists():
+                    u = _updater()
+                    busy = False
+                    res = root / "data" / "update_result.json"
+                    if res.exists():
+                        try:
+                            busy = json.loads(res.read_text(encoding="utf-8")).get("state") == "도는 중"
+                        except ValueError:
+                            busy = False
+                    mark = root / "data" / "watchdog_last"
+                    recent = mark.exists() and _t.time() - mark.stat().st_mtime < 180   # 다른 MCP 프로세스의 지킴이가 막 켰음
+                    if not busy and not recent and not u.server_up(3) and not u.server_up(5):
+                        mark.write_text(_t.strftime("%Y-%m-%d %H:%M:%S"), encoding="utf-8")
+                        u.log("[서버 지킴이] 웹 서버가 꺼져 있어 켭니다")
+                        r = u.restart_server()
+                        u.log(f"[서버 지킴이] {json.dumps(r, ensure_ascii=False)}")
+            except Exception as e:   # noqa: BLE001 — 지킴이는 MCP 를 멈추지 않는다
+                try:
+                    _updater().log(f"[서버 지킴이] 오류 {type(e).__name__}: {str(e)[:200]}")
+                except Exception:   # noqa: BLE001
+                    pass
+            _t.sleep(300)
+
+    threading.Thread(target=loop, daemon=True, name="server-watchdog").start()
+
+
 if __name__ == "__main__":
     load_dotenv(Path(__file__).resolve().parents[1] / ".env")  # 인스타그램 API 설정 등
     init_db()
+    _server_watchdog()
     mcp.run("stdio")

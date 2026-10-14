@@ -52,6 +52,7 @@ def main() -> int:
     sys.stdout = sys.stderr = log  # pythonw 에는 콘솔이 없으므로 로그 파일로 보낸다
 
     PID_FILE.write_text(str(os.getpid()))
+    (ROOT / "data" / "server_off").unlink(missing_ok=True)   # stop.bat 이 남긴 '일부러 끔' 표시 — 다시 켰으니 지킴이가 지켜도 됨
     atexit.register(lambda: PID_FILE.unlink(missing_ok=True))
 
     os.chdir(ROOT)

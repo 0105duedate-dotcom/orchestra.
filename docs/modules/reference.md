@@ -58,6 +58,18 @@
   v30.7 웹 글(키 없음): _step_research 가 먼저 read_articles(['영화 X 평론', 'X 해석 철학 의미', '<영문 제목> film review essay']) — web_search = DuckDuckGo HTML(POST html.duckduckgo.com/html,
   a.result__a 의 uddg) → 안 되면 Bing(li.b_algo h2 a), 유튜브·SNS 제외 → reading.fetch_web_text 로 본문 400자 이상인 5편 읽어 RESEARCH_PROMPT '찾아 읽은 글'에 넣음.
   검색 근거가 없으면 실제로 읽은 글 주소만 남기고, 답에 빠진 읽은 글은 read=True 로 덧붙임(화면 '본문 읽음'). research.web_read 에 읽은 목록.
+  v30.8: 확신 '하' 인용은 요지로 내림(unverified_quote) · 음악 카드는 확인된 배경음악으로 바꿈 · 포스터는 제목이 영화와 같은 위키 문서만(시상식 그림 막음) ·
+  책 표지 원제·저자 성으로 · 앨범 표지 못 찾으면 곡 영상 대표 그림 · 무료 작가가 모두 막히면 Gemini 가 초고 · research.web_log(엔진별 검색 결과 수)
+  v30.9(병철 2026-10-14 같은 규칙 다시 — '다 채워'): ① 인용 원문 확인 verify_books — 인용마다 original(원어 또는 널리 쓰이는 영어 번역 그대로)을 받고
+  그 조각(앞·가운데·뒤 36자, 글자·숫자만)이 구텐베르크 전문(gutendex, 키 없음, 저자 성 일치) 또는 웹 검색("앞 8단어")으로 찾은 글 본문에 있으면 check 확인됨·확신 상·verified_url.
+  못 찾으면(확신 상이 아니면) 요지로 내리고 repair_quote(Gemini 에게 같은 책의 실제 대목 2~3개 → 확인된 첫 대목으로 인용 채움, 카드의 '(요지)'도 바꿈).
+  상인데 못 찾음 = check '못 찾음' 경고(판본 차이). ② 음악: 확인되는 국내 곡이 하나도 없으면 repair_music(Gemini 6곡 × 2번, 못 찾은 곡은 빼라고 알림)
+  ③ 초고 검사 draft_problems — 따옴표(" “ 「 『) 속 18자 넘는 문장은 책 인용·원문·근거 장면·곡 이름에 있어야 함(지어낸 인용이면 그 초고 버리고 다음 작가),
+  영화 제목·배경음악 곡 제목이 있어야 함 ④ 조사에 영화 위키백과 문서 본문(wiki_film_text, 한국어→영어, 같은 해 ±1 영화만)을 읽은 글 맨 앞에
+  ⑤ DuckDuckGo GET 도 시도 ⑥ save_filmpost_part 는 결과를 짧게(바뀐 칸·경고), 책 인용엔 original 필수 → check '대기' → 서버 tick 이 먼저 verify_pending,
+  음악·카드를 고치면 음악 카드가 배경음악과 맞게, 채택·보관은 못 고침 ⑦ MCP redo_filmpost(id, 조사|구성|음악·이미지|초고) — 고친 칸을 살리려면 음악·이미지부터
+  ⑧ 서버 지킴이(mcp_server._server_watchdog): 데스크톱 앱이 켜져 있으면 5분마다 서버를 보고 꺼져 있으면 apply_update.restart_server
+  (stop.bat 이 data\server_off 를 남기면 켜지 않음, serve.py 가 켜질 때 지움, 업데이트 중·3분 안에 다른 지킴이가 켰으면 건너뜀, .env ORCHESTRA_SERVER_WATCHDOG=0 끄기)
 - reference: 인스타 인기 게시물을 '디자인'과 '내용' 두 겹으로 저장하고, 디자인끼리 모으고, 다른 주제끼리 내용을 이어 새 게시물로 재조립한다
   - 주제: 영화 · 철학 · 음악 · 책 (db.REF_TOPICS). Meta가 3일마다 주제별 인기순 10개(총 40개)를 JSON 으로 준다
   - 코드: app/modules/reference/ — collect.py(JSON·엑셀 수집), store.py(저장·검색·무작위 조합), links.py(디자인 모음·내용 연결·연결 조합),

@@ -31,6 +31,7 @@
 - 단계: 커밋 → (--deps) requirements.txt 설치 → 서버 → (--app) 앱. 결과 data\update_result.json(job·단계마다 ok/오류·커밋) · logs\update.log, MCP update_status. push 는 하지 않음
 - 화면 파일(static)만 바꿨으면 restart_server·restart_app 모두 False(브라우저 새로고침), app/ 파이썬이면 둘 다 True(MCP 서버도 같은 코드를 읽음)
 - 병철이 손으로: C:\orchestra\업데이트.bat 더블클릭(전부) / '업데이트.bat noapp'(앱은 그대로). 끝나면 브라우저를 엶
+- 서버 지킴이(v30.9): 데스크톱 앱의 MCP 프로세스가 5분마다 서버를 보고 꺼져 있으면 켬(stop.bat 으로 끄면 data\server_off 가 남아 안 켬). logs\update.log 에 '[서버 지킴이]'
 - 노트북의 리눅스 셸(device_bash)에서 git 을 쓰면 잠금 파일을 못 지워 .git\index.lock 이 남는다 — 읽기만, git --no-optional-locks
 
 ## 규칙

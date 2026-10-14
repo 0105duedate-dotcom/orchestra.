@@ -104,8 +104,11 @@
       <div class="tiny">근거: ${esc(q.evidence ?? "")}</div></li>`).join("");
     const books = (p.books ?? []).map(b => `<li><b>${esc(b.author)} 『${esc(b.title)}』</b> <span class="badge">${esc(b.kind ?? "")}</span>
       ${b.confidence ? `<span class="badge${b.confidence === "하" ? " fp-clay" : ""}">인용 확신 ${esc(b.confidence)}</span>` : ""}
-      ${b.quote ? `<blockquote class="fp-quote">${esc(b.quote)}<span class="tiny"> — ${esc([b.translator && `${b.translator} 옮김`, b.where].filter(Boolean).join(", "))}</span></blockquote>`
-                : `<p class="tiny">요약: ${esc(b.summary ?? "")}</p>`}
+      ${b.check ? `<span class="badge${b.check === "확인됨" ? " fp-pine" : b.check === "대기" ? "" : " fp-clay"}">원문 ${esc(b.check === "확인됨" ? "확인됨" : b.check === "대기" ? "확인 중" : b.check === "요지" ? "확인 못 해 요지로" : "못 찾음")}</span>` : ""}
+      ${b.quote ? `<blockquote class="fp-quote">${esc(b.quote)}<span class="tiny"> — ${esc([b.translator && (/옮김/.test(b.translator) ? b.translator : `${b.translator} 옮김`), b.where].filter(Boolean).join(", "))}</span></blockquote>`
+                : `<p class="tiny">요지: ${esc(b.summary ?? "")}</p>`}
+      ${b.original ? `<details class="tiny"><summary>원문</summary>${esc(b.original)}</details>` : ""}
+      ${b.verified_url ? `<div class="tiny"><a href="${esc(b.verified_url)}" target="_blank" rel="noopener">원문 확인한 곳</a> (${esc(b.verified_how ?? "")})</div>` : ""}
       <div class="tiny">연결: ${esc(b.link ?? "")}</div>${b.source_url ? `<div class="tiny"><a href="${esc(b.source_url)}" target="_blank" rel="noopener">근거</a></div>` : ""}</li>`).join("");
     const mus = music.map((m, i) => `<li class="fp-mus${m.pick ? " pick" : ""}">
       ${m.art_url ? `<img src="${esc(m.art_url)}" alt="" loading="lazy">` : `<span class="fp-noart">♪</span>`}

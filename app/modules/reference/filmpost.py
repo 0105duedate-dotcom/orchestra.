@@ -416,12 +416,30 @@ def _ddg_lite(q: str) -> list[dict]:
     return out
 
 
+def _ddg_get(q: str) -> list[dict]:
+    """같은 DuckDuckGo HTML 을 GET 으로 (POST 가 막힌 날이 있었음 — v30.9)."""
+    import httpx
+    r = httpx.get("https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": q, "kl": "kr-kr"}),
+                  headers={"User-Agent": _BROWSER_UA, "Accept-Language": "ko,en;q=0.8"}, timeout=20, follow_redirects=True)
+    if r.status_code >= 400:
+        raise FilmError(f"DuckDuckGo GET {r.status_code}")
+    out = []
+    for m in re.finditer(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', r.text, re.S):
+        href, title = m.group(1).replace("&amp;", "&"), _clean_html(m.group(2))
+        u = urllib.parse.parse_qs(urllib.parse.urlparse(href).query).get("uddg", [href])[0]
+        if u.startswith("//"):
+            u = "https:" + u
+        if u.startswith("http") and "duckduckgo.com" not in u:
+            out.append({"url": u, "title": title, "snippet": "", "via": "DuckDuckGo"})
+    return out
+
+
 _WEB_LOG: list[str] = []   # 마지막 검색들의 엔진별 결과 (조사 기록에 남김 — 왜 0편인지 알 수 있게)
 
 
 def web_search(q: str, n: int = 8) -> list[dict]:
-    """검색 결과 페이지(키 없음): DuckDuckGo HTML → DuckDuckGo lite → Bing. 유튜브·SNS 는 뺌."""
-    for fn in (_ddg, _ddg_lite, _bing):
+    """검색 결과 페이지(키 없음): DuckDuckGo HTML(POST → GET) → DuckDuckGo lite → Bing. 유튜브·SNS 는 뺌."""
+    for fn in (_ddg, _ddg_get, _ddg_lite, _bing):
         try:
             hits = [h for h in fn(q) if not any(sk in h["url"] for sk in _SKIP_SITES)]
             _WEB_LOG.append(f"{fn.__name__} '{q[:30]}': {len(hits)}")
@@ -468,6 +486,164 @@ def read_articles(queries: list[str], k: int = 5, max_chars: int = 3500) -> list
         out.append({**h, "site": page.get("site") or urllib.parse.urlparse(h["url"]).netloc, "author": page.get("author"),
                     "title": page.get("title") or h["title"], "text": text})
     return out
+
+
+# ---------------------------------------------------------------- 인용 확인 (v30.9 — 규칙 ③ '실제로 그 책에 있는 문장만')
+# 생각: 한국어 인용은 번역이라 그대로 찾을 수 없다 → 인용마다 원문(원어 또는 널리 쓰이는 영어 번역) 'original' 을 함께 받고,
+# 그 원문의 조각이 ① 프로젝트 구텐베르크 전문(저작권이 끝난 고전) 또는 ② 웹 검색으로 찾은 글 본문에 그대로 있는지 본다.
+# 찾으면 확신 '상' + 확인한 주소. 못 찾으면 인용을 요지로 내리고, Gemini 에게 다른 실제 대목을 받아 다시 확인한다(repair).
+
+def _qnorm(s: Optional[str]) -> str:
+    return re.sub(r"[^0-9a-z가-힣à-ÿ]+", "", (s or "").lower())
+
+
+def _windows(original: str) -> list[str]:
+    """원문에서 겹치지 않는 조각 셋(앞·가운데·뒤, 각 36자) — 판본마다 앞뒤 구두점·말줄임이 달라도 한 조각은 맞게."""
+    n = _qnorm(original)
+    if len(n) < 30:
+        return [n] if len(n) >= 18 else []
+    w = 36 if len(n) >= 60 else 24
+    return list(dict.fromkeys([n[:w], n[max(0, len(n) // 2 - w // 2):][:w], n[-w:]]))
+
+
+def _phrase(original: str, words: int = 9, start: int = 0) -> str:
+    ws = re.findall(r"[A-Za-zÀ-ÿ'’]+|[가-힣]+", original or "")
+    return " ".join(ws[start:start + words])
+
+
+_GUT_CACHE: dict = {}
+
+
+def _gutenberg_text(title: str, author: str) -> Optional[tuple[str, str]]:
+    """구텐베르크(gutendex, 키 없음)에서 영어 전문 → (주소, 본문). 저자 성이 맞는 책만."""
+    import httpx
+    t_ko, t_en = _split_name(title)
+    a_ko, a_en = _split_name(author)
+    last = ((a_en or a_ko).split() or [""])[-1].lower()
+    q = t_en or (t_ko if not _has_hangul(t_ko) else "")
+    if not q or not last or _has_hangul(last):
+        return None
+    key = (q.lower(), last)
+    if key in _GUT_CACHE:
+        return _GUT_CACHE[key]
+    out = None
+    try:
+        j = _http_json("https://gutendex.com/books?" + urllib.parse.urlencode({"search": f"{q} {last}", "languages": "en"}), timeout=30)
+        for b in (j.get("results") or [])[:5]:
+            if not any(last in (a.get("name") or "").lower() for a in b.get("authors") or []):
+                continue
+            fm = b.get("formats") or {}
+            url = next((u for k, u in fm.items() if k.startswith("text/plain") and not u.endswith(".zip")), None)
+            if not url:
+                continue
+            r = httpx.get(url, headers={"User-Agent": _ua()}, timeout=60, follow_redirects=True)
+            if r.status_code < 400 and len(r.text) > 20000:
+                out = (f"https://www.gutenberg.org/ebooks/{b.get('id')}", r.text)
+                break
+    except Exception as e:   # noqa: BLE001
+        _WEB_LOG.append(f"구텐베르크 '{q[:30]}': {str(e)[:60]}")
+    _GUT_CACHE[key] = out
+    return out
+
+
+def verify_quote(original: str, title: str, author: str) -> Optional[dict]:
+    """원문 조각이 실제 글에 있는지. 있으면 {url, how}."""
+    wins = _windows(original)
+    if not wins:
+        return None
+    if not _has_hangul(original):
+        g = _gutenberg_text(title, author)
+        if g and any(w in _qnorm(g[1]) for w in wins):
+            return {"url": g[0], "how": "구텐베르크 원문 전문"}
+    from app.modules.reference import reading
+    tried = set()
+    for start in (0, max(0, len(re.findall(r"\w+", original)) // 2 - 4)):
+        ph = _phrase(original, 8, start)
+        if len(ph) < 15:
+            continue
+        for h in web_search(f"\"{ph}\"", 6)[:4]:
+            if h["url"] in tried:
+                continue
+            tried.add(h["url"])
+            if h.get("snippet") and any(w in _qnorm(h["snippet"]) for w in wins):
+                return {"url": h["url"], "how": "웹 검색 결과 글"}
+            try:
+                page = reading.fetch_web_text(h["url"], max_chars=400000, timeout=20)
+            except Exception:   # noqa: BLE001
+                continue
+            if any(w in _qnorm(page.get("text")) for w in wins):
+                return {"url": h["url"], "how": "웹 글 본문"}
+        time.sleep(0.5)
+    return None
+
+
+REPAIR_PROMPT = """책 『{title}』({author})에서 아래 생각할 거리와 이어지는 실제 대목을 2~3개 찾아라. 구글 검색으로 확인한 대목만.
+생각할 거리: {question}
+영화: 「{film}」
+- original: 대목의 원문 그대로 (영어로 쓰인 책은 영어 원문, 다른 언어로 쓰인 책은 널리 쓰이는 영어 번역본 문장 그대로, 한국어 책은 한국어). 30~70단어. 지어내지 않는다.
+- edition: 그 문장이 실린 판본·번역자 (예: Constance Garnett 영역, 1914)
+- where: 장·절·쪽(알면)
+- ko: original 을 한국어로 옮긴 것 ({qmax}자 이하, 뜻을 바꾸지 않음)
+JSON 하나로만: {{"passages": [{{"original": "", "edition": "", "where": "", "ko": ""}}]}}"""
+
+
+def repair_quote(b: dict, question: str, film: str) -> Optional[dict]:
+    """확인 못 한 인용 대신 Gemini 에게 실제 대목을 받아 확인 → 확인된 첫 대목으로 인용을 채움."""
+    try:
+        data, use = ask(REPAIR_PROMPT.format(title=b.get("title"), author=b.get("author"), question=question or b.get("link") or "",
+                                             film=film, qmax=QUOTE_MAX), max_tokens=6000)
+    except FilmError as e:
+        _WEB_LOG.append(f"인용 다시 찾기 실패 「{b.get('title')}」: {str(e)[:80]}")
+        return None
+    for ps in ((data or {}).get("passages") or [])[:3] if isinstance(data, dict) else []:
+        orig, ko = (ps.get("original") or "").strip(), (ps.get("ko") or "").strip()
+        if not orig or not ko or len(ko) > QUOTE_MAX:
+            continue
+        v = verify_quote(orig, b.get("title") or "", b.get("author") or "")
+        if v:
+            return {"quote": ko, "original": orig, "where": ps.get("where") or b.get("where"),
+                    "translator": f"{ps.get('edition') or '원문'}에서 옮김 ({use['model']})", "confidence": "상",
+                    "verified_url": v["url"], "verified_how": v["how"], "check": "확인됨", "repaired": True}
+    return None
+
+
+def verify_books(books: list[dict], questions: list[dict], film: str, outline: Optional[list] = None, repair: bool = True) -> list[dict]:
+    """책마다: 인용 원문 확인 → 못 하면(확신 '상'이 아니면) 요지로 내리고 → 다른 실제 대목으로 다시 채우기."""
+    outline = outline if outline is not None else []
+    for b in books:
+        q, orig = (b.get("quote") or "").strip(), (b.get("original") or "").strip()
+        if b.get("check") == "확인됨" and q:
+            continue
+        v = verify_quote(orig, b.get("title") or "", b.get("author") or "") if (q and orig) else None
+        if v:
+            b.update({"confidence": "상", "verified_url": v["url"], "verified_how": v["how"], "check": "확인됨"})
+            continue
+        if q and (b.get("confidence") or "") == "상" and orig:
+            b["check"] = "못 찾음"   # 상으로 적었지만 검색으로 못 찾음 — 경고로 남김(판본 차이일 수 있음)
+            continue
+        if q:   # 규칙 ③: 확인되지 않은 인용은 따옴표로 쓰지 않는다
+            b["summary"] = (b.get("summary") or "").strip() or q
+            b["unverified_quote"] = q
+            b["quote"] = ""
+            for c in outline:
+                body = c.get("body") or ""
+                for qq in (f"\"{q}\"", f"“{q}”", f"'{q}'", f"‘{q}’"):
+                    body = body.replace(qq, f"{q} (요지)")
+                c["body"] = body
+        b["check"] = "요지"
+        if repair:
+            qi = b.get("question")
+            qtext = ""
+            if isinstance(qi, int) and 1 <= qi <= len(questions):
+                qtext = questions[qi - 1].get("q") or ""
+            fixed = repair_quote(b, qtext or (questions[0].get("q") if questions else ""), film)
+            if fixed:
+                old = b.get("unverified_quote") or ""
+                b.update(fixed)
+                if old:
+                    for c in outline:
+                        c["body"] = (c.get("body") or "").replace(f"{old} (요지)", f"\"{fixed['quote']}\"")
+    return books
 
 
 # ---------------------------------------------------------------- 그림 · 음원 찾기 (키 없음)
@@ -555,8 +731,8 @@ def check_song(m: dict) -> dict:
     return out
 
 
-def wiki_film(title: str, year: Optional[int], original: Optional[str]) -> Optional[dict]:
-    """위키백과(한국어 → 영어) 영화 문서의 대표 그림(대개 포스터)."""
+def _wiki_film_page(title: str, year: Optional[int], original: Optional[str]) -> Optional[tuple[str, dict]]:
+    """위키백과(한국어 → 영어)에서 이 영화 문서 찾기 → (언어, REST summary). 제목이 영화와 같은 문서만."""
     tries = [("ko", f"{title} {year or ''} 영화", ("영화",)), ("en", f"{original or title} {year or ''} film", ("film",)),
              ("en", f"{original or title} film", ("film",))]
     for lang, q, must in tries:
@@ -576,12 +752,45 @@ def wiki_film(title: str, year: Optional[int], original: Optional[str]) -> Optio
             ht = _norm(re.sub(r"\(.*?\)", "", summ.get("title") or hit["title"]))
             names = [_norm(x) for x in (title, original) if _norm(x)]
             if not any(nm == ht or (len(nm) >= 3 and nm in ht and len(ht) <= len(nm) + 6) for nm in names):
-                continue   # 다른 문서(시상식·감독·원작 등)의 그림은 받지 않음 — 제목이 영화와 같은 문서만
-            img = (summ.get("originalimage") or summ.get("thumbnail") or {}).get("source")
-            if img and not re.search(r"\.svg", img, re.I):
-                return {"url": img, "page_url": ((summ.get("content_urls") or {}).get("desktop") or {}).get("page"),
-                        "title": summ.get("title"), "source": f"위키백과({lang})"}
+                continue   # 다른 문서(시상식·감독·원작 등)는 받지 않음 — 제목이 영화와 같은 문서만
+            years = {int(y) for y in re.findall(r"(?<!\d)((?:19|20)\d\d)(?!\d)", f"{summ.get('title') or ''} {summ.get('description') or ''}")}
+            if year and years and not any(abs(int(year) - y) <= 1 for y in years):
+                continue   # 같은 제목의 다른 해 영화 (예: 1931년 「프랑켄슈타인」)
+            return lang, summ
     return None
+
+
+def wiki_film(title: str, year: Optional[int], original: Optional[str]) -> Optional[dict]:
+    """위키백과 영화 문서의 대표 그림(대개 포스터). 한국어 문서에 그림이 없으면 영어 문서도 본다."""
+    found = _wiki_film_page(title, year, original)
+    cands = [found] if found else []
+    if found and found[0] == "ko" and not ((found[1].get("originalimage") or found[1].get("thumbnail") or {}).get("source")):
+        en = _wiki_film_page(original or title, year, original)
+        if en and en[0] == "en":
+            cands.append(en)
+    for lang, summ in cands:
+        img = (summ.get("originalimage") or summ.get("thumbnail") or {}).get("source")
+        if img and not re.search(r"\.svg", img, re.I):
+            return {"url": img, "page_url": ((summ.get("content_urls") or {}).get("desktop") or {}).get("page"),
+                    "title": summ.get("title"), "source": f"위키백과({lang})"}
+    return None
+
+
+def wiki_film_text(title: str, year: Optional[int], original: Optional[str], max_chars: int = 6000) -> Optional[dict]:
+    """조사 재료: 영화 위키백과 문서 본문(줄거리·제작·평단). 웹 검색이 막혀도 근거 있는 글 한 편은 읽게 (v30.9)."""
+    found = _wiki_film_page(title, year, original)
+    if not found:
+        return None
+    lang, summ = found
+    try:
+        text = _wiki_text(summ.get("title") or "", max_chars=max_chars, lang=lang)
+    except Exception:   # noqa: BLE001
+        text = summ.get("extract") or ""
+    if len(text) < 300:
+        return None
+    url = ((summ.get("content_urls") or {}).get("desktop") or {}).get("page") or f"https://{lang}.wikipedia.org/wiki/{urllib.parse.quote(summ.get('title') or '')}"
+    return {"url": url, "title": summ.get("title"), "site": f"위키백과({lang})", "author": None, "via": "위키백과", "snippet": summ.get("extract") or "",
+            "text": text}
 
 
 def _split_name(s: str) -> tuple[str, str]:
@@ -645,10 +854,10 @@ def _save(url: Optional[str]) -> Optional[str]:
 _POOL: dict = {"at": 0.0, "text": ""}
 
 
-def _wiki_text(title: str, max_chars: int = 9000) -> str:
+def _wiki_text(title: str, max_chars: int = 9000, lang: str = "en") -> str:
     import html as H
     import httpx
-    r = httpx.get("https://en.wikipedia.org/api/rest_v1/page/html/" + urllib.parse.quote(title.replace(" ", "_")),
+    r = httpx.get(f"https://{lang}.wikipedia.org/api/rest_v1/page/html/" + urllib.parse.quote(title.replace(" ", "_")),
                   headers={"User-Agent": _ua()}, timeout=40, follow_redirects=True)
     if r.status_code >= 400:
         raise FilmError(f"위키백과 '{title}' 응답 {r.status_code}")
@@ -809,7 +1018,14 @@ def _step_research(p: dict) -> dict:
                                f"{eng} film essay philosophy" if eng else f"{film} 영화 비평"], k=6)
     except Exception:   # noqa: BLE001
         found = []
-    found_txt = "\n\n".join(f"[{i + 1}] {a['title']} — {a['site']} ({a['url']})\n{a['text'][:2500]}" for i, a in enumerate(found)) or "(없음)"
+    try:   # 영화 위키백과 문서(줄거리·제작·평단) — 검색이 막혀도 근거 있는 글 한 편 (v30.9)
+        wf = wiki_film_text(film, p.get("film_year"), f0.get("original_title") or eng or None)
+    except Exception as e:   # noqa: BLE001
+        wf = None
+        _WEB_LOG.append(f"위키백과 영화 문서: {str(e)[:60]}")
+    if wf and wf["url"] not in {a["url"] for a in found}:
+        found.insert(0, wf)
+    found_txt ="\n\n".join(f"[{i + 1}] {a['title']} — {a['site']} ({a['url']})\n{a['text'][:2500]}" for i, a in enumerate(found)) or "(없음)"
     data, use = ask(RESEARCH_PROMPT.format(rules=rules_text(short=True), film=film, year=year, found=found_txt,
                                            note=f"병철의 관심: {p['note']}" if p.get("note") else ""), max_tokens=10000)
     data = data if isinstance(data, dict) else {}
@@ -871,7 +1087,7 @@ def _step_research(p: dict) -> dict:
     research = {"videos": videos, "articles": arts, "themes": data.get("themes") or [],
                 "intent": data.get("intent") or "", "sources": use["sources"][:20], "queries": use["queries"],
                 "grounded": use["grounded"], "at": _now(), "yt_candidates": len(cands),
-                "web_read": [{"title": a["title"], "url": a["url"], "site": a.get("site"), "via": a["via"], "excerpt": a["text"][:1200]} for a in found],
+                "web_read": [{"title": a["title"], "url": a["url"], "site": a.get("site"), "via": a["via"], "excerpt": a["text"][:3000 if a.get("via") == "위키백과" else 1200]} for a in found],
                 "web_log": _WEB_LOG[-30:]}
     models = {**(p.get("models") or {}), "조사": use["model"]}
     _set(p["id"], film=film_info, film_year=year_n, film_kind=film_info.get("kind") if film_info.get("kind") in ("최신", "고전") else p.get("film_kind"),
@@ -941,6 +1157,8 @@ COMPOSE_PROMPT = """너는 병철의 인스타그램 레퍼런스 게시물(카�
 1) 생각할 거리 1~3개를 고른다 (철학적 질문 또는 현실 비판, 근거 장면, 스포일러 여부).
 2) 그 생각할 거리를 담아낸 고전 문학·철학 책 1~3권 — 책에서 실제 문장을 인용({qmax}자 이하, 한국어 번역이면 번역자·출판사를 알면 적고, 원문 언어도),
    장·절·쪽을 알면 적고, 영화와 어떻게 이어지는지 2~3문장. 인용이 정확한지 검색으로 확인하고 확신(상·중·하)을 적는다. 모르면 인용 대신 요약(quote 를 비우고 summary).
+   original 에는 그 인용의 원문을 그대로 (영어로 쓰인 책은 영어 원문, 다른 언어 책은 널리 쓰이는 영어 번역본 문장, 한국어 책은 한국어) —
+   서버가 이 원문을 구텐베르크 전문·웹 글에서 찾아 확인하고, 찾지 못하면 인용을 요지로 내린다.
 3) 국내 음악(한국 가수·밴드의 곡) 후보 4곡 — 첫 곡이 배경음악, 나머지는 대안. 실제로 있는 곡만, 정확한 곡 제목과 가수(한국어 표기),
    왜 이 영화의 생각할 거리와 맞는지 한두 문장(가사를 옮기지 말고 주제·분위기로).
 4) 쓸 이미지 — 영화 장면(어떤 장면인지)·포스터, 앨범 표지, 책 표지.
@@ -948,7 +1166,7 @@ COMPOSE_PROMPT = """너는 병철의 인스타그램 레퍼런스 게시물(카�
 6) 게시물 제목, 캡션(3~5문장), 해시태그 8~12개.
 JSON 하나로만 답하라:
 {{"title": "", "questions": [{{"q": "", "kind": "철학|현실 비판", "evidence": "", "spoiler": false}}],
- "books": [{{"title": "", "author": "", "kind": "고전 문학|철학", "year": "", "quote": "", "quote_lang": "ko", "translator": "", "where": "",
+ "books": [{{"title": "", "author": "", "kind": "고전 문학|철학", "year": "", "quote": "", "original": "", "quote_lang": "ko", "translator": "", "where": "",
    "summary": "", "link": "", "question": 1, "confidence": "상|중|하", "source_url": ""}}],
  "music": [{{"title": "", "artist": "", "album": "", "year": "", "why": "", "mood": ""}}],
  "images": [{{"kind": "영화|포스터|앨범|책", "what": ""}}],
@@ -982,22 +1200,11 @@ def _step_compose(p: dict) -> dict:
         if len(q) > QUOTE_MAX:     # 규칙: 인용 300자 이하
             b["quote"] = q[:QUOTE_MAX - 1].rstrip() + "…"
             b["trimmed"] = True
-        if b.get("quote") and (b.get("confidence") or "") == "하":
-            # 규칙 ③: 확인되지 않은 인용은 따옴표로 쓰지 않는다 → 요지(요약)로 내리고, 원문을 확인하면 병철이 인용으로 되살림
-            b["summary"] = (b.get("summary") or "").strip() or b["quote"]
-            b["unverified_quote"] = b["quote"]
-            b["quote"] = ""
         books.append(b)
     outline = data.get("outline") or []
-    for b in books:
-        uq = (b.get("unverified_quote") or "").strip()
-        if not uq:
-            continue
-        for c in outline:
-            body = c.get("body") or ""
-            for qq in (f"\"{uq}\"", f"“{uq}”", f"'{uq}'", f"‘{uq}’"):
-                body = body.replace(qq, f"{uq} (요지)")
-            c["body"] = body
+    questions = data.get("questions") or []
+    _WEB_LOG.clear()
+    verify_books(books, questions, p["film_title"], outline)   # 원문 확인 → 못 하면 요지 → 실제 대목으로 다시 채우기
     data["outline"] = outline
     music = [m for m in data.get("music") or [] if (m.get("title") or "").strip()]
     models = {**(p.get("models") or {}), "구성": use["model"]}
@@ -1005,18 +1212,65 @@ def _step_compose(p: dict) -> dict:
     _set(p["id"], title=(data.get("title") or "").strip() or f"{p['film_title']}에 대하여", questions=data.get("questions") or [],
          books=books, music=music, images=[{"kind": i.get("kind"), "what": i.get("what"), "wish": True} for i in data.get("images") or []],
          outline=data.get("outline") or [], caption=data.get("caption"), hashtags=data.get("hashtags") or [], models=models,
-         research={**r, "sources": srcs[:30], "compose_queries": use["queries"]}, step="음악·이미지", step_at=_now())
+         research={**r, "sources": srcs[:30], "compose_queries": use["queries"], "quote_log": _WEB_LOG[-20:]}, step="음악·이미지", step_at=_now())
     return {"books": len(books), "music": len(music), "cards": len(data.get("outline") or [])}
 
 
-def _step_media(p: dict) -> dict:
-    # 음악 — 실제로 있는 곡·국내 음악인지 확인, 앨범 표지
-    checked = [check_song(m) for m in (p.get("music") or [])[:6]]
+MUSIC_PROMPT = """영화 「{film}」로 만드는 인스타그램 게시물의 배경음악을 고른다. 국내 음악(한국 가수·밴드의 곡)만.
+게시물의 생각할 거리: {questions}
+이미 확인해 보니 음원·유튜브에서 찾을 수 없었던 곡(다시 내지 말 것): {failed}
+실제로 발표된 곡만 6곡 — 정확한 곡 제목(음원 사이트 표기 그대로)과 가수(한국어 표기, 영어 활동명이면 괄호 안에), 앨범, 발표 연도,
+왜 이 영화의 생각할 거리와 맞는지 한두 문장(가사를 옮기지 말고 곡의 주제·분위기·제목으로). 널리 알려진 곡과 덜 알려진 곡을 섞는다.
+JSON 하나로만: {{"music": [{{"title": "", "artist": "", "album": "", "year": "", "why": "", "mood": ""}}]}}"""
+
+
+def repair_music(p: dict, failed: list[dict], rounds: int = 2) -> list[dict]:
+    """확인되는 국내 곡이 하나도 없으면 Gemini 에게 다른 후보를 받아 다시 확인 (규칙 ④ — 배경음악을 비워 두지 않음, v30.9)."""
+    tried = [f"{m.get('artist')} 「{m.get('title')}」" for m in failed]
+    qs = " / ".join(q.get("q") or "" for q in (p.get("questions") or [])[:3])
+    for _ in range(rounds):
+        try:
+            data, _use = ask(MUSIC_PROMPT.format(film=p["film_title"], questions=qs, failed=", ".join(tried) or "(없음)"), max_tokens=4000)
+        except FilmError as e:
+            _WEB_LOG.append(f"음악 다시 고르기 실패: {str(e)[:80]}")
+            return []
+        cands = [m for m in ((data or {}).get("music") or []) if isinstance(data, dict) and (m.get("title") or "").strip()]
+        checked = [check_song(m) for m in cands[:6]]
+        ok = [m for m in checked if m["verified"] and m["korean"]]
+        if ok:
+            return ok
+        tried += [f"{m.get('artist')} 「{m.get('title')}」" for m in checked]
+    return []
+
+
+def _sync_music_card(outline: list, pick: Optional[dict]) -> list:
+    """카드의 음악 칸은 확인된 배경음악으로 (구성 단계·다른 AI 가 확인 안 된 곡을 썼을 수 있음)."""
+    if not pick:
+        return outline
+    for c in outline:
+        if (c.get("role") or "") == "음악" and _norm(pick.get("title")) not in _norm(f"{c.get('head')} {c.get('body')}"):
+            c["head"] = f"배경음악 — {pick.get('artist')} 「{pick.get('title')}」"
+            c["body"] = (pick.get("why") or "").strip() + (f" ({pick['mood']})" if pick.get("mood") else "")
+            c["fixed"] = "확인된 배경음악으로 바꿈"
+    return outline
+
+
+def _order_music(checked: list[dict]) -> list[dict]:
     ok = [m for m in checked if m["verified"] and m["korean"]]
-    rest = [m for m in checked if m not in ok]
-    music = ok + rest
+    music = ok + [m for m in checked if m not in ok]
     for i, m in enumerate(music):
         m["pick"] = (i == 0 and m in ok)
+    return music
+
+
+def _step_media(p: dict) -> dict:
+    # 음악 — 실제로 있는 곡·국내 음악인지 확인, 앨범 표지. 하나도 확인 안 되면 다른 후보를 받아 다시
+    _WEB_LOG.clear()
+    checked = [check_song(m) for m in (p.get("music") or [])[:6]]
+    if not any(m["verified"] and m["korean"] for m in checked):
+        checked = repair_music(p, checked) + checked
+    music = _order_music(checked)
+    ok = [m for m in music if m.get("verified") and m.get("korean")]
     imgs = [i for i in (p.get("images") or []) if i.get("wish")]   # 바라는 그림 목록은 남겨 둠
     found = []
     f = p.get("film") or {}
@@ -1049,14 +1303,7 @@ def _step_media(p: dict) -> dict:
                               "page_url": pick.get("youtube_url"), "source": "유튜브 곡 영상",
                               "credit": f"{pick.get('yt_channel') or ''} — {pick.get('artist')} 「{pick.get('title')}」", "file": fn})
                 break
-    if pick:   # 카드의 음악 칸은 확인된 배경음악으로 (구성 단계가 확인 안 된 곡을 썼을 수 있음)
-        outline = p.get("outline") or []
-        for c in outline:
-            if (c.get("role") or "") == "음악" and _norm(pick.get("title")) not in _norm(f"{c.get('head')} {c.get('body')}"):
-                c["head"] = f"배경음악 — {pick.get('artist')} 「{pick.get('title')}」"
-                c["body"] = (pick.get("why") or "").strip() + (f" ({pick['mood']})" if pick.get("mood") else "")
-                c["fixed"] = "확인된 배경음악으로 바꿈"
-        p["outline"] = outline
+    p["outline"] = _sync_music_card(p.get("outline") or [], pick)
     for m in music[:2]:
         if m.get("art_url"):
             found.append({"kind": "앨범", "title": f"{m.get('artist')} — {m.get('album') or m.get('title')}", "url": m["art_url"],
@@ -1090,6 +1337,10 @@ def check_rules(p: dict) -> list[dict]:
             w.append({"rule": "책·철학", "msg": f"「{b.get('title')}」 인용이 {QUOTE_MAX}자를 넘어 잘랐음"})
         if b.get("quote") and (b.get("confidence") or "") == "하":
             w.append({"rule": "책·철학", "msg": f"「{b.get('title')}」 인용 정확도 확신 '하' — 원문 확인 필요"})
+        if b.get("quote") and b.get("check") == "못 찾음":
+            w.append({"rule": "책·철학", "msg": f"「{b.get('title')}」 인용 원문을 구텐베르크·웹 글에서 찾지 못함 — 판본 차이일 수 있으니 출처 확인"})
+        if b.get("quote") and b.get("check") == "대기":
+            w.append({"rule": "책·철학", "msg": f"「{b.get('title')}」 인용 원문 확인 중 (서버가 곧 확인)"})
         if b.get("unverified_quote") and not b.get("quote"):
             w.append({"rule": "책·철학", "msg": f"「{b.get('title')}」 인용을 원문으로 확인하지 못해 요지로만 씀 — 원문을 확인하면 인용으로"})
         if not b.get("quote") and not b.get("summary"):
@@ -1116,8 +1367,10 @@ DRAFT_GUIDE = """너는 병철의 인스타그램 카드뉴스 게시물 초고�
 - 첫 줄은 '제목: …', 빈 줄 뒤에 카드들. 카드 사이는 '---' 한 줄. 카드 6~9장, 카드마다 첫 줄은 짧은 머리말, 그 아래 2~5문장.
 - 맨 끝 카드 뒤에 '캡션:' 으로 시작하는 캡션(3~5문장)과 해시태그 한 줄.
 - 아래 '구성'의 순서·내용을 따르되 문장은 병철의 문체로 새로 쓴다. 요약 나열이 아니라 영화의 한 물음을 따라 생각을 밀고 간다.
-- 책 인용은 구성에 있는 문장만, 따옴표와 함께 책 이름·저자를 밝힌다 ({qmax}자 이하). 새 인용·사실·숫자를 지어내지 않는다.
-- 음악 카드는 배경음악 곡 제목·가수와 고른 이유. 가사는 옮기지 않는다.
+- 책 인용은 구성에 있는 문장만, 한 글자도 바꾸지 않고 그대로 따옴표에 넣고 책 이름·저자를 밝힌다 ({qmax}자 이하). 일부만 쓸 때는 앞뒤를 '…'로 줄인다.
+  '요지'로 적힌 책은 따옴표 없이 '…라고 본다' 식으로만. 영화 대사도 구성에 없으면 따옴표로 지어내지 않는다. 새 인용·사실·숫자를 지어내지 않는다.
+  (서버가 초고의 따옴표 속 문장을 구성과 맞춰 보고, 구성에 없으면 그 초고를 버린다)
+- 음악 카드는 배경음악 곡 제목·가수와 고른 이유 (곡 제목은 구성의 표기 그대로). 가사는 옮기지 않는다.
 - 결말을 드러내는 내용이 있으면 그 카드 머리에 '(스포일러)'.
 - 아래 '병철의 문체 장부'를 지킨다. 견본 글의 내용은 가져오지 말고 말투·호흡만 따른다."""
 
@@ -1142,6 +1395,34 @@ def _material(p: dict) -> str:
     return "\n\n".join(parts)
 
 
+_QUOTE_RE = re.compile(r'["“「『]([^"”」』\n]{18,})["”」』]')
+
+
+def draft_problems(p: dict, body: str) -> list[str]:
+    """초고가 규칙을 지켰나 (모든 작가 공통, v30.9): ① 따옴표 안 긴 문장은 구성에 있는 인용·카드 글에서 온 것만(지어낸 인용 막기)
+    ② 영화 제목이 들어 있음 ③ 확인된 배경음악 곡 제목이 들어 있음."""
+    out = []
+    f = p.get("film") or {}
+    src = _qnorm(" ".join([b.get("quote") or "" for b in p.get("books") or []] + [b.get("original") or "" for b in p.get("books") or []]
+                          + [f"{b.get('title')} {b.get('author')} {b.get('where') or ''}" for b in p.get("books") or []]
+                          + [q.get("evidence") or "" for q in p.get("questions") or []]
+                          + [f.get("logline") or "", f.get("original_title") or "", p.get("title") or ""]
+                          + [f"{m.get('title')} {m.get('album') or ''}" for m in p.get("music") or []]))
+    for m in _QUOTE_RE.finditer(body):
+        seg = m.group(1)
+        pieces = [x for x in re.split(r"…|\.\.\.|\(중략\)", seg) if len(_qnorm(x)) >= 12]
+        if any(_qnorm(x) not in src for x in pieces):
+            out.append(f"구성에 없는 인용 「{seg[:40]}…」")
+            if len(out) >= 3:
+                break
+    if _norm(p["film_title"]) not in _norm(body):
+        out.append("영화 제목이 없음")
+    pick = next((m for m in p.get("music") or [] if m.get("pick")), None)
+    if pick and _norm(pick.get("title")) not in _norm(body):
+        out.append(f"배경음악 「{pick.get('title')}」이 빠짐")
+    return out
+
+
 def _step_draft(p: dict, piece_id: Optional[int] = None) -> dict:
     from app.modules.chat import models as M, providers as P
     from app.modules.reference import drafts, essay_writer as EW, free_llm as FL
@@ -1162,6 +1443,9 @@ def _step_draft(p: dict, piece_id: Optional[int] = None) -> dict:
         title, body = EW.parse_draft(FL.clean(text or ""), p.get("title") or p["film_title"])
         if body.count("---") < 3 or len(body) < 500:
             raise EW.WriterError(f"카드 모양이 아닙니다 (구분선 {body.count('---')}개, {len(body)}자)")
+        bad = draft_problems(p, body)
+        if bad:
+            raise EW.WriterError("규칙에 어긋난 초고: " + " · ".join(bad))
         return title, body
 
     def save(title: str, body: str, label: str, who: str) -> dict:
@@ -1254,6 +1538,13 @@ def tick() -> dict:
     _JOB.update({"running": True, "what": "진행", "started": _now()})
     out = []
     try:
+        try:   # AI 가 고쳐 넣은 인용부터 원문 확인 (초고가 확인 안 된 인용으로 쓰이지 않게)
+            _JOB["stage"] = "인용 원문 확인"
+            v = verify_pending()
+            if v:
+                out.append({"verified": v})
+        except Exception as e:   # noqa: BLE001
+            out.append({"verify_error": str(e)[:300]})
         for r in _q("SELECT id FROM ref_filmposts WHERE state = '진행 중' ORDER BY id"):
             out.append(advance(r["id"]))
         for r in _q("SELECT f.id, f.piece_id FROM ref_filmposts f JOIN ref_pieces p ON p.id = f.piece_id WHERE p.rewrite_requested = 1"):
@@ -1277,6 +1568,7 @@ def kick_if_due() -> None:
     if (os.environ.get("ORCHESTRA_FILMPOST_AUTO") or "").strip() == "0":
         return
     if _q("SELECT 1 FROM ref_filmposts WHERE state = '진행 중' LIMIT 1") or \
+       _q("SELECT 1 FROM ref_filmposts WHERE books LIKE '%대기%' AND state NOT IN ('보관') LIMIT 1") or \
        _q("SELECT 1 FROM ref_filmposts f JOIN ref_pieces p ON p.id = f.piece_id WHERE p.rewrite_requested = 1 LIMIT 1"):
         kick()
 
@@ -1371,29 +1663,64 @@ def image_file(fid: int, n: int) -> Optional[str]:
 
 
 def save_part(fid: int, part: str, value: Any, by: str = "claude") -> dict:
-    """AI(Claude·다른 모델)가 규칙대로 한 칸을 고쳐 씀 (MCP). 상태·결정은 못 바꿈."""
+    """AI(Claude·다른 모델)가 규칙대로 한 칸을 고쳐 씀 (MCP). 상태·결정은 못 바꿈.
+    책 인용은 '확인 대기'로 두고 서버가 원문을 확인(verify_pending) — MCP 도구가 오래 걸리지 않게. 결과는 짧게(바뀐 칸·경고)."""
     allowed = {"questions": list, "books": list, "music": list, "outline": list, "caption": str, "hashtags": list, "title": str}
     if part not in allowed or not isinstance(value, allowed[part]):
         raise FilmError(f"칸은 {list(allowed)} 중 하나, 모양은 {allowed.get(part, list).__name__}")
     p = get(fid)
+    if p["state"] in ("채택", "보관"):
+        raise FilmError(f"#{fid} 는 '{p['state']}' 상태라 고칠 수 없습니다 — 병철이 화면에서 되돌린 뒤에")
+    extra: dict = {}
     if part == "books":
         for b in value:
             if len((b.get("quote") or "")) > QUOTE_MAX:
                 raise FilmError(f"「{b.get('title')}」 인용이 {QUOTE_MAX}자를 넘습니다 — 규칙 3")
             if not (b.get("title") and b.get("author")):
                 raise FilmError("책 이름(title)·저자(author)가 필요합니다")
+            if b.get("quote") and not (b.get("original") or "").strip():
+                raise FilmError(f"「{b.get('title')}」 인용의 원문(original — 원어 또는 널리 쓰이는 영어 번역 그대로)이 필요합니다 — 서버가 원문으로 확인합니다")
+            if b.get("quote"):
+                b["check"] = "대기"
+                b.pop("verified_url", None)
     if part == "music":
-        value = [check_song(m) for m in value]
-        ok = [m for m in value if m["verified"] and m["korean"]]
-        if not ok:
+        value = _order_music([check_song(m) for m in value])
+        if not any(m.get("pick") for m in value):
             raise FilmError("확인되는 국내 곡이 하나도 없습니다 (유튜브·한국 iTunes 에서 제목·가수로 찾지 못함) — 규칙 4")
-        value = ok + [m for m in value if m not in ok]
-        for i, m in enumerate(value):
-            m["pick"] = i == 0
-    _set(fid, **{part: value})
+        extra["outline"] = _sync_music_card(p.get("outline") or [], next(m for m in value if m.get("pick")))
+    if part == "outline":
+        value = _sync_music_card(value, next((m for m in p.get("music") or [] if m.get("pick")), None))
+    _set(fid, **{part: value}, **extra)
     p = get(fid)
     _set(fid, warnings=check_rules(p), models={**(p.get("models") or {}), f"고침:{part}": by})
-    return get(fid)
+    if part == "books":
+        ping_server()
+    p = get(fid)
+    out = {"id": fid, "part": part, "state": p["state"], "step": p.get("step"), "warnings": p.get("warnings") or []}
+    if part == "music":
+        out["music"] = [{k: m.get(k) for k in ("title", "artist", "verified", "korean", "pick", "youtube_url", "album")} for m in p["music"]]
+    if part == "books":
+        out["books"] = [{k: b.get(k) for k in ("title", "check", "confidence")} for b in p["books"]]
+    return out
+
+
+def verify_pending() -> list[dict]:
+    """서버(tick): AI 가 고쳐 넣은 책 인용 중 '확인 대기'를 원문으로 확인. 못 찾으면(확신 '상'이 아니면) 요지로."""
+    done = []
+    for r in _q("SELECT id FROM ref_filmposts WHERE books LIKE '%대기%' AND state NOT IN ('보관')"):
+        p = get(r["id"])
+        books = p.get("books") or []
+        if not any(b.get("check") == "대기" for b in books):
+            continue
+        for b in books:
+            if b.get("check") == "대기":
+                b.pop("check", None)
+        outline = p.get("outline") or []
+        verify_books([b for b in books if not b.get("check")], p.get("questions") or [], p["film_title"], outline, repair=True)
+        _set(p["id"], books=books, outline=outline)
+        _set(p["id"], warnings=check_rules(get(p["id"])))
+        done.append({"id": p["id"], "checks": [b.get("check") for b in books]})
+    return done
 
 
 def daily() -> dict:

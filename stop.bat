@@ -18,6 +18,9 @@ if errorlevel 1 (
     taskkill /PID %PID% /F >NUL && echo 서버를 껐습니다.
 )
 del "logs\server.pid" 2>NUL
+rem 일부러 껐다는 표시 — 데스크톱 앱의 서버 지킴이가 다시 켜지 않게 (start.bat·자동 시작으로 켜면 지워짐)
+if not exist "data" mkdir "data"
+echo %DATE% %TIME%> "data\server_off"
 
 :end
 ping -n 3 127.0.0.1 >NUL
