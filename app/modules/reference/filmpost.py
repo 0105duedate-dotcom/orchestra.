@@ -216,30 +216,48 @@ def ask(prompt: str, *, search: bool = True, max_tokens: int = 12000, parts: Opt
     ok, why = Y.ready()
     if not ok:
         raise FilmError(why)
-    try:
-        model = Y._model()
-    except Y.YtError as e:
-        raise FilmError(str(e)) from None
-    body: dict = {"contents": [{"role": "user", "parts": [*(parts or []), {"text": prompt}]}],
-                  "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0.4}}
-    if search:
-        body["tools"] = [{"google_search": {}}]
-    elif json_mode:
-        body["generationConfig"]["responseMimeType"] = "application/json"
-    grounded = search
-    for attempt in (1, 2):
+    base_cfg = {"maxOutputTokens": max_tokens, "temperature": 0.4}
+    contents = [{"role": "user", "parts": [*(parts or []), {"text": prompt}]}]
+    tried: set = set()
+    errors: list[str] = []
+    resp, model, grounded = None, None, search
+    for _ in range(6):
         try:
-            resp = Y._post(model, body, 600)
+            model = Y._model()          # 쉬는 모델은 건너뜀 (유튜브 요약과 같은 순위)
+        except Y.YtError as e:
+            errors.append(str(e))
             break
-        except Y._HttpErr as e:
-            low = str(e).lower()
-            if attempt == 1 and search and e.status == 400 and ("tool" in low or "search" in low or "ground" in low):
-                body.pop("tools", None)          # 그 모델이 검색 도구를 못 쓰면 검색 없이 (근거 주소 없음)
-                grounded = False
-                continue
-            if e.status == 429 or e.status >= 500:
-                Y._cool(model, e)
-            raise FilmError(Y._friendly(e)) from None
+        if model in tried:
+            break
+        use_search = search
+        for _inner in (1, 2):
+            body: dict = {"contents": contents, "generationConfig": dict(base_cfg)}
+            if use_search:
+                body["tools"] = [{"google_search": {}}]
+            elif json_mode:
+                body["generationConfig"]["responseMimeType"] = "application/json"
+            try:
+                resp = Y._post(model, body, 600)
+                grounded = use_search
+                break
+            except Y._HttpErr as e:
+                low = str(e).lower()
+                if use_search and (e.status == 429 or (e.status == 400 and ("tool" in low or "search" in low or "ground" in low))):
+                    use_search = False   # 검색 도구만 막힌 것일 수 있음 → 같은 모델로 검색 없이 한 번 (모델을 쉬게 하지 않음)
+                    errors.append(f"{model} 검색: {Y._friendly(e)[:120]}")
+                    continue
+                if e.status == 429 or e.status >= 500:
+                    Y._cool(model, e)       # 모델 자체가 막힘 → 쉬게 하고 다음 모델
+                errors.append(f"{model}: {Y._friendly(e)[:160]}")
+                resp = None
+                if e.status not in (429,) and e.status < 500:
+                    raise FilmError(Y._friendly(e)) from None
+                break
+        if resp is not None:
+            break
+        tried.add(model)
+    if resp is None:
+        raise FilmError("Gemini 를 부르지 못했습니다 — " + " / ".join(errors[-4:]))
     try:
         text, use = Y._text_of(resp)
     except Y.YtError as e:
