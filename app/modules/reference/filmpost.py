@@ -245,7 +245,7 @@ def ask(prompt: str, *, search: bool = True, max_tokens: int = 12000, parts: Opt
                 _SEARCH_COOL[model] = time.time() + (3600 if e.status == 429 else 86400)   # 이 모델은 검색만 잠시 못 씀
                 errors.append(f"{model} 검색 {e.status}")
                 return None
-            if e.status == 429 or e.status >= 500:
+            if e.status in (403, 404, 429) or e.status >= 500:   # 없어진 모델(404)·막힘·바쁨 → 다음 모델
                 Y._cool(model, e)
                 errors.append(f"{model}: {Y._friendly(e)[:140]}")
                 return None
