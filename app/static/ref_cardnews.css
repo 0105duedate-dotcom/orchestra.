@@ -1,4 +1,4 @@
-/* 카드뉴스 작업대 (v31, ref_cardnews.js) — 영화 게시물 목록 위에 띄우는 창 */
+/* 카드뉴스 작업대 (v31 → v32, ref_cardnews.js) — 카드뉴스 자료 위에 띄우는 창. v32: 글은 병철이 직접 씀 */
 body.cn-lock { overflow: hidden; }
 .cn-overlay { position: fixed; inset: 0; z-index: 60; background: color-mix(in srgb, #000 55%, transparent);
               display: flex; justify-content: center; align-items: flex-start; overflow-y: auto; padding: 24px 16px; }
@@ -16,11 +16,16 @@ body.cn-lock { overflow: hidden; }
 .cn-ctl input[type=range] { flex: 1; accent-color: var(--pine); }
 .cn-ctl input[type=text], .cn-ctl textarea { width: 100%; font-size: 12.5px; margin-top: 4px; background: var(--paper); border: 1px solid var(--line); border-radius: 3px; padding: 4px 6px; }
 .cn-ctl textarea { resize: vertical; line-height: 1.5; }
-.cn-ctl a.mini { text-decoration: none; margin-left: auto; }
+.cn-ctl a.mini { text-decoration: none; }
 .cn-side { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-top: 14px; }
 .cn-side .panel { margin: 0; }
 .cn-side textarea { width: 100%; margin-top: 6px; font-size: 13px; line-height: 1.55; background: var(--card); border: 1px solid var(--line); border-radius: 3px; padding: 8px; }
 .cn-code { background: var(--sunk); border-radius: 3px; padding: 2px 8px; font-size: 12.5px; }
 .cn-steps { margin: 6px 0 0; padding-left: 18px; line-height: 1.55; }
 .cn-top a.mini, .row a.mini { text-decoration: none; }
+.cn-skip { opacity: .62; }
+.cn-q { margin: 2px 0; padding: 4px 6px; background: var(--sunk); border-left: 3px solid var(--pine); border-radius: 2px; line-height: 1.5; }
+.cn-hint { white-space: pre-wrap; margin: 4px 0; line-height: 1.5; color: var(--muted); }
+.cn-cap { white-space: pre-wrap; font: inherit; font-size: 12.5px; line-height: 1.55; background: var(--sunk); border-radius: 3px; padding: 8px; margin: 4px 0 0; max-height: 260px; overflow-y: auto; }
+.cn-side input[type=text] { background: var(--card); border: 1px solid var(--line); border-radius: 3px; padding: 4px 6px; margin-top: 4px; }
 @media (max-width: 640px) { .cn-overlay { padding: 0; } .cn-box { border-radius: 0; padding: 12px; } .cn-grid { grid-template-columns: 1fr 1fr; } }

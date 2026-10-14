@@ -9,7 +9,7 @@
   let topic = "";
   let batch = "";          // 수집 묶음 거르기
   let medium = "";         // 게시물 / 글
-  let view = "essays";     // 처음 들어오면 영어 에세이 공장 (병철 요청 2026-10-11)
+  let view = "filmposts";  // 처음 들어오면 카드뉴스 자료 (v32, 병철 요청 2026-10-14 — 영어 에세이는 자료함에 보관)
   let topicDefaults = ["영화", "철학", "음악", "책"];
   const topicOptions = (cur) => `<option value="">(주제 없음)</option>` + topicDefaults
     .map(t => `<option${t === cur ? " selected" : ""}>${esc(t)}</option>`).join("")
@@ -90,7 +90,7 @@
     if (v === "judgment") window.judgmentUI?.mount($("r-judgment"), "레퍼런스");   // judgment.js (v18)
     if (v === "youtube") window.ytUI?.mount($("r-youtube-m"), "레퍼런스");   // youtube.js (v29)
     if (v === "content") renderLinks();
-    // 주제 색인 · 저장한 조합 · 주제 지도는 ref_index.js, 초고 · 문체 장부는 ref_drafts.js 가 그린다
+    // 주제 색인 · 저장한 조합 · 주제 지도는 ref_index.js 가 그린다. 초고 · 문체 장부(ref_drafts.js)는 v32 에서 메뉴에서 뺌(자료만 남김)
     document.dispatchEvent(new CustomEvent("refview", { detail: v }));
   }
 
@@ -356,7 +356,7 @@
   }
 
   async function init() {
-    setView(view);   // 기본 화면(영어 에세이)을 바로 보여 줌
+    setView(view);   // 기본 화면(카드뉴스 자료)을 바로 보여 줌
     axes = await api("/api/references/axes");
     $("c-go").addEventListener("click", makeCombos);
     $("r-views").addEventListener("click", (e) => { const b = e.target.closest("[data-view]"); if (b) setView(b.dataset.view); });

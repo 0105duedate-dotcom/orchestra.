@@ -1,16 +1,17 @@
-"""영화 게시물 → 인스타그램 카드뉴스 그림 (v31, 병철 요청 2026-10-14
-'레퍼런스 칸에서 실제로 인스타그램 카드뉴스를 만들도록 — 이미지, 이미지 위의 글, 하단의 설명, 음악 삽입까지.
-불가능하다면 그대로 복사나 약간의 수정으로 간단하게 업로드할 수 있을 정도로').
+"""카드뉴스 자료 → 인스타그램 카드뉴스 그림 (v31 → v32, 병철 요청 2026-10-14).
+
+v31: '레퍼런스 칸에서 실제로 인스타그램 카드뉴스를 만들도록 — 이미지, 이미지 위의 글, 하단의 설명, 음악 삽입까지'.
+v32: '초고 같은 것은 필요없어' — 글은 병철이 쓴다. AI 는 자료(설명·엮을 작품·인용·음악·그림)만 모은다.
 
 생각:
-- 그림은 노트북에서 Pillow 로 직접 그린다(1080×1350, 인스타 세로 4:5). 배경 = 이 게시물이 모은 그림(포스터·예고편 장면·책 표지·앨범 표지),
-  글 = 초고(병철이 고친 판이 있으면 그 판)의 카드. 카드마다 성격에 맞는 틀: 표지 · 글 · 인용(책 표지 + 인용문) · 음악(앨범 + 곡) · 마무리.
-- 아래 설명(캡션) = 초고의 '캡션:' + 배경음악 줄 + 해시태그 + 그림 출처. 복사 한 번으로 붙여 넣게.
-- 음악: 인스타그램의 음악은 앱 안의 허가된 음원 목록에서만 붙일 수 있다(공식 API·웹 게시에는 음악 넣기가 없음, 다른 곳의 음원을 영상에
-  넣으면 저작권으로 막힘). 그래서 '앱에서 음악 추가 → 이 곡 검색' 안내와 곡 링크를 함께 준다.
-- 올리기: 인스타 공식 게시 API 는 공개 주소의 그림만 받는다(노트북 그림은 못 받음) → 내려받기(zip)·구글 드라이브 폴더로 보내기 →
-  휴대폰 인스타 앱에서 여러 장 선택 → 음악 추가 → 캡션 붙여 넣기.
-- 카드마다 손볼 수 있게: 배경 그림 고르기, 글 위치(위·가운데·아래), 어둡게 정도, 틀, 머리말·본문 고쳐 쓰기. 설정은 표에 남는다.
+- 처음 열면 자료로 만든 뼈대가 나온다: 표지 → 생각 → 엮은 작품마다 한 장(인용이 있으면 인용 틀) → 음악 → 마무리.
+  머리말·본문은 빈칸이고, 카드 아래에 '쓸 거리'(자료에서 뽑은 설명·맞닿는 곳)를 띄운다 — 그림에는 들어가지 않음.
+- 병철이 카드를 더하고·빼고·틀(표지·글·인용·음악·마무리)·그림·글 위치·어둡게 정도를 고르고 글을 쓴다. 표에 저장(settings v=32).
+- 글이 빈 '글'·'마무리' 카드는 그리지 않는다. 인용 카드는 서버가 원문으로 확인한 인용을 크게, 병철의 본문은 해설로.
+- 그림은 노트북에서 Pillow 로 직접 그린다(1080×1350, 인스타 세로 4:5).
+- 아래 설명(캡션) = 병철이 쓴 캡션 + 배경음악 줄 + 해시태그 + 그림 출처. 복사 한 번으로 붙여 넣게.
+- 음악: 인스타그램 음악은 앱 안의 허가된 음원 목록에서만 붙일 수 있다(공식 API·웹 게시에는 음악 넣기가 없음) → '앱에서 음악 추가 → 이 곡 검색' 안내.
+- 올리기: 내려받기(zip)·구글 드라이브 폴더로 보내기 → 휴대폰 인스타 앱에서 여러 장 선택 → 음악 추가 → 캡션 붙여 넣기.
 """
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ import shutil
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 from app.core.db import DATA_DIR, get_conn
 
@@ -124,10 +125,7 @@ def _font(kind: str, size: int):
     return _FONTS[key]
 
 
-# ---------------------------------------------------------------- 초고 → 카드
-
-_LABEL = re.compile(r"^\s*\[(?:영화|생각할 거리|철학|책·철학|책|음악|마무리|영화로 돌아가기)\]\s*")
-
+# ---------------------------------------------------------------- 병철이 쓴 글 → 카드
 
 def _clean(t: str) -> str:
     t = re.sub(r"\*\*(.+?)\*\*", r"\1", t or "")
@@ -135,49 +133,8 @@ def _clean(t: str) -> str:
     return t.strip()
 
 
-def parse_draft(body: str) -> dict:
-    """'---' 로 나뉜 카드 · '캡션:' · 해시태그 줄."""
-    text = (body or "").replace("\r\n", "\n")
-    caption, tags = "", []
-    m = re.search(r"(?m)^\s*\**캡션\**\s*[:：]\s*", text)
-    if m:
-        caption, text = text[m.end():], text[:m.start()]
-    tag_lines = [ln for ln in caption.splitlines() if ln.strip().startswith("#")]
-    tags = re.findall(r"#[^\s#]+", " ".join(tag_lines))
-    caption = "\n".join(ln for ln in caption.splitlines() if not ln.strip().startswith("#")).strip()
-    cards = []
-    for chunk in re.split(r"(?m)^\s*-{3,}\s*$", text):
-        lines = [ln.strip() for ln in _clean(chunk).splitlines() if ln.strip()]
-        if not lines or (len(lines) == 1 and lines[0].startswith("제목")):
-            continue
-        if lines[0].startswith("제목:"):
-            lines = lines[1:]
-            if not lines:
-                continue
-        head = _LABEL.sub("", lines[0]).strip()
-        spoiler = bool(re.search(r"스포일러", head))
-        head = re.sub(r"^\(?스포일러\)?\s*[:：]?\s*", "", head).strip()
-        cards.append({"head": head, "body": "\n".join(lines[1:]).strip(), "spoiler": spoiler})
-    return {"cards": cards, "caption": caption, "hashtags": tags}
-
-
-def _versions(p: dict) -> list[dict]:
-    from app.modules.reference import drafts
-    if not p.get("piece_id"):
-        raise CardError("초고가 아직 없습니다 — 초고 단계가 끝나면 카드뉴스를 만들 수 있습니다")
-    return drafts.get_piece(p["piece_id"], with_compare=False).get("version_list") or []
-
-
-def _version(p: dict, n: Optional[int]) -> dict:
-    vs = _versions(p)
-    if not vs:
-        raise CardError("초고 판이 없습니다")
-    if n:
-        v = next((x for x in vs if x["n"] == n), None)
-        if not v:
-            raise CardError(f"초고 {n}판이 없습니다")
-        return v
-    return vs[-1]   # 가장 최근 판 (병철이 고친 판이 마지막이면 그 판)
+def _strip_paren(s: str) -> str:
+    return re.sub(r"\s*[(（].*?[)）]", "", s or "").strip()
 
 
 # ---------------------------------------------------------------- 그림
@@ -358,11 +315,16 @@ def _tpl_cover(bg, card: dict, p: dict, opt: dict):
     im = _shade(_cover(bg, W, H, 0.3), opt.get("dim", 0.12), "아래") if bg else _plain()
     d = ImageDraw.Draw(im)
     f = p.get("film") or {}
-    meta = " · ".join(x for x in [f.get("original_title"), str(p.get("film_year") or ""), f.get("director") and f"감독 {re.sub(r' *[(（].*', '', f['director'])}"] if x)
+    music_seed = (p.get("seed_kind") or "영화") == "음악"
+    if music_seed:
+        meta = " · ".join(x for x in [_strip_paren(p.get("seed_artist") or f.get("artist") or ""), f.get("album") and f"「{f['album']}」",
+                                       str(p.get("film_year") or "")] if x)
+    else:
+        meta = " · ".join(x for x in [f.get("original_title"), str(p.get("film_year") or ""), f.get("director") and f"감독 {re.sub(r' *[(（].*', '', f['director'])}"] if x)
     y_end = H - 120
     head_lines, hf, hlh = _block(d, card["head"], "bold", 70, W - 128, 330, 44, 1.32)
     title_f = _font("bold", 40)
-    title = f"<{p['film_title']}>"
+    title = f"「{p['film_title']}」" if music_seed else f"<{p['film_title']}>"
     total_h = 52 + 26 + len(head_lines) * hlh + 30 + 36
     y = y_end - total_h if opt.get("pos", "아래") == "아래" else (150 if opt.get("pos") == "위" else (H - total_h) // 2)
     d.text((64, y), title, font=title_f, fill=(255, 214, 120))
@@ -408,11 +370,15 @@ def _split_quote(body: str) -> tuple[str, str]:
     return m.group(1).strip(), rest.strip()
 
 
-def _tpl_quote(bg, card: dict, p: dict, opt: dict, book: Optional[dict], cover):
+def _tpl_quote(bg, card: dict, p: dict, opt: dict, book: Optional[dict], cover, quote: Optional[str] = None):
+    """인용 카드: 엮은 작품의 확인된 인용(quote)을 크게, 병철이 쓴 본문은 그 아래 해설로. quote 가 없으면 본문의 "…" 를 인용으로."""
     from PIL import ImageDraw, ImageFilter
     im = _blurred(bg, 30, opt.get("dim", 0.62)) if bg else _plain((24, 22, 20))
     d = ImageDraw.Draw(im)
-    quote, rest = _split_quote(card["body"])
+    if quote:
+        quote, rest = quote.strip().strip("\"“”"), card["body"]
+    else:
+        quote, rest = _split_quote(card["body"])
     if not quote:
         return _tpl_text(bg, card, p, opt)
     y = 170
@@ -434,7 +400,7 @@ def _tpl_quote(bg, card: dict, p: dict, opt: dict, book: Optional[dict], cover):
     q_lines, qf, qlh = _block(d, quote, "serif", 44, W - 128, H - y - 360, 28, 1.62)
     y = _draw_lines(d, q_lines, qf, qlh, x_text, y + 50)
     if book:
-        a = re.sub(r"\s*[(（].*?[)）]", "", book.get("author") or "")
+        a = re.sub(r"\s*[(（].*?[)）]", "", book.get("creator") or book.get("author") or "")
         t = re.sub(r"\s*[(（].*?[)）]", "", book.get("title") or "")
         d.text((x_text, y + 18), f"— {a}, 『{t}』", font=_font("regular", 28), fill=(255, 214, 120))
         y += 70
@@ -494,73 +460,112 @@ def _norm(s: str) -> str:
     return re.sub(r"[^0-9a-z가-힣]+", "", (s or "").lower())
 
 
-def _book_for(card: dict, books: list[dict]) -> Optional[dict]:
-    t = _norm(card["head"] + " " + card["body"])
-    best, score = None, 0
-    for b in books:
-        keys = [re.sub(r"\s*[(（].*?[)）]", "", b.get("title") or ""), re.sub(r"\s*[(（].*?[)）]", "", b.get("author") or "")]
-        keys += re.findall(r"[(（]([^)）]+)[)）]", f"{b.get('title') or ''} {b.get('author') or ''}")
-        sc = sum(len(_norm(k)) for k in keys if _norm(k) and _norm(k) in t)
-        if sc > score:
-            best, score = b, sc
-    return best
+def _links(p: dict) -> list[dict]:
+    """엮은 작품 (v32 links, 없으면 v30 의 books)."""
+    return p.get("links") or p.get("books") or []
 
 
-def _cover_for(book: Optional[dict], imgs: list[dict]) -> Optional[int]:
-    if not book:
-        return None
-    covers = [(i, im) for i, im in enumerate(imgs) if im.get("kind") == "책"]
-    keys = [_norm(x) for x in re.split(r"[()（）;:]", f"{book.get('title_en') or ''} {book.get('title') or ''}") if len(_norm(x)) >= 3]
-    names = [w.lower() for w in re.findall(r"[A-Za-z]{4,}", book.get("author") or "")]
-    for i, im in covers:
-        t = _norm(f"{im.get('title')} {im.get('credit')}")
-        if any(k in t or t in k for k in keys if k) or any(n in (im.get("credit") or "").lower() for n in names):
-            return i
+def _imgs(p: dict) -> list[dict]:
+    return [i for i in (p.get("images") or []) if i.get("file")]
+
+
+def _first(imgs: list[dict], *kinds: str, link: Optional[str] = None) -> Optional[int]:
+    for k in kinds:
+        for i, im in enumerate(imgs):
+            if im.get("kind") == k and (link is None or _norm(im.get("link")) == _norm(link)):
+                return i
     return None
 
 
-def plan(fid: int, version: Optional[int] = None) -> dict:
-    """그리기 전에: 어느 판의 카드를, 어떤 틀·그림으로 그릴지 (설정을 덮어씀). 화면이 이것을 보여 주고 병철이 고친다."""
+def _link_image(imgs: list[dict], b: dict) -> Optional[int]:
+    """엮은 작품의 그림: 애니·영화 포스터 → 책 표지 → 작가 사진."""
+    return _first(imgs, "애니", "영화", "책", "인물", link=b.get("title"))
+
+
+def _hint(b: dict) -> str:
+    """카드 아래에 띄울 '이 카드에 쓸 거리' (자료에서 — 그림에는 안 들어감)."""
+    parts = [b.get("about"), b.get("meet") and f"맞닿는 곳: {b['meet']}", b.get("differ") and f"다른 곳: {b['differ']}"]
+    return "\n".join(x for x in parts if x)[:600]
+
+
+def skeleton(p: dict) -> list[dict]:
+    """처음 여는 카드 뼈대: 표지 → 생각 → 엮은 작품마다 한 장 → 음악 → 마무리. 글(머리말·본문)은 비워 둔다 — 병철이 씀."""
+    imgs = _imgs(p)
+    music_seed = (p.get("seed_kind") or "영화") == "음악"
+    frames = [i for i, im in enumerate(imgs) if im.get("kind") in ("영화", "음악 영상")]
+    photos = [i for i, im in enumerate(imgs) if im.get("kind") == "사진"]
+    seed_img = _first(imgs, "앨범", "음악 영상", "인물") if music_seed else _first(imgs, "포스터", "영화")
+    cards = [{"tpl": "표지", "head": "", "body": "", "img": seed_img}]
+    cards.append({"tpl": "글", "head": "", "body": "", "img": (frames[1] if len(frames) > 1 else (frames or photos or [seed_img])[0]),
+                  "hint": "생각할 거리:\n" + "\n".join(f"· {q.get('q')}" for q in (p.get("questions") or [])[:4])})
+    for n, b in enumerate(_links(p)[:5]):
+        pool = frames or photos
+        bg = pool[n % len(pool)] if (b.get("quote") and pool) else _link_image(imgs, b)   # 인용 카드는 장면을 흐리게 깔고 표지는 따로 얹음
+        cards.append({"tpl": "인용" if b.get("quote") else "글", "link": n, "head": f"{b.get('kind')} — {_strip_paren(b.get('title'))}",
+                      "body": "", "img": bg, "hint": _hint(b)})
+    pick = next((m for m in p.get("music") or [] if m.get("pick")), None)
+    if pick and not (music_seed and _norm(pick.get("title")) == _norm(p.get("film_title"))):
+        cards.append({"tpl": "음악", "head": "", "body": "", "img": None, "hint": pick.get("why") or ""})
+    cards.append({"tpl": "마무리", "head": "", "body": "", "img": photos[0] if photos else seed_img})
+    return cards
+
+
+def _empty(c: dict) -> bool:
+    """그릴 것이 없는 카드(글·마무리인데 머리말·본문이 다 비었음)는 건너뜀."""
+    return c.get("tpl") in ("글", "마무리") and not (c.get("head") or "").strip() and not (c.get("body") or "").strip()
+
+
+def _norm_card(c: dict, n_links: int, n_imgs: int) -> dict:
+    tpl = c.get("tpl") if c.get("tpl") in TEMPLATES and c.get("tpl") != "자동" else "글"
+    img = c.get("img")
+    if img in ("", "자동"):
+        img = None
+    if img not in (None, "없음"):
+        try:
+            img = int(img)
+        except (TypeError, ValueError):
+            img = None
+        if img is not None and not 0 <= img < n_imgs:
+            img = None
+    link = c.get("link")
+    try:
+        link = int(link) if link not in (None, "") else None
+    except (TypeError, ValueError):
+        link = None
+    if link is not None and not 0 <= link < n_links:
+        link = None
+    out = {"tpl": tpl, "head": str(c.get("head") or ""), "body": str(c.get("body") or ""), "img": img, "link": link,
+           "pos": c.get("pos") if c.get("pos") in POSITIONS else None, "spoiler": bool(c.get("spoiler"))}
+    if c.get("dim") not in (None, ""):
+        try:
+            out["dim"] = max(0.0, min(0.9, float(c["dim"])))
+        except (TypeError, ValueError):
+            pass
+    if c.get("hint"):
+        out["hint"] = str(c["hint"])[:800]
+    return out
+
+
+def plan(fid: int) -> dict:
+    """화면이 보여 줄 카드 목록: 병철이 저장한 카드가 있으면 그것, 없으면 자료로 만든 뼈대(글은 빈칸)."""
     from app.modules.reference import filmpost
     p = filmpost.get(fid)
     st = _row(fid)["settings"]
-    v = _version(p, version or st.get("version"))
-    parsed = parse_draft(v["body"])
-    cards = parsed["cards"]
-    if not cards:
-        raise CardError("초고에서 카드를 찾지 못했습니다 ('---' 로 나뉜 카드가 필요)")
-    imgs = [i for i in (p.get("images") or []) if i.get("file")]
-    films = [i for i, im in enumerate(imgs) if im.get("kind") == "영화"]
-    poster = next((i for i, im in enumerate(imgs) if im.get("kind") == "포스터"), films[0] if films else None)
-    album = next((i for i, im in enumerate(imgs) if im.get("kind") == "앨범"), None)
+    imgs = _imgs(p)
+    links = _links(p)
+    mine = st.get("v") == 32 and isinstance(st.get("cards"), list) and st.get("cards")   # v31 의 카드 설정(초고 기준)은 버림
+    raw = st["cards"] if mine else skeleton(p)
+    cards = [_norm_card(c, len(links), len(imgs)) for c in raw if isinstance(c, dict)]
     pick = next((m for m in p.get("music") or [] if m.get("pick")), None)
-    books = p.get("books") or []
-    out, k = [], 0
-    for n, c in enumerate(cards):
-        tpl, img = "글", None
-        text = c["head"] + " " + c["body"]
-        b = _book_for(c, books)
-        if n == 0:
-            tpl, img = "표지", poster
-        elif pick and _norm(pick.get("title")) and _norm(pick.get("title")) in _norm(text):
-            tpl, img = "음악", album
-        elif b and _Q.search(c["body"] or ""):
-            tpl, img = "인용", _cover_for(b, imgs)
-        elif n == len(cards) - 1:
-            tpl = "마무리"
-        if img is None and tpl not in ("음악",):
-            if films:
-                img = films[k % len(films)]
-                k += 1
-            else:
-                img = poster
-        out.append({**c, "auto_tpl": tpl, "auto_img": img, "book": (b or {}).get("title") if tpl == "인용" else None})
-    vlist = [{"n": x["n"], "author": x["author"], "at": x.get("created_at")} for x in _versions(p)]
-    return {"fid": fid, "film": p["film_title"], "version": v["n"], "version_author": v["author"], "versions": vlist, "cards": out,
-            "caption": parsed["caption"], "hashtags": parsed["hashtags"] or p.get("hashtags") or [],
-            "images": [{"n": i, "kind": im.get("kind"), "title": im.get("title"), "credit": im.get("credit")} for i, im in enumerate(imgs)],
+    return {"fid": fid, "seed_kind": p.get("seed_kind") or "영화", "film": p["film_title"], "artist": p.get("seed_artist"),
+            "saved": bool(mine), "cards": cards, "caption": st.get("caption") or "",
+            "hashtags": st.get("hashtags") if isinstance(st.get("hashtags"), list) else (p.get("hashtags") or []),
+            "links": [{"n": i, "kind": b.get("kind"), "title": b.get("title"), "creator": b.get("creator") or b.get("author"),
+                       "quote": b.get("quote"), "check": b.get("check")} for i, b in enumerate(links)],
+            "images": [{"n": i, "kind": im.get("kind"), "title": im.get("title"), "credit": im.get("credit"), "link": im.get("link")}
+                       for i, im in enumerate(imgs)],
             "music": {k2: pick.get(k2) for k2 in ("title", "artist", "album", "youtube_url", "itunes_url")} if pick else None,
-            "settings": st, "templates": TEMPLATES, "positions": POSITIONS}
+            "settings": {k: st.get(k) for k in ("handle", "credits")}, "templates": TEMPLATES[1:], "positions": POSITIONS}
 
 
 def _short_credit(img: dict) -> str:
@@ -605,17 +610,22 @@ def music_guide(pick: Optional[dict]) -> Optional[dict]:
 
 
 def render(fid: int, settings: Optional[dict] = None) -> dict:
-    """카드 그림을 모두 그림 → data/cards/<fid>/card_01.png… + caption.txt + cards.zip."""
+    """카드 그림을 모두 그림 → data/cards/<fid>/card_01.png… + caption.txt + cards.zip. 빈 글 카드는 건너뜀."""
     from app.modules.reference import filmpost
+    if settings:
+        save_settings(fid, settings)
     p = filmpost.get(fid)
-    st = {**_row(fid)["settings"], **(settings or {})}
-    pl = plan(fid, st.get("version"))
-    imgs = [i for i in (p.get("images") or []) if i.get("file")]
+    st = _row(fid)["settings"]
+    pl = plan(fid)
+    imgs = _imgs(p)
+    links = _links(p)
     pick = next((m for m in p.get("music") or [] if m.get("pick")), None)
-    books = p.get("books") or []
     handle = (st.get("handle") or "").strip()
     credits_on = st.get("credits", True)
-    per = st.get("cards") or []
+    drawn = [i for i, c in enumerate(pl["cards"]) if not _empty(c)]
+    cards = [pl["cards"][i] for i in drawn]
+    if not cards:
+        raise CardError("그릴 카드가 없습니다 — 카드에 글을 쓰고 저장해 주세요")
     d = OUT / str(fid)
     if d.exists():
         shutil.rmtree(d)
@@ -623,44 +633,38 @@ def render(fid: int, settings: Optional[dict] = None) -> dict:
     cache: dict = {}
 
     def load(i):
-        if i is None or i == "" or i == "없음":
-            return None
-        i = int(i)
-        if not 0 <= i < len(imgs):
+        if i is None or i == "없음":
             return None
         if i not in cache:
             cache[i] = _src_image(imgs[i])
         return cache[i]
 
+    frames = [i for i, im in enumerate(imgs) if im.get("kind") in ("영화", "음악 영상", "사진", "포스터", "앨범")]
     files, credits = [], []
-    total = len(pl["cards"])
-    for n, c in enumerate(pl["cards"]):
-        o = per[n] if n < len(per) and isinstance(per[n], dict) else {}
-        card = {"head": (o.get("head") or c["head"]).strip(), "body": (o.get("body") if o.get("body") is not None else c["body"]).strip(),
-                "spoiler": c.get("spoiler")}
-        tpl = o.get("tpl") if o.get("tpl") in TEMPLATES and o.get("tpl") != "자동" else c["auto_tpl"]
-        img_i = o["img"] if "img" in o and o["img"] not in (None, "자동") else c["auto_img"]
-        opt = {"pos": o.get("pos") if o.get("pos") in POSITIONS else ("아래" if tpl in ("표지", "글") else "가운데")}
-        if o.get("dim") not in (None, ""):
-            opt["dim"] = float(o["dim"])
-        bg = load(img_i)
-        if bg is None and tpl in ("표지", "글", "마무리"):   # 그림을 비웠으면 다른 영화 그림이라도
-            bg = load(c["auto_img"]) if img_i != c["auto_img"] and o.get("img") != "없음" else None
-        credit = ""
-        if img_i not in (None, "", "없음") and 0 <= int(img_i) < len(imgs):
-            credit = _short_credit(imgs[int(img_i)])
+    total = len(cards)
+    from PIL import ImageDraw
+    for n, c in enumerate(cards):
+        tpl = c["tpl"]
+        card = {"head": _clean(c["head"]), "body": _clean(c["body"]), "spoiler": c.get("spoiler")}
+        opt = {"pos": c.get("pos") or ("아래" if tpl in ("표지", "글") else "가운데")}
+        if "dim" in c:
+            opt["dim"] = c["dim"]
+        img_i = c.get("img")
+        if img_i is None and tpl in ("표지", "글", "마무리") and frames:   # 그림을 안 골랐으면 자료 그림 하나
+            img_i = frames[n % len(frames)]
+        bg = load(img_i) if img_i != "없음" else None
+        credit = _short_credit(imgs[img_i]) if isinstance(img_i, int) else ""
         if tpl == "표지":
             im = _tpl_cover(bg, card, p, opt)
         elif tpl == "인용":
-            b = _book_for(card, books)
-            ci = _cover_for(b, imgs)
+            b = links[c["link"]] if c.get("link") is not None else None
+            ci = _first(imgs, "책", "애니", "영화", link=b.get("title")) if b else None
             cover = load(ci) if ci is not None else None
-            film_bg = load(next((i for i, x in enumerate(imgs) if x.get("kind") == "영화"), None))
-            im = _tpl_quote(film_bg or bg, card, p, opt, b, cover if cover is not None else (bg if img_i is not None and imgs[int(img_i)].get("kind") == "책" else None))
+            im = _tpl_quote(bg, card, p, opt, b, cover, (b or {}).get("quote"))
             if ci is not None:
-                credit = _short_credit(imgs[ci])
+                credit = " / ".join(x for x in (credit, _short_credit(imgs[ci])) if x)
         elif tpl == "음악":
-            ai = next((i for i, x in enumerate(imgs) if x.get("kind") == "앨범"), None)
+            ai = _first(imgs, "앨범")
             art = load(ai) if ai is not None else None
             im = _tpl_music(bg, card, p, opt, pick, art)
             if ai is not None:
@@ -669,13 +673,12 @@ def render(fid: int, settings: Optional[dict] = None) -> dict:
             im = _tpl_end(bg, card, p, opt)
         else:
             im = _tpl_text(bg, card, p, opt)
-        from PIL import ImageDraw
         _chrome(ImageDraw.Draw(im), n + 1, total, handle, bool(card.get("spoiler")), credit, credits_on)
         name = f"card_{n + 1:02d}.png"
         im.save(d / name, "PNG", optimize=True)
         files.append(name)
         if credit:
-            credits.append(credit)
+            credits += credit.split(" / ")
     cap = caption_text(p, pl["caption"], pl["hashtags"], pick, credits if credits_on else [])
     (d / "caption.txt").write_text(cap, encoding="utf-8")
     guide = music_guide(pick)
@@ -686,29 +689,39 @@ def render(fid: int, settings: Optional[dict] = None) -> dict:
         if guide:
             z.writestr("music.txt", f"배경음악: {guide['artist']} 「{guide['title']}」\n인스타 앱 '음악 추가'에서 검색: {guide['search']}\n"
                                     f"{guide.get('youtube_url') or ''}\n\n" + "\n".join(guide["steps"]))
-    rendered = {"at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "version": pl["version"], "files": files, "caption": cap,
-                "music": guide, "export_dir": None}
-    keep = {k: v for k, v in st.items() if k in ("version", "handle", "credits", "cards")}
-    _save_row(fid, keep, rendered)
+    rendered = {"at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "files": files, "index": drawn, "caption": cap, "music": guide, "export_dir": None}
+    _save_row(fid, None, rendered)
     return {**rendered, "fid": fid}
 
 
 def get(fid: int) -> dict:
     r = _row(fid)
-    out = {"settings": r["settings"], "rendered": r["rendered"]}
-    try:
-        out["plan"] = plan(fid)
-    except CardError as e:
-        out["plan_error"] = str(e)
+    out = {"settings": r["settings"], "rendered": r["rendered"], "plan": plan(fid)}
     out["drive"] = str(_drive_root()) if _drive_root() else None
     return out
 
 
+SETTING_KEYS = ("handle", "credits", "cards", "caption", "hashtags")
+
+
 def save_settings(fid: int, settings: dict) -> dict:
-    s = {k: v for k, v in (settings or {}).items() if k in ("version", "handle", "credits", "cards")}
+    """화면의 카드(틀·그림·글)·캡션·해시태그·계정 표시를 저장. cards=[] 이면 뼈대로 되돌림."""
+    s = {k: v for k, v in (settings or {}).items() if k in SETTING_KEYS}
     if "cards" in s and not isinstance(s["cards"], list):
         raise CardError("cards 는 목록이어야 합니다")
-    _save_row(fid, {**_row(fid)["settings"], **s})
+    if "hashtags" in s:
+        if isinstance(s["hashtags"], str):
+            s["hashtags"] = re.findall(r"#?[^\s#,]+", s["hashtags"])
+        s["hashtags"] = [t if t.startswith("#") else "#" + t for t in s["hashtags"] if t][:30]
+    if "cards" in s:
+        from app.modules.reference import filmpost
+        p = filmpost.get(fid)
+        s["cards"] = [_norm_card(c, len(_links(p)), len(_imgs(p))) for c in s["cards"] if isinstance(c, dict)][:20]
+    base = dict(_row(fid)["settings"])
+    if base.get("v") != 32:   # v31 설정(초고 카드 기준 덮어쓰기)은 버림
+        base.pop("cards", None)
+        base.pop("version", None)
+    _save_row(fid, {**base, **s, "v": 32})
     return get(fid)
 
 

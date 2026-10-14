@@ -839,59 +839,67 @@ def _fp(fn, *a, **k):
 
 @mcp.tool()
 def filmpost_rules() -> dict:
-    """레퍼런스 게시물 규칙 (v30, 병철이 정함 — 모든 AI 가 따름): 영화로 시작 → 영화의 생각할 거리(철학·현실 비판) → 고전 문학·철학 인용으로 연결(300자 이하·출처)
-    → 국내 음악(배경음악, 영화의 생각할 거리와 맞게, 가사 옮기지 않음) → 이미지(영화 장면·포스터·앨범 표지·책 표지) · 조사는 Gemini 로 유튜브와 웹 글.
-    게시물(카드뉴스)을 만들거나 고치기 전에 읽는다."""
-    return {"rules": ref_film.RULES, "text": ref_film.rules_text(), "steps": ref_film.STEPS}
+    """카드뉴스 자료 규칙 (v32, 병철이 정함 — 모든 AI 가 따름). 병철은 인스타그램 카드뉴스를 직접 쓰고, AI 는 그 글을 쓸 자료만 모은다(초고 금지).
+    시작점 = 영화 또는 인디음악. 영화 → 자세한 설명(줄거리·핵심 장면·맥락·반응) + 엮을 애니메이션·철학/인문학 책(작품마다 설명·맞닿는 곳·다른 곳·확인된 인용).
+    인디음악 → 곡·가수 설명 + 가사 풀이(가사 원문은 옮기지 않고 공식 가사 링크) + 엮을 시·소설·산문. 배경음악·실제 이미지(AI 그림 금지)까지.
+    자료를 고치거나 더하기 전에 읽는다."""
+    return {"rules": ref_film.RULES, "text": ref_film.rules_text(), "steps": ref_film.STEPS, "link_kinds": ref_film.LINK_KINDS}
 
 
 @mcp.tool()
 def list_filmposts(
     state: Annotated[Optional[str], Field(description="후보 · 진행 중 · 완성 · 멈춤 · 채택 · 보관 (비우면 모두)")] = None,
 ) -> dict:
-    """영화 게시물 목록 (영화·단계·상태·초고 번호·규칙 점검 경고)."""
+    """카드뉴스 자료 목록 (시작점 영화/음악·단계·상태·규칙 점검 경고)."""
     r = ref_film.listing(state, 40)
-    keep = ("id", "film_title", "film_year", "film_kind", "film_why", "title", "state", "step", "error", "piece_id", "warnings", "updated_at")
+    keep = ("id", "seed_kind", "film_title", "seed_artist", "film_year", "film_kind", "film_why", "title", "state", "step", "error", "warnings", "updated_at")
     return {"items": [{k: x.get(k) for k in keep} for x in r["items"]], "counts": r["counts"], "steps": r["steps"]}
 
 
 @mcp.tool()
-def get_filmpost(filmpost_id: Annotated[int, Field(description="영화 게시물 번호")]) -> dict:
-    """영화 게시물 하나: 영화 정보·조사(유튜브 요약 상태·웹 글·근거 주소)·생각할 거리·책·철학 인용·음악(확인 여부·유튜브·앨범)·이미지·카드 구성·캡션·경고·초고 번호."""
+def get_filmpost(filmpost_id: Annotated[int, Field(description="카드뉴스 자료 번호")]) -> dict:
+    """카드뉴스 자료 하나: 시작점(영화·음악) 정보, dossier(자세한 설명), 생각할 거리, links(엮은 작품 — 설명·맞닿는 곳·다른 곳·인용과 원문 확인),
+    음악(확인 여부·유튜브·앨범·공식 가사 링크), 이미지, 조사(유튜브 요약 상태·웹 글·근거 주소), 경고."""
     return _fp(ref_film.get, filmpost_id)
 
 
 @mcp.tool()
 def start_filmpost(
-    film: Annotated[str, Field(description="영화 제목 (한국어 제목 권장)")],
-    year: Annotated[Optional[int], Field(description="개봉 연도 (같은 제목이 여럿일 때)")] = None,
+    film: Annotated[str, Field(description="시작점 제목 — 영화 제목 또는 곡 제목 (한국어 권장)")],
+    year: Annotated[Optional[int], Field(description="개봉·발표 연도 (같은 제목이 여럿일 때)")] = None,
     note: Annotated[Optional[str], Field(description="병철의 관심사 — 어떤 생각할 거리를 보고 싶은지")] = None,
+    seed_kind: Annotated[Literal["영화", "음악"], Field(description="시작점 종류")] = "영화",
+    artist: Annotated[Optional[str], Field(description="음악일 때 가수·밴드 (필수)")] = None,
 ) -> dict:
-    """영화 한 편으로 게시물을 시작한다 — 서버가 조사(Gemini+구글 검색·유튜브 해석 영상 요약) → 영상 기다림 → 구성 → 음악·이미지 확인 → 초고를 차례로 진행.
-    병철이 이 영화로 게시물을 만들어 달라고 할 때 쓴다. 진행은 get_filmpost 로 본다."""
-    return _fp(ref_film.start, film, year, note, authors.current(), False)
+    """영화 또는 인디음악 한 곡으로 카드뉴스 자료를 시작한다 — 서버가 조사(Gemini+구글 검색·유튜브 해석/인터뷰 영상 요약) → 영상 기다림 →
+    엮기(자세한 설명·엮을 작품·인용 원문 확인) → 음악·이미지를 차례로 진행. 진행은 get_filmpost 로 본다."""
+    return _fp(ref_film.start, film, year, note, authors.current(), False, seed_kind=seed_kind, artist=artist)
 
 
 @mcp.tool()
 def save_filmpost_part(
-    filmpost_id: Annotated[int, Field(description="영화 게시물 번호")],
-    part: Annotated[Literal["questions", "books", "music", "outline", "caption", "hashtags", "title"], Field(description="고칠 칸")],
-    value: Annotated[Any, Field(description="questions [{q, kind 철학|현실 비판, evidence, spoiler}] · books [{title, author, kind, quote(300자 이하), translator, where, link, confidence}] · "
-                                             "music [{title, artist, why, mood}] (국내 곡이 실제로 있는지 도구가 확인, 첫 곡 = 배경음악) · outline [{n, role, head, body, image}] · caption 글 · hashtags 목록 · title 글")],
+    filmpost_id: Annotated[int, Field(description="카드뉴스 자료 번호")],
+    part: Annotated[Literal["questions", "links", "music", "dossier", "title"], Field(description="고칠 칸")],
+    value: Annotated[Any, Field(description="questions [{q, kind, evidence, spoiler}] · "
+                                             "links [{kind 애니|책(철학)|책(인문학)|소설|시|산문|영화|음악, title, title_en, creator, year, where_to_read, about, meet, differ, "
+                                             "quote(300자 이하 한국어), original(인용의 원문 그대로 — 애니 대사 말고는 필수), translator, where, summary, confidence, for_card}] · "
+                                             "music [{title, artist, why, mood}] (실제로 있는 곡인지 도구가 확인, 첫 곡 = 배경음악) · "
+                                             "dossier {영화: overview, plot, plot_spoiler, scenes[{scene, when, what, meaning}], context, reception, intent / "
+                                             "음악: overview, artist, album, lyrics_reading(가사 원문 없이), sound, intent, reception} · title 글")],
 ) -> dict:
-    """영화 게시물의 한 칸을 규칙대로 고쳐 쓴다 (Gemini 구성이 틀렸거나 병철이 고쳐 달라고 할 때). 인용 300자 초과·확인 안 되는 음악은 거절.
-    상태(채택·보관)는 못 바꾼다 — 병철이 화면에서만."""
+    """카드뉴스 자료의 한 칸을 규칙대로 고쳐 쓴다 (Gemini 가 틀렸거나 병철이 더 자세히 해 달라고 할 때). 인용 300자 초과·원문 없는 인용·확인 안 되는 음악은 거절.
+    links 의 인용은 '확인 대기'로 들어가고 서버가 원문으로 확인한다. 상태(채택·보관)는 못 바꾼다 — 병철이 화면에서만. 글(초고)은 쓰지 않는다."""
     return _fp(ref_film.save_part, filmpost_id, part, value, authors.current())
 
 
 @mcp.tool()
 def check_quote(
     original: Annotated[str, Field(description="인용의 원문 그대로 (원어 또는 널리 쓰이는 영어 번역본 문장)")],
-    title: Annotated[str, Field(description="책 이름 (원제를 괄호로 함께 주면 좋음)")],
+    title: Annotated[str, Field(description="책·작품 이름 (원제를 괄호로 함께 주면 좋음)")],
     author: Annotated[str, Field(description="저자 (영어 이름을 괄호로 함께)")],
 ) -> dict:
-    """인용이 실제로 그 책에 있는지 확인 (영화 게시물 규칙 ③): 구텐베르크 전문 → 웹 검색으로 찾은 글 본문에서 원문 조각을 찾는다.
-    책 인용을 save_filmpost_part 로 넣기 전에 써 본다. 여기선 빠른 확인(웹 검색 한 번·글 3편) — found=False 여도 save_filmpost_part 로 넣으면
+    """인용이 실제로 그 작품에 있는지 확인 (카드뉴스 자료 규칙 '인용과 저작권'): 위키문헌·구텐베르크 전문 → 웹 검색으로 찾은 글 본문에서 원문 조각을 찾는다.
+    links 인용을 save_filmpost_part 로 넣기 전에 써 본다. 여기선 빠른 확인(웹 검색 한 번·글 3편) — found=False 여도 save_filmpost_part 로 넣으면
     서버가 구텐베르크 전문까지 다시 확인한다(check 대기 → 확인됨/못 찾음). 원문 앞부분을 정확히 줄수록 잘 찾는다."""
     log: list = []
     v = ref_film.verify_quote(original, title, author, log, quick=True)
@@ -900,37 +908,29 @@ def check_quote(
 
 @mcp.tool()
 def render_cardnews(
-    filmpost_id: Annotated[int, Field(description="영화 게시물 번호 (초고가 있어야 함)")],
-    version: Annotated[Optional[int], Field(description="그릴 초고 판 (비우면 가장 최근 판 — 병철이 고친 판이 마지막이면 그 판)")] = None,
+    filmpost_id: Annotated[int, Field(description="카드뉴스 자료 번호 (완성된 자료)")],
 ) -> dict:
-    """영화 게시물 초고를 인스타그램 카드 그림(1080×1350 PNG)으로 그린다 — 카드마다 표지·글·인용(책 표지)·음악(앨범)·마무리 틀,
-    배경은 게시물이 모은 포스터·예고편 장면·책·앨범 그림. 결과는 노트북 data\\cards\\<id>\\ (card_01.png…, caption.txt, cards.zip).
-    병철이 화면 '카드뉴스 만들기'에서 고친 설정(배경·위치·글)을 그대로 씀. 음악은 인스타 앱에서 붙임(안내가 music 에)."""
+    """병철이 화면 '카드뉴스 만들기'에서 쓰고 저장한 카드를 인스타그램 카드 그림(1080×1350 PNG)으로 다시 그린다 — 표지·글·인용(확인된 인용 + 표지)·음악(앨범)·마무리 틀.
+    글을 쓰지는 않는다(병철이 씀). 아직 저장한 카드가 없으면 자료로 만든 뼈대 중 글이 있는 카드만 그린다.
+    결과는 노트북 data\\cards\\<id>\\ (card_01.png…, caption.txt, cards.zip). 음악은 인스타 앱에서 붙임(안내가 music 에)."""
     from app.modules.reference import cardnews
     try:
-        st = {"version": version} if version else None
-        if st:
-            cardnews.save_settings(filmpost_id, st)
         r = cardnews.render(filmpost_id)
     except (cardnews.CardError, ref_film.FilmError) as e:
         raise ToolError(str(e)) from None
-    return {"files": r["files"], "version": r["version"], "caption": r["caption"], "music": r["music"],
-            "dir": f"data\\cards\\{filmpost_id}"}
+    return {"files": r["files"], "caption": r["caption"], "music": r["music"], "dir": f"data\\cards\\{filmpost_id}"}
 
 
 @mcp.tool()
 def redo_filmpost(
-    filmpost_id: Annotated[int, Field(description="영화 게시물 번호")],
-    step: Annotated[Literal["조사", "구성", "음악·이미지", "초고"], Field(description="이 단계부터 다시 (뒤 단계는 차례로 이어짐)")],
+    filmpost_id: Annotated[int, Field(description="카드뉴스 자료 번호")],
+    step: Annotated[Literal["조사", "엮기", "음악·이미지"], Field(description="이 단계부터 다시 (뒤 단계는 차례로 이어짐)")],
 ) -> dict:
-    """영화 게시물을 한 단계부터 다시 진행시킨다 (서버가 뒤에서). 조사·구성부터 다시 하면 그 뒤 칸(생각할 거리·책·음악·카드)은 새로 쓰인다 —
-    save_filmpost_part 로 고친 칸을 살리려면 '음악·이미지'(음악 확인·그림 다시 찾기) 또는 '초고'부터.
-    초고가 이미 있으면 '초고'는 안 됨(병철이 초고 화면에서 '다시 써 줘'). 채택·보관된 게시물은 못 건드림."""
+    """카드뉴스 자료를 한 단계부터 다시 진행시킨다 (서버가 뒤에서). 조사·엮기부터 다시 하면 그 뒤 칸(설명·생각할 거리·엮은 작품·음악·그림)은 새로 쓰인다 —
+    save_filmpost_part 로 고친 칸을 살리려면 '음악·이미지'(음악 확인·가사 링크·그림 다시 찾기)부터. 채택·보관된 자료는 못 건드림."""
     p = _fp(ref_film.get, filmpost_id)
     if p["state"] in ("채택", "보관"):
         raise ToolError(f"#{filmpost_id} 는 '{p['state']}' 상태 — 병철이 화면에서만 바꿉니다")
-    if step == "초고" and p.get("piece_id"):
-        raise ToolError(f"초고 #{p['piece_id']} 가 이미 있습니다 — 초고 화면에서 '다시 써 줘'")
     ref_film._set(filmpost_id, state="진행 중", step=step, tries=0, error=None, step_at=ref_film._now())
     pinged = ref_film.ping_server()
     return {"id": filmpost_id, "state": "진행 중", "step": step, "server": "알림" if pinged else "꺼져 있음 — 서버 지킴이가 켜면 10분 안에 이어 감"}

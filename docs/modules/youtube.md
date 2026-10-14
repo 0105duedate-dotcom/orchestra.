@@ -50,3 +50,9 @@
     data.incomplete 문구 + recheck_at = 3시간 뒤(RECHECK_MAX 2번). 상태는 '완료' 그대로(지금 요약이 보임), 일꾼이 claim_next 없을 때 claim_recheck → process(recheck):
     덜 덮으면 지난 요약 유지, 더 덮으면 바꾸고 lenses.redo_after_recheck(1층뿐·실패 렌즈를 새 요약으로 다시, 더 깊게 판 렌즈는 그대로), 기억 저장소 줄은 다시 안 씀.
     서버 켤 때 recheck_backfill(최근 3일 완료 중 coverage 를 안 잰 것). 화면: 카드 '덜 됨 · 시각 다시 봄', 펼치면 ⚠ 문구
+
+## v32 하루 몫 나누기 · 레퍼런스 렌즈 (병철 2026-10-14 '하루 할당량의 절반은 카드뉴스 쪽으로, 나머지는 금융, 보험 쪽으로')
+- store.SHARE_GROUPS: 카드뉴스(area 레퍼런스) / 금융·보험(나머지). daily_minutes = .env ORCHESTRA_YT_DAILY_MIN(기본 480분 = 무료 8시간), 몫마다 절반.
+  share_used = 오늘 done_at 인 영상의 duration_min 합. claim_next·claim_recheck 는 몫이 남은 무리만 고름(_share_ok). 21시 뒤에는 남은 몫을 다른 무리가 써도 됨. listing 에 share.
+- 레퍼런스 렌즈(lenses.py) 다시 씀: 카드뉴스 자료용 — core_idea, subject, explain, scenes, concepts, works(kind), links_to_find, themes, orchestra_themes, quotes, questions_left,
+  image_ideas, counter, big_picture. AREA_HINT 레퍼런스도 카드뉴스 자료로. 화면 youtube.js 에 새 칸 이름·오늘 몫 표시(.ytcount).

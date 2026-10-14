@@ -1,12 +1,13 @@
-// 카드뉴스 작업대 (v31, 병철 요청 2026-10-14 '레퍼런스 칸에서 실제로 인스타그램 카드뉴스를 만들도록 — 이미지, 이미지 위의 글,
-// 하단의 설명, 음악 삽입까지. 안 되면 복사나 약간의 수정으로 간단하게 업로드할 수 있을 정도로').
-// 영화 게시물의 초고(카드 '---')를 노트북 서버가 1080×1350 그림으로 그린다(cardnews.py). 여기서 카드마다 틀·배경·글 위치·어둡게·글을 고치고
-// 다시 그린 뒤, 캡션 복사 · 그림 내려받기(zip) · 구글 드라이브 폴더로 보내기 → 휴대폰 인스타 앱에서 여러 장 올리고 '음악 추가'.
-// 영화 게시물 목록은 몇 초마다 새로 그려지므로, 고치는 칸이 지워지지 않게 따로 띄운 창(오버레이)으로 만든다.
+// 카드뉴스 작업대 (v31 → v32, 병철 요청 2026-10-14).
+// v31 '레퍼런스 칸에서 실제로 인스타그램 카드뉴스를 만들도록 — 이미지, 이미지 위의 글, 하단의 설명, 음악 삽입까지'.
+// v32 '초고 같은 것은 필요없어' — 글은 병철이 직접 쓴다. 이 창은 자료(설명·엮은 작품·인용·음악·그림)를 옆에 띄워 두고
+// 카드마다 틀·배경·글 위치·어둡게·머리말·본문을 정한 뒤, 노트북 서버가 1080×1350 그림으로 그린다(cardnews.py).
+// 처음 열면 자료로 만든 뼈대(표지 → 생각 → 엮은 작품마다 한 장 → 음악 → 마무리, 글은 빈칸)가 나온다. 카드는 더하고·빼고·옮길 수 있다.
+// 목록 화면은 몇 초마다 새로 그려지므로, 고치는 칸이 지워지지 않게 따로 띄운 창(오버레이)으로 만든다.
 (() => {
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
   const BASE = "/api/references/filmposts";
-  let fid = null, st = null, edits = [], busy = false, stamp = Date.now(), capDraft = null;
+  let fid = null, st = null, cards = [], meta = {}, busy = false, dirty = false, stamp = Date.now();
 
   async function api(url, opts = {}) {
     const res = await fetch(url, { ...opts, headers: opts.body ? { "Content-Type": "application/json" } : undefined,
@@ -32,10 +33,13 @@
     return el;
   }
 
-  function close() { const el = shell(); el.hidden = true; document.body.classList.remove("cn-lock"); fid = null; }
+  function close() {
+    if (dirty && !window.confirm("저장하지 않은 글이 있습니다. 닫을까요?")) return;
+    const el = shell(); el.hidden = true; document.body.classList.remove("cn-lock"); fid = null; dirty = false;
+  }
 
   async function open(id) {
-    fid = id; capDraft = null;
+    fid = id; dirty = false;
     const el = shell();
     el.hidden = false;
     document.body.classList.add("cn-lock");
@@ -43,82 +47,111 @@
     await reload();
   }
 
+  function take(r) {
+    st = r;
+    const pl = st.plan ?? {};
+    cards = (pl.cards ?? []).map(c => ({ ...c }));
+    meta = { caption: pl.caption ?? "", hashtags: (pl.hashtags ?? []).join(" "), handle: pl.settings?.handle ?? "",
+             credits: pl.settings?.credits !== false };
+  }
+
   async function reload() {
-    try {
-      st = await api(`${BASE}/${fid}/cards`);
-    } catch (e) {
+    try { take(await api(`${BASE}/${fid}/cards`)); }
+    catch (e) {
       document.getElementById("cn-body").innerHTML = `<p class="error">${esc(e.message)}</p><button type="button" class="mini" data-cn="close">닫기</button>`;
       return;
     }
-    const saved = st.settings?.cards ?? [];
-    edits = (st.plan?.cards ?? []).map((c, i) => ({ ...(saved[i] ?? {}) }));
     draw();
   }
 
   const opt = (v, label, cur) => `<option value="${esc(String(v))}"${String(cur) === String(v) ? " selected" : ""}>${esc(label)}</option>`;
+  const short = (s, n = 28) => { s = (s ?? "").replace(/\s*[(（].*?[)）]/g, ""); return s.length > n ? s.slice(0, n) + "…" : s; };
+  const isEmpty = (c) => (c.tpl === "글" || c.tpl === "마무리") && !(c.head ?? "").trim() && !(c.body ?? "").trim();
+
+  function shotFor(i) {
+    const r = st.rendered;
+    if (!r || dirty) return null;
+    const k = (r.index ?? []).indexOf(i);
+    return k >= 0 ? r.files[k] : null;
+  }
+
+  function placeholder(c) {
+    if (c.tpl === "표지") return ["한 줄 제목 (예: 이 영화가 묻는 것)", "비워 두면 작품 이름만"];
+    if (c.tpl === "인용") return ["머리말 (예: 철학 — 책 이름)", "인용 아래에 붙일 내 해설 (인용은 확인된 원문 번역이 자동으로 들어감)"];
+    if (c.tpl === "음악") return ["(비워 두면 곡 이름)", "이 곡을 고른 이유, 가사 풀이 한두 줄 (가사는 옮겨 적지 않기)"];
+    if (c.tpl === "마무리") return ["마무리 한 줄", "맺는 글"];
+    return ["머리말", "본문"];
+  }
 
   function cardTile(c, i) {
-    const e = edits[i] ?? {}, pl = st.plan, r = st.rendered;
-    const imgs = pl.images ?? [];
-    const has = r && (r.files ?? [])[i] && r.version === pl.version;
-    const tpl = e.tpl ?? "자동", img = e.img ?? "자동", pos = e.pos ?? "자동";
-    const dim = e.dim ?? "";
-    const imgName = (n) => { const m = imgs[n]; return m ? `${m.kind} · ${(m.title ?? "").slice(0, 28)}` : "?"; };
-    return `<div class="cn-tile">
-      <div class="cn-shot">${has ? `<a href="${BASE}/${fid}/cards/file/${r.files[i]}?t=${stamp}" target="_blank" rel="noopener">
-          <img src="${BASE}/${fid}/cards/file/${r.files[i]}?t=${stamp}" alt="카드 ${i + 1}" loading="lazy"></a>`
-        : `<div class="cn-empty">${i + 1}<br><span class="tiny">아직 안 그림</span></div>`}</div>
+    const pl = st.plan, imgs = pl.images ?? [], links = pl.links ?? [];
+    const f = shotFor(i);
+    const imgName = (n) => { const m = imgs[n]; return m ? `${m.kind} · ${short(m.title)}` : "?"; };
+    const [ph, pb] = placeholder(c);
+    const link = c.link != null ? links[c.link] : null;
+    return `<div class="cn-tile${isEmpty(c) ? " cn-skip" : ""}">
+      <div class="cn-shot">${f ? `<a href="${BASE}/${fid}/cards/file/${f}?t=${stamp}" target="_blank" rel="noopener">
+          <img src="${BASE}/${fid}/cards/file/${f}?t=${stamp}" alt="카드 ${i + 1}" loading="lazy"></a>`
+        : `<div class="cn-empty">${i + 1}<br><span class="tiny">${isEmpty(c) ? "글이 비어 그리지 않음" : dirty ? "고친 뒤 아직 안 그림" : "아직 안 그림"}</span></div>`}</div>
       <div class="cn-ctl">
         <div class="row" style="gap:6px;flex-wrap:wrap">
-          <b>${i + 1}</b><span class="tiny">${esc(c.auto_tpl)}${c.spoiler ? " · 스포일러" : ""}${c.book ? ` · 『${esc(c.book)}』` : ""}</span>
-          ${has ? `<a class="mini" href="${BASE}/${fid}/cards/file/${r.files[i]}?dl=1" download>받기</a>` : ""}
+          <b>${i + 1}</b>
+          <select data-k="tpl" data-i="${i}">${pl.templates.map(t => opt(t, t, c.tpl)).join("")}</select>
+          ${f ? `<a class="mini" href="${BASE}/${fid}/cards/file/${f}?dl=1" download>받기</a>` : ""}
+          <span style="margin-left:auto"></span>
+          <button type="button" class="mini" data-cn="up" data-i="${i}" title="앞으로"${i === 0 ? " disabled" : ""}>↑</button>
+          <button type="button" class="mini" data-cn="down" data-i="${i}" title="뒤로"${i === cards.length - 1 ? " disabled" : ""}>↓</button>
+          <button type="button" class="mini" data-cn="dup" data-i="${i}" title="이 카드 아래에 한 장 더">＋</button>
+          <button type="button" class="mini" data-cn="del" data-i="${i}" title="이 카드 빼기">✕</button>
         </div>
-        <label class="tiny">틀 <select data-k="tpl" data-i="${i}">${["자동", ...pl.templates.filter(t => t !== "자동")].map(t => opt(t, t === "자동" ? `자동 (${c.auto_tpl})` : t, tpl)).join("")}</select></label>
+        ${c.tpl === "인용" ? `<label class="tiny">인용할 작품 <select data-k="link" data-i="${i}">${opt("", "고르기", c.link ?? "")}
+            ${links.map(b => opt(b.n, `${b.kind} · ${short(b.title, 22)}${b.quote ? "" : " (인용 없음)"}`, c.link ?? "")).join("")}</select></label>
+          ${link?.quote ? `<p class="tiny cn-q">“${esc(link.quote)}” <span class="badge">${esc(link.check ?? "")}</span></p>` : ""}` : ""}
+        <input type="text" data-k="head" data-i="${i}" value="${esc(c.head)}" maxlength="120" placeholder="${esc(ph)}">
+        <textarea rows="5" data-k="body" data-i="${i}" placeholder="${esc(pb)}">${esc(c.body)}</textarea>
+        ${c.hint ? `<details><summary class="tiny">쓸 거리 (자료에서)</summary><p class="tiny cn-hint">${esc(c.hint)}</p></details>` : ""}
         <label class="tiny">배경 <select data-k="img" data-i="${i}">
-          ${opt("자동", `자동 (${c.auto_img == null ? "없음" : imgName(c.auto_img)})`, img)}${imgs.map(m => opt(m.n, imgName(m.n), img)).join("")}${opt("없음", "그림 없이 (어두운 바탕)", img)}</select></label>
-        <label class="tiny">글 위치 <select data-k="pos" data-i="${i}">${["자동", ...pl.positions].map(p => opt(p, p, pos)).join("")}</select></label>
-        <label class="tiny">어둡게 <input type="range" min="0" max="0.85" step="0.05" value="${dim === "" ? 0.35 : dim}" data-k="dim" data-i="${i}">
-          <span>${dim === "" ? "자동" : Math.round(dim * 100) + "%"}</span></label>
-        <details${e.head || e.body != null ? " open" : ""}><summary class="tiny">글 고치기</summary>
-          <input type="text" data-k="head" data-i="${i}" value="${esc(e.head ?? c.head)}" maxlength="120">
-          <textarea rows="5" data-k="body" data-i="${i}">${esc(e.body ?? c.body)}</textarea>
-          <button type="button" class="mini" data-cn="reset" data-i="${i}">초고 글로 되돌리기</button>
-        </details>
+          ${opt("", "자동 (자료 그림 하나)", c.img ?? "")}${imgs.map(m => opt(m.n, imgName(m.n), c.img ?? "")).join("")}${opt("없음", "그림 없이 (어두운 바탕)", c.img ?? "")}</select></label>
+        <div class="row" style="gap:10px;flex-wrap:wrap">
+          <label class="tiny">글 위치 <select data-k="pos" data-i="${i}">${opt("", "자동", c.pos ?? "")}${pl.positions.map(p => opt(p, p, c.pos ?? "")).join("")}</select></label>
+          <label class="tiny">어둡게 <input type="range" min="0" max="0.85" step="0.05" value="${c.dim ?? 0.35}" data-k="dim" data-i="${i}">
+            <span>${c.dim == null ? "자동" : Math.round(c.dim * 100) + "%"}</span></label>
+          <label class="tiny"><input type="checkbox" data-k="spoiler" data-i="${i}"${c.spoiler ? " checked" : ""}> 스포일러</label>
+        </div>
       </div></div>`;
   }
 
   function draw() {
     const pl = st.plan;
     const body = document.getElementById("cn-body");
-    if (!pl) {
-      body.innerHTML = `<div class="row"><b class="ptitle">카드뉴스</b><button type="button" class="mini" data-cn="close" style="margin-left:auto">닫기 (Esc)</button></div>
-        <p class="error">${esc(st.plan_error ?? "초고가 없습니다")}</p>`;
-      return;
-    }
-    const r = st.rendered, s = st.settings ?? {};
-    const fresh = r && r.version === pl.version;
-    const music = (r?.music) ?? (pl.music ? { title: pl.music.title, artist: pl.music.artist, search: `${pl.music.title} ${pl.music.artist ?? ""}`, youtube_url: pl.music.youtube_url } : null);
-    const cap = capDraft ?? (r?.caption ?? "");
+    const r = st.rendered;
+    const music = r?.music ?? (pl.music ? { title: pl.music.title, artist: pl.music.artist, search: `${pl.music.title} ${pl.music.artist ?? ""}`, youtube_url: pl.music.youtube_url } : null);
+    const seed = pl.seed_kind === "음악" ? `「${pl.film}」${pl.artist ? " · " + pl.artist : ""}` : `<${pl.film}>`;
     body.innerHTML = `
       <div class="row cn-top" style="gap:8px;flex-wrap:wrap">
-        <b class="ptitle">카드뉴스 — ${esc(pl.film)}</b>
-        <span class="tiny">초고 <select data-cn-set="version">${pl.versions.map(v => opt(v.n, `${v.n}판 · ${v.author === "byeong" ? "내가 고친 판" : v.author.replace(/^ai:/, "")}`, s.version ?? pl.version)).join("")}</select></span>
-        <span class="tiny">계정 표시 <input type="text" data-cn-set="handle" value="${esc(s.handle ?? "")}" placeholder="@계정 (비우면 '영화 · 책 · 음악')" maxlength="40" style="width:170px"></span>
-        <label class="tiny"><input type="checkbox" data-cn-set="credits"${s.credits === false ? "" : " checked"}> 그림 출처 표시</label>
+        <b class="ptitle">카드뉴스 — ${esc(seed)}</b>
+        <span class="tiny">계정 표시 <input type="text" data-m="handle" value="${esc(meta.handle)}" placeholder="@계정 (비우면 '영화 · 책 · 음악')" maxlength="40" style="width:170px"></span>
+        <label class="tiny"><input type="checkbox" data-m="credits"${meta.credits ? " checked" : ""}> 그림 출처 표시</label>
         <button type="button" class="mini" data-cn="close" style="margin-left:auto">닫기 (Esc)</button>
       </div>
       <div class="row" style="gap:8px;flex-wrap:wrap;margin:8px 0">
-        <button type="button" class="send" data-cn="render"${busy ? " disabled" : ""}>${busy ? "그리는 중…" : r ? "고친 대로 다시 그리기" : "카드 그리기"}</button>
-        ${fresh ? `<a class="mini" href="${BASE}/${fid}/cards/file/cards.zip?dl=1" download>그림 모두 받기 (zip)</a>
+        <button type="button" class="mini" data-cn="save"${busy ? " disabled" : ""}>글 저장</button>
+        <button type="button" class="send" data-cn="render"${busy ? " disabled" : ""}>${busy ? "그리는 중…" : "저장하고 카드 그리기"}</button>
+        ${r && !dirty ? `<a class="mini" href="${BASE}/${fid}/cards/file/cards.zip?dl=1" download>그림 모두 받기 (zip)</a>
           <button type="button" class="mini" data-cn="export">${st.drive ? "구글 드라이브 폴더로 보내기" : "폴더로 내보내기"}</button>` : ""}
-        <span class="tiny" id="cn-msg">${r ? `마지막으로 그린 때 ${esc(r.at)} · ${esc(String(r.version))}판${r.version !== pl.version ? " (지금 고른 판과 다름 — 다시 그리세요)" : ""}${r.export_dir ? ` · 보낸 곳 ${esc(r.export_dir)}` : ""}` : "아직 그리지 않았습니다"}</span>
+        <button type="button" class="mini" data-cn="add">카드 한 장 더 (끝에)</button>
+        <button type="button" class="mini" data-cn="skeleton">자료로 뼈대 다시 만들기</button>
+        <span class="tiny" id="cn-msg">${dirty ? "고친 것이 아직 저장되지 않았습니다" : r ? `마지막으로 그린 때 ${esc(r.at)} · ${r.files.length}장${r.export_dir ? ` · 보낸 곳 ${esc(r.export_dir)}` : ""}` : pl.saved ? "저장됨 · 아직 그리지 않음" : "자료로 만든 뼈대입니다 — 글을 써 넣고 저장하세요"}</span>
       </div>
-      <div class="cn-grid">${pl.cards.map(cardTile).join("")}</div>
+      <p class="tiny">글이 빈 '글'·'마무리' 카드는 그리지 않습니다. 인용 카드에는 서버가 원문으로 확인한 번역 인용이 크게 들어가고, 내가 쓴 본문은 그 아래 해설이 됩니다.</p>
+      <div class="cn-grid">${cards.map(cardTile).join("")}</div>
       <div class="cn-side">
-        <div class="panel"><div class="row"><b>아래 설명 (캡션)</b>
-          <button type="button" class="mini" data-cn="copycap" style="margin-left:auto"${cap ? "" : " disabled"}>복사</button></div>
-          <textarea id="cn-cap" rows="9" placeholder="카드를 그리면 캡션·배경음악·해시태그·그림 출처가 여기에 채워집니다">${esc(cap)}</textarea>
-          <p class="tiny">여기서 고친 글은 복사에만 쓰입니다(초고는 그대로). 초고의 캡션을 바꾸려면 초고 화면에서.</p></div>
+        <div class="panel"><b>아래 설명 (캡션) — 내가 쓰는 글</b>
+          <textarea data-m="caption" rows="7" placeholder="인스타 게시물 아래에 붙일 글">${esc(meta.caption)}</textarea>
+          <label class="tiny">해시태그 <input type="text" data-m="hashtags" value="${esc(meta.hashtags)}" placeholder="#영화 #책 …" style="width:100%"></label>
+          ${r?.caption && !dirty ? `<div class="row" style="margin-top:6px"><b class="tiny">붙여 넣을 캡션 (캡션 + 배경음악 + 해시태그 + 그림 출처)</b>
+            <button type="button" class="mini" data-cn="copycap" style="margin-left:auto">복사</button></div>
+            <pre class="cn-cap" id="cn-cap">${esc(r.caption)}</pre>` : `<p class="tiny">카드를 그리면 배경음악 줄·해시태그·그림 출처가 붙은 완성 캡션이 여기에 나옵니다.</p>`}</div>
         <div class="panel"><b>음악</b>
           ${music ? `<p style="margin:4px 0"><b>${esc(music.artist)} 「${esc(music.title)}」</b>
             ${music.youtube_url ? `<a class="tiny" href="${esc(music.youtube_url)}" target="_blank" rel="noopener">유튜브로 듣기</a>` : ""}</p>
@@ -126,7 +159,7 @@
             <ol class="tiny cn-steps">${(music.steps ?? ["휴대폰 인스타그램 앱 → + → 게시물 → 카드 그림 여러 장 선택(1번부터 차례로)",
               "다음 → 아래 '음악 추가'(♪) → 검색에 이 곡 이름 입력", "들려줄 구간을 고르고 완료 → 캡션 붙여 넣기 → 공유",
               "인스타 음악 목록에 이 곡이 없으면 대안곡으로, 또는 음악 없이"]).map(x => `<li>${esc(x)}</li>`).join("")}</ol>`
-            : `<p class="tiny">확인된 배경음악이 없습니다 — 영화 게시물에서 '음악·이미지 다시'를 눌러 주세요.</p>`}
+            : `<p class="tiny">확인된 배경음악이 없습니다 — 자료 화면에서 '음악·이미지 다시'를 눌러 주세요.</p>`}
           <p class="tiny">인스타그램의 음악은 앱 안의 허가된 음원 목록에서만 붙일 수 있습니다(웹·공식 게시 API 에는 음악 넣기가 없고,
             다른 곳의 음원을 영상에 넣으면 저작권으로 막힙니다). 그래서 그림·캡션은 여기서 만들고, 음악은 올릴 때 앱에서 고릅니다.</p></div>
         <div class="panel"><b>올리는 법</b>
@@ -136,32 +169,24 @@
             <li>인스타 앱 → + → 게시물 → 여러 장 선택 → card_01 부터 차례로</li>
             <li>음악 추가(위 안내) → 다음 → 캡션 붙여 넣기 → 공유</li>
             <li>컴퓨터의 instagram.com 에서도 여러 장 올릴 수 있지만, 음악은 넣을 수 없습니다</li></ol>
-          <p class="tiny">영화 포스터·장면·책·앨범 표지는 저작물입니다. 출처 줄을 남겨 두고, 올리기 전에 쓸 수 있는 범위인지 확인하세요.</p></div>
+          <p class="tiny">영화 포스터·장면·책·앨범 표지·인물 사진은 저작물입니다. 출처 줄을 남겨 두고, 올리기 전에 쓸 수 있는 범위인지 확인하세요.</p></div>
       </div>`;
   }
 
-  function collectEdits() {
-    const pl = st.plan;
-    return edits.map((e, i) => {
-      const c = pl.cards[i], o = {};
-      if (e.tpl && e.tpl !== "자동") o.tpl = e.tpl;
-      if (e.img !== undefined && e.img !== "자동") o.img = e.img === "없음" ? "없음" : Number(e.img);
-      if (e.pos && e.pos !== "자동") o.pos = e.pos;
-      if (e.dim !== undefined && e.dim !== "") o.dim = Number(e.dim);
-      if (e.head != null && e.head.trim() !== c.head) o.head = e.head.trim();
-      if (e.body != null && e.body.trim() !== c.body) o.body = e.body.trim();
-      return o;
-    });
-  }
-
   function settingsNow() {
-    const box = document.getElementById("cn-body");
-    const v = box.querySelector("[data-cn-set=version]")?.value;
-    return { version: v ? Number(v) : null, handle: box.querySelector("[data-cn-set=handle]")?.value.trim() ?? "",
-             credits: box.querySelector("[data-cn-set=credits]")?.checked ?? true, cards: collectEdits() };
+    return { cards: cards.map(c => {
+               const o = { tpl: c.tpl, head: c.head ?? "", body: c.body ?? "", spoiler: !!c.spoiler };
+               if (c.img !== null && c.img !== undefined && c.img !== "") o.img = c.img === "없음" ? "없음" : Number(c.img);
+               if (c.link !== null && c.link !== undefined && c.link !== "") o.link = Number(c.link);
+               if (c.pos) o.pos = c.pos;
+               if (c.dim != null) o.dim = Number(c.dim);
+               if (c.hint) o.hint = c.hint;
+               return o; }),
+             caption: meta.caption, hashtags: meta.hashtags, handle: meta.handle.trim(), credits: meta.credits };
   }
 
   function say(t) { const m = document.getElementById("cn-msg"); if (m) m.textContent = t; }
+  function touch() { if (!dirty) { dirty = true; say("고친 것이 아직 저장되지 않았습니다"); } }
 
   async function copy(text, what) {
     try { await navigator.clipboard.writeText(text); say(`${what} 복사함`); }
@@ -174,16 +199,34 @@
     if (t.id === "cn-overlay") return close();
     const b = t.closest("[data-cn]");
     if (!b) return;
-    const what = b.dataset.cn;
+    const what = b.dataset.cn, i = Number(b.dataset.i);
     if (what === "close") return close();
-    if (what === "reset") { const i = Number(b.dataset.i); delete edits[i].head; delete edits[i].body; return draw(); }
-    if (what === "copycap") return copy(document.getElementById("cn-cap").value, "캡션");
+    if (what === "copycap") return copy(document.getElementById("cn-cap").textContent, "캡션");
     if (what === "copymusic") return copy(b.previousElementSibling.textContent, "음악 검색어");
+    if (what === "up" && i > 0) { [cards[i - 1], cards[i]] = [cards[i], cards[i - 1]]; dirty = true; return draw(); }
+    if (what === "down" && i < cards.length - 1) { [cards[i + 1], cards[i]] = [cards[i], cards[i + 1]]; dirty = true; return draw(); }
+    if (what === "dup") { cards.splice(i + 1, 0, { tpl: "글", head: "", body: "", img: cards[i].img ?? null }); dirty = true; return draw(); }
+    if (what === "del") {
+      if ((cards[i].head || cards[i].body) && !window.confirm(`${i + 1}번 카드를 뺄까요? (쓴 글도 사라짐)`)) return;
+      cards.splice(i, 1); dirty = true; return draw();
+    }
+    if (what === "add") { cards.push({ tpl: "글", head: "", body: "", img: null }); dirty = true; return draw(); }
+    if (what === "skeleton") {
+      if (!window.confirm("카드를 모두 지우고 자료로 뼈대를 다시 만들까요? (쓴 글이 사라짐)")) return;
+      try { take(await api(`${BASE}/${fid}/cards`, { method: "PUT", body: { settings: { cards: [] } } })); dirty = false; draw(); say("뼈대를 다시 만들었습니다"); }
+      catch (err) { say(err.message); }
+      return;
+    }
+    if (what === "save") {
+      try { take(await api(`${BASE}/${fid}/cards`, { method: "PUT", body: { settings: settingsNow() } })); dirty = false; draw(); say("저장함"); }
+      catch (err) { say(err.message); }
+      return;
+    }
     if (what === "render") {
       busy = true; draw(); say("그리는 중 — 처음엔 원본 그림을 받느라 30초쯤 걸릴 수 있습니다");
       try {
         const r = await api(`${BASE}/${fid}/cards/render`, { method: "POST", body: { settings: settingsNow() } });
-        stamp = Date.now(); capDraft = null;
+        stamp = Date.now(); dirty = false;
         busy = false; await reload(); say(`${r.files.length}장 그림 · 캡션 채움`);
       } catch (err) { busy = false; draw(); say(err.message); }
       return;
@@ -196,30 +239,29 @@
     }
   }
 
+  function setCard(t) {
+    const i = Number(t.dataset.i), k = t.dataset.k, c = cards[i];
+    if (!c) return false;
+    if (k === "spoiler") c.spoiler = t.checked;
+    else if (k === "dim") { c.dim = Number(t.value); if (t.nextElementSibling) t.nextElementSibling.textContent = Math.round(t.value * 100) + "%"; }
+    else if (k === "img") c.img = t.value === "" ? null : (t.value === "없음" ? "없음" : Number(t.value));
+    else if (k === "link") c.link = t.value === "" ? null : Number(t.value);
+    else if (k === "pos") c.pos = t.value || null;
+    else c[k] = t.value;
+    touch();
+    return k === "tpl" || k === "link";   // 틀·인용 작품이 바뀌면 칸 모양이 달라지므로 다시 그림
+  }
+
   function onChange(e) {
     const t = e.target;
-    if (t.dataset.k && t.dataset.i !== undefined) {
-      const i = Number(t.dataset.i);
-      edits[i] = edits[i] ?? {};
-      edits[i][t.dataset.k] = t.value;
-      if (t.dataset.k === "dim" && t.nextElementSibling) t.nextElementSibling.textContent = Math.round(t.value * 100) + "%";
-      return;
-    }
-    if (t.dataset.cnSet === "version") {   // 다른 판을 고르면 그 판의 카드로 다시 계획
-      api(`${BASE}/${fid}/cards`, { method: "PUT", body: { settings: { version: Number(t.value), cards: [] } } })
-        .then(r => { st = r; edits = (st.plan?.cards ?? []).map(() => ({})); draw(); }).catch(err => say(err.message));
-    }
+    if (t.dataset.k && t.dataset.i !== undefined) { if (setCard(t)) draw(); return; }
+    if (t.dataset.m) { meta[t.dataset.m] = t.type === "checkbox" ? t.checked : t.value; touch(); }
   }
 
   function onInput(e) {
     const t = e.target;
-    if (t.id === "cn-cap") { capDraft = t.value; return; }
-    if ((t.dataset.k === "head" || t.dataset.k === "body") && t.dataset.i !== undefined) {
-      const i = Number(t.dataset.i);
-      edits[i] = edits[i] ?? {};
-      edits[i][t.dataset.k] = t.value;
-    }
-    if (t.dataset.k === "dim" && t.nextElementSibling) t.nextElementSibling.textContent = Math.round(t.value * 100) + "%";
+    if (t.dataset.k && t.dataset.i !== undefined && ["head", "body", "dim"].includes(t.dataset.k)) { setCard(t); return; }
+    if (t.dataset.m && t.type !== "checkbox") { meta[t.dataset.m] = t.value; touch(); }
   }
 
   document.addEventListener("open-cardnews", (e) => open(Number(e.detail)));

@@ -1,3 +1,4 @@
+// v32 (병철 2026-10-14): '현재 모아둔 에세이는 남기지만 더 이상 수집하지는 말고, 자료함에만 보관하자' — 작업 버튼·초고 작가는 숨기고 모은 글만 보여 줌.
 // 레퍼런스 탭 '영어 에세이' (v21): 모으기 → Jev 분류 → 조합 → 무료 모델 초고. 현황·작업 버튼·초고 작가·모은 글 목록.
 // v23: OpenRouter 없이도 — Jev 는 TypeSafe 직접, 초고·분류 예비·주제 짓기는 무료 통로(Gemini·Mistral·Groq·노트북 Ollama). '무료 통로' 표.
 (() => {
@@ -22,7 +23,8 @@
   function skeleton() {
     $("r-essays").innerHTML = `
       <div class="panel">
-        <div class="row"><b class="ptitle">영어 에세이 공장</b><span class="tiny" id="es-key"></span></div>
+        <div class="row"><b class="ptitle">영어 에세이 (보관)</b><span class="tiny" id="es-key"></span></div>
+        <p class="tiny" style="margin:4px 0 6px">카드뉴스로 방향을 바꾸면서(2026-10-14) 더 모으지 않고 지금까지 모은 글만 자료함에 보관합니다. 매일 아침 저절로 돌던 모으기·분류·초고는 멈췄습니다.</p>
         <div id="es-flow" class="esflow" aria-label="글이 지금 어느 단계에 있나"></div>
         <details class="eshow"><summary class="tiny">어떻게 돌아가나</summary><p class="tiny" style="margin:6px 0 0"><b>① 모으기</b> 사이트들의 새 글 목록에서 링크만 담음(0원) → <b>② Jev 분류</b> 원문을 잠깐 읽어
           담을지·매체·깊이·주제를 고름(한 편 1원 안쪽, <b>저장은 링크 + 분류표만</b>. Jev 키가 없으면 무료 LLM 이 대신) →
@@ -30,7 +32,7 @@
           <b>④ 초고</b> 무료 모델이 원문을 새로 읽어 씀(주제마다 다른 모델, 모두 같은 문체 장부를 읽음) → '초고'에서 병철이 고침 → [다 고침] 하면 워드 파일.
           서버가 켜져 있으면 <b>매일 아침 한 번</b> 저절로 돕니다. Claude 는 검토(문체 장부 정리·새 주제 제안)만 합니다.</p></details>
         <div id="es-stats" class="tiny esline"></div>
-        <div class="btns" id="es-jobs" style="margin-top:8px">
+        <div class="btns" id="es-jobs" style="margin-top:8px" hidden>
           <button type="button" data-job="모으기">① 모으기</button>
           <button type="button" data-job="분류">② Jev 분류</button>
           <button type="button" data-job="주제">②-1 주제 짓기</button>
@@ -40,7 +42,7 @@
           <span class="tiny" id="es-job"></span>
         </div>
       </div>
-      <div class="panel" data-fold="essay-writers">
+      <div class="panel" data-fold="essay-writers" hidden>
         <div class="row"><b class="ptitle">초고 작가 (무료 모델)</b><span class="tiny">돌아가며 씀 — 낮은 '고친 정도'일수록 병철 문체에 가까움</span>
           <button type="button" class="mini" id="es-cat-toggle" style="margin-left:auto">무료 모델 찾기</button></div>
         <div id="es-writers"></div>

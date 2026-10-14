@@ -22,6 +22,8 @@
     similar: "겹치는 문제 후보", evidence_needed: "더 찾아볼 자료", candidate: "문제 후보로 올릴까", lessons: "배울 점", links: "다른 분야와 이어짐",
     restated: "이번 층의 물음", assumptions: "의심할 전제", deeper: "한 층 더", evidence: "받치거나 무너뜨리는 증거", connections: "다른 분야의 눈으로",
     next_questions: "다음에 물을 것", big_picture: "큰 그림",
+    subject: "다루는 작품", explain: "작품 자세히", scenes: "짚은 장면 · 해석", links_to_find: "엮어 볼 작품", image_ideas: "배경 사진 아이디어",
+    kind: "종류", title: "제목", creator: "만든 사람",
     insured_event: "무엇을 사고로 볼까", exposure: "무엇을 단위로 셀까", frequency: "얼마나 자주", severity: "얼마나 크게", correlation: "한꺼번에 터질 위험(집적)",
   };
   const LEAD = new Set(["thesis", "risk_story", "core_idea", "problem", "restated"]);
@@ -93,7 +95,9 @@
       if (k === "connections" || k === "links") return `<ul>${v.map(c => `<li><span class="ytarea">${esc(c.area || "")}</span> ${esc(c.link || "")}</li>`).join("")}</ul>`;
       if (k === "quotes") return `<ul>${v.map(c => `<li>“${esc(c.text || "")}” ${tlink(vid, c.t)}</li>`).join("")}</ul>`;
       if (k === "formulas") return `<ul>${v.map(c => `<li><b>${esc(c.name || "")}</b> <code>${esc(c.formula || "")}</code> — ${esc(c.meaning || "")}</li>`).join("")}</ul>`;
-      if (k === "works") return `<ul>${v.map(c => `<li><b>${esc(c.name || "")}</b> ${esc(c.why || "")}</li>`).join("")}</ul>`;
+      if (k === "works") return `<ul>${v.map(c => `<li>${c.kind ? `<span class="ytarea">${esc(c.kind)}</span> ` : ""}<b>${esc(c.name || "")}</b> ${esc(c.why || "")}</li>`).join("")}</ul>`;
+      if (k === "scenes") return `<ul>${v.map(c => `<li><b>${esc(c.scene || "")}</b> ${tlink(vid, c.t)}<br>${esc(c.reading || "")}</li>`).join("")}</ul>`;
+      if (k === "links_to_find") return `<ul>${v.map(c => `<li><span class="ytarea">${esc(c.kind || "")}</span> <b>${esc(c.title || "")}</b> — ${esc(c.why || "")}</li>`).join("")}</ul>`;
       return `<ul>${v.map(c => `<li>${esc(txt(c))}</li>`).join("")}</ul>`;
     }
     if (typeof v === "object") {
@@ -269,7 +273,8 @@
         $(".ytareas").innerHTML = [["", "전체"], ...AREAS.map(a => [a, `${a} ${n[a] || 0}`])]
           .map(([v, l]) => `<button type="button" data-area="${esc(v)}" aria-pressed="${v === fArea}">${esc(l)}</button>`).join("");
       }
-      $(".ytcount").textContent = `${items.length}개`;
+      const sh = d.share;   // v32: 하루 몫(무료 Gemini 영상 8시간)을 카드뉴스·금융·보험이 반씩
+      $(".ytcount").textContent = `${items.length}개` + (sh ? ` · 오늘 본 영상 — 카드뉴스 ${Math.round(sh.used["카드뉴스"])}/${Math.round(sh.cap_each)}분 · 금융·보험 ${Math.round(sh.used["금융·보험"])}/${Math.round(sh.cap_each)}분` : "");
       const list = $(".ytlist");
       list.innerHTML = items.length ? items.map(r => cardHtml(r, r.id === openId, fArea)).join("")
         : `<p class="tiny">아직 ${fArea ? `${esc(fArea)} 렌즈가 있는 ` : ""}영상이 없습니다. 위에 주소를 넣고 [요약하기].</p>`;

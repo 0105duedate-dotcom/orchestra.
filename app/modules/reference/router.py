@@ -945,17 +945,19 @@ def img_original(image_id: int):
     return FileResponse(p, filename=p.name)
 
 
-# ---------------------------------------------------------------- 영화 게시물 (v30) — '/{ref_id}' 보다 먼저
+# ---------------------------------------------------------------- 카드뉴스 자료 (v30 영화 게시물 → v32) — '/{ref_id}' 보다 먼저
 
 class FilmStartIn(BaseModel):
-    film: str = Field(min_length=1, max_length=200, description="영화 제목")
+    film: str = Field(min_length=1, max_length=200, description="시작점 제목 (영화 제목 또는 곡 제목)")
     year: Optional[int] = None
     note: Optional[str] = Field(None, max_length=1000, description="병철의 관심사")
+    seed_kind: str = Field("영화", description="영화 · 음악")
+    artist: Optional[str] = Field(None, max_length=200, description="음악일 때 가수·밴드")
 
 
 class FilmSuggestIn(BaseModel):
     n: int = Field(6, ge=1, le=10)
-    kind: str = Field("섞어", description="섞어 · 최신 · 고전")
+    kind: str = Field("섞어", description="섞어(영화+음악) · 영화 · 음악 · 최신(영화) · 고전(영화)")
     note: Optional[str] = Field(None, max_length=500)
 
 
@@ -967,7 +969,7 @@ class FilmPatch(BaseModel):
 
 
 class FilmRedoIn(BaseModel):
-    step: str = Field(description="조사 · 구성 · 음악·이미지 · 초고")
+    step: str = Field(description="조사 · 엮기 · 음악·이미지")
 
 
 def _fp(fn, *a, **k):
@@ -984,7 +986,7 @@ def fp_list(state: Optional[str] = None):
 
 @router.post("/filmposts", status_code=201)
 def fp_start(m: FilmStartIn):
-    return _fp(filmpost.start, m.film, m.year, m.note, "byeong")
+    return _fp(filmpost.start, m.film, m.year, m.note, "byeong", seed_kind=m.seed_kind, artist=m.artist)
 
 
 @router.post("/filmposts/suggest", status_code=202)
@@ -1039,10 +1041,10 @@ def fp_image(fid: int, n: int):
     return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
 
 
-# ---- 카드뉴스 (v31: 영화 게시물 → 인스타그램 카드 그림·캡션·음악 안내 — cardnews.py)
+# ---- 카드뉴스 (v31 → v32: 카드뉴스 자료 + 병철이 쓴 글 → 인스타그램 카드 그림·캡션·음악 안내 — cardnews.py)
 
 class CardSettingsIn(BaseModel):
-    settings: dict = Field(default_factory=dict, description="{version, handle, credits, cards:[{tpl, img, pos, dim, head, body}]}")
+    settings: dict = Field(default_factory=dict, description="{handle, credits, caption, hashtags, cards:[{tpl, img, link, pos, dim, head, body, spoiler}]} — cards=[] 이면 뼈대로")
 
 
 def _cn(fn, *a, **k):

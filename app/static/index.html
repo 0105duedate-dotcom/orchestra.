@@ -526,24 +526,18 @@
 
     <div class="rlayout">
     <nav class="rside" id="r-views" role="tablist" aria-orientation="vertical" aria-label="레퍼런스 화면">
-      <span class="rside-g">영어 에세이 공장</span>
-      <button type="button" data-view="essays" aria-selected="true">영어 에세이</button>
-      <button type="button" data-view="drafts" aria-selected="false">초고</button>
-      <button type="button" data-view="style" aria-selected="false">문체 장부</button>
-      <span class="rside-g">내 글</span>
-      <button type="button" data-view="musings" aria-selected="false">단상</button>
-      <span class="rside-g">인스타그램 (Meta)</span>
-      <button type="button" data-view="posts" aria-selected="false">게시물</button>
-      <button type="button" data-view="content" aria-selected="false">내용 연결</button>
       <span class="rside-g">카드뉴스</span>
-      <button type="button" data-view="filmposts" aria-selected="false">영화 게시물</button>
+      <button type="button" data-view="filmposts" aria-selected="true">카드뉴스 자료</button>
       <button type="button" data-view="images" aria-selected="false">이미지 모음</button>
-      <span class="rside-g">자료</span>
       <button type="button" data-view="youtube" aria-selected="false">유튜브 요약</button>
-      <span class="rside-g">엮기</span>
+      <span class="rside-g">자료함</span>
+      <button type="button" data-view="musings" aria-selected="false">단상</button>
+      <button type="button" data-view="essays" aria-selected="false">영어 에세이 (보관)</button>
       <button type="button" data-view="themes" aria-selected="false">주제 색인</button>
       <button type="button" data-view="saved" aria-selected="false">저장한 조합</button>
       <button type="button" data-view="map" aria-selected="false">주제 지도</button>
+      <button type="button" data-view="posts" aria-selected="false">인스타 게시물</button>
+      <button type="button" data-view="content" aria-selected="false">내용 연결</button>
       <span class="rside-g">기록</span>
       <button type="button" data-view="judgment" aria-selected="false">판단 사슬</button>
     </nav>
@@ -632,7 +626,7 @@
       </div>
     </div>
 
-    <div id="r-essays"></div>
+    <div id="r-essays" hidden></div>
 
     <div id="r-drafts" hidden>
       <div class="panel">
@@ -649,7 +643,7 @@
 
     <div id="r-images" hidden></div>
     <div id="r-musings" hidden></div>
-    <div id="r-filmposts" hidden></div>
+    <div id="r-filmposts"></div>
     <div id="r-youtube" hidden><div class="panel"><div class="row"><b class="ptitle">유튜브 요약 · 레퍼런스</b><span class="tiny">영화·철학·음악·책 영상 — 사유의 흐름, 작품, 이어질 주제, 카드뉴스 흐름</span></div><div class="ytmount" id="r-youtube-m"></div></div></div>
 
     <div id="r-style" hidden>

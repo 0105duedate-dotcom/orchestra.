@@ -48,7 +48,7 @@ def system_prompt(tid: int, m: dict) -> str:
 - 기억 저장소 notes: 누가(byeong 병철 / claude / meta 수집 / ai:… 다른 모델)·종류(질문·제안·결정·반박·메모·결론·수집)·단계(모듈 이름).
 - 금융: 거시 선행·후행, 섹터 상대강도, 미국 상장사 분기 실적(SEC 원본)·컨센서스, S&P 500·나스닥 100 기업 관계 그래프(공급·경쟁·파트너·합작·투자,
   항상 '후보'로 올라가고 병철이 채택·기각), 시장 견해(fin_views), 기업 심층 분석(9칸), 미국 주요 지수.
-- 레퍼런스: 인스타 인기 게시물·웹 인문학 글(영화·철학·음악·책)의 디자인·내용 설명, 주제 색인, 서로 다른 주제를 잇는 연결, 저장한 조합, 초고.
+- 레퍼런스: 카드뉴스 자료(영화·인디음악에서 시작해 애니·철학/인문학 책·시·소설·산문으로 엮은 설명·인용·배경음악·이미지 — 글은 병철이 씀), 이미지 모음, 유튜브 요약, 단상, 주제 색인, 저장한 조합.
 - 문제 정의: 사회 문제 후보와 보험가능성 판정. 판단 사슬: 수집·제안마다 남긴 판단 이유와 병철의 채택·기각, 거기서 배운 판단 장부(규칙).
 - 도구: 바로 보이는 도구 + orchestra_find_tools(찾기) → orchestra_call(부르기)로 70여 개를 더 쓸 수 있다.
   웹은 fetch_web_text(url) 로 페이지 글만 읽을 수 있다(검색 엔진은 없음 — 주소를 알 때만).
@@ -100,14 +100,15 @@ def _style_hint() -> str:
     except Exception:   # noqa: BLE001
         pass
     post = ""
-    try:   # v30: 레퍼런스 게시물 규칙 — 게시물(카드뉴스)을 만들거나 고칠 때 모든 모델이 따름
+    try:   # v32: 카드뉴스 자료 규칙 — 자료를 찾거나 고칠 때 모든 모델이 따름 (글·초고는 병철이 씀)
         from app.modules.reference import filmpost
-        post = "\n" + filmpost.rules_text() + "\n(영화 게시물 도구: list_filmposts · get_filmpost · start_filmpost · save_filmpost_part)\n"
+        post = ("\n" + filmpost.rules_text() + "\n(카드뉴스 자료 도구: filmpost_rules · list_filmposts · get_filmpost · start_filmpost(seed_kind 영화·음악) · "
+                "save_filmpost_part(questions·links·music·dossier·title) · check_quote · redo_filmpost — 초고·카드 글은 쓰지 않는다)\n")
     except Exception:   # noqa: BLE001
         pass
     if not rules:
         return post
-    return "\n## 병철의 문체 장부 (병철 대신 글·초고를 쓸 때 따른다)\n" + "\n".join(f"- {r['rule']}" for r in rules) + "\n" + post
+    return "\n## 병철의 문체 장부 (병철이 부탁해 글을 다듬을 때 참고)\n" + "\n".join(f"- {r['rule']}" for r in rules) + "\n" + post
 
 
 # ---------------------------------------------------------------- 앞 내용

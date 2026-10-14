@@ -80,7 +80,7 @@ CREATE INDEX IF NOT EXISTS yt_notes_area ON yt_notes(area, created_at);
 
 AREA_HINT = {   # 영상을 볼 때 분야마다 눈여겨볼 것 (깊은 생각은 lenses.py 의 렌즈가 따로)
     "금융": "투자·경제·기업·시장·거시 — 말하는 사람의 직함·이해관계, 사실/의견/전망 구분, 숫자는 언제 기준인지, 회사 티커",
-    "레퍼런스": "영화·철학·음악·책·인문 — 생각이 펼쳐지는 순서, 예로 든 작품, 남기는 질문",
+    "레퍼런스": "영화·음악(인디)·애니·책·시 — 카드뉴스 자료: 다루는 작품의 줄거리·가사가 그리는 장면(가사 원문은 옮기지 않음), 짚은 장면과 해석, 예로 든 작품, 남기는 질문",
     "보험": "위험·보험·계리·건강·재해·책임 — 무엇이 사고인가, 얼마나 자주·크게, 계리 개념",
     "문제 정의": "누군가 손해를 보는데 아직 풀리지 않은 사회 문제 — 누가·무엇을 잃나, 빈도·심도",
 }
@@ -621,8 +621,9 @@ def claim_recheck() -> Optional[dict]:
     c = _conn()
     try:
         with c:
-            r = c.execute("SELECT * FROM yt_notes WHERE state = '완료' AND recheck_at IS NOT NULL AND recheck_at <= ? ORDER BY recheck_at LIMIT 1",
-                          (_now(),)).fetchone()
+            rows = c.execute("SELECT * FROM yt_notes WHERE state = '완료' AND recheck_at IS NOT NULL AND recheck_at <= ? ORDER BY recheck_at LIMIT 20",
+                             (_now(),)).fetchall()
+            r = next((x for x in rows if _share_ok(x["area"], {share_group(y["area"]) for y in rows})), None)   # 하루 몫 안에서만
             if not r:
                 return None
             c.execute("UPDATE yt_notes SET recheck_at = NULL, rechecks = rechecks + 1, updated_at = ? WHERE id = ?", (_now(), r["id"]))
@@ -667,13 +668,53 @@ def revive_late_failures() -> int:
     return n
 
 
+# ---- 하루 몫 나누기 (v32, 병철 2026-10-14 '하루 할당량의 절반은 카드뉴스 쪽으로, 나머지는 금융·보험 쪽으로')
+# Gemini 무료 키는 하루 유튜브 영상 8시간(480분)까지 본다. 그 절반씩: 카드뉴스(분야 '레퍼런스') / 금융·보험(그 밖의 분야).
+# 오늘 이미 본 영상 길이(done_at 이 오늘인 요약의 duration_min)를 무리마다 더해, 몫을 다 쓴 무리의 영상은 내일로 미룬다.
+# 밤 SHARE_LEFTOVER_HOUR(21)시 뒤에는 한쪽이 기다리는 영상이 없으면 남은 몫을 다른 쪽이 써도 됨. 몫 바꾸기 .env ORCHESTRA_YT_DAILY_MIN
+SHARE_GROUPS = ("카드뉴스", "금융·보험")
+SHARE_LEFTOVER_HOUR = 21
+
+
+def share_group(area: Optional[str]) -> str:
+    return "카드뉴스" if (area or "") == "레퍼런스" else "금융·보험"
+
+
+def daily_minutes() -> float:
+    try:
+        return float((os.environ.get("ORCHESTRA_YT_DAILY_MIN") or "480").strip())
+    except ValueError:
+        return 480.0
+
+
+def share_used() -> dict:
+    """오늘 무리마다 본 영상 분 + 하루 몫."""
+    used = {g: 0.0 for g in SHARE_GROUPS}
+    for r in _q("SELECT area, COALESCE(duration_min, 0) AS m FROM yt_notes WHERE done_at >= ?", (datetime.now().strftime("%Y-%m-%d 00:00:00"),)):
+        used[share_group(r["area"])] += float(r["m"] or 0)
+    cap = daily_minutes() / 2
+    return {"used": {g: round(v, 1) for g, v in used.items()}, "cap_each": cap, "daily": daily_minutes(),
+            "full": [g for g, v in used.items() if v >= cap]}
+
+
+def _share_ok(area: Optional[str], waiting_groups: set) -> bool:
+    s = share_used()
+    g = share_group(area)
+    if g not in s["full"]:
+        return True
+    other = [x for x in SHARE_GROUPS if x != g][0]
+    return datetime.now().hour >= SHARE_LEFTOVER_HOUR and other not in waiting_groups and other not in s["full"]
+
+
 def claim_next() -> Optional[dict]:
     c = _conn()
     try:
         with c:
-            r = c.execute("SELECT * FROM yt_notes WHERE state = '대기' AND (next_try IS NULL OR next_try <= ?) "
-                          "ORDER BY (channel_ref IS NOT NULL), id LIMIT 1",   # 병철이 직접 넣은 것 먼저, 채널 구독은 뒤에
-                          (_now(),)).fetchone()
+            rows = c.execute("SELECT * FROM yt_notes WHERE state = '대기' AND (next_try IS NULL OR next_try <= ?) "
+                             "ORDER BY (channel_ref IS NOT NULL), id LIMIT 60",   # 병철이 직접 넣은 것 먼저, 채널 구독은 뒤에
+                             (_now(),)).fetchall()
+            waiting = {share_group(x["area"]) for x in rows}
+            r = next((x for x in rows if _share_ok(x["area"], waiting)), None)   # 오늘 몫을 다 쓴 무리는 건너뜀
             if not r:
                 return None
             c.execute("UPDATE yt_notes SET state = '도는 중', tries = tries + 1, updated_at = ? WHERE id = ?", (_now(), r["id"]))
@@ -802,7 +843,7 @@ def listing(area: Optional[str] = None, q: Optional[str] = None, ticker: Optiona
         x["lenses"] = L.brief_of_note(r["id"])
         items.append(x)
     busy = any(r["state"] in ("대기", "도는 중") or any(l["state"] in ("대기", "도는 중") for l in r["lenses"]) for r in items)
-    return {"items": items, "areas": AREAS, "counts": counts, "ready": ok, "why": why, "busy": busy}
+    return {"items": items, "areas": AREAS, "counts": counts, "ready": ok, "why": why, "busy": busy, "share": share_used()}
 
 
 def set_note(nid: int, note: Optional[str] = None, area: Optional[str] = None) -> dict:

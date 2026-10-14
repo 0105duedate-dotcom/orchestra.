@@ -1,6 +1,8 @@
-# 레퍼런스(reference) — 화면 배치·이미지 모음·단상·영화 게시물·인스타 두 겹
+# 레퍼런스(reference) — 화면 배치·카드뉴스 자료(옛 영화 게시물)·카드뉴스 그림·이미지 모음·단상·인스타 두 겹
 (CLAUDE.md 에서 옮긴 세부 — 2026-10-14 토큰 절약. 이 모듈의 세부를 바꾸면 여기에 적는다)
 
+- reference 화면 배치 v32(2026-10-14): 카드뉴스 = 카드뉴스 자료(filmposts)·이미지 모음·유튜브 요약 / 자료함 = 단상·영어 에세이(보관)·주제 색인·저장한 조합·주제 지도·인스타 게시물·내용 연결 /
+  기록 = 판단 사슬. 초고·문체 장부는 메뉴에서 뺌(#r-drafts·#r-style 칸과 ref_drafts 코드는 남음). 처음 들어오면 '카드뉴스 자료'. 아래 줄은 그 전(v29) 배치.
 - reference 화면 배치(병철 요청 2026-10-11): 왼쪽 목록(nav#r-views.rside, 무리: 영어 에세이 공장 = 영어 에세이·초고·문체 장부 / 인스타그램(Meta) = 게시물·내용 연결 /
   카드뉴스 = 영화 게시물(v30)·이미지 모음(v28) / 자료 = 유튜브 요약(v29) / 엮기 = 주제 색인·저장한 조합·주제 지도 / 기록 = 판단 사슬) + 오른쪽 화면(.rmain). 처음 들어오면 '영어 에세이'(reference.js view 기본값).
 - 이미지 모음(v28, 병철 요청 2026-10-11 '인스타그램·카드뉴스에 자주 쓰는 배경 이미지, 글 주제·내용과 맞아떨어지는 이미지를 모으는 파이프라인'):
@@ -144,3 +146,27 @@
     병철은 화면에서: 조합 카드 [초고 요청]/[초고 보기], 두 칸(Claude 초고 | 내가 고친 글) 나란히, 글자 골라 메모, 저장·다 고침·다시 써 줘·보관, 비교,
     문체 장부(규칙 켜기/끄기·직접 적기, 버릇 숫자, 자주 바꾼 말, 추이)
     MCP: draft_plan, get_draft, save_draft, style_profile, style_diff, add_style_rule, reinforce_style_rule, mark_style_reviewed
+
+## v32 카드뉴스 자료 (병철 요청 2026-10-14)
+병철의 말: '결국 내가 만들고 싶은 것은 인스타그램 카드뉴스야. 배경사진, 글, 음악이 필요해. 글의 구조는 영화로 시작해서 비슷한 주제의 애니, 책(철학 혹은 인문학)
+… 인디음악에서 시작해서 비슷한 주제인 서정적인 시, 소설, 산문 등의 문학으로 끝맺을 수도 있어. 네가 도와줘야 하는 것은 내가 글을 쓸 수 있도록 … 자세한 설명 … 그에 걸맞는
+이미지(인공지능 느낌이 나지 않는)를 찾는 거야. 초고 같은 것은 필요없어. LLM 들 전부 이 정보를 찾도록 다시 구축해줘.'
+- 영화 게시물 → '카드뉴스 자료'. 표 ref_filmposts 는 그대로 + 칸 seed_kind(영화·음악, 기본 영화)·seed_artist·dossier(JSON)·links(JSON) — _conn 이 ALTER 로 한 번 더함(옛 자료 보존).
+- 단계 STEPS = 조사 → 영상 기다림 → 엮기 → 음악·이미지 → 끝. 옛 이름 LEGACY_STEPS(구성→엮기, 초고→끝). 초고 단계(DRAFT_GUIDE·_step_draft)는 지움 — AI 는 글을 쓰지 않음.
+- RULES 9개(목적·시작점·영화 설명·음악 설명·엮기·인용과 저작권·이미지(AI 금지)·배경음악·조사) — rules_text() 를 Gemini·AI 대화(engine·ai_engine)·MCP 가 모두 읽음.
+- 조사: 영화 = RESEARCH_PROMPT(작품 정보·반응·생각할 거리·평론·의도) / 음악 = RESEARCH_PROMPT_MUSIC(곡·가수 위키·인터뷰 영상, 가사 원문 금지).
+- 엮기(_step_link): LINK_PROMPT(영화) — dossier{overview, plot, plot_spoiler, scenes[], context, reception, intent} + links(애니 1~3 · 책(철학)/책(인문학) 1~3, 필요하면 문학)
+  / LINK_PROMPT_MUSIC — dossier{overview, artist, album, lyrics_reading(원문 없이), sound, intent, reception} + links(시·소설·산문 2~4, 저작권 끝난 시만 몇 행 인용).
+  link = {kind, title, title_en, creator, year, where_to_read, about, meet, differ, quote, original, translator, where, summary, confidence, for_card}. 애니 말고는 verify_books 로 원문 확인.
+  + music 후보 + photo_keywords(실제 사진 검색어).
+- 음악·이미지(_step_media): 곡 확인(check_song) + 공식 가사 페이지 lyrics_links(벅스·멜론·지니·바이브 곡 쪽을 웹 검색으로 — 가사는 옮기지 않음).
+  그림: 영화 = 포스터(위키)·예고편 장면 / 음악 = 앨범 1200px·곡 영상 장면·가수 사진(위키) / 엮은 작품 = 애니·영화 포스터(work_poster)·책 표지·작가 사진(link=작품 제목) /
+  분위기 '사진' = images.collect(queries=photo_keywords) 에서 fit≥5·ai_like=0 만. images.py: Openverse category=photograph, AI_WORDS 로 AI 그림 거름, 판정에 ai_like(같으면 fit≤1).
+- check_rules: 설명 빈칸 · 엮기 종류(영화=애니+철학/인문학 책, 음악=시·소설·산문) · 인용 확인 · 음악 · 가사 링크 · 그림 · 사진.
+- daily(run_day 의 유일한 일 — 에세이 모으기 멈춤): 후보 < 4 면 suggest(6, '섞어' 영화+인디음악, 음악은 check_song 으로 실재 확인), 진행 중이 없으면 영화·음악 번갈아 하나 시작.
+- API: POST /filmposts {film, year, note, seed_kind, artist} · POST suggest {kind 섞어·영화·음악·최신·고전} · redo {step 조사·엮기·음악·이미지}.
+  MCP: filmpost_rules · list/get_filmpost · start_filmpost(seed_kind, artist) · save_filmpost_part(questions·links·music·dossier·title, books→links) · check_quote · redo_filmpost · render_cardnews.
+- 카드뉴스 그림 v32(cardnews.py · ref_cardnews.js): 초고 대신 병철이 쓴 카드. 처음 열면 skeleton(p) = 표지 → 생각(쓸 거리 = 생각할 거리) → 엮은 작품마다 한 장(인용 있으면 '인용' 틀,
+  쓸 거리 = about·meet·differ) → 음악 → 마무리, 머리말·본문 빈칸. 설정 ref_filmpost_cards.settings = {v:32, cards:[{tpl, head, body, img, link, pos, dim, spoiler, hint}], caption, hashtags, handle, credits}
+  (v31 의 초고 기준 설정은 버림). 글이 빈 '글'·'마무리' 카드는 안 그림(rendered.index = 그린 카드 번호). 인용 틀 = links[link].quote(확인된 번역) + 표지 + 병철 본문은 해설.
+  작업대: 카드 더하기·빼기·옮기기·틀·인용 작품·배경·위치·어둡게·스포일러, 캡션·해시태그 직접 씀 → 저장/그리기 → 완성 캡션(캡션+배경음악+해시태그+그림 출처) 복사·zip·드라이브.
