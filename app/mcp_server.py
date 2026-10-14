@@ -891,9 +891,10 @@ def check_quote(
     author: Annotated[str, Field(description="저자 (영어 이름을 괄호로 함께)")],
 ) -> dict:
     """인용이 실제로 그 책에 있는지 확인 (영화 게시물 규칙 ③): 구텐베르크 전문 → 웹 검색으로 찾은 글 본문에서 원문 조각을 찾는다.
-    책 인용을 save_filmpost_part 로 넣기 전에 써 본다. found=False 면 인용 대신 요지로 쓰거나 다른 대목을 찾는다. 1분쯤 걸릴 수 있음."""
+    책 인용을 save_filmpost_part 로 넣기 전에 써 본다. 여기선 빠른 확인(웹 검색 한 번·글 3편) — found=False 여도 save_filmpost_part 로 넣으면
+    서버가 구텐베르크 전문까지 다시 확인한다(check 대기 → 확인됨/못 찾음). 원문 앞부분을 정확히 줄수록 잘 찾는다."""
     log: list = []
-    v = ref_film.verify_quote(original, title, author, log)
+    v = ref_film.verify_quote(original, title, author, log, quick=True)
     return {"found": bool(v), **(v or {}), "log": log}
 
 

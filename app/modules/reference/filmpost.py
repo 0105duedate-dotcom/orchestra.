@@ -603,7 +603,7 @@ def _page_text(url: str) -> str:
     """확인용으로 페이지 글자 전부(본문 뽑기 없이 태그만 지움 — 인용이 옆 칸·각주에 있어도 찾게). HTML·글자 문서만."""
     import html as H
     import httpx
-    r = httpx.get(url, headers={"User-Agent": _BROWSER_UA, "Accept-Language": "en,ko;q=0.8"}, timeout=20, follow_redirects=True)
+    r = httpx.get(url, headers={"User-Agent": _BROWSER_UA, "Accept-Language": "en,ko;q=0.8"}, timeout=12, follow_redirects=True)
     if r.status_code >= 400:
         raise FilmError(f"응답 {r.status_code}")
     ct = r.headers.get("content-type", "")
@@ -614,44 +614,50 @@ def _page_text(url: str) -> str:
     return H.unescape(re.sub(r"<[^>]+>", " ", t))
 
 
-def verify_quote(original: str, title: str, author: str, log: Optional[list] = None) -> Optional[dict]:
-    """원문 조각이 실제 글에 있는지. 있으면 {url, how}. log 에 단계마다 무엇을 봤는지 남김."""
+def _web_find(original: str, wins: list[str], start: int, tried: set, log: list, pages: int = 4) -> Optional[dict]:
+    ph = _phrase(original, 8, start)
+    if len(ph) < 15:
+        return None
+    before = len(_WEB_LOG)
+    hits = web_search(f"\"{ph}\"", 8)
+    log.append(f"검색 \"{ph[:40]}\": {len(hits)}건 ({'; '.join(_WEB_LOG[before:])[:120]})")
+    for h in hits[:pages]:
+        if h["url"] in tried:
+            continue
+        tried.add(h["url"])
+        if h.get("snippet") and any(w in _qnorm(h["snippet"]) for w in wins):
+            return {"url": h["url"], "how": "웹 검색 결과 글"}
+        try:
+            text = _qnorm(_page_text(h["url"]))
+        except Exception as e:   # noqa: BLE001
+            log.append(f"읽기 실패 {urllib.parse.urlparse(h['url']).netloc}: {str(e)[:50]}")
+            continue
+        if any(w in text for w in wins):
+            return {"url": h["url"], "how": "웹 글 본문"}
+        log.append(f"{urllib.parse.urlparse(h['url']).netloc}: 본문 {len(text)}자에 없음")
+    return None
+
+
+def verify_quote(original: str, title: str, author: str, log: Optional[list] = None, quick: bool = False) -> Optional[dict]:
+    """원문 조각이 실제 글에 있는지. 있으면 {url, how}. 순서: 웹 검색(앞 8단어) → 구텐베르크 전문 → 웹 검색(가운데 8단어).
+    quick=True(MCP — 노트북 연결이 60초에 끊김)면 웹 검색 한 번·글 3편만. log 에 단계마다 무엇을 봤는지."""
     log = log if log is not None else []
     wins = _windows(original)
     if not wins:
         log.append("원문이 너무 짧음")
         return None
+    tried: set = set()
+    v = _web_find(original, wins, 0, tried, log, pages=3 if quick else 4)
+    if v or quick:
+        return v
     if not _has_hangul(original):
         g = _gutenberg_text(title, author, log)
         if g:
             if any(w in _qnorm(g[1]) for w in wins):
                 return {"url": g[0], "how": "구텐베르크 원문 전문"}
             log.append("구텐베르크 전문에는 없음(다른 번역본)")
-    tried = set()
     n_words = len(re.findall(r"[A-Za-zÀ-ÿ'’]+|[가-힣]+", original))
-    for start in dict.fromkeys((0, max(0, n_words // 2 - 4))):
-        ph = _phrase(original, 8, start)
-        if len(ph) < 15:
-            continue
-        before = len(_WEB_LOG)
-        hits = web_search(f"\"{ph}\"", 8)
-        log.append(f"검색 \"{ph[:40]}\": {len(hits)}건 ({'; '.join(_WEB_LOG[before:])[:120]})")
-        for h in hits[:5]:
-            if h["url"] in tried:
-                continue
-            tried.add(h["url"])
-            if h.get("snippet") and any(w in _qnorm(h["snippet"]) for w in wins):
-                return {"url": h["url"], "how": "웹 검색 결과 글"}
-            try:
-                text = _qnorm(_page_text(h["url"]))
-            except Exception as e:   # noqa: BLE001
-                log.append(f"읽기 실패 {urllib.parse.urlparse(h['url']).netloc}: {str(e)[:50]}")
-                continue
-            if any(w in text for w in wins):
-                return {"url": h["url"], "how": "웹 글 본문"}
-            log.append(f"{urllib.parse.urlparse(h['url']).netloc}: 본문 {len(text)}자에 없음")
-        time.sleep(0.5)
-    return None
+    return _web_find(original, wins, max(1, n_words // 2 - 4), tried, log)
 
 
 REPAIR_PROMPT = """책 『{title}』({author})에서 아래 생각할 거리와 이어지는 실제 대목을 2~3개 찾아라. 구글 검색으로 확인한 대목만.
