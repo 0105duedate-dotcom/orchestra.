@@ -358,7 +358,7 @@ def _download(video_id: str, a: float, b: float, work: Path) -> Path:
         raise ReelError("yt-dlp 가 없습니다 — [업데이트 적용]을 한 번 눌러 패키지를 깔아 주세요") from None
     lo, hi = max(0.0, a - 1.0), b + 1.0
     opts = {"format": "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*[height<=1080]+ba/b",
-            "outtmpl": str(work / "src.%(ext)s"), "download_ranges": download_range_func(None, [(lo, hi)]),
+            "outtmpl": str(work / "src.%(format_id)s.%(ext)s"), "download_ranges": download_range_func(None, [(lo, hi)]),
             "force_keyframes_at_cuts": True, "ffmpeg_location": _ffmpeg(), "merge_output_format": "mp4",
             "quiet": True, "no_warnings": True, "noprogress": True, "noplaylist": True}
     url = f"https://www.youtube.com/watch?v={video_id}"
@@ -367,7 +367,17 @@ def _download(video_id: str, a: float, b: float, work: Path) -> Path:
         opts["js_runtimes"] = {"deno": {"path": deno.find_deno_bin()}}
     except Exception:   # noqa: BLE001
         pass
-    tries = [({}, opts["format"]), ({}, "b[ext=mp4]/b"),
+    def video_file():
+        for f in sorted(work.glob("src*"), key=lambda p: p.stat().st_size, reverse=True):
+            if f.suffix.lower() in (".part", ".ytdl"):
+                continue
+            pr = subprocess.run([_ffmpeg(), "-nostdin", "-hide_banner", "-i", str(f)], capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if "Video:" in (pr.stderr or ""):
+                return f
+        return None
+
+    tries = [({}, opts["format"]), ({}, "bv*[vcodec!=none][height<=1080]+ba/b[vcodec!=none]"),
              ({"extractor_args": {"youtube": {"player_client": ["tv", "web_safari"]}}}, "bv*[height<=1080]+ba/b"),
              ({"extractor_args": {"youtube": {"player_client": ["android_vr"]}}}, "bv*[height<=1080]+ba/b"),
              ({"extractor_args": {"youtube": {"player_client": ["mweb"]}}}, "18/b")]
@@ -376,18 +386,19 @@ def _download(video_id: str, a: float, b: float, work: Path) -> Path:
         try:
             with yt_dlp.YoutubeDL({**opts, **extra, "format": fmt}) as y:
                 y.download([url])
-            if list(work.glob("src.*")):
+            if video_file():
                 break
+            errs.append(f"{fmt}: 영상 없이 소리만 받음")
         except Exception as e:   # noqa: BLE001
             errs.append(re.sub(r"^ERROR:\s*", "", str(e))[:140])
-            for f in work.glob("src.*"):
-                f.unlink(missing_ok=True)
+        for f in work.glob("src*"):
+            f.unlink(missing_ok=True)
     else:
         raise ReelError("유튜브에서 받지 못했습니다 — " + " / ".join(dict.fromkeys(errs))[:400] + " (pip install -U yt-dlp 로 올리면 풀릴 때가 많음)")
-    got = sorted(work.glob("src.*"), key=lambda p: p.stat().st_size, reverse=True)
+    got = video_file()
     if not got:
         raise ReelError("받은 영상 파일이 없습니다")
-    return got[0]
+    return got
 
 
 def _build(r: dict) -> str:
@@ -446,6 +457,8 @@ def get(rid: int) -> dict:
 
 
 def listing(fid: int) -> dict:
+    _x("UPDATE ref_filmpost_reels SET state = '실패', error = '중간에 멈췄습니다 (서버·앱을 다시 켜는 사이) — [다시] 를 눌러 주세요' "
+       "WHERE state IN ('만드는 중', '대기') AND created_at < datetime('now', 'localtime', '-15 minutes')")
     rows = _q("SELECT * FROM ref_filmpost_reels WHERE fid = ? ORDER BY id DESC", (fid,))
     for x in rows:
         x["opts"] = json.loads(x.get("opts") or "{}")
