@@ -7,5 +7,6 @@ httpx
 python-docx
 claude-agent-sdk
 pillow
-yt-dlp
+yt-dlp[default]
+deno
 imageio-ffmpeg

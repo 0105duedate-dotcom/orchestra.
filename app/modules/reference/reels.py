@@ -351,19 +351,28 @@ def _download(video_id: str, a: float, b: float, work: Path) -> Path:
             "force_keyframes_at_cuts": True, "ffmpeg_location": _ffmpeg(), "merge_output_format": "mp4",
             "quiet": True, "no_warnings": True, "noprogress": True, "noplaylist": True}
     url = f"https://www.youtube.com/watch?v={video_id}"
-    last = None
-    for fmt in (opts["format"], "b[ext=mp4]/b", "18/b"):   # 고화질 형식이 막히면(유튜브 쪽 변화) 합쳐진 한 파일로
+    try:   # 유튜브는 이제 영상 주소를 풀 때 자바스크립트가 필요 — pip 'deno' 가 실행기를 함께 깔아 줌 (yt-dlp[default] 의 풀이 스크립트와 함께)
+        import deno
+        opts["js_runtimes"] = {"deno": {"path": deno.find_deno_bin()}}
+    except Exception:   # noqa: BLE001
+        pass
+    tries = [({}, opts["format"]), ({}, "b[ext=mp4]/b"),
+             ({"extractor_args": {"youtube": {"player_client": ["tv", "web_safari"]}}}, "bv*[height<=1080]+ba/b"),
+             ({"extractor_args": {"youtube": {"player_client": ["android_vr"]}}}, "bv*[height<=1080]+ba/b"),
+             ({"extractor_args": {"youtube": {"player_client": ["mweb"]}}}, "18/b")]
+    errs = []
+    for extra, fmt in tries:   # 형식·접속 방식을 바꿔 가며 (유튜브 쪽 변화에 견디게)
         try:
-            with yt_dlp.YoutubeDL({**opts, "format": fmt}) as y:
+            with yt_dlp.YoutubeDL({**opts, **extra, "format": fmt}) as y:
                 y.download([url])
             if list(work.glob("src.*")):
                 break
         except Exception as e:   # noqa: BLE001
-            last = e
+            errs.append(re.sub(r"^ERROR:\s*", "", str(e))[:140])
             for f in work.glob("src.*"):
                 f.unlink(missing_ok=True)
     else:
-        raise ReelError(f"유튜브에서 받지 못했습니다 — {str(last)[:200]} (pip install -U yt-dlp 로 올리면 풀릴 때가 많음)") from None
+        raise ReelError("유튜브에서 받지 못했습니다 — " + " / ".join(dict.fromkeys(errs))[:400] + " (pip install -U yt-dlp 로 올리면 풀릴 때가 많음)")
     got = sorted(work.glob("src.*"), key=lambda p: p.stat().st_size, reverse=True)
     if not got:
         raise ReelError("받은 영상 파일이 없습니다")
