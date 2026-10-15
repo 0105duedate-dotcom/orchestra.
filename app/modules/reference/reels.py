@@ -263,6 +263,8 @@ def _ffmpeg() -> str:
             shutil.copy2(src, dst)
             if os.name != "nt":
                 dst.chmod(0o755)
+        if str(dst.parent) not in os.environ.get("PATH", "").split(os.pathsep):   # yt-dlp 의 '구간만 받기' 검사는 PATH 에서 찾음
+            os.environ["PATH"] = str(dst.parent) + os.pathsep + os.environ.get("PATH", "")
         return str(dst)
     except Exception:   # noqa: BLE001
         exe = shutil.which("ffmpeg")
