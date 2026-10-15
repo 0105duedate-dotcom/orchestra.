@@ -127,7 +127,7 @@
     const cnt = (k) => by[k] || 0;
     $("es-status").innerHTML = `<span class="lbl">상태</span>` + [["", "모두"], ...STATUSES.map(k => [k, `${k} ${cnt(k)}`])]
       .map(([v, t]) => `<button type="button" data-v="${v}" aria-pressed="${fStatus === v}">${esc(t)}</button>`).join("");
-    $("es-list").innerHTML = d.essays.length ? `<div class="tscroll"><table class="ftable estable"><thead><tr><th>상태</th><th>글</th><th>매체</th><th>주제 (Jev)</th><th>깊이</th><th>글감 적합</th><th></th></tr></thead><tbody>
+    keepUI($("es-list"), d.essays.length ? `<div class="tscroll"><table class="ftable estable"><thead><tr><th>상태</th><th>글</th><th>매체</th><th>주제 (Jev)</th><th>깊이</th><th>글감 적합</th><th></th></tr></thead><tbody>
       ${d.essays.map(e => `<tr data-eid="${e.id}">
         <td><span class="badge es-${esc(e.status)}">${esc(e.status)}</span></td>
         <td><a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.title)}</a><br><span class="tiny">${esc(e.site || "")}${e.author ? ` · ${esc(e.author)}` : ""}${e.words ? ` · ${e.words.toLocaleString()}단어` : ""}${e.keep_p != null ? ` · 담을 만함 ${pct(e.keep_p)}` : ""}${e.error ? ` · <span class="warn">${esc(e.error)}</span>` : ""}</span></td>
@@ -136,8 +136,8 @@
         <td>${bar(e.depth)}</td><td>${bar(e.fit)}</td>
         <td>${e.status === "건너뜀" || e.status === "끊김" ? `<button type="button" class="mini" data-back="${e.id}">다시 분류</button>`
              : e.status !== "건너뜀" ? `<button type="button" class="mini" data-skip="${e.id}">건너뛰기</button>` : ""}</td></tr>`).join("")}
-      </tbody></table></div>` : `<p class="tiny">아직 모은 글이 없습니다 — [① 모으기]를 누르거나 내일 아침 자동 작업을 기다리세요.</p>`;
-    $("es-runs").innerHTML = (s.runs || []).length ? `<ol class="esruns">${s.runs.map(runLine).join("")}</ol>` : `<p class="tiny">아직 없습니다.</p>`;
+      </tbody></table></div>` : `<p class="tiny">아직 모은 글이 없습니다 — [① 모으기]를 누르거나 내일 아침 자동 작업을 기다리세요.</p>`);
+    keepUI($("es-runs"), (s.runs || []).length ? `<ol class="esruns">${s.runs.map(runLine).join("")}</ol>` : `<p class="tiny">아직 없습니다.</p>`);
     clearTimeout(timer);
     if (shown) timer = setTimeout(() => load().catch(() => {}), job.step ? 2500 : 30000);
     return d;

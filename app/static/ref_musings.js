@@ -96,7 +96,7 @@
     $("mu-info").textContent = `${list.total}편 · ${list.chars.toLocaleString()}자`;
     $("mu-count").textContent = q || tag ? `${list.items.length}편 찾음` : `${list.total}편`;
     $("mu-tagbar").innerHTML = (list.tags || []).map(([t, n]) => `<button type="button" data-tag="${esc(t)}" aria-pressed="${t === tag}">#${esc(t)} <span class="tiny">${n}</span></button>`).join("");
-    $("mu-list").innerHTML = list.items.length ? list.items.map(m => `
+    keepUI($("mu-list"), list.items.length ? list.items.map(m => `
       <div class="mucard${sel.has(m.id) ? " on" : ""}" data-id="${m.id}">
         <div class="row">
           <label class="tiny"><input type="checkbox" data-sel="${m.id}"${sel.has(m.id) ? " checked" : ""}> 이어 쓰기</label>
@@ -107,7 +107,7 @@
             <button type="button" class="mini danger" data-del="${m.id}">지우기</button></span>
         </div>
         <div class="mubody">${esc(m.body)}</div>
-      </div>`).join("") : `<p class="tiny">${q || tag ? "찾는 단상이 없습니다." : "아직 단상이 없습니다 — 위에 써 보세요."}</p>`;
+      </div>`).join("") : `<p class="tiny">${q || tag ? "찾는 단상이 없습니다." : "아직 단상이 없습니다 — 위에 써 보세요."}</p>`);
     const n = sel.size;
     $("mu-sel").textContent = n ? `이어 쓸 단상 ${n}편: ${[...sel].map(i => "#" + i).join(" ")}` : "";
   }

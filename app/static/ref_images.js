@@ -178,8 +178,8 @@
     const unscored = data.items.filter(x => x.fit == null);
     $("im-count").textContent = `${data.items.length}장${unscored.length ? ` (점수 없음 ${unscored.length})` : ""}`;
     $("im-rejudge").hidden = !(unscored.length && fTopic);
-    $("im-grid").innerHTML = data.items.length ? data.items.map(card).join("")
-      : `<p class="tiny">아직 모은 그림이 없습니다. 위에서 주제를 고르고 [모으기]를 누르세요.</p>`;
+    keepUI($("im-grid"), data.items.length ? data.items.map(card).join("")
+      : `<p class="tiny">아직 모은 그림이 없습니다. 위에서 주제를 고르고 [모으기]를 누르세요.</p>`);
     if (data.job?.running) { $("im-job").innerHTML = jobLine(data.job); $("im-go").disabled = true; clearTimeout(timer); if (shown) timer = setTimeout(poll, 4000); }
   }
 

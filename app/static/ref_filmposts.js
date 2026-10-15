@@ -9,7 +9,6 @@
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
   const BASE = "/api/references/filmposts";
   let inited = false, shown = false, timer = null, data = null, openId = null, busyMsg = "";
-  const moreOpen = new Set();   // 바탕 자료를 펼쳐 둔 자료 (다시 그려도 펼친 채로)
 
   async function api(url, opts = {}) {
     const res = await fetch(url, { ...opts, headers: opts.body ? { "Content-Type": "application/json" } : undefined,
@@ -234,7 +233,7 @@
 
   function render() {
     if (!data) return;
-    $("fp-rules").innerHTML = data.rules.map(r => `<li><b>${esc(r.title.replace(/^\d+\.\s*/, ""))}</b> — ${esc(r.rule)}</li>`).join("");
+    keepUI($("fp-rules"), data.rules.map(r => `<li><b>${esc(r.title.replace(/^\d+\.\s*/, ""))}</b> — ${esc(r.rule)}</li>`).join(""));
     const c = data.counts ?? {};
     $("fp-info").textContent = `진행 중 ${c["진행 중"] ?? 0} · 완성 ${c["완성"] ?? 0} · 채택 ${c["채택"] ?? 0} · 후보 ${c["후보"] ?? 0}`
       + (data.can?.gemini ? "" : ` — ${data.can?.why ?? "Gemini 키 없음"}`);
@@ -245,18 +244,9 @@
     const main = items.filter(p => p.state !== "후보" && p.state !== "보관");
     const cands = items.filter(p => p.state === "후보");
     const kept = items.filter(p => p.state === "보관");
-    const act0 = document.activeElement, keep = {};
-    document.querySelectorAll("#fp-list textarea[id^=fp-chat-q-]").forEach(t => { keep[t.id] = [t.value, t === act0, t.selectionStart]; });
-    $("fp-list").innerHTML = (main.length ? main.map(post).join("") : `<div class="panel empty"><b>아직 자료가 없습니다</b>영화 제목이나 인디음악(곡·가수)을 적거나 후보를 받아 시작하세요.</div>`)
+    keepUI($("fp-list"), (main.length ? main.map(post).join("") : `<div class="panel empty"><b>아직 자료가 없습니다</b>영화 제목이나 인디음악(곡·가수)을 적거나 후보를 받아 시작하세요.</div>`)
       + (cands.length ? `<div class="panel" data-fold="fp-cands"><div class="row"><b class="ptitle">후보</b><span class="tiny">${cands.length}개 · Gemini 가 구글 검색으로 추천 (음악은 실제로 있는 곡만)</span></div>${cands.map(candidate).join("")}</div>` : "")
-      + (kept.length ? `<details class="panel"><summary class="tiny">보관 ${kept.length}개</summary>${kept.map(post).join("")}</details>` : "");
-    for (const [id, [v, focus, pos]] of Object.entries(keep)) {   // 몇 초마다 다시 그려도 쓰던 질문이 지워지지 않게
-      const t = document.getElementById(id);
-      if (!t) continue;
-      t.value = v;
-      if (focus) { t.focus(); try { t.setSelectionRange(pos, pos); } catch { /* */ } }
-    }
-    document.querySelectorAll("#fp-list details.fp-more").forEach(d => { if (moreOpen.has(d.closest("[data-card]")?.dataset.card)) d.open = true; });
+      + (kept.length ? `<details class="panel"><summary class="tiny">보관 ${kept.length}개</summary>${kept.map(post).join("")}</details>` : ""));   // keepUI: 같으면 안 그림, 다르면 펼친 칸·쓰던 글·스크롤 유지 (keepui.js)
   }
 
   async function load() {
@@ -299,12 +289,7 @@
     $("fp-list").addEventListener("keydown", (e) => {
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target.id?.startsWith("fp-chat-q-")) { e.preventDefault(); sendChat(Number(e.target.id.slice(10))); }
     });
-    $("fp-list").addEventListener("toggle", (e) => {
-      const d = e.target;
-      if (!d.classList?.contains("fp-more")) return;
-      const id = d.closest("[data-card]")?.dataset.card;
-      if (id) d.open ? moreOpen.add(id) : moreOpen.delete(id);
-    }, true);
+
     $("fp-seed").onchange = () => {
       const music = $("fp-seed").value === "음악";
       $("fp-artist").hidden = !music;

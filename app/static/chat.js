@@ -405,7 +405,7 @@
     flushLin(); endRun(); closeMulti();
     const liveSingle = live.filter(r => !(byTurn[r.turn_id]?.length > 1));
     for (const r of liveSingle) if (!msgs.some(m => m.run_id === r.id && m.meta?.streaming)) { if (mixed && !msgs.some(m => m.run_id === r.id)) out.push(whoHead(r)); out.push(thinking()); }
-    $("ch-log").innerHTML = out.join("") || EXAMPLES;
+    keepUI($("ch-log"), out.join("") || EXAMPLES);   // 답이 흐르는 동안에도 펼친 도구 칸·선택 유지
     if (stick) $("ch-log").scrollTop = $("ch-log").scrollHeight;
     drawApprovals();
   }

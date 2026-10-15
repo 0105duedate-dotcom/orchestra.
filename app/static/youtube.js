@@ -276,8 +276,13 @@
       const sh = d.share;   // v32: 하루 몫(무료 Gemini 영상 8시간)을 카드뉴스·금융·보험이 반씩
       $(".ytcount").textContent = `${items.length}개` + (sh ? ` · 오늘 본 영상 — 카드뉴스 ${Math.round(sh.used["카드뉴스"])}/${Math.round(sh.cap_each)}분 · 금융·보험 ${Math.round(sh.used["금융·보험"])}/${Math.round(sh.cap_each)}분` : "");
       const list = $(".ytlist");
-      list.innerHTML = items.length ? items.map(r => cardHtml(r, r.id === openId, fArea)).join("")
-        : `<p class="tiny">아직 ${fArea ? `${esc(fArea)} 렌즈가 있는 ` : ""}영상이 없습니다. 위에 주소를 넣고 [요약하기].</p>`;
+      const oldBody = openId ? list.querySelector(`.ytcard[data-id="${openId}"] .ytbody`) : null;   // 펼쳐 읽던 요약은 옮겨 붙임
+      const redrawn = keepUI(list, items.length ? items.map(r => cardHtml(r, r.id === openId, fArea)).join("")
+        : `<p class="tiny">아직 ${fArea ? `${esc(fArea)} 렌즈가 있는 ` : ""}영상이 없습니다. 위에 주소를 넣고 [요약하기].</p>`);
+      if (redrawn && oldBody && oldBody.innerHTML) {
+        const nb = list.querySelector(`.ytcard[data-id="${openId}"] .ytbody`);
+        if (nb) { nb.replaceWith(oldBody); oldBody.hidden = false; }
+      }
       if (openId && items.some(r => r.id === openId)) openDetail(openId, false);
       if (d.busy && el.offsetParent !== null) timer = setTimeout(load, 6000);
     }
@@ -383,7 +388,7 @@
       try {
         const r = await api(`${BASE}/${id}`);
         card._data = r;
-        body.innerHTML = detailHtml(r, picks[id] ?? (fArea && r.lenses?.some(l => l.area === fArea) ? fArea : undefined));
+        keepUI(body, detailHtml(r, picks[id] ?? (fArea && r.lenses?.some(l => l.area === fArea) ? fArea : undefined)));   // 저절로 새로 고쳐도 펼친 칸·스크롤 유지
       } catch (err) { body.innerHTML = `<p class="error">${esc(err.message)}</p>`; }
     }
 
