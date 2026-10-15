@@ -307,9 +307,13 @@
 
     async function loadChannels() {
       try {
-        const d = await api(`${BASE}/channels?${new URLSearchParams({ area: area || "" })}`);
-        $(".ytchsum").textContent = `${d.items.length}개 · ${d.every_h}시간마다 확인 · 오늘 채널 영상 ${d.today}/${d.daily_max}편`;
-        $(".ytchlist").innerHTML = d.items.length ? d.items.map(chanHtml).join("") : `<p class="tiny">아직 구독이 없습니다.</p>`;
+        const d = await api(`${BASE}/channels?${new URLSearchParams({ area: area || "", others: 1 })}`);
+        const oth = d.others ?? [];   // v32.8 다른 분야로 구독한 갈래도 보여 줌 (분야를 바꾸면 사라져 '구독이 없다'처럼 보였음)
+        $(".ytchsum").textContent = `${area ? `이 분야 ${d.items.length}개` : `${d.items.length}개`}${oth.length ? ` · 다른 분야 ${oth.length}개` : ""} · ${d.every_h}시간마다 확인 · 오늘 채널 영상 ${d.today}/${d.daily_max}편`;
+        $(".ytchlist").innerHTML = (d.items.length ? d.items.map(chanHtml).join("")
+            : `<p class="tiny">${area ? `'${esc(area)}'(또는 자동)으로 구독한 채널은 아직 없습니다.` : "아직 구독이 없습니다."}</p>`)
+          + (oth.length ? `<div class="tiny" style="margin-top:8px"><b>다른 분야로 구독한 채널</b> — 이 칸의 요약에는 안 들어옵니다. 여기로 오게 하려면 분야를 '${esc(area)}' 또는 '자동'으로 바꾸세요.</div>`
+              + oth.map(chanHtml).join("") : "");
       } catch (err) { $(".ytchlist").innerHTML = `<p class="error">${esc(err.message)}</p>`; }
     }
 
@@ -414,7 +418,7 @@
     $(".ytchlist").addEventListener("change", async (e) => {
       if (!e.target.matches('[data-chact="area"]')) return;
       const id = e.target.closest("[data-ch]").dataset.ch;
-      try { await api(`${BASE}/channels/${id}`, { method: "PATCH", body: { area: e.target.value } }); $(".ytchmsg").textContent = `분야를 '${e.target.value}'로 — 앞으로 들어오는 영상부터`; }
+      try { await api(`${BASE}/channels/${id}`, { method: "PATCH", body: { area: e.target.value } }); $(".ytchmsg").textContent = `분야를 '${e.target.value}'로 — 앞으로 들어오는 영상부터`; await loadChannels(); }
       catch (err) { $(".ytchmsg").innerHTML = `<span class="error">${esc(err.message)}</span>`; }
     });
     $(".ytchan").addEventListener("toggle", () => { if ($(".ytchan").open) loadChannels(); });

@@ -75,8 +75,8 @@ class ChannelPatch(BaseModel):
 
 
 @router.get("/channels")
-def list_channels(area: str = ""):
-    out = _g(channels.listing, area or None)
+def list_channels(area: str = "", others: int = 0):
+    out = _g(channels.listing, area or None, bool(others))
     out["worker"] = dict(worker.STATE)
     return out
 

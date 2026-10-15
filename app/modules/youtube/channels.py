@@ -359,12 +359,16 @@ def _row(r: dict) -> dict:
     return r
 
 
-def listing(area: Optional[str] = None) -> dict:
-    """분야 칸에서는 그 분야로 고른 갈래 + '자동' 갈래 (자동은 어느 분야로든 들어올 수 있어서)."""
+def listing(area: Optional[str] = None, others: bool = False) -> dict:
+    """분야 칸에서는 그 분야로 고른 갈래 + '자동' 갈래 (자동은 어느 분야로든 들어올 수 있어서).
+    others=True 면 다른 분야로 구독한 갈래도 'others' 로 함께 (v32.8 — 분야를 바꾼 구독이 화면에서 사라져 '구독이 없다'처럼 보이던 문제)."""
     rows = _q("SELECT * FROM yt_channels" + (" WHERE area = ? OR area = ?" if area else "") + " ORDER BY channel_id, enabled DESC, id",
               (area, store.AUTO) if area else ())
-    return {"items": [_row(r) for r in rows], "every_h": CHECK_EVERY_H, "daily_max": DAILY_MAX, "today": today_count(),
-            "sources": SOURCES, "areas": AREA_CHOICES}
+    out = {"items": [_row(r) for r in rows], "every_h": CHECK_EVERY_H, "daily_max": DAILY_MAX, "today": today_count(),
+           "sources": SOURCES, "areas": AREA_CHOICES}
+    if others and area:
+        out["others"] = [_row(r) for r in _q("SELECT * FROM yt_channels WHERE area NOT IN (?, ?) ORDER BY area, channel_id, id", (area, store.AUTO))]
+    return out
 
 
 def get(cid: int) -> dict:
@@ -390,9 +394,11 @@ def add(text: str, area: str = store.AUTO, note: Optional[str] = None, keywords:
     pinfo = playlist_info(pl) if pl else None
     info = resolve(text) if not (pinfo and (playlist_of(text) == pl or not text.strip())) else {
         "channel_id": pinfo["channel_id"], "handle": None, "url": f"https://www.youtube.com/channel/{pinfo['channel_id']}"}
-    have = _q("SELECT id FROM yt_channels WHERE channel_id = ? AND source = ? AND playlist_id = ?", (info["channel_id"], source, pl or ""))
+    have = _q("SELECT id, title, area, enabled FROM yt_channels WHERE channel_id = ? AND source = ? AND playlist_id = ?", (info["channel_id"], source, pl or ""))
     if have:
-        raise store.YtError(f"이미 같은 갈래로 구독했습니다 (#{have[0]['id']})")
+        h = have[0]
+        raise store.YtError(f"이미 구독 중입니다 — '{h['title'] or info['channel_id']}' {SOURCES.get(source, source)} (#{h['id']}, 분야 '{h['area']}'"
+                            + ("" if h["enabled"] else ", 꺼 둠") + "). 아래 구독 목록(다른 분야로 구독한 것 포함)에서 분야를 바꾸거나 켜면 됩니다.")
     backfill = max(0, min(int(backfill or 0), 5))
     row = {"channel_id": info["channel_id"], "source": source, "playlist_id": pl or ""}
     try:

@@ -56,3 +56,8 @@
   share_used = 오늘 done_at 인 영상의 duration_min 합. claim_next·claim_recheck 는 몫이 남은 무리만 고름(_share_ok). 21시 뒤에는 남은 몫을 다른 무리가 써도 됨. listing 에 share.
 - 레퍼런스 렌즈(lenses.py) 다시 씀: 카드뉴스 자료용 — core_idea, subject, explain, scenes, concepts, works(kind), links_to_find, themes, orchestra_themes, quotes, questions_left,
   image_ideas, counter, big_picture. AREA_HINT 레퍼런스도 카드뉴스 자료로. 화면 youtube.js 에 새 칸 이름·오늘 몫 표시(.ytcount).
+
+## v32.8 — 구독 목록이 비어 보이고 구독도 안 되던 문제 (2026-10-15)
+병철 '구독은 아무것도 안되있다고하는데, 정작 구독을 추가하려니 구독이 안되는데?'
+- 원인: 카드뉴스 자료 탭의 유튜브 칸은 분야 '레퍼런스'(+자동) 구독만 보여 줌. 21:15 에 네 갈래(김단테·ARBTY·알상무·위폴)를 모두 '금융'으로 바꾸자 이 칸에서 사라져 '아직 구독이 없습니다'가 됨. 같은 채널을 다시 넣으면 '이미 같은 갈래로 구독했습니다'(400) — 둘이 서로 모순처럼 보였다.
+- 고침: GET /channels?others=1 이면 다른 분야 갈래도 others 로 — 화면은 '다른 분야로 구독한 채널' 아래에 같이 보여 주고 거기서 분야를 바꾸면 바로 옮겨 감. 중복 구독 오류는 채널 이름·갈래·번호·지금 분야·켜짐 여부와 고치는 법을 알려 줌.
