@@ -418,7 +418,7 @@ def _build(r: dict) -> str:
         chain += f";[v0][1:v]overlay=0:0,fps=30,format=yuv420p{fade}[v]"
         name = f"reel_{r['id']}.mp4"
         out = OUT / str(r["fid"]) / name
-        cmd = [_ffmpeg(), "-y", "-ss", f"{offset:.2f}", "-i", str(src), "-i", str(work / "layer.png"),
+        cmd = [_ffmpeg(), "-nostdin", "-y", "-ss", f"{offset:.2f}", "-i", str(src), "-i", str(work / "layer.png"),
                "-filter_complex", chain, "-map", "[v]", "-t", f"{out_dur:.2f}"]
         if opts.get("mute"):
             cmd += ["-an"]
@@ -427,7 +427,7 @@ def _build(r: dict) -> str:
             afade = f"afade=t=in:st=0:d=0.3,afade=t=out:st={max(0.0, out_dur - 0.6):.2f}:d=0.6" if opts.get("fade", True) else "anull"
             cmd += ["-map", "0:a?", "-af", af + afade, "-c:a", "aac", "-b:a", "160k"]
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-movflags", "+faststart", str(out)]
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=600,
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600, stdin=subprocess.DEVNULL,   # MCP 프로세스의 stdin(대화 통로)을 건드리지 않게
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if p.returncode != 0 or not out.exists():
             raise ReelError("영상 만들기 실패 — " + (p.stderr or "")[-300:])
