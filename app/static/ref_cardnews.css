@@ -54,13 +54,22 @@ body.cn-lock { overflow: hidden; }
 .rl-hints { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; line-height: 1.5; }
 .rl-hints li { margin-bottom: 6px; }
 .rl-edit { margin-top: 10px; }
-.rl-pv { margin-top: 8px; max-width: 640px; aspect-ratio: 16 / 9; background: #000; border-radius: 4px; overflow: hidden; }
-.rl-pv iframe { width: 100%; height: 100%; border: 0; }
 .rl-text { margin-top: 8px; }
 .rl-text input[type=text], .rl-text textarea, .rl-edit input[type=text], .rl-edit input[type=url] { background: var(--paper); border: 1px solid var(--line); border-radius: 3px; padding: 4px 6px; font-size: 12.5px; }
 .rl-text input[type=text], .rl-text textarea { width: 100%; margin-top: 3px; }
 .rl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-top: 8px; }
-.rl-reel video, .rl-wait { width: 100%; aspect-ratio: 9 / 16; background: #000; border-radius: 4px; display: block; }
+.rl-reel video, .rl-wait { width: 100%; aspect-ratio: 4 / 5; background: #000; border-radius: 4px; display: block; object-fit: contain; }
 .rl-wait { display: grid; place-items: center; color: #ddd; font-size: 13px; }
 .rl-reel { display: flex; flex-direction: column; gap: 4px; }
 @media (max-width: 640px) { .rl-src { flex-direction: column; } .rl-src > img { width: 100%; } }
+/* v32.6 4:5 구간 화면 */
+.rl-stage { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-start; margin-top: 8px; }
+.rl-main { flex: 1 1 520px; min-width: 0; }
+.rl-vwrap { position: relative; overflow: hidden; border-radius: 4px; background: #000; }
+.rl-vwrap video { width: 100%; display: block; }
+.rl-frame { position: absolute; border: 2px solid #fff; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .45); pointer-events: none; border-radius: 2px; }
+.rl-side { flex: 0 0 auto; text-align: center; }
+.rl-side canvas { width: 216px; height: 270px; background: #000; border-radius: 4px; display: block; }
+.rl-slider input[type=range] { width: 140px; vertical-align: middle; accent-color: var(--pine); }
+.rl-loading { padding: 18px 0; }
+.rl-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }

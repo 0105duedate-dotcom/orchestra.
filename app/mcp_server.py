@@ -968,7 +968,7 @@ def make_reel(
     mute: Annotated[bool, Field(description="소리 끄기 (인스타 앱에서 음악을 붙일 때)")] = True,
     wait: Annotated[bool, Field(description="다 만들 때까지 기다림 (최대 3분)")] = True,
 ) -> dict:
-    """릴스 영상 하나를 만든다 (병철이 화면 '릴스 영상 만들기'에서 하는 것과 같음): 유튜브 구간만 받아 세로 1080×1920 영상 + 글 + 출처 줄.
+    """릴스·게시물 영상 하나를 만든다 (병철이 화면 '릴스 영상 만들기'에서 하는 것과 같음): 유튜브 구간만 고화질로 받아 4:5 1080×1350 영상(가운데를 4:5 로 자름) + 글 + 출처 줄.
     결과는 노트북 data\\reels\\<자료 번호>\\reel_<번호>.mp4. 예고편은 배급사 저작물 — 게시 전 사용 범위는 병철이 확인."""
     import time as _t
     from app.modules.reference import reels

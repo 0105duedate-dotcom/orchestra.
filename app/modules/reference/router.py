@@ -1153,7 +1153,7 @@ def fp_cards_preview(fid: int, m: CardPreviewIn):
     return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
-# ---- 릴스 영상 (v32.5 — reels.py: 예고편 대표 구간 → 세로 1080×1920 영상)
+# ---- 릴스·게시물 영상 (v32.5~6 — reels.py: 예고편 대표 구간 → 4:5 1080×1350 영상)
 
 def _rl(fn, *a, **k):
     from app.modules.reference import reels
@@ -1175,7 +1175,7 @@ class ReelIn(BaseModel):
     video_id: str = Field(max_length=20)
     start: str = Field(max_length=20, description="시작 (1:23 또는 83)")
     end: str = Field(max_length=20, description="끝")
-    opts: dict = Field(default_factory=dict, description="{mode 전체|꽉, mute, fade, credit, band, speed, font, head_size, body_size, color, align, top_head…bot_body}")
+    opts: dict = Field(default_factory=dict, description="{mode 꽉|검은 바탕, crop_x 0~1, crop_y 0~1, zoom 1~3, clip_id, mute, fade, credit, band, speed, font, head_size, body_size, color, align, top_head…bot_body}")
 
 
 @router.get("/filmposts/{fid}/reels")
@@ -1200,6 +1200,31 @@ def fp_reels_find(fid: int):
 def fp_reels_hints(fid: int, m: ReelHintIn):
     from app.modules.reference import reels
     return _rl(reels.suggest, fid, m.video_id)
+
+
+class ReelClipIn(BaseModel):
+    video_id: str = Field(max_length=20)
+    start: str = Field(max_length=20)
+    end: str = Field(max_length=20)
+
+
+@router.post("/filmposts/{fid}/reels/clips", status_code=202)
+def fp_reels_clip(fid: int, m: ReelClipIn):
+    """v32.6 구간 불러오기 — 고른 구간(앞뒤 여유 포함)을 고화질로 받아 둠."""
+    from app.modules.reference import reels
+    return _rl(reels.clip, fid, m.video_id, m.start, m.end)
+
+
+@router.get("/filmposts/{fid}/reels/clips/{cid}")
+def fp_reels_clip_get(fid: int, cid: int):
+    from app.modules.reference import reels
+    return _rl(reels.clip_get, cid)
+
+
+@router.get("/filmposts/{fid}/reels/clips/{cid}/file", include_in_schema=False)
+def fp_reels_clip_file(fid: int, cid: int):
+    from app.modules.reference import reels
+    return FileResponse(_rl(reels.clip_path, cid), media_type="video/mp4", headers={"Cache-Control": "max-age=3600"})
 
 
 @router.post("/filmposts/{fid}/reels", status_code=202)
