@@ -95,7 +95,7 @@
 
   function videoRow(v) {
     const st = v.state ?? (v.error ? "오류" : "?");
-    return `<li><a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.title_ko || v.title)}</a>
+    return `<li>${v.role ? `<span class="badge${v.role === "흐름" ? " fp-pine" : ""}" title="${v.role === "흐름" ? "이야기를 짜는 방식(여는 법·순서·맺는 법)을 게시물·릴스 흐름의 틀로" : v.role === "비하인드" ? "만든 이가 직접 밝힌 이야기" : "장면·상징·결말·주제 해석"}">${esc(v.role)}</span> ` : ""}<a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.title_ko || v.title)}</a>
       <span class="tiny">${esc(v.channel ?? "")} · ${v.minutes ?? "?"}분 · 요약 ${esc(st)}</span>
       ${v.one_line ? `<div class="tiny">${esc(v.one_line)}</div>` : ""}${v.error ? `<div class="tiny error">${esc(v.error)}</div>` : ""}</li>`;
   }
@@ -216,7 +216,9 @@
           <span class="tiny" id="fp-upmsg-${p.id}">내가 따로 저장한 사진을 올리면 카드 배경으로 고를 수 있습니다</span></div>` + (gal ? `<div class="fp-gal">${gal}</div>
           <p class="tiny">'사진'은 Openverse·Wikimedia 의 실제 사진(공개 이용 허락)만, AI 로 만든 그림은 걸러 냈습니다. 나머지는 저작물 — 참고용 사본이니 게시 전에 사용 범위를 확인하세요.
           더 모으려면 <b>이미지 모음</b>에서.</p>` : ""))}
-      ${sec("조사 — 유튜브 해석·리뷰·인터뷰 (유튜브 요약에 저장)", (r.videos ?? []).length && `<ul class="fp-list">${r.videos.map(videoRow).join("")}</ul>`)}
+      ${sec("조사 — 유튜브 해석 · 비하인드 · 흐름 영상 (유튜브 요약에 저장)", `${(r.videos ?? []).length ? `<ul class="fp-list">${r.videos.map(videoRow).join("")}</ul>` : `<p class="tiny">아직 영상이 없습니다.</p>`}
+        ${!p.manual ? `<div class="row" style="gap:6px;flex-wrap:wrap"><button type="button" class="mini" data-morevid="${p.id}">해석·흐름 영상 더 찾기</button>
+          <span class="tiny">해석 = 장면·상징·결말 / 비하인드 = 만든 이의 말 / 흐름 = 이야기를 여는 법·순서·맺는 법 (게시물·릴스 순서의 틀). 요약이 끝나면 [줄글 다시]로 참고 글에 반영.</span></div>` : ""}`)}
       ${sec("조사 — 글", arts && `<ul class="fp-list">${arts}</ul>`)}
       ${sec("근거 주소 (Gemini 구글 검색)", srcs ? `<p class="tiny fp-srcs">${srcs}</p>`
           : (r.at ? `<p class="tiny">이번엔 Gemini 의 구글 검색이 한도에 걸려 근거 주소 없이 정리했습니다 — 인용은 서버가 원문으로 따로 확인합니다.</p>` : ""))}
@@ -343,6 +345,9 @@
         if (to === "채택" && basis === null) return;
         return act(() => api(`${BASE}/${st.dataset.state}`, { method: "PATCH", body: { state: to, basis } }));
       }
+      const mv = t.closest("[data-morevid]");
+      if (mv) return act(async () => { const r = await api(`${BASE}/${mv.dataset.morevid}/videos/more`, { method: "POST" });
+        return r; }, "유튜브에서 해석·흐름 영상을 찾는 중 (20초쯤) — 찾은 영상은 유튜브 요약 대기열로");
       if (rd) return act(() => api(`${BASE}/${rd.dataset.redo}/redo`, { method: "POST", body: { step: rd.dataset.step } }), `${rd.dataset.step} 다시`);
       if (pk) return act(() => api(`${BASE}/${pk.dataset.pick}`, { method: "PATCH", body: { music_pick: Number(pk.dataset.n) } }));
       const rl = t.closest("[data-reels]");

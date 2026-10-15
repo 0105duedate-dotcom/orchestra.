@@ -1026,6 +1026,12 @@ def fp_redo(fid: int, m: FilmRedoIn):
     return _fp(filmpost.redo, fid, m.step)
 
 
+@router.post("/filmposts/{fid}/videos/more")
+def fp_more_videos(fid: int):
+    """v32.9 해석·비하인드·흐름 영상 더 찾기 (유튜브 요약 대기열로)."""
+    return _fp(filmpost.more_videos, fid)
+
+
 class MyImageFile(BaseModel):
     name: str = Field(max_length=300)
     data: str = Field(description="그림 파일 base64 (data: 주소 그대로도 됨)")

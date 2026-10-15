@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import math
 import re
 import threading
 import time
@@ -1386,6 +1387,115 @@ def _seed_artist(p: dict) -> str:
     return (p.get("seed_artist") or (p.get("film") or {}).get("artist") or "").strip()
 
 
+# ---------------------------------------------------------------- 조사 영상 고르기 (v32.9)
+# 병철 2026-10-15 '하나의 게시물 혹은 릴스를 만들 때, 더욱 풍부한 유튜브 리뷰 내지는 해석 영상,
+#   게시물의 구조 흐름을 만드는데 도움이 될 수 있도록 하는 영상을 찾도록 해.'
+# 예전(v30~32.8): 검색어 3개 → 조회수 순 3편. 줄거리 몰아보기·리액션이 조회수로 올라오고, 흐름을 배울 영상은 따로 찾지 않았다.
+# 이제: 역할 셋으로 나눠 찾음 —
+#   해석  = 상징·장면·결말·주제를 파고드는 해석·평론 (2~3편)
+#   비하인드 = 감독·배우·가수가 직접 밝힌 이야기(인터뷰·코멘터리·GV) (1편)
+#   흐름  = 이야기를 잘 짜서 끌고 가는 영상 에세이·강의형 평론 — 어떻게 열고, 어떤 순서로 끌고 가, 어떻게 맺나를 게시물·릴스 흐름의 틀로 (1~2편)
+# 점수 = 역할 말(해석·상징·의미·video essay…) + 길이(8~35분이 가장 좋음) + 조회수(로그, 작게) − 줄거리 몰아보기·리액션·쇼츠·요약.
+# 채널은 겹치지 않게, 합계 길이는 VIDEO_BUDGET 분 안(하루 카드뉴스 영상 몫을 다 쓰지 않게).
+VIDEO_PLAN = {"해석": 3, "비하인드": 1, "흐름": 2}
+VIDEO_TOTAL = 5
+VIDEO_BUDGET = 150      # 한 자료에 쓰는 유튜브 영상 분 (하루 카드뉴스 몫 240분 중)
+_GOOD = {
+    "해석": r"해석|분석|상징|의미|숨은|결말|평론|비평|리뷰|철학|메타포|은유|explained|analysis|meaning|symbolism|ending|review|breakdown",
+    "비하인드": r"인터뷰|감독|코멘터리|GV|비하인드|제작기|메이킹|기자회견|토크|interview|director|commentary|behind|making of|Q&A|press",
+    "흐름": r"영상\s*에세이|에세이|강의|읽기|깊이|이야기|왜|어떻게|video essay|essay|lecture|deep dive|how .* works|why",
+}
+_BAD = r"몰아보기|줄거리\s*요약|결말\s*포함|결말포함|요약본|\d+분\s*요약|리액션|reaction|쇼츠|shorts|#shorts|예고편|trailer|teaser|OST\s*모음|명장면\s*모음|full movie|풀영화"
+ROLE_LOOK = {
+    ("해석", False): "생각할 거리(철학적 질문·현실 비판), 핵심 장면이 무엇을 말하나, 상징·결말 해석, 엮을 만한 애니메이션·철학/인문학 책의 실마리를 눈여겨봄",
+    ("비하인드", False): "감독·배우가 직접 밝힌 의도·제작 맥락·장면 뒤 이야기(누가 어디서 한 말인지)를 눈여겨봄",
+    ("흐름", False): "이 영상이 이야기를 짜는 방식 — 어떻게 열고(첫 질문·장면), 어떤 순서로 끌고 가며(전환·근거), 어떻게 맺나 — "
+                    "카드뉴스·릴스 흐름의 틀로 쓸 수 있게 구간별로 자세히, 그리고 생각할 거리",
+    ("해석", True): "가사가 그리는 장면·감정, 곡의 이야기, 엮을 만한 시·소설·산문의 실마리를 눈여겨봄",
+    ("비하인드", True): "가수가 직접 밝힌 곡·앨범의 이야기(누가 어디서 한 말인지)를 눈여겨봄",
+    ("흐름", True): "이 영상이 곡 이야기를 짜는 방식 — 어떻게 열고, 어떤 순서로 끌고 가며, 어떻게 맺나 — 카드뉴스·릴스 흐름의 틀로 쓸 수 있게 구간별로 자세히",
+}
+
+
+def _video_queries(film: str, artist: str, music: bool, info: dict) -> dict:
+    orig = (info.get("original_title") or info.get("english_title") or "").strip()
+    director = (info.get("director") or "").split("(")[0].strip()
+    if music:
+        return {"해석": [f"{artist} {film} 해석", f"{artist} {film} 가사 의미", f"{artist} 앨범 리뷰"],
+                "비하인드": [f"{artist} 인터뷰", f"{artist} {film} 비하인드"],
+                "흐름": [f"{artist} 음악 이야기", f"{artist} 다큐", f"{artist} 음악 세계 분석"]}
+    q = {"해석": [f"영화 {film} 해석", f"{film} 결말 해석", f"{film} 상징 의미", f"{film} 평론"],
+         "비하인드": [f"{film} 감독 인터뷰", f"{film} GV", f"{film} 비하인드"],
+         "흐름": [f"{film} 영상 에세이", f"{film} 철학", f"{film} 깊이 읽기"]}
+    if orig and _norm(orig) != _norm(film):
+        q["해석"].append(f"{orig} explained ending")
+        q["비하인드"].append(f"{orig} director interview")
+        q["흐름"] += [f"{orig} video essay", f"{orig} analysis"]
+    if director:
+        q["비하인드"].append(f"{director} 인터뷰 {film}")
+    return q
+
+
+def _score(h: dict, role: str) -> float:
+    t = f"{h.get('title') or ''} {h.get('channel') or ''}"
+    if re.search(_BAD, t, re.I):
+        return -1.0
+    m = float(h.get("minutes") or 0)
+    s = 2.0 * len(set(x.lower() for x in re.findall(_GOOD[role], t, re.I)))
+    s += 1.5 if 8 <= m <= 35 else (0.5 if m <= 60 else 0)
+    if role == "흐름" and m >= 12:
+        s += 1.0       # 흐름을 배우려면 너무 짧지 않게
+    s += math.log10(max(10, h.get("views_n") or 10)) * 0.6
+    return s
+
+
+def _pick_videos(film: str, artist: str, music: bool, info: dict) -> tuple[list[dict], dict]:
+    """역할마다 검색 → 그 작품 영상만 → 점수 순 → 채널·영상 겹치지 않게 VIDEO_PLAN 만큼, 합계 VIDEO_BUDGET 분 안."""
+    key = _norm(artist if music else film)
+    orig = _norm(info.get("original_title") or info.get("english_title") or "")
+    pool: dict[str, list[dict]] = {}
+    seen_q: dict[str, list[dict]] = {}
+    for role, qs in _video_queries(film, artist, music, info).items():
+        got, ids = [], set()
+        for q in qs:
+            if q not in seen_q:
+                try:
+                    seen_q[q] = yt_search(q, 15)
+                except Exception:   # noqa: BLE001 — 유튜브가 잠시 막혀도 글 조사만으로 계속
+                    seen_q[q] = []
+                time.sleep(0.4)
+            for h in seen_q[q]:
+                if h["video_id"] in ids or not h.get("minutes") or not (VIDEO_MIN <= h["minutes"] <= VIDEO_MAX):
+                    continue
+                name = _norm(h["title"]) + _norm(h.get("channel"))
+                if key and key not in name and not (orig and orig in name):
+                    continue   # 다른 작품 영상
+                sc = _score(h, role)
+                if sc < 0:
+                    continue
+                ids.add(h["video_id"])
+                got.append({**h, "role": role, "score": round(sc, 2)})
+        pool[role] = sorted(got, key=lambda h: -h["score"])
+    picked, vids, chans, total = [], set(), set(), 0.0
+
+    def take(role: str, limit: int) -> None:
+        nonlocal total
+        n = 0
+        for h in pool.get(role, []):
+            if n >= limit or len(picked) >= VIDEO_TOTAL:
+                return
+            if h["video_id"] in vids or h["channel"] in chans or total + h["minutes"] > VIDEO_BUDGET:
+                continue
+            picked.append(h); vids.add(h["video_id"]); chans.add(h["channel"]); total += h["minutes"]; n += 1
+
+    take("해석", 2); take("비하인드", 1); take("흐름", 1)          # 역할마다 먼저 하나씩(해석은 둘)
+    take("흐름", VIDEO_PLAN["흐름"] - sum(h["role"] == "흐름" for h in picked))
+    take("해석", VIDEO_PLAN["해석"] - sum(h["role"] == "해석" for h in picked))
+    for role in ("해석", "흐름", "비하인드"):                       # 모자라면 아무 역할로 채움
+        take(role, VIDEO_TOTAL)
+    return picked, {r: len(v) for r, v in pool.items()}
+
+
 def _step_research(p: dict) -> dict:
     film = p["film_title"]
     music = (p.get("seed_kind") or "영화") == "음악"
@@ -1439,47 +1549,18 @@ def _step_research(p: dict) -> dict:
         year_n = int(str(film_info.get("year") or p.get("film_year") or "")[:4])
     except ValueError:
         year_n = p.get("film_year")
-    # 유튜브: 해석·리뷰·인터뷰 영상 → 유튜브 요약 대기열 (Gemini 가 영상을 직접 봄)
+    # 유튜브: 해석·리뷰·인터뷰 영상 + 흐름(구조) 참고 영상 → 유튜브 요약 대기열 (Gemini 가 영상을 직접 봄) — v32.9 _pick_videos
     from app.modules.youtube import store as Y
-    cands, seen = [], set()
-    if music:
-        yq = (f"{artist} {film} 해석", f"{artist} 인터뷰", f"{artist} {film} 라이브 이야기", f"{artist} 음악 이야기")
-        keys = [_norm(artist)]
-    else:
-        yq = (f"영화 {film} 해석", f"{film} 리뷰 철학", f"{film} {film_info.get('original_title') or ''} 결말 해석".strip())
-        keys = [_norm(film)]
-    for q in yq:
-        try:
-            hits = yt_search(q, 12)
-        except Exception:   # noqa: BLE001 — 유튜브가 잠시 막혀도 글 조사만으로 계속
-            hits = []
-        for h in hits:
-            if h["video_id"] in seen or not h.get("minutes") or not (VIDEO_MIN <= h["minutes"] <= VIDEO_MAX):
-                continue
-            if keys[0] and keys[0] not in _norm(h["title"]) and keys[0] not in _norm(h.get("channel")):
-                continue   # 다른 작품 영상
-            seen.add(h["video_id"])
-            cands.append(h)
-        time.sleep(0.5)
-    cands.sort(key=lambda h: -h["views_n"])
-    picked, chans = [], set()
-    for h in cands:
-        if h["channel"] in chans:
-            continue
-        chans.add(h["channel"])
-        picked.append(h)
-        if len(picked) >= VIDEOS:
-            break
+    picked, cands = _pick_videos(film, artist, music, film_info)
     videos = []
     what = f"{artist} 「{film}」" if music else f"「{film}」"
-    look = ("가사가 그리는 장면·감정, 가수가 밝힌 곡의 이야기, 엮을 만한 시·소설·산문의 실마리" if music else
-            "생각할 거리(철학적 질문·현실 비판), 핵심 장면, 엮을 만한 애니메이션·철학/인문학 책의 실마리")
     for h in picked:
+        role = h["role"]
         try:
-            n = Y.add(h["url"], "레퍼런스", note=f"카드뉴스 자료 #{p['id']} {what} 조사 — {look}을 눈여겨봄", created_by=use["who"])
-            videos.append({**{k: h[k] for k in ("video_id", "url", "title", "channel", "minutes", "views")}, "note_id": n["id"]})
+            n = Y.add(h["url"], "레퍼런스", note=f"카드뉴스 자료 #{p['id']} {what} 조사 · {role} — {ROLE_LOOK[(role, music)]}", created_by=use["who"])
+            videos.append({**{k: h.get(k) for k in ("video_id", "url", "title", "channel", "minutes", "views")}, "role": role, "note_id": n["id"]})
         except Exception as e:   # noqa: BLE001
-            videos.append({**{k: h[k] for k in ("video_id", "url", "title", "channel", "minutes", "views")}, "error": str(e)[:200]})
+            videos.append({**{k: h.get(k) for k in ("video_id", "url", "title", "channel", "minutes", "views")}, "role": role, "error": str(e)[:200]})
     try:
         from app.modules.youtube import worker
         worker.wake()
@@ -1496,7 +1577,7 @@ def _step_research(p: dict) -> dict:
             arts.append({"title": a["title"], "site": a["site"], "author": a.get("author"), "url": a["url"], "point": a.get("snippet") or "", "read": True})
     research = {"videos": videos, "articles": arts, "themes": data.get("themes") or [], "links_hint": data.get("links_hint") or [],
                 "intent": data.get("intent") or "", "sources": use["sources"][:20], "queries": use["queries"],
-                "grounded": use["grounded"], "at": _now(), "yt_candidates": len(cands),
+                "grounded": use["grounded"], "at": _now(), "yt_candidates": cands,
                 "web_read": [{"title": a["title"], "url": a["url"], "site": a.get("site"), "via": a["via"],
                               "excerpt": a["text"][:3000 if a.get("via") == "위키백과" else 1200]} for a in found],
                 "web_log": _WEB_LOG[-30:]}
@@ -1545,8 +1626,13 @@ def _video_material(p: dict, max_chars: int = 9000) -> str:
         if lens and lens.get("layers"):
             lens_body = _txt(lens["layers"][-1].get("body"), 1800)
         claims = "; ".join(_txt(c.get("text") or c.get("claim") if isinstance(c, dict) else c, 120) for c in (d.get("claims") or [])[:6])
-        out.append(f"### 영상 「{n.get('title_ko') or v.get('title')}」 ({v.get('channel')}, {v.get('url')})\n"
-                   f"요약: {_txt(n.get('summary'), 1500)}\n주장: {claims}\n레퍼런스 렌즈: {lens_body}")
+        role = v.get("role") or "해석"
+        flow = ""
+        if role == "흐름":   # v32.9 흐름 영상: 구간 순서(여는 법·전환·맺는 법)를 그대로 — 게시물·릴스 순서를 짤 때 볼 틀
+            secs = [x for x in (d.get("sections") or []) if isinstance(x, dict)]
+            flow = "\n흐름(구간 순서): " + " → ".join(f"[{x.get('t') or ''}] {x.get('heading') or ''}" for x in secs[:14])
+        out.append(f"### 영상 ({role}) 「{n.get('title_ko') or v.get('title')}」 ({v.get('channel')}, {v.get('url')})\n"
+                   f"요약: {_txt(n.get('summary'), 1500)}\n주장: {claims}{flow}\n레퍼런스 렌즈: {lens_body}")
     return "\n\n".join(out)[:max_chars]
 
 
@@ -1904,6 +1990,9 @@ def _material_text(p: dict, max_chars: int = 30000) -> str:
         out.append(f"### 엮은 작품 [{b.get('kind')}] 「{b.get('title')}」 {b.get('creator') or b.get('author') or ''} ({b.get('year') or ''}) "
                    f"— 볼 곳: {b.get('where_to_read') or ''}\n설명: {b.get('about') or ''}\n맞닿는 곳: {b.get('meet') or b.get('link') or ''}\n"
                    f"다른 곳: {b.get('differ') or ''}\n{qline}")
+    vm = _video_material(p, 8000)
+    if vm:   # v32.9 해석·비하인드·흐름 영상 (Gemini 가 영상을 보고 정리한 것)
+        out.append("### 유튜브 영상 (해석 · 비하인드 · 흐름)\n" + vm)
     mus = p.get("music") or []
     if mus:
         out.append("### 음악 (첫 곡 = 배경음악, 가사는 옮기지 말 것)\n" + "\n".join(
@@ -1939,9 +2028,11 @@ BRIEF_PROMPT = """너는 병철이 인스타그램 카드뉴스 글을 직접 �
 글만 답하라."""
 
 ORDER_FILM = ("영화가 무엇에 대한 이야기인지 → 줄거리(결말 전) → 핵심 장면들과 그 뜻 → 만든 맥락·원작·반응·감독의 의도 → 생각할 거리 → "
-              "엮은 애니메이션 하나하나(무슨 작품이고 어디서 영화와 만나나) → 엮은 철학·인문학 책·문학 하나하나(핵심 개념과 영화의 장면) → 결말과 그 뒤에 남는 물음 → 배경음악")
+              "엮은 애니메이션 하나하나(무슨 작품이고 어디서 영화와 만나나) → 엮은 철학·인문학 책·문학 하나하나(핵심 개념과 영화의 장면) → 결말과 그 뒤에 남는 물음 → "
+              "흐름 참고(자료의 '흐름' 영상들이 어떻게 열고·어떤 순서로 끌고 가·어떻게 맺는지 — 병철이 게시물·릴스 순서를 짤 때 볼 틀로, 초고가 아니라 그 영상들의 짜임새 설명) → 배경음악")
 ORDER_MUSIC = ("곡과 가수 소개 → 앨범과 발표 맥락 → 가사 풀이(절 순서대로 화자·장면·감정의 흐름) → 소리와 편곡 → 가수가 밝힌 이야기·반응 → 생각할 거리 → "
-               "엮은 시·소설·산문 하나하나(무슨 작품이고 가사의 어느 대목과 만나나) → 함께 들을 곡")
+               "엮은 시·소설·산문 하나하나(무슨 작품이고 가사의 어느 대목과 만나나) → "
+               "흐름 참고(자료의 '흐름' 영상들이 곡 이야기를 어떻게 열고·끌고·맺는지 — 게시물·릴스 순서를 짤 때 볼 틀, 초고 아님) → 함께 들을 곡")
 
 
 def _step_brief(p: dict) -> dict:
@@ -2326,6 +2417,38 @@ def redo(fid: int, step: str) -> dict:
     _set(fid, state="진행 중", step=step, tries=0, error=None, step_at=_now())
     kick()
     return get(fid)
+
+
+def more_videos(fid: int) -> dict:
+    """v32.9 [영상 더 찾기]: 이미 만든 자료에도 해석·비하인드·흐름 영상을 더 찾아 유튜브 요약 대기열에 넣음 (있는 영상·채널은 건너뜀).
+    요약이 끝나면 [줄글 다시] 로 참고 글에 반영."""
+    from app.modules.youtube import store as Y, worker
+    p = get(fid)
+    music = (p.get("seed_kind") or "영화") == "음악"
+    artist = _seed_artist(p)
+    r = dict(p.get("research") or {})
+    have = list(r.get("videos") or [])
+    ids = {v.get("video_id") for v in have}
+    chans = {v.get("channel") for v in have}
+    picked, cands = _pick_videos(p["film_title"], artist, music, p.get("film") or {})
+    what = f"{artist} 「{p['film_title']}」" if music else f"「{p['film_title']}」"
+    new = []
+    for h in picked:
+        if h["video_id"] in ids or h["channel"] in chans:
+            continue
+        try:
+            n = Y.add(h["url"], "레퍼런스", note=f"카드뉴스 자료 #{fid} {what} 조사 · {h['role']} — {ROLE_LOOK[(h['role'], music)]}", created_by="claude")
+            new.append({**{k: h.get(k) for k in ("video_id", "url", "title", "channel", "minutes", "views")}, "role": h["role"], "note_id": n["id"]})
+        except Exception as e:   # noqa: BLE001
+            new.append({**{k: h.get(k) for k in ("video_id", "url", "title", "channel", "minutes", "views")}, "role": h["role"], "error": str(e)[:200]})
+    r["videos"] = have + new
+    r["yt_candidates"] = cands
+    _set(fid, research=r)
+    try:
+        worker.wake()
+    except Exception:   # noqa: BLE001
+        pass
+    return {"added": len(new), "candidates": cands, "videos": new}
 
 
 def set_state(fid: int, state: str, basis: Optional[str] = None) -> dict:

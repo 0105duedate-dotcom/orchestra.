@@ -923,6 +923,16 @@ def render_cardnews(
 
 
 @mcp.tool()
+def more_filmpost_videos(
+    filmpost_id: Annotated[int, Field(description="카드뉴스 자료 번호")],
+) -> dict:
+    """카드뉴스 자료에 유튜브 영상을 더 찾아 붙인다 (병철 2026-10-15 '더욱 풍부한 리뷰·해석 영상, 게시물 구조 흐름에 도움이 될 영상'):
+    해석(장면·상징·결말) · 비하인드(만든 이의 말) · 흐름(이야기를 여는 법·순서·맺는 법 — 게시물·릴스 흐름의 틀) 으로 나눠 찾고,
+    줄거리 몰아보기·리액션·쇼츠는 뺌. 있는 영상·채널은 건너뛰고 유튜브 요약 대기열로. 요약이 끝나면 redo_filmpost(step='줄글')."""
+    return _fp(ref_film.more_videos, filmpost_id)
+
+
+@mcp.tool()
 def redo_filmpost(
     filmpost_id: Annotated[int, Field(description="카드뉴스 자료 번호")],
     step: Annotated[Literal["조사", "엮기", "음악·이미지", "줄글"], Field(description="이 단계부터 다시 (뒤 단계는 차례로 이어짐). 줄글 = 모은 자료로 참고 글만 다시")],
