@@ -1,4 +1,5 @@
 """레퍼런스 모듈 API. main.py 에서 include 만 한다."""
+import io
 from typing import Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
@@ -953,6 +954,7 @@ class FilmStartIn(BaseModel):
     note: Optional[str] = Field(None, max_length=1000, description="병철의 관심사")
     seed_kind: str = Field("영화", description="영화 · 음악")
     artist: Optional[str] = Field(None, max_length=200, description="음악일 때 가수·밴드")
+    manual: bool = Field(False, description="자료 찾기 없이 — 내 이미지·글로만 카드뉴스를 만들 빈 자료")
 
 
 class FilmSuggestIn(BaseModel):
@@ -990,7 +992,7 @@ def fp_list(state: Optional[str] = None):
 
 @router.post("/filmposts", status_code=201)
 def fp_start(m: FilmStartIn):
-    return _fp(filmpost.start, m.film, m.year, m.note, "byeong", seed_kind=m.seed_kind, artist=m.artist)
+    return _fp(filmpost.start, m.film, m.year, m.note, "byeong", seed_kind=m.seed_kind, artist=m.artist, manual=m.manual)
 
 
 @router.post("/filmposts/suggest", status_code=202)
@@ -1022,6 +1024,37 @@ def fp_begin(fid: int, m: Optional[FilmPatch] = None):
 @router.post("/filmposts/{fid}/redo")
 def fp_redo(fid: int, m: FilmRedoIn):
     return _fp(filmpost.redo, fid, m.step)
+
+
+class MyImageFile(BaseModel):
+    name: str = Field(max_length=300)
+    data: str = Field(description="그림 파일 base64 (data: 주소 그대로도 됨)")
+    credit: Optional[str] = Field(None, max_length=200, description="출처·찍은 사람 (선택)")
+
+
+class MyImagesIn(BaseModel):
+    files: list[MyImageFile] = Field(min_length=1, max_length=30)
+
+
+class MyImagePatch(BaseModel):
+    credit: Optional[str] = Field(None, max_length=200)
+    title: Optional[str] = Field(None, max_length=200)
+
+
+@router.post("/filmposts/{fid}/myimages")
+def fp_myimages(fid: int, m: MyImagesIn):
+    """v32.3 내가 따로 저장한 그림 올리기 → 이 자료의 그림 목록에 '내 이미지'로 (카드 배경으로 고를 수 있음)."""
+    return _fp(filmpost.add_my_images, fid, [f.model_dump() for f in m.files])
+
+
+@router.patch("/filmposts/{fid}/myimages/{n}")
+def fp_myimage_patch(fid: int, n: int, m: MyImagePatch):
+    return _fp(filmpost.update_my_image, fid, n, m.credit, m.title)
+
+
+@router.delete("/filmposts/{fid}/myimages/{n}")
+def fp_myimage_del(fid: int, n: int):
+    return _fp(filmpost.remove_my_image, fid, n)
 
 
 @router.get("/filmposts/{fid}/chat")
@@ -1102,6 +1135,57 @@ def fp_cards_render(fid: int, m: Optional[CardSettingsIn] = None):
     if m and m.settings:
         _cn(cardnews.save_settings, fid, m.settings)
     return _cn(cardnews.render, fid)
+
+
+class CardPreviewIn(BaseModel):
+    card: dict = Field(default_factory=dict)
+    n: int = 0
+    total: int = 1
+    settings: dict = Field(default_factory=dict)
+
+
+@router.post("/filmposts/{fid}/cards/preview", include_in_schema=False)
+def fp_cards_preview(fid: int, m: CardPreviewIn):
+    """v32.3 카드 한 장만 바로 그려 보기 (저장 안 함)."""
+    from fastapi.responses import Response
+    from app.modules.reference import cardnews
+    data = _cn(cardnews.preview, fid, m.card, m.n, m.total, m.settings)
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+class FontIn(BaseModel):
+    name: str = Field(max_length=300)
+    data: str
+
+
+@router.get("/cardfonts")
+def card_fonts(refresh: int = 0):
+    """v32.3 카드에 쓸 수 있는 한글 글꼴 (내가 올린 글꼴 · 이 컴퓨터에 깔린 글꼴)."""
+    from app.modules.reference import cardnews
+    return [{k: f[k] for k in ("id", "name", "family", "style", "mine")} for f in cardnews.font_list(bool(refresh))]
+
+
+@router.post("/cardfonts")
+def card_fonts_add(m: FontIn):
+    from app.modules.reference import cardnews
+    r = _cn(cardnews.add_font, m.name, m.data)
+    return {"added": r["added"], "fonts": [{k: f[k] for k in ("id", "name", "family", "style", "mine")} for f in r["fonts"]]}
+
+
+@router.get("/cardfonts/{fid}/sample", include_in_schema=False)
+def card_font_sample(fid: str, text: str = "가나다 글꼴 미리 보기 ABC 123"):
+    """글꼴 이름 옆 작은 미리 보기 그림."""
+    from fastapi.responses import Response
+    from PIL import Image, ImageDraw
+    from app.modules.reference import cardnews
+    f = cardnews._font_by_id(fid, 30) if fid not in ("고딕", "명조") else cardnews._font("serif" if fid == "명조" else "regular", 30)
+    if f is None:
+        raise HTTPException(404, "글꼴이 없습니다")
+    im = Image.new("RGB", (520, 48), (255, 255, 255))
+    ImageDraw.Draw(im).text((8, 6), text[:40], font=f, fill=(20, 20, 20))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "max-age=3600"})
 
 
 @router.post("/filmposts/{fid}/cards/export")

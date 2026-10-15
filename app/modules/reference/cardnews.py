@@ -42,7 +42,11 @@ CREATE TABLE IF NOT EXISTS ref_filmpost_cards (
 );
 """
 
-TEMPLATES = ("자동", "표지", "글", "인용", "음악", "마무리")
+TEMPLATES = ("자동", "표지", "글", "사진 글", "인용", "음악", "마무리")   # v32.3 사진 글 = 내 이미지 위에 글을 자유롭게
+SIZES = {"작게": 0.8, "보통": 1.0, "크게": 1.25, "아주 크게": 1.6}
+ALIGNS = ("왼쪽", "가운데", "오른쪽")
+COLORS = {"흰색": (255, 255, 255), "검정": (24, 24, 24), "노랑": (255, 214, 120)}
+FONTS = ("고딕", "명조")
 POSITIONS = ("아래", "가운데", "위")
 
 
@@ -114,10 +118,120 @@ def _font_paths() -> dict:
 
 
 _FONTS: dict = {}
+FONT_DIR = Path(DATA_DIR) / "fonts"   # v32.3 병철이 올린 글꼴 (git 밖)
+_FONT_LIST: dict = {"at": 0.0, "items": []}
+KO_WIN = ("malgun", "batang", "gulim", "dotum", "gungsuh", "nanum", "hy", "h2", "hm", "noto", "pretendard", "spoqa", "kopub", "ridi",
+          "gmarket", "suit", "bm", "binggrae", "maru", "gowun", "iropke", "chosun", "yes", "cafe24", "tway", "ibm", "s-core", "kcc", "neo")
+
+
+def _font_dirs() -> list[Path]:
+    win = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+    user = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "Windows" / "Fonts" if os.environ.get("LOCALAPPDATA") else None
+    return [d for d in (FONT_DIR, ROOT / "config" / "fonts", user, win, Path("/usr/share/fonts")) if d and d.is_dir()]
+
+
+def _has_korean(path: Path, idx: int = 0) -> bool:
+    """'가'·'한' 이 비어 있지 않고, 없는 글자(빈 네모)와 모양이 다르면 한글 글꼴."""
+    from PIL import ImageFont
+    try:
+        f = ImageFont.truetype(str(path), 40, index=idx)
+        a, b = f.getmask("가한"), f.getmask("\U000F0000\U000F0001")
+        return bool(a.getbbox()) and bytes(a) != bytes(b)
+    except Exception:   # noqa: BLE001
+        return False
+
+
+def font_list(refresh: bool = False) -> list[dict]:
+    """고를 수 있는 한글 글꼴: 내가 올린 글꼴 → config/fonts → 이 컴퓨터에 깔린 글꼴(윈도우 글꼴 폴더 · 내 글꼴 폴더)."""
+    import time as _t
+    from PIL import ImageFont
+    if _FONT_LIST["items"] and not refresh and _t.time() - _FONT_LIST["at"] < 3600:
+        return _FONT_LIST["items"]
+    out, seen = [], set()
+    for d in _font_dirs():
+        sysdir = d not in (FONT_DIR, ROOT / "config" / "fonts")
+        files = sorted(d.rglob("*") if d.name == "fonts" and str(d).startswith("/usr") else d.glob("*"))
+        for f in files:
+            if f.suffix.lower() not in (".ttf", ".otf", ".ttc"):
+                continue
+            if sysdir and str(d).lower().endswith("fonts") and not any(f.name.lower().startswith(k) for k in KO_WIN):
+                continue   # 윈도우 글꼴 폴더는 한글 글꼴 이름만 (수백 개를 다 열면 느림)
+            for idx in range(4 if f.suffix.lower() == ".ttc" else 1):
+                try:
+                    fam, style = ImageFont.truetype(str(f), 20, index=idx).getname()
+                except Exception:   # noqa: BLE001
+                    break
+                key = f"{fam}|{style}"
+                if key in seen or not _has_korean(f, idx):
+                    continue
+                seen.add(key)
+                out.append({"id": f"{f.name}#{idx}", "name": f"{fam} {style}".replace(" Regular", "").strip(), "family": fam, "style": style,
+                            "mine": d == FONT_DIR, "path": str(f), "index": idx})
+    out.sort(key=lambda x: (not x["mine"], x["family"].lower(), x["style"]))
+    _FONT_LIST.update({"at": _t.time(), "items": out})
+    return out
+
+
+def _safe_fonts() -> list[dict]:
+    try:
+        return font_list()
+    except Exception:   # noqa: BLE001
+        return []
+
+
+def shift_images(fid: int, removed: int) -> None:
+    """그림 하나를 지웠을 때, 카드 설정의 그림 번호를 한 칸씩 당김 (지운 그림을 쓰던 카드는 '자동'으로)."""
+    st = _row(fid)["settings"]
+    cards = st.get("cards")
+    if not isinstance(cards, list):
+        return
+    for c in cards:
+        i = c.get("img") if isinstance(c, dict) else None
+        if isinstance(i, int):
+            if i == removed:
+                c.pop("img", None)
+            elif i > removed:
+                c["img"] = i - 1
+    _save_row(fid, {**st, "cards": cards})
+
+
+def _font_by_id(fid: str, size: int):
+    """글꼴 id('파일이름#번호') → 글꼴. 못 찾으면 None."""
+    from PIL import ImageFont
+    key = ("id", fid, size)
+    if key in _FONTS:
+        return _FONTS[key]
+    hit = next((x for x in font_list() if x["id"] == fid), None)
+    if not hit:
+        return None
+    _FONTS[key] = ImageFont.truetype(hit["path"], size, index=hit["index"])
+    return _FONTS[key]
+
+
+def add_font(name: str, data_b64: str) -> dict:
+    """병철이 올린 글꼴(.ttf/.otf/.ttc)을 data/fonts 에 — 한글이 없으면 거절."""
+    import base64
+    name = Path(name or "").name
+    if Path(name).suffix.lower() not in (".ttf", ".otf", ".ttc"):
+        raise CardError("글꼴 파일은 .ttf · .otf · .ttc 만 됩니다")
+    raw = base64.b64decode(data_b64.split(",", 1)[-1])
+    if len(raw) > 40 * 1024 * 1024:
+        raise CardError("글꼴 파일이 너무 큽니다 (40MB 까지)")
+    FONT_DIR.mkdir(parents=True, exist_ok=True)
+    safe = re.sub(r"[^\w.\-가-힣 ]+", "_", name)
+    p = FONT_DIR / safe
+    p.write_bytes(raw)
+    if not _has_korean(p):
+        p.unlink(missing_ok=True)
+        raise CardError("이 글꼴에는 한글이 없습니다")
+    font_list(refresh=True)
+    return {"fonts": font_list(), "added": safe}
 
 
 def _font(kind: str, size: int):
     from PIL import ImageFont
+    if kind.startswith("id:"):   # 고른 글꼴 — 없어졌으면 기본 고딕
+        return _font_by_id(kind[3:], size) or _font("regular", size)
     key = (kind, size)
     if key not in _FONTS:
         path, idx = _font_paths()[kind]
@@ -143,6 +257,8 @@ def _src_image(img: dict):
     """카드 배경용 큰 그림: 원본 주소에서 한 번 받아 data/cards/_src 에 두고, 못 받으면 640px 미리보기."""
     from PIL import Image
     SRC.mkdir(parents=True, exist_ok=True)
+    if img.get("src_file") and (SRC / img["src_file"]).exists():   # v32.3 병철이 올린 그림 (원본 크기)
+        return Image.open(SRC / img["src_file"]).convert("RGB")
     url = img.get("url") or ""
     if url:
         key = hashlib.sha1(url.encode()).hexdigest()[:20] + ".jpg"
@@ -285,18 +401,31 @@ def _draw_lines(draw, lines, font, lh: int, x: int, y: int, fill=(255, 255, 255)
         xx = x
         if align == "center" and width:
             xx = x + (width - draw.textlength(ln, font=font)) / 2
+        elif align == "right" and width:
+            xx = x + width - draw.textlength(ln, font=font)
         if shadow:
             draw.text((xx + 2, y + i * lh + 2), ln, font=font, fill=(0, 0, 0))
         draw.text((xx, y + i * lh), ln, font=font, fill=fill)
     return y + len(lines) * lh
 
 
+def _ink(draw, box) -> tuple:
+    """그 자리 그림의 밝기를 보고 읽히는 글씨 색 (어두우면 밝은 글씨, 밝으면 어두운 글씨)."""
+    try:
+        from PIL import ImageStat
+        lum = ImageStat.Stat(draw._image.crop(box).convert("L")).mean[0]
+    except Exception:   # noqa: BLE001
+        return (235, 235, 235)
+    return (235, 235, 235) if lum < 150 else (40, 40, 40)
+
+
 def _chrome(draw, idx: int, total: int, handle: str, spoiler: bool, credit: str, credits: bool):
     """모든 카드 공통: 위 왼쪽 표시(@계정·영화 철학), 위 오른쪽 '3 / 8', 스포일러 띠, 아래 그림 출처."""
     f = _font("regular", 26)
-    draw.text((64, 52), handle or "영화 · 책 · 음악", font=f, fill=(235, 235, 235))
+    top = _ink(draw, (0, 30, W, 100))   # v32.3 밝은 사진 위에서는 어두운 글씨로
+    draw.text((64, 52), handle or "영화 · 책 · 음악", font=f, fill=top)
     t = f"{idx} / {total}"
-    draw.text((W - 64 - draw.textlength(t, font=f), 52), t, font=f, fill=(235, 235, 235))
+    draw.text((W - 64 - draw.textlength(t, font=f), 52), t, font=f, fill=top)
     if spoiler:
         fb = _font("bold", 26)
         tw = draw.textlength("스포일러 주의", font=fb)
@@ -305,7 +434,8 @@ def _chrome(draw, idx: int, total: int, handle: str, spoiler: bool, credit: str,
     if credits and credit:
         fs = _font("regular", 20)
         c = credit if draw.textlength(credit, font=fs) < W - 128 else credit[:60] + "…"
-        draw.text((64, H - 48), c, font=fs, fill=(200, 200, 200))
+        bot = _ink(draw, (0, H - 60, W, H - 20))
+        draw.text((64, H - 48), c, font=fs, fill=(200, 200, 200) if bot[0] > 128 else (70, 70, 70))
 
 
 # ---------------------------------------------------------------- 카드 틀
@@ -334,8 +464,54 @@ def _tpl_cover(bg, card: dict, p: dict, opt: dict):
     return im
 
 
+def _styled(opt: dict) -> bool:
+    return any(opt.get(k) for k in ("size", "align", "color", "font"))
+
+
+def _tpl_photo(bg, card: dict, p: dict, opt: dict):
+    """v32.3 사진 글: 그림 위에 머리말·본문을 글꼴·크기·정렬·색·위치를 골라 얹음 (병철 2026-10-15 '이미지 위에 텍스트')."""
+    from PIL import Image, ImageDraw
+    pos = opt.get("pos") or "가운데"
+    s = SIZES.get(opt.get("size") or "보통", 1.0)
+    color = COLORS.get(opt.get("color") or "흰색", (255, 255, 255))
+    dark_text = sum(color) < 200
+    serif = (opt.get("font") or "고딕") == "명조"
+    custom = opt.get("font") if opt.get("font") not in (None, "", "고딕", "명조") else None   # 고른 글꼴 id
+    align = {"왼쪽": "left", "가운데": "center", "오른쪽": "right"}[opt.get("align") if opt.get("align") in ALIGNS else "가운데"]
+    if bg is not None and not (card["head"] or card["body"]):   # 글이 없으면 사진 그대로 (어둡게 할 때만)
+        im = _cover(bg, W, H, opt.get("focus", 0.45))
+        if opt.get("dim"):
+            im = Image.blend(im, Image.new("RGB", im.size, (0, 0, 0)), max(0.0, min(0.9, opt["dim"])))
+    elif bg is not None:
+        im = _cover(bg, W, H, opt.get("focus", 0.45))
+        if dark_text:   # 검은 글씨는 밝게 깔아 줌
+            im = Image.blend(im, Image.new("RGB", im.size, (255, 255, 255)), max(0.0, min(0.8, opt.get("dim", 0.12))))
+        else:
+            im = _shade(im, opt.get("dim", 0.22), pos)
+    else:
+        im = _plain((244, 241, 234) if dark_text else (18, 18, 22))
+    d = ImageDraw.Draw(im)
+    x, width = 72, W - 144
+    fk_head = ("id:" + custom) if custom else ("serif" if serif else "bold")
+    fk_body = ("id:" + custom) if custom else ("serif" if serif else "regular")
+    head_lines, hf, hlh = _block(d, card["head"], fk_head, int(60 * s), width, int(360 * s), 30, 1.32) if card["head"] else ([], None, 0)
+    body_lines, bf, blh = _block(d, card["body"], fk_body, int(38 * s), width, int(700 * min(s, 1.2)), 22, 1.68) if card["body"] else ([], None, 0)
+    gap = int(30 * s) if head_lines and body_lines else 0
+    total = len(head_lines) * hlh + gap + len(body_lines) * blh
+    y = {"아래": H - 120 - total, "위": 170, "가운데": (H - total) // 2}.get(pos, (H - total) // 2)
+    shadow = not dark_text
+    if head_lines:
+        y = _draw_lines(d, head_lines, hf, hlh, x, y, fill=color, align=align, width=width, shadow=shadow)
+    if body_lines:
+        _draw_lines(d, body_lines, bf, blh, x, y + gap, fill=color if dark_text else tuple(min(255, c - 10) for c in color),
+                    align=align, width=width, shadow=shadow)
+    return im
+
+
 def _tpl_text(bg, card: dict, p: dict, opt: dict):
     from PIL import ImageDraw
+    if _styled(opt):   # 글꼴·크기·정렬·색을 골랐으면 사진 글 틀로
+        return _tpl_photo(bg, card, p, {"pos": "아래", "align": "왼쪽", **opt})
     pos = opt.get("pos", "아래")
     im = _shade(_cover(bg, W, H), opt.get("dim", 0.35), pos) if bg else _plain()
     d = ImageDraw.Draw(im)
@@ -442,6 +618,8 @@ def _tpl_music(bg, card: dict, p: dict, opt: dict, song: Optional[dict], art):
 
 def _tpl_end(bg, card: dict, p: dict, opt: dict):
     from PIL import ImageDraw
+    if _styled(opt):
+        return _tpl_photo(bg, card, p, {"dim": 0.5, **opt})
     im = _shade(_cover(bg, W, H), opt.get("dim", 0.55), "가운데") if bg else _plain()
     d = ImageDraw.Draw(im)
     head_lines, hf, hlh = _block(d, card["head"], "bold", 62, W - 160, 300, 40, 1.3)
@@ -493,8 +671,10 @@ def skeleton(p: dict) -> list[dict]:
     imgs = _imgs(p)
     music_seed = (p.get("seed_kind") or "영화") == "음악"
     frames = [i for i, im in enumerate(imgs) if im.get("kind") in ("영화", "음악 영상")]
-    photos = [i for i, im in enumerate(imgs) if im.get("kind") == "사진"]
+    photos = [i for i, im in enumerate(imgs) if im.get("kind") in ("내 이미지", "사진")]
     seed_img = _first(imgs, "앨범", "음악 영상", "인물") if music_seed else _first(imgs, "포스터", "영화")
+    if seed_img is None:
+        seed_img = _first(imgs, "내 이미지", "사진")
     cards = [{"tpl": "표지", "head": "", "body": "", "img": seed_img}]
     cards.append({"tpl": "글", "head": "", "body": "", "img": (frames[1] if len(frames) > 1 else (frames or photos or [seed_img])[0]),
                   "hint": "생각할 거리:\n" + "\n".join(f"· {q.get('q')}" for q in (p.get("questions") or [])[:4])})
@@ -543,6 +723,11 @@ def _norm_card(c: dict, n_links: int, n_imgs: int) -> dict:
             pass
     if c.get("hint"):
         out["hint"] = str(c["hint"])[:800]
+    for k, ok in (("size", SIZES), ("align", ALIGNS), ("color", COLORS), ("font", FONTS)):   # v32.3 글 모양
+        if c.get(k) in ok:
+            out[k] = c[k]
+    if isinstance(c.get("font"), str) and re.fullmatch(r"[^/\\]{1,200}#\d", c["font"]):   # 고른 글꼴 id (파일이름#번호)
+        out["font"] = c["font"]
     return out
 
 
@@ -565,13 +750,18 @@ def plan(fid: int) -> dict:
             "images": [{"n": i, "kind": im.get("kind"), "title": im.get("title"), "credit": im.get("credit"), "link": im.get("link")}
                        for i, im in enumerate(imgs)],
             "music": {k2: pick.get(k2) for k2 in ("title", "artist", "album", "youtube_url", "itunes_url")} if pick else None,
-            "settings": {k: st.get(k) for k in ("handle", "credits")}, "templates": TEMPLATES[1:], "positions": POSITIONS}
+            "settings": {k: st.get(k) for k in ("handle", "credits", "font")}, "templates": TEMPLATES[1:], "positions": POSITIONS,
+            "sizes": list(SIZES), "aligns": list(ALIGNS), "colors": list(COLORS),
+            "fonts": [{"id": "고딕", "name": "기본 고딕"}, {"id": "명조", "name": "기본 명조"}]
+                     + [{"id": f["id"], "name": f["name"], "mine": f["mine"]} for f in _safe_fonts()]}
 
 
 def _short_credit(img: dict) -> str:
     """카드 아래·캡션의 그림 출처를 짧게: 포스터(위키백과) · CJ ENM Movie 예고편 · 『책』 표지(Open Library) · 앨범(유튜브·Apple Music)."""
     kind, src = img.get("kind"), (img.get("source") or "").strip()
     cr = (img.get("credit") or "").strip()
+    if img.get("mine"):   # 병철이 올린 그림 — 병철이 적은 출처만
+        return cr
     if kind == "포스터":
         return f"포스터: {src or '배급사'}"
     if kind == "영화":
@@ -609,6 +799,81 @@ def music_guide(pick: Optional[dict]) -> Optional[dict]:
                       "인스타 음악 목록에 이 곡이 없으면(계정 종류·지역에 따라 다름) 대안곡으로, 또는 음악 없이"]}
 
 
+def _ctx(p: dict, st: dict) -> dict:
+    imgs = _imgs(p)
+    cache: dict = {}
+
+    def load(i):
+        if i is None or i == "없음" or not isinstance(i, int) or not 0 <= i < len(imgs):
+            return None
+        if i not in cache:
+            cache[i] = _src_image(imgs[i])
+        return cache[i]
+    return {"p": p, "imgs": imgs, "links": _links(p), "load": load,
+            "pick": next((m for m in p.get("music") or [] if m.get("pick")), None),
+            "frames": [i for i, im in enumerate(imgs) if im.get("kind") in ("내 이미지", "영화", "음악 영상", "사진", "포스터", "앨범")],
+            "handle": (st.get("handle") or "").strip(), "credits_on": st.get("credits", True), "font": st.get("font")}
+
+
+def _draw_card(ctx: dict, c: dict, n: int, total: int):
+    """카드 한 장 → (그림, 출처 줄)."""
+    from PIL import ImageDraw
+    p, imgs, links, load = ctx["p"], ctx["imgs"], ctx["links"], ctx["load"]
+    tpl = c["tpl"]
+    card = {"head": _clean(c["head"]), "body": _clean(c["body"]), "spoiler": c.get("spoiler")}
+    opt = {"pos": c.get("pos") or ("아래" if tpl in ("표지", "글") else "가운데")}
+    if "dim" in c:
+        opt["dim"] = c["dim"]
+    for k in ("size", "align", "color", "font"):
+        if c.get(k):
+            opt[k] = c[k]
+    if tpl in ("글", "마무리", "사진 글") and not opt.get("font") and ctx.get("font"):   # 모든 카드에 쓸 글꼴
+        opt["font"] = ctx["font"]
+    img_i = c.get("img")
+    if img_i is None and tpl in ("표지", "글", "마무리", "사진 글") and ctx["frames"]:   # 그림을 안 골랐으면 자료 그림 하나
+        img_i = ctx["frames"][n % len(ctx["frames"])]
+    bg = load(img_i) if img_i != "없음" else None
+    credit = _short_credit(imgs[img_i]) if isinstance(img_i, int) and 0 <= img_i < len(imgs) else ""
+    if tpl == "표지":
+        im = _tpl_cover(bg, card, p, opt)
+    elif tpl == "사진 글":
+        im = _tpl_photo(bg, card, p, opt)
+    elif tpl == "인용":
+        b = links[c["link"]] if c.get("link") is not None and c["link"] < len(links) else None
+        ci = _first(imgs, "책", "애니", "영화", link=b.get("title")) if b else None
+        cover = load(ci) if ci is not None else None
+        im = _tpl_quote(bg, card, p, opt, b, cover, (b or {}).get("quote"))
+        if ci is not None:
+            credit = " / ".join(x for x in (credit, _short_credit(imgs[ci])) if x)
+    elif tpl == "음악":
+        ai = _first(imgs, "앨범")
+        art = load(ai) if ai is not None else None
+        im = _tpl_music(bg, card, p, opt, ctx["pick"], art)
+        if ai is not None:
+            credit = _short_credit(imgs[ai])
+    elif tpl == "마무리":
+        im = _tpl_end(bg, card, p, opt)
+    else:
+        im = _tpl_text(bg, card, p, opt)
+    _chrome(ImageDraw.Draw(im), n + 1, total, ctx["handle"], bool(card.get("spoiler")), credit, ctx["credits_on"])
+    return im, credit
+
+
+def preview(fid: int, card: dict, n: int = 0, total: int = 1, settings: Optional[dict] = None) -> bytes:
+    """v32.3 카드 한 장만 바로 그려 보기 (저장하지 않음) → JPEG 바이트."""
+    from app.modules.reference import filmpost
+    p = filmpost.get(fid)
+    st = {**_row(fid)["settings"], **{k: v for k, v in (settings or {}).items() if k in ("handle", "credits", "font")}}
+    c = _norm_card(card or {}, len(_links(p)), len(_imgs(p)))
+    if _empty(c):
+        c = {**c, "head": c["head"] or "(글을 쓰면 여기에)"}
+    im, _ = _draw_card(_ctx(p, st), c, n, max(total, n + 1))
+    im.thumbnail((720, 900))
+    buf = io.BytesIO()
+    im.convert("RGB").save(buf, "JPEG", quality=85)
+    return buf.getvalue()
+
+
 def render(fid: int, settings: Optional[dict] = None) -> dict:
     """카드 그림을 모두 그림 → data/cards/<fid>/card_01.png… + caption.txt + cards.zip. 빈 글 카드는 건너뜀."""
     from app.modules.reference import filmpost
@@ -617,10 +882,7 @@ def render(fid: int, settings: Optional[dict] = None) -> dict:
     p = filmpost.get(fid)
     st = _row(fid)["settings"]
     pl = plan(fid)
-    imgs = _imgs(p)
-    links = _links(p)
     pick = next((m for m in p.get("music") or [] if m.get("pick")), None)
-    handle = (st.get("handle") or "").strip()
     credits_on = st.get("credits", True)
     drawn = [i for i, c in enumerate(pl["cards"]) if not _empty(c)]
     cards = [pl["cards"][i] for i in drawn]
@@ -630,50 +892,11 @@ def render(fid: int, settings: Optional[dict] = None) -> dict:
     if d.exists():
         shutil.rmtree(d)
     d.mkdir(parents=True, exist_ok=True)
-    cache: dict = {}
-
-    def load(i):
-        if i is None or i == "없음":
-            return None
-        if i not in cache:
-            cache[i] = _src_image(imgs[i])
-        return cache[i]
-
-    frames = [i for i, im in enumerate(imgs) if im.get("kind") in ("영화", "음악 영상", "사진", "포스터", "앨범")]
+    ctx = _ctx(p, st)
     files, credits = [], []
     total = len(cards)
-    from PIL import ImageDraw
     for n, c in enumerate(cards):
-        tpl = c["tpl"]
-        card = {"head": _clean(c["head"]), "body": _clean(c["body"]), "spoiler": c.get("spoiler")}
-        opt = {"pos": c.get("pos") or ("아래" if tpl in ("표지", "글") else "가운데")}
-        if "dim" in c:
-            opt["dim"] = c["dim"]
-        img_i = c.get("img")
-        if img_i is None and tpl in ("표지", "글", "마무리") and frames:   # 그림을 안 골랐으면 자료 그림 하나
-            img_i = frames[n % len(frames)]
-        bg = load(img_i) if img_i != "없음" else None
-        credit = _short_credit(imgs[img_i]) if isinstance(img_i, int) else ""
-        if tpl == "표지":
-            im = _tpl_cover(bg, card, p, opt)
-        elif tpl == "인용":
-            b = links[c["link"]] if c.get("link") is not None else None
-            ci = _first(imgs, "책", "애니", "영화", link=b.get("title")) if b else None
-            cover = load(ci) if ci is not None else None
-            im = _tpl_quote(bg, card, p, opt, b, cover, (b or {}).get("quote"))
-            if ci is not None:
-                credit = " / ".join(x for x in (credit, _short_credit(imgs[ci])) if x)
-        elif tpl == "음악":
-            ai = _first(imgs, "앨범")
-            art = load(ai) if ai is not None else None
-            im = _tpl_music(bg, card, p, opt, pick, art)
-            if ai is not None:
-                credit = _short_credit(imgs[ai])
-        elif tpl == "마무리":
-            im = _tpl_end(bg, card, p, opt)
-        else:
-            im = _tpl_text(bg, card, p, opt)
-        _chrome(ImageDraw.Draw(im), n + 1, total, handle, bool(card.get("spoiler")), credit, credits_on)
+        im, credit = _draw_card(ctx, c, n, total)
         name = f"card_{n + 1:02d}.png"
         im.save(d / name, "PNG", optimize=True)
         files.append(name)
@@ -701,7 +924,7 @@ def get(fid: int) -> dict:
     return out
 
 
-SETTING_KEYS = ("handle", "credits", "cards", "caption", "hashtags")
+SETTING_KEYS = ("handle", "credits", "cards", "caption", "hashtags", "font")
 
 
 def save_settings(fid: int, settings: dict) -> dict:

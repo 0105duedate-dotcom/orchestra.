@@ -47,6 +47,7 @@
         <input id="fp-note" type="text" placeholder="(선택) 보고 싶은 생각할 거리 — 예: 일자리를 잃은 가장의 존엄, 떠난 사람을 기억하는 법" style="width:100%;margin-top:6px" maxlength="1000">
         <div class="row" style="gap:8px;flex-wrap:wrap">
           <button type="button" class="send" id="fp-go">이것으로 시작</button>
+          <label class="tiny" title="AI 가 자료를 찾지 않고, 내가 올린 이미지와 내 글로만 카드뉴스를 만듭니다"><input type="checkbox" id="fp-manual"> 자료 찾기 없이 (내 이미지·글로만)</label>
           <span class="tiny" style="margin-left:8px">또는</span>
           <select id="fp-kind"><option value="섞어">영화 + 인디음악</option><option value="영화">영화 (최신 + 고전)</option><option value="최신">최근 개봉 영화</option>
             <option value="고전">고전 영화</option><option value="음악">국내 인디음악</option></select>
@@ -79,7 +80,7 @@
   function cardHead(p) {
     const f = p.film ?? {}, music = (p.seed_kind ?? "영화") === "음악";
     return `<div class="row fp-head" data-open="${p.id}" style="cursor:pointer;gap:8px;flex-wrap:wrap">
-      ${stateBadge(p)}<span class="badge fp-kind">${music ? "음악" : "영화"}</span>
+      ${stateBadge(p)}<span class="badge fp-kind">${p.manual ? "직접" : music ? "음악" : "영화"}</span>
       <b>${esc(music ? `「${p.film_title}」` : p.film_title)}</b><span class="tiny">${esc([music ? p.seed_artist : null, p.film_year, music ? f.album : f.director, p.film_kind].filter(Boolean).join(" · "))}</span>
       ${p.title ? `<span class="tiny">— ${esc(p.title)}</span>` : ""}
       <span class="tiny" style="margin-left:auto">#${p.id}</span></div>`;
@@ -191,7 +192,7 @@
         ${ready ? `<button type="button" class="send" data-cards="${p.id}">카드뉴스 만들기 (내가 글 쓰기)</button>` : ""}
         ${p.state === "진행 중" ? `<button type="button" class="mini" data-tick="1">지금 다음 단계</button>` : ""}
         ${p.state === "멈춤" ? `<button type="button" class="mini" data-begin="${p.id}">이어서 다시</button>` : ""}
-        ${["완성", "멈춤", "채택"].includes(p.state) ? `<button type="button" class="mini" data-redo="${p.id}" data-step="조사">조사부터 다시</button>
+        ${["완성", "멈춤", "채택"].includes(p.state) && !p.manual ? `<button type="button" class="mini" data-redo="${p.id}" data-step="조사">조사부터 다시</button>
           <button type="button" class="mini" data-redo="${p.id}" data-step="엮기">다시 엮기</button>
           <button type="button" class="mini" data-redo="${p.id}" data-step="음악·이미지">음악·이미지 다시</button>
           <button type="button" class="mini" data-redo="${p.id}" data-step="줄글">줄글 다시</button>` : ""}
@@ -203,15 +204,17 @@
           <button type="button" class="mini" data-copybrief="${p.id}" style="margin-left:auto">복사</button></div>
           <div class="fp-brief">${p.brief.split(/\n\s*\n/).map(x => `<p>${esc(x.trim())}</p>`).join("")}</div>
           <p class="tiny">아래 ①~⑤는 이 글의 바탕이 된 자료입니다. 더 알고 싶은 것은 맨 아래 대화창에.</p></div>`
-        : (p.state === "진행 중" ? "" : `<p class="tiny">참고 글(줄글)이 아직 없습니다 — '줄글 다시'를 누르면 모은 자료로 씁니다.</p>`)}
+        : (p.state === "진행 중" || p.manual ? "" : `<p class="tiny">참고 글(줄글)이 아직 없습니다 — '줄글 다시'를 누르면 모은 자료로 씁니다.</p>`)}
       <details class="fp-more"${p.brief ? "" : " open"}><summary class="tiny">바탕 자료 (설명·생각할 거리·엮은 작품·음악·이미지·조사)</summary>
       ${sec(music_seed ? "① 음악 — 자세한 설명" : "① 영화 — 자세한 설명", seedBlock)}
       ${sec("② 생각할 거리", qs && `<ol class="fp-list">${qs}</ol>`)}
       ${sec(music_seed ? "③ 엮을 시·소설·산문" : "③ 엮을 애니·책", links && `<ol class="fp-list fp-links">${links}</ol>`)}
       ${sec("④ 배경음악 (첫 곡 = 배경음악)", mus && `<ul class="fp-list">${mus}</ul><p class="tiny">가사는 옮겨 적지 않고 음원 사이트의 공식 가사 페이지로 잇습니다.</p>`)}
-      ${sec("⑤ 이미지 — 포스터·장면·앨범·인물·애니·책 표지·실제 사진", gal ? `<div class="fp-gal">${gal}</div>
+      ${sec("⑤ 이미지 — 포스터·장면·앨범·인물·애니·책 표지·실제 사진·내 이미지", `<div class="row" style="gap:8px;margin-bottom:6px">
+          <label class="mini fp-upbtn">내 이미지 올리기<input type="file" accept="image/*" multiple data-fpup="${p.id}" hidden></label>
+          <span class="tiny" id="fp-upmsg-${p.id}">내가 따로 저장한 사진을 올리면 카드 배경으로 고를 수 있습니다</span></div>` + (gal ? `<div class="fp-gal">${gal}</div>
           <p class="tiny">'사진'은 Openverse·Wikimedia 의 실제 사진(공개 이용 허락)만, AI 로 만든 그림은 걸러 냈습니다. 나머지는 저작물 — 참고용 사본이니 게시 전에 사용 범위를 확인하세요.
-          더 모으려면 <b>이미지 모음</b>에서.</p>` : "")}
+          더 모으려면 <b>이미지 모음</b>에서.</p>` : ""))}
       ${sec("조사 — 유튜브 해석·리뷰·인터뷰 (유튜브 요약에 저장)", (r.videos ?? []).length && `<ul class="fp-list">${r.videos.map(videoRow).join("")}</ul>`)}
       ${sec("조사 — 글", arts && `<ul class="fp-list">${arts}</ul>`)}
       ${sec("근거 주소 (Gemini 구글 검색)", srcs ? `<p class="tiny fp-srcs">${srcs}</p>`
@@ -285,7 +288,25 @@
     return act(() => api(`${BASE}/${fid}/chat`, { method: "POST", body: { q } }), "물어봄 — 1~3분 안에 답이 붙습니다");
   }
 
+  const readB64 = (file) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error("파일을 읽지 못했습니다")); r.readAsDataURL(file); });
+
+  async function uploadMine(input) {   // v32.3 내 이미지 올리기 (한 장씩)
+    const fid = Number(input.dataset.fpup), files = [...input.files];
+    input.value = "";
+    const msg = (t) => { const m = document.getElementById(`fp-upmsg-${fid}`); if (m) m.textContent = t; };
+    const errs = [];
+    for (const [k, f] of files.entries()) {
+      msg(`올리는 중… ${k + 1}/${files.length} ${f.name}`);
+      if (f.size > 25 * 1024 * 1024) { errs.push(`${f.name}: 25MB 를 넘습니다`); continue; }
+      try { const r = await api(`${BASE}/${fid}/myimages`, { method: "POST", body: { files: [{ name: f.name, data: await readB64(f) }] } }); errs.push(...(r.errors ?? [])); }
+      catch (e) { errs.push(`${f.name}: ${e.message}`); }
+    }
+    await load().catch(() => {});
+    msg(`${files.length - errs.length}장 올림${errs.length ? " · 안 된 것: " + errs.join(" / ") : ""}`);
+  }
+
   function bind() {
+    $("fp-list").addEventListener("change", (e) => { if (e.target.dataset?.fpup) uploadMine(e.target); });
     $("fp-list").addEventListener("keydown", (e) => {
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target.id?.startsWith("fp-chat-q-")) { e.preventDefault(); sendChat(Number(e.target.id.slice(10))); }
     });
@@ -298,12 +319,15 @@
     $("fp-go").onclick = () => {
       const seed_kind = $("fp-seed").value, film = $("fp-film").value.trim(), artist = $("fp-artist").value.trim();
       if (!film) { $("fp-err").textContent = seed_kind === "음악" ? "곡 제목을 적어 주세요" : "영화 제목을 적어 주세요"; return; }
-      if (seed_kind === "음악" && !artist) { $("fp-err").textContent = "가수·밴드 이름도 적어 주세요"; return; }
+      const manual = $("fp-manual").checked;
+      if (seed_kind === "음악" && !artist && !manual) { $("fp-err").textContent = "가수·밴드 이름도 적어 주세요"; return; }
       const year = Number($("fp-year").value) || null;
       act(async () => {
-        const p = await api(BASE, { method: "POST", body: { film, year, seed_kind, artist: artist || null, note: $("fp-note").value.trim() || null } });
+        const p = await api(BASE, { method: "POST", body: { film, year, seed_kind, artist: artist || null, note: $("fp-note").value.trim() || null, manual } });
         openId = p.id; $("fp-film").value = $("fp-artist").value = $("fp-year").value = $("fp-note").value = "";
-      }, "시작함 — 조사 중");
+        $("fp-manual").checked = false;
+        if (manual) document.dispatchEvent(new CustomEvent("open-cardnews", { detail: p.id }));   // 바로 작업대로 — 거기서 그림 올리기
+      }, manual ? "빈 자료를 만들었습니다 — 작업대에서 내 이미지를 올리세요" : "시작함 — 조사 중");
     };
     $("fp-suggest").onclick = () => act(() => api(`${BASE}/suggest`, { method: "POST", body: { n: 6, kind: $("fp-kind").value, note: $("fp-note").value.trim() || null } }),
                                         "Gemini 가 후보를 찾는 중");

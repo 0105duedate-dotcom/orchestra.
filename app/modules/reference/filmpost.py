@@ -128,7 +128,8 @@ CREATE TABLE IF NOT EXISTS ref_filmposts (
 CREATE INDEX IF NOT EXISTS ref_filmposts_state ON ref_filmposts(state, step);
 """
 MIGRATE = {"seed_kind": "TEXT DEFAULT '영화'", "seed_artist": "TEXT", "dossier": "TEXT", "links": "TEXT",   # v32 카드뉴스 자료
-           "brief": "TEXT", "brief_at": "TEXT"}   # v32.1 참고 글(줄글)
+           "brief": "TEXT", "brief_at": "TEXT",   # v32.1 참고 글(줄글)
+           "manual": "INTEGER DEFAULT 0"}   # v32.3 자료 찾기 없이 내 이미지·글로만
 CHAT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS ref_filmpost_chat (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1284,13 +1285,18 @@ def suggest(n: int = 6, kind: str = "섞어", note: Optional[str] = None) -> dic
 
 
 def start(film_title: str, year: Optional[int] = None, note: Optional[str] = None, by: str = "byeong", here: bool = True,
-          seed_kind: str = "영화", artist: Optional[str] = None) -> dict:
+          seed_kind: str = "영화", artist: Optional[str] = None, manual: bool = False) -> dict:
     """새 자료. seed_kind = 영화 · 음악(artist 필요). here=False(MCP 프로세스): 표에만 넣고 웹 서버에 '진행해 줘'를 알림."""
     t = (film_title or "").strip()
     if len(t) < 1:
         raise FilmError("영화 제목 또는 곡 제목을 적어 주세요")
     if seed_kind not in SEED_KINDS:
         raise FilmError(f"시작점은 {SEED_KINDS} 중 하나")
+    if manual:   # v32.3 자료 찾기 없이 — 바로 '완성'으로 두고 내 이미지를 올려 카드뉴스를 만듦
+        fid = _x("INSERT INTO ref_filmposts (film_title, film_year, note, state, step, created_by, step_at, seed_kind, seed_artist, manual) "
+                 "VALUES (?, ?, ?, '완성', '끝', ?, ?, ?, ?, 1)",
+                 (t, year, (note or "").strip() or None, by, _now(), seed_kind, (artist or "").strip() or None))
+        return get(fid)
     if seed_kind == "음악" and not (artist or "").strip():
         raise FilmError("음악은 가수·밴드 이름도 적어 주세요")
     same = _q("SELECT id, state FROM ref_filmposts WHERE film_title = ? AND COALESCE(seed_artist, '') = ? AND state IN ('진행 중', '완성', '채택') LIMIT 1",
@@ -1842,6 +1848,7 @@ def _step_media(p: dict) -> dict:
     for x in found:
         x["license"] = "저작물 — 개인 참고용 사본, 게시 전 사용 범위 확인"
     found += _photos(p, notes)
+    found += [i for i in (p.get("images") or []) if i.get("mine")]   # 병철이 올린 그림은 그대로 둠
     p2 = {**p, "music": music, "images": found}
     warns = check_rules(p2)
     r0 = p.get("research") or {}
@@ -1949,6 +1956,87 @@ def _step_brief(p: dict) -> dict:
     _set(p["id"], brief=text, brief_at=_now(), step="끝", state="완성", step_at=_now(), warnings=check_rules(p2),
          models={**(p.get("models") or {}), "줄글": use.get("model")})
     return {"chars": len(text), "model": use.get("model")}
+
+
+# ---------------------------------------------------------------- v32.3 내 이미지 올리기 (병철 2026-10-15 '내가 따로 저장한 이미지들을 업로드')
+
+MY_MAX = 25 * 1024 * 1024
+
+
+def add_my_images(fid: int, files: list[dict]) -> dict:
+    """화면에서 올린 그림들(base64) → 원본은 data/cards/_src, 미리보기는 이미지 모음 폴더 → 자료의 그림 목록 끝에 '내 이미지'로."""
+    import base64
+    import hashlib
+    import io
+    from PIL import Image, ImageOps
+    from app.modules.reference import cardnews, images
+    p = get(fid)
+    if not files:
+        raise FilmError("올릴 그림이 없습니다")
+    if len(files) > 30:
+        raise FilmError("한 번에 30장까지 올릴 수 있습니다")
+    cardnews.SRC.mkdir(parents=True, exist_ok=True)
+    images.DIR.mkdir(parents=True, exist_ok=True)
+    imgs = p.get("images") or []
+    added, errors = [], []
+    for f in files:
+        name = (f.get("name") or "그림").strip()[:120]
+        try:
+            raw = base64.b64decode((f.get("data") or "").split(",", 1)[-1])
+            if len(raw) > MY_MAX:
+                raise FilmError("25MB 를 넘습니다")
+            im = Image.open(io.BytesIO(raw))
+            im = ImageOps.exif_transpose(im).convert("RGB")   # 휴대폰 사진의 돌림 정보 반영
+        except FilmError as e:
+            errors.append(f"{name}: {e}")
+            continue
+        except Exception:   # noqa: BLE001
+            errors.append(f"{name}: 그림 파일이 아닙니다")
+            continue
+        h = hashlib.sha1(raw).hexdigest()[:20]
+        if any(x.get("src_file") == f"mine_{h}.jpg" for x in imgs):
+            errors.append(f"{name}: 이미 올린 그림")
+            continue
+        big = im.copy()
+        big.thumbnail((2400, 2400))
+        big.save(cardnews.SRC / f"mine_{h}.jpg", "JPEG", quality=93)
+        small = im.copy()
+        small.thumbnail((640, 640))
+        small.save(images.DIR / f"mine_{h}.jpg", "JPEG", quality=85)
+        item = {"kind": "내 이미지", "title": re.sub(r"\.[A-Za-z0-9]{2,5}$", "", name), "url": "", "page_url": None, "source": "내가 올림",
+                "credit": (f.get("credit") or "").strip()[:120], "file": f"mine_{h}.jpg", "src_file": f"mine_{h}.jpg", "mine": True,
+                "size": [im.width, im.height], "at": _now()}
+        imgs.append(item)
+        added.append(item["title"])
+    _set(fid, images=imgs)
+    return {"added": added, "errors": errors, "images": len([i for i in imgs if i.get("file")])}
+
+
+def update_my_image(fid: int, n: int, credit: Optional[str] = None, title: Optional[str] = None) -> dict:
+    p = get(fid)
+    imgs = [i for i in (p.get("images") or []) if i.get("file")]
+    if not 0 <= n < len(imgs) or not imgs[n].get("mine"):
+        raise FilmError("내가 올린 그림만 고칠 수 있습니다")
+    if credit is not None:
+        imgs[n]["credit"] = credit.strip()[:120]
+    if title is not None:
+        imgs[n]["title"] = title.strip()[:120] or imgs[n]["title"]
+    _set(fid, images=imgs + [i for i in (p.get("images") or []) if not i.get("file")])
+    return get(fid)
+
+
+def remove_my_image(fid: int, n: int) -> dict:
+    """내가 올린 그림 하나를 자료에서 뺌 (파일은 남김 — 지우기는 하지 않음). 카드 설정의 그림 번호도 맞춤."""
+    from app.modules.reference import cardnews
+    p = get(fid)
+    imgs = [i for i in (p.get("images") or []) if i.get("file")]
+    if not 0 <= n < len(imgs) or not imgs[n].get("mine"):
+        raise FilmError("내가 올린 그림만 뺄 수 있습니다")
+    imgs.pop(n)
+    _set(fid, images=imgs + [i for i in (p.get("images") or []) if not i.get("file")])
+    cardnews.shift_images(fid, n)
+    return get(fid)
+
 
 
 # ---------------------------------------------------------------- v32.1 더 알고 싶은 것 (자료 옆 대화창)
@@ -2062,6 +2150,8 @@ def chat_delete(fid: int, cid: int) -> None:
 
 def check_rules(p: dict) -> list[dict]:
     """규칙 점검 — 화면에 경고로 보여 줌 (자료가 빈 곳·확인 안 된 곳)."""
+    if p.get("manual"):   # 내 이미지·글로만 만드는 자료는 점검하지 않음
+        return []
     w = []
     music_seed = (p.get("seed_kind") or "영화") == "음악"
     d = p.get("dossier") or {}

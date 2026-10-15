@@ -1318,3 +1318,4 @@ details.fp-kv > summary.fp-k { display: list-item; cursor: pointer; }
 .fp-chat-q .fp-x { margin-left: auto; }
 .fp-chat-a { margin: 6px 0 0 18px; }
 .fp-chat textarea { background: var(--card); border: 1px solid var(--line); border-radius: 3px; padding: 6px 8px; font-size: 13px; line-height: 1.5; resize: vertical; }
+.fp-upbtn { cursor: pointer; display: inline-flex; align-items: center; }

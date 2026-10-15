@@ -181,3 +181,17 @@
   (CHAT_PROMPT = 규칙 + 자료 + 참고 글 앞부분 + 앞선 대화 4개 + 질문, Gemini 구글 검색, 줄글). Gemini 혼잡·한도면 '대기'로 두고 tick(10분)이 chat_pending 으로 다시.
   /chat/{cid}/retry · /append(답을 참고 글 끝에 '(더 찾아본 것 — 질문)' 으로 덧붙임) · DELETE. get() 에 chat. MCP ask_filmpost(질문 넣기) · answer_filmpost(Claude 가 답).
   화면: 상세 맨 아래 대화창(Ctrl+Enter), 목록이 다시 그려져도 쓰던 질문·포커스 유지, 답을 기다리는 동안 5초마다 새로 봄.
+
+## v32.3 내 이미지 올리기 · 사진 위 글 · 글꼴 고르기 (병철 2026-10-15)
+병철: '내가 따로 저장한 이미지들을 업로드 할 수 있도록, 그 이미지 위에 텍스트 넣을 수 있도록 … 그 글꼴도 선택할 수 있게'.
+- 올리기: POST /filmposts/{fid}/myimages {files:[{name, data(base64), credit}]} (화면은 한 장씩) → filmpost.add_my_images: EXIF 돌림 반영,
+  원본 2400px → data/cards/_src/mine_<sha>.jpg, 미리보기 640px → 이미지 모음 폴더 같은 이름. 자료 images 끝에 {kind '내 이미지', mine, src_file, credit}.
+  PATCH /myimages/{n} {credit,title} · DELETE /myimages/{n}(자료에서만 뺌, 파일은 남김 — cardnews.shift_images 가 카드의 그림 번호를 당김).
+  '음악·이미지 다시' 를 해도 mine 그림은 남음. cardnews._src_image 는 src_file 먼저. 출처 줄은 병철이 적은 credit 만.
+- 빈 자료: POST /filmposts {…, manual:true} → 칸 manual=1, 바로 '완성'(조사 없음·규칙 점검 없음) — 화면 '자료 찾기 없이 (내 이미지·글로만)' → 작업대가 바로 열림.
+- 틀 '사진 글'(_tpl_photo): 그림 위에 머리말·본문, 위치·어둡게 + 글꼴·크기(작게·보통·크게·아주 크게)·정렬(왼쪽·가운데·오른쪽)·색(흰색·검정·노랑 — 검정이면 그림을 밝게 깖).
+  '글'·'마무리' 도 글 모양을 고르면 사진 글 틀로 그림. 글이 다 비면 사진만.
+- 글꼴: cardnews.font_list() — data/fonts(병철이 올린 글꼴) · config/fonts · 내 글꼴 폴더(%LOCALAPPDATA%\Microsoft\Windows\Fonts) · 윈도우 글꼴 폴더(한글 글꼴 이름만)
+  에서 '가한' 이 실제로 그려지는 글꼴만. id = '파일이름#번호'. 카드 font(카드마다) · settings.font(모든 카드). GET/POST /api/references/cardfonts,
+  /cardfonts/{id}/sample(글꼴 미리 보기 그림). 글꼴 올리기는 .ttf·.otf·.ttc, 한글 없으면 거절.
+- 한 장 미리 보기: POST /filmposts/{fid}/cards/preview {card, n, total, settings} → JPEG(저장 안 함). render 는 _ctx·_draw_card 로 나눔.

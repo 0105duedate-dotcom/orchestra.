@@ -8,6 +8,8 @@
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
   const BASE = "/api/references/filmposts";
   let fid = null, st = null, cards = [], meta = {}, busy = false, dirty = false, stamp = Date.now();
+  const shots = {};   // v32.3 카드 한 장 미리 보기 (카드 번호 → 그림 주소)
+  const STYLED = ["글", "사진 글", "마무리"];   // 글꼴·크기·정렬·색을 고를 수 있는 틀
 
   async function api(url, opts = {}) {
     const res = await fetch(url, { ...opts, headers: opts.body ? { "Content-Type": "application/json" } : undefined,
@@ -52,7 +54,8 @@
     const pl = st.plan ?? {};
     cards = (pl.cards ?? []).map(c => ({ ...c }));
     meta = { caption: pl.caption ?? "", hashtags: (pl.hashtags ?? []).join(" "), handle: pl.settings?.handle ?? "",
-             credits: pl.settings?.credits !== false };
+             credits: pl.settings?.credits !== false, font: pl.settings?.font ?? "" };
+    for (const k of Object.keys(shots)) { URL.revokeObjectURL(shots[k]); delete shots[k]; }
   }
 
   async function reload() {
@@ -80,17 +83,41 @@
     if (c.tpl === "인용") return ["머리말 (예: 철학 — 책 이름)", "인용 아래에 붙일 내 해설 (인용은 확인된 원문 번역이 자동으로 들어감)"];
     if (c.tpl === "음악") return ["(비워 두면 곡 이름)", "이 곡을 고른 이유, 가사 풀이 한두 줄 (가사는 옮겨 적지 않기)"];
     if (c.tpl === "마무리") return ["마무리 한 줄", "맺는 글"];
+    if (c.tpl === "사진 글") return ["사진 위 큰 글 (비워도 됨)", "사진 위 작은 글 (비워도 됨 — 둘 다 비우면 사진만)"];
     return ["머리말", "본문"];
+  }
+
+  function fontOpts(cur) {
+    const fs = st.plan.fonts ?? [];
+    const mine = fs.filter(f => f.mine), rest = fs.filter(f => !f.mine);
+    const o = (f) => opt(f.id, f.name, cur ?? "");
+    return (mine.length ? `<optgroup label="내가 올린 글꼴">${mine.map(o).join("")}</optgroup>` : "")
+      + `<optgroup label="이 컴퓨터의 글꼴">${rest.map(o).join("")}</optgroup>`;
+  }
+
+  function myImagesPanel() {   // v32.3 내가 따로 저장한 그림 올리기
+    const imgs = st.plan.images ?? [];
+    const mine = imgs.filter(m => m.kind === "내 이미지");
+    return `<div class="panel cn-mine"><div class="row" style="gap:8px;flex-wrap:wrap"><b>내 이미지</b>
+        <span class="tiny">내가 따로 저장해 둔 사진·그림을 올리면 카드 배경으로 고를 수 있습니다 (틀 '사진 글'로 그 위에 글을 자유롭게).</span>
+        <label class="mini cn-upbtn">그림 올리기<input type="file" accept="image/*" multiple data-cn-up="img" hidden></label>
+        <span class="tiny" id="cn-upmsg"></span></div>
+      ${mine.length ? `<div class="cn-mgrid">${mine.map(m => `<figure><img src="${BASE}/${fid}/image/${m.n}" alt="" loading="lazy">
+          <figcaption><input type="text" data-mycredit="${m.n}" value="${esc(m.credit ?? "")}" placeholder="출처·찍은 사람 (선택)" maxlength="120">
+          <button type="button" class="mini" data-cn="usebg" data-n="${m.n}" title="이 그림으로 '사진 글' 카드 한 장 더">카드로</button>
+          <button type="button" class="mini" data-cn="unmine" data-n="${m.n}" title="이 자료에서 빼기">빼기</button></figcaption></figure>`).join("")}</div>`
+        : `<p class="tiny" style="margin:4px 0 0">아직 올린 그림이 없습니다. jpg·png·webp 등, 한 장 25MB 까지, 휴대폰 사진도 됩니다.</p>`}
+    </div>`;
   }
 
   function cardTile(c, i) {
     const pl = st.plan, imgs = pl.images ?? [], links = pl.links ?? [];
-    const f = shotFor(i);
+    const f = shotFor(i), pv = shots[i];
     const imgName = (n) => { const m = imgs[n]; return m ? `${m.kind} · ${short(m.title)}` : "?"; };
     const [ph, pb] = placeholder(c);
     const link = c.link != null ? links[c.link] : null;
     return `<div class="cn-tile${isEmpty(c) ? " cn-skip" : ""}">
-      <div class="cn-shot">${f ? `<a href="${BASE}/${fid}/cards/file/${f}?t=${stamp}" target="_blank" rel="noopener">
+      <div class="cn-shot">${pv ? `<img src="${pv}" alt="카드 ${i + 1} 미리 보기"><span class="cn-pvtag tiny">미리 보기</span>` : f ? `<a href="${BASE}/${fid}/cards/file/${f}?t=${stamp}" target="_blank" rel="noopener">
           <img src="${BASE}/${fid}/cards/file/${f}?t=${stamp}" alt="카드 ${i + 1}" loading="lazy"></a>`
         : `<div class="cn-empty">${i + 1}<br><span class="tiny">${isEmpty(c) ? "글이 비어 그리지 않음" : dirty ? "고친 뒤 아직 안 그림" : "아직 안 그림"}</span></div>`}</div>
       <div class="cn-ctl">
@@ -104,6 +131,7 @@
           <button type="button" class="mini" data-cn="dup" data-i="${i}" title="이 카드 아래에 한 장 더">＋</button>
           <button type="button" class="mini" data-cn="del" data-i="${i}" title="이 카드 빼기">✕</button>
         </div>
+        <button type="button" class="mini" data-cn="preview" data-i="${i}">이 카드만 미리 보기</button>
         ${c.tpl === "인용" ? `<label class="tiny">인용할 작품 <select data-k="link" data-i="${i}">${opt("", "고르기", c.link ?? "")}
             ${links.map(b => opt(b.n, `${b.kind} · ${short(b.title, 22)}${b.quote ? "" : " (인용 없음)"}`, c.link ?? "")).join("")}</select></label>
           ${link?.quote ? `<p class="tiny cn-q">“${esc(link.quote)}” <span class="badge">${esc(link.check ?? "")}</span></p>` : ""}` : ""}
@@ -118,6 +146,14 @@
             <span>${c.dim == null ? "자동" : Math.round(c.dim * 100) + "%"}</span></label>
           <label class="tiny"><input type="checkbox" data-k="spoiler" data-i="${i}"${c.spoiler ? " checked" : ""}> 스포일러</label>
         </div>
+        ${STYLED.includes(c.tpl) ? `<div class="cn-style">
+          <label class="tiny">글꼴 <select data-k="font" data-i="${i}">${opt("", meta.font ? "모든 카드 글꼴 따름" : "기본", c.font ?? "")}${fontOpts(c.font)}</select></label>
+          ${c.font && !["고딕", "명조"].includes(c.font) ? `<img class="cn-fontsample" src="/api/references/cardfonts/${encodeURIComponent(c.font)}/sample?text=${encodeURIComponent((c.head || "가나다 글꼴").slice(0, 20))}" alt="">` : ""}
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <label class="tiny">크기 <select data-k="size" data-i="${i}">${opt("", "기본", c.size ?? "")}${pl.sizes.map(x => opt(x, x, c.size ?? "")).join("")}</select></label>
+            <label class="tiny">정렬 <select data-k="align" data-i="${i}">${opt("", "기본", c.align ?? "")}${pl.aligns.map(x => opt(x, x, c.align ?? "")).join("")}</select></label>
+            <label class="tiny">색 <select data-k="color" data-i="${i}">${opt("", "기본", c.color ?? "")}${pl.colors.map(x => opt(x, x, c.color ?? "")).join("")}</select></label>
+          </div></div>` : ""}
       </div></div>`;
   }
 
@@ -132,6 +168,8 @@
         <b class="ptitle">카드뉴스 — ${esc(seed)}</b>
         <span class="tiny">계정 표시 <input type="text" data-m="handle" value="${esc(meta.handle)}" placeholder="@계정 (비우면 '영화 · 책 · 음악')" maxlength="40" style="width:170px"></span>
         <label class="tiny"><input type="checkbox" data-m="credits"${meta.credits ? " checked" : ""}> 그림 출처 표시</label>
+        <label class="tiny">모든 카드 글꼴 <select data-m="font">${opt("", "기본 (고딕)", meta.font)}${fontOpts(meta.font)}</select></label>
+        <label class="mini cn-upbtn" title=".ttf · .otf · .ttc — 눈누 같은 곳에서 받은 한글 글꼴">글꼴 올리기<input type="file" accept=".ttf,.otf,.ttc" data-cn-up="font" hidden></label>
         <button type="button" class="mini" data-cn="close" style="margin-left:auto">닫기 (Esc)</button>
       </div>
       <div class="row" style="gap:8px;flex-wrap:wrap;margin:8px 0">
@@ -144,6 +182,7 @@
         <span class="tiny" id="cn-msg">${dirty ? "고친 것이 아직 저장되지 않았습니다" : r ? `마지막으로 그린 때 ${esc(r.at)} · ${r.files.length}장${r.export_dir ? ` · 보낸 곳 ${esc(r.export_dir)}` : ""}` : pl.saved ? "저장됨 · 아직 그리지 않음" : "자료로 만든 뼈대입니다 — 글을 써 넣고 저장하세요"}</span>
       </div>
       <p class="tiny">글이 빈 '글'·'마무리' 카드는 그리지 않습니다. 인용 카드에는 서버가 원문으로 확인한 번역 인용이 크게 들어가고, 내가 쓴 본문은 그 아래 해설이 됩니다.</p>
+      ${myImagesPanel()}
       <div class="cn-grid">${cards.map(cardTile).join("")}</div>
       <div class="cn-side">
         <div class="panel"><b>아래 설명 (캡션) — 내가 쓰는 글</b>
@@ -181,8 +220,9 @@
                if (c.pos) o.pos = c.pos;
                if (c.dim != null) o.dim = Number(c.dim);
                if (c.hint) o.hint = c.hint;
+               for (const k of ["font", "size", "align", "color"]) if (c[k]) o[k] = c[k];
                return o; }),
-             caption: meta.caption, hashtags: meta.hashtags, handle: meta.handle.trim(), credits: meta.credits };
+             caption: meta.caption, hashtags: meta.hashtags, handle: meta.handle.trim(), credits: meta.credits, font: meta.font || null };
   }
 
   function say(t) { const m = document.getElementById("cn-msg"); if (m) m.textContent = t; }
@@ -203,6 +243,7 @@
     if (what === "close") return close();
     if (what === "copycap") return copy(document.getElementById("cn-cap").textContent, "캡션");
     if (what === "copymusic") return copy(b.previousElementSibling.textContent, "음악 검색어");
+    if (["up", "down", "dup", "del"].includes(what)) for (const k of Object.keys(shots)) { URL.revokeObjectURL(shots[k]); delete shots[k]; }
     if (what === "up" && i > 0) { [cards[i - 1], cards[i]] = [cards[i], cards[i - 1]]; dirty = true; return draw(); }
     if (what === "down" && i < cards.length - 1) { [cards[i + 1], cards[i]] = [cards[i], cards[i + 1]]; dirty = true; return draw(); }
     if (what === "dup") { cards.splice(i + 1, 0, { tpl: "글", head: "", body: "", img: cards[i].img ?? null }); dirty = true; return draw(); }
@@ -210,7 +251,28 @@
       if ((cards[i].head || cards[i].body) && !window.confirm(`${i + 1}번 카드를 뺄까요? (쓴 글도 사라짐)`)) return;
       cards.splice(i, 1); dirty = true; return draw();
     }
-    if (what === "add") { cards.push({ tpl: "글", head: "", body: "", img: null }); dirty = true; return draw(); }
+    if (what === "add") { cards.push({ tpl: (st.plan.images ?? []).some(m => m.kind === "내 이미지") ? "사진 글" : "글", head: "", body: "", img: null }); dirty = true; return draw(); }
+    if (what === "usebg") { cards.push({ tpl: "사진 글", head: "", body: "", img: Number(b.dataset.n) }); dirty = true; draw();
+      document.querySelector(".cn-grid .cn-tile:last-child")?.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+    if (what === "unmine") {
+      if (!window.confirm("이 그림을 자료에서 뺄까요? (이 그림을 배경으로 쓰던 카드는 '자동'으로 바뀝니다)")) return;
+      try { await saveQuiet(); take(await api(`${BASE}/${fid}/myimages/${b.dataset.n}`, { method: "DELETE" }).then(() => api(`${BASE}/${fid}/cards`))); draw(); say("뺐습니다"); }
+      catch (err) { say(err.message); }
+      return;
+    }
+    if (what === "preview") {
+      const i2 = Number(b.dataset.i);
+      b.disabled = true; b.textContent = "그리는 중…";
+      try {
+        const res = await fetch(`${BASE}/${fid}/cards/preview`, { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ card: settingsNow().cards[i2], n: i2, total: cards.length, settings: { handle: meta.handle, credits: meta.credits, font: meta.font || null } }) });
+        if (!res.ok) { const j = await res.json().catch(() => null); throw new Error(j?.detail ?? `오류 ${res.status}`); }
+        if (shots[i2]) URL.revokeObjectURL(shots[i2]);
+        shots[i2] = URL.createObjectURL(await res.blob());
+        draw();
+      } catch (err) { say(err.message); b.disabled = false; b.textContent = "이 카드만 미리 보기"; }
+      return;
+    }
     if (what === "skeleton") {
       if (!window.confirm("카드를 모두 지우고 자료로 뼈대를 다시 만들까요? (쓴 글이 사라짐)")) return;
       try { take(await api(`${BASE}/${fid}/cards`, { method: "PUT", body: { settings: { cards: [] } } })); dirty = false; draw(); say("뼈대를 다시 만들었습니다"); }
@@ -247,15 +309,54 @@
     else if (k === "img") c.img = t.value === "" ? null : (t.value === "없음" ? "없음" : Number(t.value));
     else if (k === "link") c.link = t.value === "" ? null : Number(t.value);
     else if (k === "pos") c.pos = t.value || null;
+    else if (["font", "size", "align", "color"].includes(k)) { c[k] = t.value || null; touch(); return k === "font"; }
     else c[k] = t.value;
     touch();
     return k === "tpl" || k === "link";   // 틀·인용 작품이 바뀌면 칸 모양이 달라지므로 다시 그림
   }
 
+  async function saveQuiet() {   // 올리기 전에 지금까지 쓴 카드를 저장 (다시 불러와도 글이 남게)
+    if (!dirty) return;
+    take(await api(`${BASE}/${fid}/cards`, { method: "PUT", body: { settings: settingsNow() } }));
+    dirty = false;
+  }
+
+  const readB64 = (file) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error("파일을 읽지 못했습니다")); r.readAsDataURL(file); });
+
+  async function upload(input) {
+    const kind = input.dataset.cnUp, files = [...input.files];
+    input.value = "";
+    if (!files.length) return;
+    const msg = (t) => { const m = document.getElementById("cn-upmsg"); if (m) m.textContent = t; say(t); };
+    try {
+      await saveQuiet();
+      if (kind === "font") {
+        msg(`글꼴 올리는 중… ${files[0].name}`);
+        const r = await api("/api/references/cardfonts", { method: "POST", body: { name: files[0].name, data: await readB64(files[0]) } });
+        take(await api(`${BASE}/${fid}/cards`)); draw(); say(`글꼴을 올렸습니다 — ${r.added}`);
+        return;
+      }
+      const errs = [];
+      for (const [k, f] of files.entries()) {   // 한 장씩 (큰 사진도 끊기지 않게)
+        msg(`그림 올리는 중… ${k + 1}/${files.length} ${f.name}`);
+        if (f.size > 25 * 1024 * 1024) { errs.push(`${f.name}: 25MB 를 넘습니다`); continue; }
+        const r = await api(`${BASE}/${fid}/myimages`, { method: "POST", body: { files: [{ name: f.name, data: await readB64(f) }] } });
+        errs.push(...(r.errors ?? []));
+      }
+      take(await api(`${BASE}/${fid}/cards`)); draw();
+      say(`${files.length - errs.length}장 올림${errs.length ? " · 안 된 것: " + errs.join(" / ") : ""}`);
+    } catch (err) { say(err.message); }
+  }
+
   function onChange(e) {
     const t = e.target;
+    if (t.dataset.cnUp) { upload(t); return; }
+    if (t.dataset.mycredit !== undefined) {
+      api(`${BASE}/${fid}/myimages/${t.dataset.mycredit}`, { method: "PATCH", body: { credit: t.value } }).then(() => say("출처를 적었습니다")).catch(err => say(err.message));
+      return;
+    }
     if (t.dataset.k && t.dataset.i !== undefined) { if (setCard(t)) draw(); return; }
-    if (t.dataset.m) { meta[t.dataset.m] = t.type === "checkbox" ? t.checked : t.value; touch(); }
+    if (t.dataset.m) { meta[t.dataset.m] = t.type === "checkbox" ? t.checked : t.value; touch(); if (t.dataset.m === "font") draw(); }
   }
 
   function onInput(e) {
