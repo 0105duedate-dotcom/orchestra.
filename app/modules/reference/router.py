@@ -969,7 +969,11 @@ class FilmPatch(BaseModel):
 
 
 class FilmRedoIn(BaseModel):
-    step: str = Field(description="조사 · 엮기 · 음악·이미지")
+    step: str = Field(description="조사 · 엮기 · 음악·이미지 · 줄글")
+
+
+class FilmChatIn(BaseModel):
+    q: str = Field(min_length=2, max_length=2000, description="이 자료에 대해 더 알고 싶은 것")
 
 
 def _fp(fn, *a, **k):
@@ -1018,6 +1022,31 @@ def fp_begin(fid: int, m: Optional[FilmPatch] = None):
 @router.post("/filmposts/{fid}/redo")
 def fp_redo(fid: int, m: FilmRedoIn):
     return _fp(filmpost.redo, fid, m.step)
+
+
+@router.get("/filmposts/{fid}/chat")
+def fp_chat(fid: int):
+    return _fp(filmpost.chat_list, fid)
+
+
+@router.post("/filmposts/{fid}/chat", status_code=202)
+def fp_chat_ask(fid: int, m: FilmChatIn):
+    return _fp(filmpost.chat_ask, fid, m.q)
+
+
+@router.post("/filmposts/{fid}/chat/{cid}/retry", status_code=202)
+def fp_chat_retry(fid: int, cid: int):
+    return _fp(filmpost.chat_retry, fid, cid)
+
+
+@router.post("/filmposts/{fid}/chat/{cid}/append")
+def fp_chat_append(fid: int, cid: int):
+    return _fp(filmpost.chat_append, fid, cid)
+
+
+@router.delete("/filmposts/{fid}/chat/{cid}", status_code=204)
+def fp_chat_delete(fid: int, cid: int):
+    _fp(filmpost.chat_delete, fid, cid)
 
 
 @router.patch("/filmposts/{fid}")

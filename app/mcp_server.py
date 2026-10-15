@@ -859,7 +859,7 @@ def list_filmposts(
 @mcp.tool()
 def get_filmpost(filmpost_id: Annotated[int, Field(description="카드뉴스 자료 번호")]) -> dict:
     """카드뉴스 자료 하나: 시작점(영화·음악) 정보, dossier(자세한 설명), 생각할 거리, links(엮은 작품 — 설명·맞닿는 곳·다른 곳·인용과 원문 확인),
-    음악(확인 여부·유튜브·앨범·공식 가사 링크), 이미지, 조사(유튜브 요약 상태·웹 글·근거 주소), 경고."""
+    음악(확인 여부·유튜브·앨범·공식 가사 링크), 이미지, 조사(유튜브 요약 상태·웹 글·근거 주소), brief(참고 글 — 줄글), chat(대화창 질문·답), 경고."""
     return _fp(ref_film.get, filmpost_id)
 
 
@@ -879,13 +879,14 @@ def start_filmpost(
 @mcp.tool()
 def save_filmpost_part(
     filmpost_id: Annotated[int, Field(description="카드뉴스 자료 번호")],
-    part: Annotated[Literal["questions", "links", "music", "dossier", "title"], Field(description="고칠 칸")],
+    part: Annotated[Literal["questions", "links", "music", "dossier", "title", "brief"], Field(description="고칠 칸")],
     value: Annotated[Any, Field(description="questions [{q, kind, evidence, spoiler}] · "
                                              "links [{kind 애니|책(철학)|책(인문학)|소설|시|산문|영화|음악, title, title_en, creator, year, where_to_read, about, meet, differ, "
                                              "quote(300자 이하 한국어), original(인용의 원문 그대로 — 애니 대사 말고는 필수), translator, where, summary, confidence, for_card}] · "
                                              "music [{title, artist, why, mood}] (실제로 있는 곡인지 도구가 확인, 첫 곡 = 배경음악) · "
                                              "dossier {영화: overview, plot, plot_spoiler, scenes[{scene, when, what, meaning}], context, reception, intent / "
-                                             "음악: overview, artist, album, lyrics_reading(가사 원문 없이), sound, intent, reception} · title 글")],
+                                             "음악: overview, artist, album, lyrics_reading(가사 원문 없이), sound, intent, reception} · title 글 · "
+                                             "brief 참고 글(줄글 — 모든 자료를 이어 쓴 긴 글, 소제목·글머리표 없이 문단만, 400자 이상)")],
 ) -> dict:
     """카드뉴스 자료의 한 칸을 규칙대로 고쳐 쓴다 (Gemini 가 틀렸거나 병철이 더 자세히 해 달라고 할 때). 인용 300자 초과·원문 없는 인용·확인 안 되는 음악은 거절.
     links 의 인용은 '확인 대기'로 들어가고 서버가 원문으로 확인한다. 상태(채택·보관)는 못 바꾼다 — 병철이 화면에서만. 글(초고)은 쓰지 않는다."""
@@ -924,7 +925,7 @@ def render_cardnews(
 @mcp.tool()
 def redo_filmpost(
     filmpost_id: Annotated[int, Field(description="카드뉴스 자료 번호")],
-    step: Annotated[Literal["조사", "엮기", "음악·이미지"], Field(description="이 단계부터 다시 (뒤 단계는 차례로 이어짐)")],
+    step: Annotated[Literal["조사", "엮기", "음악·이미지", "줄글"], Field(description="이 단계부터 다시 (뒤 단계는 차례로 이어짐). 줄글 = 모은 자료로 참고 글만 다시")],
 ) -> dict:
     """카드뉴스 자료를 한 단계부터 다시 진행시킨다 (서버가 뒤에서). 조사·엮기부터 다시 하면 그 뒤 칸(설명·생각할 거리·엮은 작품·음악·그림)은 새로 쓰인다 —
     save_filmpost_part 로 고친 칸을 살리려면 '음악·이미지'(음악 확인·가사 링크·그림 다시 찾기)부터. 채택·보관된 자료는 못 건드림."""
@@ -934,6 +935,26 @@ def redo_filmpost(
     ref_film._set(filmpost_id, state="진행 중", step=step, tries=0, error=None, step_at=ref_film._now())
     pinged = ref_film.ping_server()
     return {"id": filmpost_id, "state": "진행 중", "step": step, "server": "알림" if pinged else "꺼져 있음 — 서버 지킴이가 켜면 10분 안에 이어 감"}
+
+
+@mcp.tool()
+def ask_filmpost(
+    filmpost_id: Annotated[int, Field(description="카드뉴스 자료 번호")],
+    question: Annotated[str, Field(description="이 자료에 대해 더 알고 싶은 것 (병철의 말 그대로)")],
+) -> dict:
+    """카드뉴스 자료 옆 대화창에 '더 알고 싶은 것'을 넣는다 — 웹 서버의 Gemini 가 자료 전체를 읽고 구글 검색으로 줄글 답을 단다(화면에서 보임).
+    Claude 가 직접 답하려면 answer_filmpost 를 쓴다."""
+    return _fp(ref_film.chat_ask, filmpost_id, question, False)
+
+
+@mcp.tool()
+def answer_filmpost(
+    filmpost_id: Annotated[int, Field(description="카드뉴스 자료 번호")],
+    chat_id: Annotated[int, Field(description="대화창 질문 번호 (get_filmpost 의 chat[].id)")],
+    answer: Annotated[str, Field(description="답 — 기본은 줄글(문단만), 자료와 이어지게 자세히. 가사는 옮기지 않음")],
+) -> dict:
+    """카드뉴스 자료 대화창의 질문에 Claude 가 직접 답을 남긴다 (Gemini 답이 실패했거나 병철이 Claude 답을 원할 때)."""
+    return _fp(ref_film.chat_answer_by, filmpost_id, chat_id, answer, authors.current())
 
 
 @mcp.tool()

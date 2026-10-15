@@ -36,7 +36,7 @@ from typing import Any, Optional
 from app.core.db import get_conn
 
 STAGE = "레퍼런스"
-STEPS = ["조사", "영상 기다림", "엮기", "음악·이미지", "끝"]
+STEPS = ["조사", "영상 기다림", "엮기", "음악·이미지", "줄글", "끝"]   # v32.1 줄글 = 모든 자료를 한 편의 참고 글로
 LEGACY_STEPS = {"구성": "엮기", "초고": "끝"}   # v30 영화 게시물의 단계 이름 → v32
 STATES = ("후보", "진행 중", "완성", "멈춤", "채택", "보관")
 SEED_KINDS = ("영화", "음악")
@@ -77,6 +77,9 @@ RULES = [
     {"key": "조사", "title": "9. 조사",
      "rule": "Gemini 로 유튜브(해석·리뷰·강의·인터뷰 — 영상을 직접 봄)와 웹 글(평론·인터뷰·해설)을 찾아 읽고 쌓는다. "
              "근거 없는 주장·숫자를 쓰지 않고 출처를 남긴다. 모르면 모른다고 쓴다."},
+    {"key": "줄글", "title": "10. 기본은 줄글",
+     "rule": "병철에게 보여 주는 자료와 답의 기본 형식은 줄글이다(병철 2026-10-15 '항상 기본값은 줄글'). 목록·표·글머리표는 병철이 따로 원할 때만. "
+             "모은 자료는 마지막에 한 편의 긴 참고 글(줄거리·핵심 장면·맥락·생각할 거리·엮은 작품·인용·음악·그림)로 이어 쓴다 — 카드 초고가 아니라 병철이 읽고 글을 쓸 바탕."},
 ]
 
 
@@ -124,7 +127,24 @@ CREATE TABLE IF NOT EXISTS ref_filmposts (
 );
 CREATE INDEX IF NOT EXISTS ref_filmposts_state ON ref_filmposts(state, step);
 """
-MIGRATE = {"seed_kind": "TEXT DEFAULT '영화'", "seed_artist": "TEXT", "dossier": "TEXT", "links": "TEXT"}   # v32 카드뉴스 자료
+MIGRATE = {"seed_kind": "TEXT DEFAULT '영화'", "seed_artist": "TEXT", "dossier": "TEXT", "links": "TEXT",   # v32 카드뉴스 자료
+           "brief": "TEXT", "brief_at": "TEXT"}   # v32.1 참고 글(줄글)
+CHAT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS ref_filmpost_chat (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    fid       INTEGER NOT NULL,          -- ref_filmposts.id
+    q         TEXT NOT NULL,             -- 병철이 더 알고 싶은 것
+    a         TEXT,                      -- 답 (줄글)
+    state     TEXT NOT NULL DEFAULT '대기',   -- 대기 · 도는 중 · 완료 · 실패
+    who       TEXT,                      -- 답한 모델 (ai:google/…, claude)
+    sources   TEXT,                      -- JSON [{title,url}]
+    error     TEXT,
+    appended  INTEGER DEFAULT 0,         -- 참고 글 끝에 덧붙였나
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    answered_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ref_filmpost_chat_fid ON ref_filmpost_chat(fid, id);
+"""
 JSON_COLS = ("film", "research", "questions", "books", "music", "images", "outline", "hashtags", "warnings", "models", "dossier", "links")
 _MIGRATED = False
 _LOCK = threading.Lock()
@@ -136,6 +156,7 @@ def _conn():
     global _MIGRATED
     c = get_conn()
     c.executescript(SCHEMA)
+    c.executescript(CHAT_SCHEMA)
     if not _MIGRATED:   # 기존 자료를 지우지 않고 칸만 더함
         have = {r[1] for r in c.execute("PRAGMA table_info(ref_filmposts)").fetchall()}
         with c:
@@ -205,6 +226,7 @@ def get(fid: int) -> dict:
             p["piece"] = {"id": pc["id"], "title": pc["title"], "status": pc["status"], "rewrite_requested": pc.get("rewrite_requested")}
         except Exception:   # noqa: BLE001
             p["piece"] = None
+    p["chat"] = chat_list(fid)
     return p
 
 
@@ -1823,9 +1845,219 @@ def _step_media(p: dict) -> dict:
     p2 = {**p, "music": music, "images": found}
     warns = check_rules(p2)
     r0 = p.get("research") or {}
-    _set(p["id"], music=music, images=found, warnings=warns, step="끝", state="완성", step_at=_now(),
+    _set(p["id"], music=music, images=found, warnings=warns, step="줄글", step_at=_now(),
          research={**r0, "music_dropped": (r0.get("music_dropped") or []) + dropped, "media_log": (_WEB_LOG + notes)[-24:]})
     return {"music_ok": len(ok), "images": len(found), "warnings": len(warns)}
+
+
+# ---------------------------------------------------------------- v32.1 줄글: 모은 자료를 한 편의 참고 글로 (병철 2026-10-15)
+# '내가 참고할 수 있게 긴 줄글로 알려줘, 다 종합해서. 줄거리 핵심장면 맥락 노래 애니 철학 등등 하나의 게시물에 들어갈 때
+#  참고할 모든 내용을 줄글로 쭉 적어줘 … 항상 기본값은 줄글이라고 생각해'
+
+def _plain_prose(t: str) -> str:
+    """마크다운 머리·글머리표·굵게를 걷어 줄글로 (문단은 빈 줄 하나)."""
+    t = (t or "").replace("\r\n", "\n")
+    t = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", t)
+    t = re.sub(r"(?m)^\s*(?:[-*•·]|\d+[.)])\s+", "", t)
+    t = re.sub(r"\*\*(.+?)\*\*", r"\1", t)
+    t = re.sub(r"(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)", r"\1", t)
+    t = re.sub(r"\n{3,}", "\n\n", t)
+    return t.strip()
+
+
+def _material_text(p: dict, max_chars: int = 30000) -> str:
+    """한 자료의 모든 것을 AI 가 읽을 글로 (참고 글·대화 답에 씀)."""
+    music_seed = (p.get("seed_kind") or "영화") == "음악"
+    f = p.get("film") or {}
+    d = p.get("dossier") or {}
+    r = p.get("research") or {}
+    out = []
+    if music_seed:
+        out.append(f"## 시작점 — 음악: {_seed_artist(p)} 「{p['film_title']}」 ({p.get('film_year') or ''}) "
+                   f"앨범 {f.get('album') or '?'} · {f.get('genre') or ''} · {f.get('label') or ''} · {f.get('credits') or ''}")
+    else:
+        out.append(f"## 시작점 — 영화: 「{p['film_title']}」 ({f.get('original_title') or ''}, {p.get('film_year') or ''}) "
+                   f"감독 {f.get('director') or '?'} · {f.get('country') or ''} · {f.get('runtime_min') or '?'}분")
+    for k, lab in (("overview", "개요"), ("plot", "줄거리(결말 전)"), ("plot_spoiler", "결말(스포일러)"), ("artist", "가수·밴드"),
+                   ("album", "앨범·맥락"), ("lyrics_reading", "가사 풀이"), ("sound", "소리"), ("context", "제작 맥락"),
+                   ("reception", "반응"), ("intent", "만든 이가 밝힌 의도")):
+        if d.get(k):
+            out.append(f"### {lab}\n{d[k]}")
+    for s in d.get("scenes") or []:
+        out.append(f"### 핵심 장면 「{s.get('scene')}」 ({s.get('when') or ''})\n{s.get('what') or ''} — {s.get('meaning') or ''}")
+    if not d:
+        out.append(f"한 줄: {f.get('logline') or ''}\n반응: {f.get('reception') or ''}\n의도: {r.get('intent') or ''}")
+    qs = p.get("questions") or []
+    if qs:
+        out.append("### 생각할 거리\n" + "\n".join(f"- {q.get('q')} (근거: {q.get('evidence') or ''}){' [스포일러]' if q.get('spoiler') else ''}" for q in qs))
+    for b in (p.get("links") or p.get("books") or []):
+        ok = b.get("check") == "확인됨"
+        qline = (f"인용(원문 확인됨, {b.get('verified_how') or ''}): \"{b.get('quote')}\" — {b.get('translator') or ''}, {b.get('where') or ''}" if ok and b.get("quote")
+                 else f"요지(원문 확인 못 함 — 따옴표로 인용하지 말 것): {b.get('summary') or b.get('unverified_quote') or b.get('quote') or ''}")
+        out.append(f"### 엮은 작품 [{b.get('kind')}] 「{b.get('title')}」 {b.get('creator') or b.get('author') or ''} ({b.get('year') or ''}) "
+                   f"— 볼 곳: {b.get('where_to_read') or ''}\n설명: {b.get('about') or ''}\n맞닿는 곳: {b.get('meet') or b.get('link') or ''}\n"
+                   f"다른 곳: {b.get('differ') or ''}\n{qline}")
+    mus = p.get("music") or []
+    if mus:
+        out.append("### 음악 (첫 곡 = 배경음악, 가사는 옮기지 말 것)\n" + "\n".join(
+            f"- {m.get('artist')} 「{m.get('title')}」 ({m.get('album') or ''}, {m.get('year') or ''}){' [배경음악]' if m.get('pick') else ''}: "
+            f"{m.get('why') or ''} 분위기 {m.get('mood') or ''} · 듣기 {m.get('youtube_url') or ''} · 가사 {', '.join(l.get('url') for l in (m.get('lyrics') or []))}"
+            for m in mus))
+    imgs = [i for i in (p.get("images") or []) if i.get("file")]
+    if imgs:
+        out.append("### 모은 그림\n" + "\n".join(f"- [{i.get('kind')}] {i.get('title')} — {i.get('credit') or ''}" for i in imgs[:24]))
+    vids = [v for v in r.get("videos") or [] if v.get("one_line")]
+    if vids or r.get("articles"):
+        out.append("### 조사한 영상·글\n" + "\n".join([f"- 영상 「{v.get('title_ko') or v.get('title')}」({v.get('channel')}): {v.get('one_line')}" for v in vids]
+                                                    + [f"- 글 「{a.get('title')}」({a.get('site') or ''}): {a.get('point') or ''}" for a in (r.get("articles") or [])[:8]]))
+    if p.get("note"):
+        out.append(f"### 병철의 관심\n{p['note']}")
+    return "\n\n".join(out)[:max_chars]
+
+
+BRIEF_PROMPT = """너는 병철이 인스타그램 카드뉴스 글을 직접 쓸 때 옆에 두고 읽을 '참고 글'을 쓴다. 카드 초고가 아니다.
+{rules}
+
+## 지금까지 모은 자료
+{material}
+
+할 일: 위 자료를 모두 종합해 한 편의 긴 줄글(한국어, 4,000~7,000자)로 이어 쓴다.
+- 형식: 소제목·글머리표·표·굵게 없이 문단만. 문단 사이는 빈 줄 하나. 문단은 대여섯 문장 이상.
+- 순서: {order}
+- 각 대목에서 시작점의 어느 장면(또는 가사의 어느 대목)이 엮은 작품의 어느 대목과 맞닿는지 구체적으로 잇고, 서로 다르게 보는 점도 쓴다.
+- 결말·반전은 그 문단 첫머리에 '여기부터 결말을 말한다'고 밝힌다.
+- 인용: '원문 확인됨' 표시가 있는 인용만 따옴표로 그대로 쓰고 작품·번역·대목을 밝힌다. 확인 못 한 것은 따옴표 없이 요지로만.
+- 노래 가사는 옮기지 않는다(풀어서 말한다). 자료에 없는 사실·숫자·장면을 지어내지 않는다 — 자료끼리 어긋나면 확실한 쪽만 쓰거나 '자료마다 다르다'고 쓴다.
+- 마지막 문단: 이 자료로 카드뉴스를 쓸 때 붙잡을 만한 물음 두세 개와, 어울리는 배경 그림(모은 그림 중에서)·배경음악을 줄글로.
+글만 답하라."""
+
+ORDER_FILM = ("영화가 무엇에 대한 이야기인지 → 줄거리(결말 전) → 핵심 장면들과 그 뜻 → 만든 맥락·원작·반응·감독의 의도 → 생각할 거리 → "
+              "엮은 애니메이션 하나하나(무슨 작품이고 어디서 영화와 만나나) → 엮은 철학·인문학 책·문학 하나하나(핵심 개념과 영화의 장면) → 결말과 그 뒤에 남는 물음 → 배경음악")
+ORDER_MUSIC = ("곡과 가수 소개 → 앨범과 발표 맥락 → 가사 풀이(절 순서대로 화자·장면·감정의 흐름) → 소리와 편곡 → 가수가 밝힌 이야기·반응 → 생각할 거리 → "
+               "엮은 시·소설·산문 하나하나(무슨 작품이고 가사의 어느 대목과 만나나) → 함께 들을 곡")
+
+
+def _step_brief(p: dict) -> dict:
+    """줄글: 모은 자료를 한 편의 참고 글로 (검색 없이 — 자료 밖 사실을 지어내지 않게)."""
+    music_seed = (p.get("seed_kind") or "영화") == "음악"
+    prompt = BRIEF_PROMPT.format(rules=rules_text(), material=_material_text(p), order=ORDER_MUSIC if music_seed else ORDER_FILM)
+    text, use = ask(prompt, search=False, max_tokens=16000, json_mode=False)
+    text = _plain_prose(text)
+    if len(text) < 1500:
+        raise FilmError(f"참고 글이 너무 짧게 왔습니다 ({len(text)}자) — 다음 차례에 다시")
+    p2 = {**p, "brief": text, "state": "완성"}
+    _set(p["id"], brief=text, brief_at=_now(), step="끝", state="완성", step_at=_now(), warnings=check_rules(p2),
+         models={**(p.get("models") or {}), "줄글": use.get("model")})
+    return {"chars": len(text), "model": use.get("model")}
+
+
+# ---------------------------------------------------------------- v32.1 더 알고 싶은 것 (자료 옆 대화창)
+
+CHAT_PROMPT = """너는 병철이 인스타그램 카드뉴스 글을 쓰도록 자료를 찾아 주는 조사 도우미다. 글(초고)을 대신 쓰지 않는다.
+{rules}
+
+## 이 카드뉴스 자료
+{material}
+
+## 지금까지의 참고 글 (앞부분)
+{brief}
+
+## 앞서 나눈 말
+{history}
+
+## 병철이 더 알고 싶은 것
+{q}
+
+답하는 법: 구글 검색으로 확인하며, 기본은 줄글(문단만 — 병철이 목록·표를 원하면 그때만). 자세하고 구체적으로, 시작점과 어떻게 이어지는지까지.
+작품을 새로 권하면 실제로 있는 것만(만든 이·연도·볼 곳), 인용은 확실한 문장만 출처와 함께 — 확실하지 않으면 요지로. 노래 가사는 옮기지 않는다.
+모르면 모른다고 쓴다. 글만 답하라."""
+
+
+def chat_list(fid: int) -> list[dict]:
+    rows = _q("SELECT * FROM ref_filmpost_chat WHERE fid = ? ORDER BY id", (fid,))
+    for r in rows:
+        try:
+            r["sources"] = json.loads(r["sources"]) if r.get("sources") else []
+        except ValueError:
+            r["sources"] = []
+    return rows
+
+
+def chat_ask(fid: int, q: str, here: bool = True) -> dict:
+    """병철(또는 대화창)이 이 자료에 대해 더 알고 싶은 것 → 표에 넣고 Gemini 가 뒤에서 답함."""
+    q = (q or "").strip()
+    if len(q) < 2:
+        raise FilmError("물을 것을 적어 주세요")
+    get(fid)
+    cid = _x("INSERT INTO ref_filmpost_chat (fid, q) VALUES (?, ?)", (fid, q[:2000]))
+    if here:
+        threading.Thread(target=_chat_answer, args=(cid,), daemon=True, name=f"filmpost-chat-{cid}").start()
+    else:
+        ping_server()
+    return {"id": cid, "fid": fid, "state": "대기"}
+
+
+def _chat_answer(cid: int) -> None:
+    r = _q("SELECT * FROM ref_filmpost_chat WHERE id = ?", (cid,))
+    if not r or r[0]["state"] not in ("대기", "실패"):
+        return
+    row = r[0]
+    _x("UPDATE ref_filmpost_chat SET state = '도는 중', error = NULL WHERE id = ?", (cid,))
+    try:
+        p = get(row["fid"])
+        hist = [c for c in p.get("chat") or [] if c["id"] < cid and c.get("a")][-4:]
+        history = "\n\n".join(f"병철: {c['q']}\n답: {c['a'][:1500]}" for c in hist) or "(없음)"
+        prompt = CHAT_PROMPT.format(rules=rules_text(), material=_material_text(p, 20000), brief=(p.get("brief") or "(아직 없음)")[:5000],
+                                    history=history, q=row["q"])
+        text, use = ask(prompt, search=True, max_tokens=12000, json_mode=False)
+        text = _plain_prose(text)
+        _x("UPDATE ref_filmpost_chat SET a = ?, state = '완료', who = ?, sources = ?, answered_at = ? WHERE id = ?",
+           (text, use.get("who"), json.dumps((use.get("sources") or [])[:12], ensure_ascii=False), _now(), cid))
+    except Exception as e:   # noqa: BLE001 — Gemini 혼잡·한도면 '대기'로 두고 다음 tick(10분)에 다시
+        resting = any(w in str(e) for w in ("쉬는 중", "한도", "429", "바쁩니다", "부르지 못했습니다"))
+        _x("UPDATE ref_filmpost_chat SET state = ?, error = ? WHERE id = ?", ("대기" if resting else "실패", str(e)[:500], cid))
+
+
+def chat_pending() -> None:
+    """서버(tick): MCP 등 다른 프로세스가 넣은 질문, Gemini 혼잡으로 미룬 질문을 답함."""
+    for r in _q("SELECT id FROM ref_filmpost_chat WHERE state = '대기' ORDER BY id LIMIT 3"):
+        _chat_answer(r["id"])
+
+
+def chat_retry(fid: int, cid: int) -> dict:
+    r = _q("SELECT * FROM ref_filmpost_chat WHERE id = ? AND fid = ?", (cid, fid))
+    if not r:
+        raise FilmError("그 질문이 없습니다")
+    _x("UPDATE ref_filmpost_chat SET state = '대기' WHERE id = ?", (cid,))
+    threading.Thread(target=_chat_answer, args=(cid,), daemon=True).start()
+    return {"id": cid, "state": "대기"}
+
+
+def chat_answer_by(fid: int, cid: int, answer: str, by: str = "claude") -> dict:
+    """Claude(MCP)가 질문에 직접 답을 남김."""
+    r = _q("SELECT * FROM ref_filmpost_chat WHERE id = ? AND fid = ?", (cid, fid))
+    if not r:
+        raise FilmError("그 질문이 없습니다")
+    _x("UPDATE ref_filmpost_chat SET a = ?, state = '완료', who = ?, answered_at = ?, error = NULL WHERE id = ?",
+       (_plain_prose(answer), by, _now(), cid))
+    return {"id": cid, "state": "완료"}
+
+
+def chat_append(fid: int, cid: int) -> dict:
+    """답을 참고 글 끝에 덧붙임 (병철 화면 버튼)."""
+    r = _q("SELECT * FROM ref_filmpost_chat WHERE id = ? AND fid = ?", (cid, fid))
+    if not r or not r[0].get("a"):
+        raise FilmError("덧붙일 답이 없습니다")
+    p = get(fid)
+    brief = (p.get("brief") or "").rstrip()
+    brief = (brief + "\n\n" if brief else "") + f"(더 찾아본 것 — {r[0]['q'][:80]})\n\n{r[0]['a']}"
+    _set(fid, brief=brief, brief_at=_now())
+    _x("UPDATE ref_filmpost_chat SET appended = 1 WHERE id = ?", (cid,))
+    return get(fid)
+
+
+def chat_delete(fid: int, cid: int) -> None:
+    _x("DELETE FROM ref_filmpost_chat WHERE id = ? AND fid = ?", (cid, fid))
 
 
 def check_rules(p: dict) -> list[dict]:
@@ -1879,10 +2111,12 @@ def check_rules(p: dict) -> list[dict]:
         w.append({"rule": "이미지", "msg": "영화 포스터·장면을 못 찾음"})
     if "사진" not in have:
         w.append({"rule": "이미지", "msg": "분위기 배경 사진을 못 찾음 — 이미지 모음에서 더 모으기"})
+    if p.get("state") in ("완성", "채택") and not (p.get("brief") or "").strip():
+        w.append({"rule": "줄글", "msg": "참고 글(줄글)이 아직 없음 — '줄글 다시'"})
     return w
 
 
-STEP_FN = {"조사": _step_research, "엮기": _step_link, "음악·이미지": _step_media}
+STEP_FN = {"조사": _step_research, "엮기": _step_link, "음악·이미지": _step_media, "줄글": _step_brief}
 
 
 def advance(fid: int, max_steps: int = 5) -> dict:
@@ -1938,6 +2172,11 @@ def tick() -> dict:
             out.append({"verify_error": str(e)[:300]})
         for r in _q("SELECT id FROM ref_filmposts WHERE state = '진행 중' ORDER BY id"):
             out.append(advance(r["id"]))
+        try:
+            _JOB["stage"] = "더 알고 싶은 것 답하기"
+            chat_pending()
+        except Exception as e:   # noqa: BLE001
+            out.append({"chat_error": str(e)[:200]})
         return {"ran": out}
     finally:
         _JOB.update({"running": False, "stage": None, "last": {"at": _now(), "ran": out[-6:]}})
@@ -1954,7 +2193,8 @@ def kick_if_due() -> None:
     if (os.environ.get("ORCHESTRA_FILMPOST_AUTO") or "").strip() == "0":
         return
     if _q("SELECT 1 FROM ref_filmposts WHERE state = '진행 중' LIMIT 1") or \
-       _q("SELECT 1 FROM ref_filmposts WHERE (links LIKE '%대기%' OR books LIKE '%대기%') AND state NOT IN ('보관') LIMIT 1"):
+       _q("SELECT 1 FROM ref_filmposts WHERE (links LIKE '%대기%' OR books LIKE '%대기%') AND state NOT IN ('보관') LIMIT 1") or \
+       _q("SELECT 1 FROM ref_filmpost_chat WHERE state = '대기' LIMIT 1"):
         kick()
 
 
@@ -1988,7 +2228,7 @@ def suggest_bg(n: int = 6, kind: str = "섞어", note: Optional[str] = None) -> 
 
 
 def redo(fid: int, step: str) -> dict:
-    """한 단계부터 다시 (조사 · 엮기 · 음악·이미지). v30 이름(구성)도 받음."""
+    """한 단계부터 다시 (조사 · 엮기 · 음악·이미지 · 줄글). v30 이름(구성)도 받음."""
     step = LEGACY_STEPS.get(step, step)
     if step not in STEP_FN:
         raise FilmError(f"단계는 {list(STEP_FN)} 중 하나")
@@ -2044,7 +2284,7 @@ def image_file(fid: int, n: int) -> Optional[str]:
     return imgs[n]["file"]
 
 
-PARTS = {"questions": list, "links": list, "music": list, "dossier": dict, "title": str}
+PARTS = {"questions": list, "links": list, "music": list, "dossier": dict, "title": str, "brief": str}
 
 
 def save_part(fid: int, part: str, value: Any, by: str = "claude") -> dict:
@@ -2083,6 +2323,11 @@ def save_part(fid: int, part: str, value: Any, by: str = "claude") -> dict:
             extra["research"] = {**(p.get("research") or {}), "music_dropped": ((p.get("research") or {}).get("music_dropped") or [])
                                  + [{k: m.get(k) for k in ("title", "artist", "why")} for m in gone]}
             value = [m for m in value if m not in gone]
+    if part == "brief":
+        value = _plain_prose(value)
+        if len(value) < 400:
+            raise FilmError("참고 글이 너무 짧습니다 (줄글로 400자 이상)")
+        extra["brief_at"] = _now()
     _set(fid, **{part: value}, **extra)
     p = get(fid)
     _set(fid, warnings=check_rules(p), models={**(p.get("models") or {}), f"고침:{part}": by})

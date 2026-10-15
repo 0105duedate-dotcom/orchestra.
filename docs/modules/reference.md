@@ -170,3 +170,14 @@
   쓸 거리 = about·meet·differ) → 음악 → 마무리, 머리말·본문 빈칸. 설정 ref_filmpost_cards.settings = {v:32, cards:[{tpl, head, body, img, link, pos, dim, spoiler, hint}], caption, hashtags, handle, credits}
   (v31 의 초고 기준 설정은 버림). 글이 빈 '글'·'마무리' 카드는 안 그림(rendered.index = 그린 카드 번호). 인용 틀 = links[link].quote(확인된 번역) + 표지 + 병철 본문은 해설.
   작업대: 카드 더하기·빼기·옮기기·틀·인용 작품·배경·위치·어둡게·스포일러, 캡션·해시태그 직접 씀 → 저장/그리기 → 완성 캡션(캡션+배경음악+해시태그+그림 출처) 복사·zip·드라이브.
+
+## v32.1 줄글 참고 글 · 자료 대화창 (병철 2026-10-15)
+병철: '내가 참고할 수 있게 긴 줄글로 알려줘, 다 종합해서 … 카드뉴스 자료란에 내가 추가적으로 요청하는 자료 알려줄 수 있도록 채팅창도 … 항상 기본값은 줄글'.
+- RULES 10 '기본은 줄글' — 모든 AI 가 병철에게 보이는 자료·답은 문단 줄글(목록·표는 병철이 원할 때만). chat/engine.py 지시문에도.
+- 단계 STEPS 에 '줄글'(음악·이미지 뒤): _step_brief — _material_text(p)(시작점·dossier·장면·생각할 거리·엮은 작품(확인된 인용만 인용, 나머지 요지)·음악·그림·조사)를
+  BRIEF_PROMPT 로 Gemini(검색 없이 — 자료 밖 사실 금지) 4,000~7,000자 줄글 → _plain_prose(머리·글머리표 걷음) → 칸 brief·brief_at. 1,500자 미만이면 실패로 다시.
+  화면 상세 맨 위 '참고 글'(복사), 바탕 자료(①~⑤)는 접힘. '줄글 다시' 버튼 = redo('줄글'). MCP save_filmpost_part(part='brief') 로 Claude 가 직접 써도 됨.
+- 자료 대화창: 표 ref_filmpost_chat(id, fid, q, a, state 대기/도는 중/완료/실패, who, sources, error, appended). POST /filmposts/{fid}/chat {q} → 뒤에서 _chat_answer
+  (CHAT_PROMPT = 규칙 + 자료 + 참고 글 앞부분 + 앞선 대화 4개 + 질문, Gemini 구글 검색, 줄글). Gemini 혼잡·한도면 '대기'로 두고 tick(10분)이 chat_pending 으로 다시.
+  /chat/{cid}/retry · /append(답을 참고 글 끝에 '(더 찾아본 것 — 질문)' 으로 덧붙임) · DELETE. get() 에 chat. MCP ask_filmpost(질문 넣기) · answer_filmpost(Claude 가 답).
+  화면: 상세 맨 아래 대화창(Ctrl+Enter), 목록이 다시 그려져도 쓰던 질문·포커스 유지, 답을 기다리는 동안 5초마다 새로 봄.

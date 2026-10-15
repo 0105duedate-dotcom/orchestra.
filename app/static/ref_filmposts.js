@@ -9,6 +9,7 @@
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
   const BASE = "/api/references/filmposts";
   let inited = false, shown = false, timer = null, data = null, openId = null, busyMsg = "";
+  const moreOpen = new Set();   // 바탕 자료를 펼쳐 둔 자료 (다시 그려도 펼친 채로)
 
   async function api(url, opts = {}) {
     const res = await fetch(url, { ...opts, headers: opts.body ? { "Content-Type": "application/json" } : undefined,
@@ -122,6 +123,24 @@
     return ls.length ? ` · 가사: ${ls.map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.site)}</a>`).join(" · ")}` : "";
   }
 
+  function chatBlock(p) {   // v32.1 더 알고 싶은 것 — 이 자료 옆 대화창 (답은 줄글)
+    const items = (p.chat ?? []).map(c => `<div class="fp-chat-item">
+        <div class="fp-chat-q"><b>나</b> ${esc(c.q)} <span class="tiny">${esc((c.created_at ?? "").slice(5, 16))}</span>
+          <button type="button" class="mini fp-x" data-chatdel="${p.id}" data-c="${c.id}" title="지우기">✕</button></div>
+        ${c.a ? `<div class="fp-chat-a">${c.a.split(/\n\s*\n/).map(x => `<p>${esc(x.trim())}</p>`).join("")}
+            <div class="tiny">${esc((c.who ?? "").replace(/^ai:/, ""))}${(c.sources ?? []).length ? " · 근거 " + c.sources.map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc((s.title || "주소").slice(0, 30))}</a>`).join(" · ") : ""}
+              ${c.appended ? " · 참고 글에 덧붙임" : ` · <button type="button" class="mini" data-chatapp="${p.id}" data-c="${c.id}">참고 글 끝에 덧붙이기</button>`}</div></div>`
+          : c.state === "실패" ? `<div class="tiny error">답하지 못했습니다 — ${esc(c.error ?? "")} <button type="button" class="mini" data-chatretry="${p.id}" data-c="${c.id}">다시</button></div>`
+          : `<div class="tiny">${c.state === "도는 중" ? "찾아보는 중… (1~3분)" : `기다리는 중${c.error ? " — Gemini 가 붐벼 10분 안에 다시 해 봅니다" : ""}`}</div>`}
+      </div>`).join("");
+    return `<div class="fp-sec fp-chat"><div class="fp-st">더 알고 싶은 것 — 자료 대화창</div>
+      <p class="tiny" style="margin:0 0 6px">이 자료를 읽고 더 필요한 것을 적으면 Gemini 가 자료 전체와 구글 검색으로 줄글 답을 답니다(예: 이 영화와 엮을 다른 애니가 있을까? · 아렌트의 '악의 평범성'과는 어떻게 이어져? · 결말 장면을 더 자세히).</p>
+      ${items}
+      <div class="row" style="gap:6px;margin-top:6px;align-items:flex-end">
+        <textarea id="fp-chat-q-${p.id}" rows="2" placeholder="더 알고 싶은 것 (Ctrl+Enter 로 보내기)" style="flex:1;min-width:200px"></textarea>
+        <button type="button" class="send" data-chatsend="${p.id}">묻기</button></div></div>`;
+  }
+
   function detail(p) {
     const r = p.research ?? {}, f = p.film ?? {}, d = p.dossier ?? {};
     const music_seed = (p.seed_kind ?? "영화") === "음악";
@@ -175,10 +194,18 @@
         ${p.state === "멈춤" ? `<button type="button" class="mini" data-begin="${p.id}">이어서 다시</button>` : ""}
         ${["완성", "멈춤", "채택"].includes(p.state) ? `<button type="button" class="mini" data-redo="${p.id}" data-step="조사">조사부터 다시</button>
           <button type="button" class="mini" data-redo="${p.id}" data-step="엮기">다시 엮기</button>
-          <button type="button" class="mini" data-redo="${p.id}" data-step="음악·이미지">음악·이미지 다시</button>` : ""}
+          <button type="button" class="mini" data-redo="${p.id}" data-step="음악·이미지">음악·이미지 다시</button>
+          <button type="button" class="mini" data-redo="${p.id}" data-step="줄글">줄글 다시</button>` : ""}
         ${p.state === "완성" ? `<button type="button" class="mini" data-state="${p.id}" data-to="채택">채택</button>` : ""}
         ${p.state !== "보관" ? `<button type="button" class="mini" data-state="${p.id}" data-to="보관">보관</button>` : `<button type="button" class="mini" data-state="${p.id}" data-to="후보">후보로 되돌리기</button>`}
         <button type="button" class="mini" data-del="${p.id}" title="두 번 누르면 지움">지우기</button></div>
+      ${p.brief ? `<div class="fp-sec fp-brief-wrap"><div class="row"><div class="fp-st">참고 글 — 모든 자료를 이어 쓴 줄글</div>
+          <span class="tiny">${esc((p.brief_at ?? "").slice(0, 16))} · ${p.brief.length.toLocaleString()}자</span>
+          <button type="button" class="mini" data-copybrief="${p.id}" style="margin-left:auto">복사</button></div>
+          <div class="fp-brief">${p.brief.split(/\n\s*\n/).map(x => `<p>${esc(x.trim())}</p>`).join("")}</div>
+          <p class="tiny">아래 ①~⑤는 이 글의 바탕이 된 자료입니다. 더 알고 싶은 것은 맨 아래 대화창에.</p></div>`
+        : (p.state === "진행 중" ? "" : `<p class="tiny">참고 글(줄글)이 아직 없습니다 — '줄글 다시'를 누르면 모은 자료로 씁니다.</p>`)}
+      <details class="fp-more"${p.brief ? "" : " open"}><summary class="tiny">바탕 자료 (설명·생각할 거리·엮은 작품·음악·이미지·조사)</summary>
       ${sec(music_seed ? "① 음악 — 자세한 설명" : "① 영화 — 자세한 설명", seedBlock)}
       ${sec("② 생각할 거리", qs && `<ol class="fp-list">${qs}</ol>`)}
       ${sec(music_seed ? "③ 엮을 시·소설·산문" : "③ 엮을 애니·책", links && `<ol class="fp-list fp-links">${links}</ol>`)}
@@ -190,6 +217,8 @@
       ${sec("조사 — 글", arts && `<ul class="fp-list">${arts}</ul>`)}
       ${sec("근거 주소 (Gemini 구글 검색)", srcs ? `<p class="tiny fp-srcs">${srcs}</p>`
           : (r.at ? `<p class="tiny">이번엔 Gemini 의 구글 검색이 한도에 걸려 근거 주소 없이 정리했습니다 — 인용은 서버가 원문으로 따로 확인합니다.</p>` : ""))}
+      </details>
+      ${chatBlock(p)}
       ${models ? `<p class="tiny">쓴 모델 — ${models}</p>` : ""}
       ${p.note ? `<p class="tiny">병철의 관심: ${esc(p.note)}</p>` : ""}
     </div>`;
@@ -216,9 +245,18 @@
     const main = items.filter(p => p.state !== "후보" && p.state !== "보관");
     const cands = items.filter(p => p.state === "후보");
     const kept = items.filter(p => p.state === "보관");
+    const act0 = document.activeElement, keep = {};
+    document.querySelectorAll("#fp-list textarea[id^=fp-chat-q-]").forEach(t => { keep[t.id] = [t.value, t === act0, t.selectionStart]; });
     $("fp-list").innerHTML = (main.length ? main.map(post).join("") : `<div class="panel empty"><b>아직 자료가 없습니다</b>영화 제목이나 인디음악(곡·가수)을 적거나 후보를 받아 시작하세요.</div>`)
       + (cands.length ? `<div class="panel" data-fold="fp-cands"><div class="row"><b class="ptitle">후보</b><span class="tiny">${cands.length}개 · Gemini 가 구글 검색으로 추천 (음악은 실제로 있는 곡만)</span></div>${cands.map(candidate).join("")}</div>` : "")
       + (kept.length ? `<details class="panel"><summary class="tiny">보관 ${kept.length}개</summary>${kept.map(post).join("")}</details>` : "");
+    for (const [id, [v, focus, pos]] of Object.entries(keep)) {   // 몇 초마다 다시 그려도 쓰던 질문이 지워지지 않게
+      const t = document.getElementById(id);
+      if (!t) continue;
+      t.value = v;
+      if (focus) { t.focus(); try { t.setSelectionRange(pos, pos); } catch { /* */ } }
+    }
+    document.querySelectorAll("#fp-list details.fp-more").forEach(d => { if (moreOpen.has(d.closest("[data-card]")?.dataset.card)) d.open = true; });
   }
 
   async function load() {
@@ -234,7 +272,9 @@
   function schedule() {
     clearTimeout(timer);
     if (!shown) return;
-    const active = data?.job?.running || (data?.items ?? []).some(p => p.state === "진행 중");
+    const open = (data?.items ?? []).find(p => p.id === openId)?._full;
+    const active = data?.job?.running || (data?.items ?? []).some(p => p.state === "진행 중")
+      || (open?.chat ?? []).some(c => c.state === "대기" || c.state === "도는 중");
     timer = setTimeout(() => load().catch(() => schedule()), active ? 5000 : 30000);
   }
 
@@ -247,7 +287,24 @@
   }
 
   let delArm = null;
+  function sendChat(fid) {
+    const ta = document.getElementById(`fp-chat-q-${fid}`);
+    const q = ta?.value.trim();
+    if (!q) return;
+    ta.value = "";
+    return act(() => api(`${BASE}/${fid}/chat`, { method: "POST", body: { q } }), "물어봄 — 1~3분 안에 답이 붙습니다");
+  }
+
   function bind() {
+    $("fp-list").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target.id?.startsWith("fp-chat-q-")) { e.preventDefault(); sendChat(Number(e.target.id.slice(10))); }
+    });
+    $("fp-list").addEventListener("toggle", (e) => {
+      const d = e.target;
+      if (!d.classList?.contains("fp-more")) return;
+      const id = d.closest("[data-card]")?.dataset.card;
+      if (id) d.open ? moreOpen.add(id) : moreOpen.delete(id);
+    }, true);
     $("fp-seed").onchange = () => {
       const music = $("fp-seed").value === "음악";
       $("fp-artist").hidden = !music;
@@ -281,6 +338,18 @@
       const cd = t.closest("[data-cards]");
       if (cd) { document.dispatchEvent(new CustomEvent("open-cardnews", { detail: Number(cd.dataset.cards) })); return; }
       if (tk) return act(() => api(`${BASE}/tick`, { method: "POST" }), "다음 단계 진행 중");
+      const cs = t.closest("[data-chatsend]");
+      if (cs) return sendChat(Number(cs.dataset.chatsend));
+      const ca = t.closest("[data-chatapp]"), cr = t.closest("[data-chatretry]"), cx = t.closest("[data-chatdel]");
+      if (ca) return act(() => api(`${BASE}/${ca.dataset.chatapp}/chat/${ca.dataset.c}/append`, { method: "POST" }), "참고 글에 덧붙임");
+      if (cr) return act(() => api(`${BASE}/${cr.dataset.chatretry}/chat/${cr.dataset.c}/retry`, { method: "POST" }), "다시 묻는 중");
+      if (cx) { if (!confirm("이 질문과 답을 지울까요?")) return; return act(() => api(`${BASE}/${cx.dataset.chatdel}/chat/${cx.dataset.c}`, { method: "DELETE" })); }
+      const cb = t.closest("[data-copybrief]");
+      if (cb) {
+        const p = data?.items?.find(x => x.id === Number(cb.dataset.copybrief))?._full;
+        if (p?.brief) navigator.clipboard.writeText(p.brief).then(() => { cb.textContent = "복사함"; }).catch(() => {});
+        return;
+      }
       if (del) {
         if (delArm !== del.dataset.del) { delArm = del.dataset.del; del.textContent = "한 번 더 누르면 지움"; return; }
         delArm = null; if (openId === Number(del.dataset.del)) openId = null;
