@@ -440,7 +440,8 @@ def _build(r: dict) -> str:
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-movflags", "+faststart", str(out)]
         p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600, stdin=subprocess.DEVNULL,   # MCP 프로세스의 stdin(대화 통로)을 건드리지 않게
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        if p.returncode != 0 or not out.exists():
+        if p.returncode != 0 or not out.exists() or out.stat().st_size == 0:
+            out.unlink(missing_ok=True)   # 반쯤 만든 빈 파일은 남기지 않음
             raise ReelError("영상 만들기 실패 — " + (p.stderr or "")[-300:])
         return name
     finally:

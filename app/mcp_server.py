@@ -991,6 +991,26 @@ def make_reel(
 
 
 @mcp.tool()
+def reel_hints(
+    filmpost_id: Annotated[int, Field(description="카드뉴스 자료 번호")],
+    video_id: Annotated[str, Field(description="유튜브 영상 id (자료의 예고편·곡 영상)")],
+) -> dict:
+    """Gemini 가 예고편·곡 영상을 직접 보고 릴스로 쓸 대표 구간(5~15초) 4개를 고른다 (1~2분 기다림). 화면 '대표 장면 찾기'와 같음."""
+    import time as _t
+    from app.modules.reference import reels
+    try:
+        reels.suggest(filmpost_id, reels._vid(video_id))
+        for _ in range(80):
+            _t.sleep(2)
+            h = reels.hints(filmpost_id, reels._vid(video_id))
+            if h["state"] in ("완료", "실패"):
+                return h
+    except (reels.ReelError, ref_film.FilmError) as e:
+        raise ToolError(str(e)) from None
+    return reels.hints(filmpost_id, reels._vid(video_id))
+
+
+@mcp.tool()
 def musing_style(
     query: Annotated[Optional[str], Field(description="(선택) 이 말과 닮은 단상을 견본으로 몇 편 함께 돌려줌")] = None,
 ) -> dict:
