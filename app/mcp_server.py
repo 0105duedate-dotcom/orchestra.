@@ -965,7 +965,7 @@ def make_reel(
     end: Annotated[str, Field(description="끝 (최대 60초 길이)")],
     top_head: Annotated[Optional[str], Field(description="상단 머리글")] = None,
     bot_body: Annotated[Optional[str], Field(description="하단 본문")] = None,
-    mute: Annotated[bool, Field(description="소리 끄기 (인스타 앱에서 음악을 붙일 때)")] = True,
+    mute: Annotated[bool, Field(description="소리 끄기 (기본은 원본 소리를 넣음, 인스타 앱에서 음악을 붙일 때만 True)")] = False,
     wait: Annotated[bool, Field(description="다 만들 때까지 기다림 (최대 3분)")] = True,
 ) -> dict:
     """릴스·게시물 영상 하나를 만든다 (병철이 화면 '릴스 영상 만들기'에서 하는 것과 같음): 유튜브 구간만 고화질로 받아 4:5 1080×1350 영상(가운데를 4:5 로 자름) + 글 + 출처 줄.

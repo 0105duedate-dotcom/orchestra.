@@ -588,6 +588,8 @@ def listing(fid: int) -> dict:
 
 def retry(rid: int) -> dict:
     get(rid)
+    _mp3 = _q("SELECT fid FROM ref_filmpost_reels WHERE id = ?", (rid,))[0]["fid"]
+    (OUT / str(_mp3) / f"reel_{rid}.mp3").unlink(missing_ok=True)
     _x("UPDATE ref_filmpost_reels SET state = '대기', error = NULL WHERE id = ?", (rid,))
     threading.Thread(target=_run, args=(rid,), daemon=True).start()
     return get(rid)
@@ -598,6 +600,7 @@ def delete(rid: int) -> None:
     x = get(rid)
     if x.get("file"):
         (OUT / str(x["fid"]) / x["file"]).unlink(missing_ok=True)
+    (OUT / str(x["fid"]) / f"reel_{rid}.mp3").unlink(missing_ok=True)
     _x("DELETE FROM ref_filmpost_reels WHERE id = ?", (rid,))
 
 
@@ -609,3 +612,53 @@ def file_path(rid: int) -> Path:
     if not p.exists():
         raise ReelError("영상 파일이 없습니다")
     return p
+
+
+def _has_audio(path: Path) -> bool:
+    pr = subprocess.run([_ffmpeg(), "-nostdin", "-hide_banner", "-i", str(path)], capture_output=True, text=True, encoding="utf-8",
+                        errors="replace", stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return bool(re.search(r"Stream #\S+.*Audio:", pr.stderr or ""))
+
+
+def audio_path(rid: int) -> Path:
+    """v32.7 '소리만 받기 (mp3)': 이 영상 구간의 원본 소리를 mp3 로 (320k).
+    영상에 소리를 넣어 만들었으면 그 소리(빠르기·서서히 그대로), 소리 끄고 만들었으면 받아 둔 원본 조각에서 같은 구간을 잘라 냄."""
+    x = get(rid)
+    fid, opts = x["fid"], x["opts"]
+    out = OUT / str(fid) / f"reel_{rid}.mp3"
+    if out.exists() and out.stat().st_size > 0:
+        return out
+    a, b = float(x["start_s"]), float(x["end_s"])
+    speed = min(2.0, max(0.5, float(opts.get("speed") or 1.0)))
+    out_dur = (b - a) / speed
+    work = OUT / str(fid) / f"audio_{rid}"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        vid = OUT / str(fid) / (x.get("file") or "-")
+        if vid.exists() and _has_audio(vid):
+            cmd = [_ffmpeg(), "-nostdin", "-y", "-i", str(vid), "-vn"]
+        else:
+            c = next(iter(_q("SELECT * FROM ref_reel_clips WHERE fid = ? AND video_id = ? AND state = '완료' AND lo <= ? AND hi >= ? "
+                             "ORDER BY id DESC LIMIT 1", (fid, x["video_id"], a + 0.05, b - 0.05))), None)
+            if c and (OUT / str(fid) / (c["file"] or "-")).exists():
+                src, base = OUT / str(fid) / c["file"], float(c["lo"])
+            else:
+                lo = max(0.0, a - 1.0)
+                src, _ = _download(x["video_id"], lo, b + 1.0, work)
+                base = lo
+            if not _has_audio(src):
+                raise ReelError("원본 영상에 소리가 없습니다")
+            af = f"atempo={speed}," if speed != 1.0 else ""
+            afade = f"afade=t=in:st=0:d=0.3,afade=t=out:st={max(0.0, out_dur - 0.6):.3f}:d=0.6" if opts.get("fade", True) else "anull"
+            cmd = [_ffmpeg(), "-nostdin", "-y", "-ss", f"{max(0.0, a - base):.3f}", "-i", str(src), "-vn", "-t", f"{(b - a):.3f}",
+                   "-af", af + afade]
+        cmd += ["-c:a", "libmp3lame", "-b:a", "320k", "-ar", "44100", str(out)]
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600, stdin=subprocess.DEVNULL,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if p.returncode != 0 or not out.exists() or out.stat().st_size == 0:
+            out.unlink(missing_ok=True)
+            raise ReelError("소리 뽑기 실패 — " + (p.stderr or "")[-300:])
+        return out
+    finally:
+        shutil.rmtree(work, ignore_errors=True)

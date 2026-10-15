@@ -1255,6 +1255,15 @@ def fp_reels_file(fid: int, rid: int, dl: int = 0):
     return FileResponse(p, media_type="video/mp4", filename=name, headers={"Cache-Control": "no-store"})
 
 
+@router.get("/filmposts/{fid}/reels/{rid}/audio", include_in_schema=False)
+def fp_reels_audio(fid: int, rid: int):
+    """v32.7 이 영상 구간의 원본 소리만 mp3 로 받기."""
+    from app.modules.reference import reels
+    p = _rl(reels.audio_path, rid)
+    name = f"{_rl(filmpost.get, fid)['film_title']}_소리_{rid}.mp3"
+    return FileResponse(p, media_type="audio/mpeg", filename=name, headers={"Cache-Control": "no-store"})
+
+
 class FontIn(BaseModel):
     name: str = Field(max_length=300)
     data: str

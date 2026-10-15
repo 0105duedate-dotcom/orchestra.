@@ -1,5 +1,6 @@
 // 릴스·게시물 영상 작업대 (v32.5 → v32.6, 병철 요청 2026-10-15).
 // v32.5 '릴스도 만들 수 있도록 영화를 대표할 짧은 영상도 준비해줘'.
+// v32.7 '소리가 onoff가 무의미해 … mp3다운로드하면 mp4가 나오고' — 소리 켬/끔 하나로(미리 보기·결과 같이), 기본 켬, mp3 따로 받기.
 // v32.6 '4:5 규격에 맞게 해야지, 영상 해상도도 좋지 못하고, 옆에 다른 영상들이 같이 나오는게 이상해. 동영상으로 릴스겸, 게시물겸 만들려는거야.
 //        화질과 규격, 특정 구간의 영상만 뽑을 수 있게끔 수정해.'
 // 흐름: 재료 영상(공식 예고편·곡 영상) → (Gemini 대표 장면 추천) → [구간 불러오기] = 노트북이 그 구간(앞뒤 여유 포함)을 가장 좋은 화질로 받아 둠
@@ -55,7 +56,7 @@
 
   async function open(id) {
     fid = id; sel = null; msg = ""; clip = null;
-    form = { mode: "꽉", mute: true, fade: true, credit: true, band: true, speed: "1", start: "", end: "", crop_x: 0.5, crop_y: 0.5, zoom: 1 };
+    form = { mode: "꽉", mute: false, fade: true, credit: true, band: true, speed: "1", start: "", end: "", crop_x: 0.5, crop_y: 0.5, zoom: 1 };
     const el = shell();
     el.hidden = false;
     document.body.classList.add("cn-lock");
@@ -141,7 +142,7 @@
     if (clip.state === "받는 중") { box.innerHTML = `<p class="tiny rl-loading">고화질로 받는 중… (구간 길이에 따라 10초~1분)</p>`; return; }
     if (clip.state === "실패") { box.innerHTML = `<p class="tiny error">구간을 받지 못했습니다 — ${esc(clip.error ?? "")}</p>`; return; }
     box.innerHTML = `<div class="rl-stage">
-        <div class="rl-main"><div class="rl-vwrap"><video id="rl-video" src="${BASE}/${fid}/reels/clips/${clip.id}/file" playsinline preload="auto" muted controls></video>
+        <div class="rl-main"><div class="rl-vwrap"><video id="rl-video" src="${BASE}/${fid}/reels/clips/${clip.id}/file" playsinline preload="auto"${form.mute ? " muted" : ""} controls></video>
           <div class="rl-frame" id="rl-frame"></div></div>
           <div class="tiny">받은 화질 ${esc(clip.fmt || `${clip.w}×${clip.h}`)} · 이 조각은 원래 영상의 ${fmt(clip.lo)}–${fmt(clip.hi)}</div>
           <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:4px">
@@ -151,7 +152,7 @@
             <button type="button" class="mini" data-rl="play-range">구간만 재생</button>
             <button type="button" class="mini" data-rl="nudge" data-d="-0.1">◀ 0.1초</button>
             <button type="button" class="mini" data-rl="nudge" data-d="0.1">0.1초 ▶</button>
-            <label class="tiny"><input type="checkbox" id="rl-sound"> 소리 들으며 보기</label>
+            <label class="tiny"><input type="checkbox" data-f="sound"${form.mute ? "" : " checked"}> 소리 켬</label>
           </div></div>
         <div class="rl-side"><canvas id="rl-pv" width="324" height="405"></canvas><div class="tiny">4:5 결과 (글 없이)</div></div>
       </div>
@@ -169,6 +170,11 @@
       if (v._stopAt != null && v.currentTime >= v._stopAt) { v.pause(); v._stopAt = null; }
     });
     window.addEventListener("resize", frame);
+    v.addEventListener("volumechange", () => {   // 재생 막대의 스피커 단추로 켜고 꺼도 같은 설정으로
+      if (form.mute === v.muted) return;
+      form.mute = v.muted;
+      for (const c of document.querySelectorAll('#rl-overlay [data-f="sound"]')) c.checked = !v.muted;
+    });
     const pv = $("rl-pv").getContext("2d");
     const loop = () => {   // 4:5 결과를 그대로 그려 보여 줌
       if (v.readyState >= 2 && clip?.w) {
@@ -202,7 +208,7 @@
     $("rl-form").innerHTML = `
       <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:10px">
         <label class="tiny">빠르기 <select data-f="speed">${["0.5", "0.75", "1", "1.25", "1.5"].map(x => opt(x, x === "1" ? "보통" : `${x}배`, form.speed)).join("")}</select></label>
-        <label class="tiny"><input type="checkbox" data-f="mute"${form.mute ? " checked" : ""}> 소리 끄기 (인스타 앱에서 음악 붙임)</label>
+        <label class="tiny"><input type="checkbox" data-f="sound"${form.mute ? "" : " checked"}> 원본 소리 넣기 (끄면 소리 없는 영상 — 인스타 앱에서 음악을 붙일 때)</label>
         <label class="tiny"><input type="checkbox" data-f="fade"${form.fade ? " checked" : ""}> 서서히 나타나고 사라지기</label>
         <label class="tiny"><input type="checkbox" data-f="credit"${form.credit ? " checked" : ""}> 아래 출처 줄</label>
       </div>
@@ -241,7 +247,8 @@
       ${text ? `<div class="tiny">글: ${esc(text.slice(0, 80))}</div>` : ""}
       ${r.state === "실패" ? `<div class="tiny error">${esc(r.error ?? "")}</div>` : ""}
       <div class="row" style="gap:6px;flex-wrap:wrap">
-        ${r.state === "완료" ? `<a class="mini" href="${BASE}/${fid}/reels/${r.id}/file?dl=1" download>받기 (mp4)</a>` : ""}
+        ${r.state === "완료" ? `<a class="mini" href="${BASE}/${fid}/reels/${r.id}/file?dl=1" download>영상 받기 (mp4)</a>
+          <a class="mini" href="${BASE}/${fid}/reels/${r.id}/audio" download title="이 구간의 원본 소리만 — 소리 끄고 만든 영상이어도 원본에서 뽑음">소리만 받기 (mp3)</a>` : ""}
         <button type="button" class="mini" data-rl="again" data-r="${r.id}">이 설정 불러오기</button>
         ${r.state === "실패" ? `<button type="button" class="mini" data-rl="retry" data-r="${r.id}">다시</button>` : ""}
         <button type="button" class="mini" data-rl="del" data-r="${r.id}">지우기</button></div></div>`;
@@ -271,7 +278,7 @@
     if (what === "play-range" && v && clip) {
       const a = toSec(form.start) - clip.lo, z = toSec(form.end) - clip.lo;
       if (!(z > a)) { say("시작·끝을 먼저 찍어 주세요"); return; }
-      v.currentTime = Math.max(0, a); v._stopAt = z; v.muted = !$("rl-sound")?.checked; v.play(); return;
+      v.currentTime = Math.max(0, a); v._stopAt = z; v.muted = !!form.mute; v.play(); return;
     }
     try {
       if (what === "use") { sel = b.dataset.v; form.start = fmt(b.dataset.a); form.end = fmt(b.dataset.b); drawSources(); drawRange(); await loadClip(); return; }
@@ -310,6 +317,12 @@
     const t = e.target, k = t.dataset?.f;
     if (!k) return;
     form[k] = t.type === "checkbox" ? t.checked : t.value;
+    if (k === "sound") {   // 소리 켬/끔 하나로: 미리 보기와 만들 영상이 같이 따름 (v32.7)
+      form.mute = !t.checked; delete form.sound;
+      for (const c of document.querySelectorAll('#rl-overlay [data-f="sound"]')) c.checked = t.checked;
+      const v = $("rl-video"); if (v) v.muted = form.mute;
+      return;
+    }
     if (k === "start" || k === "end") {
       const a = form.start !== "" ? toSec(form.start) : null, b2 = form.end !== "" ? toSec(form.end) : null;
       const d = $("rl-dur");
