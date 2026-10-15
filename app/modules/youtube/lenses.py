@@ -430,17 +430,42 @@ def transient(msg: str) -> bool:
     return store._resting(msg) or any(k in msg for k in ("바쁩니다", "한도", "연결하지 못함", "쉬는 중"))
 
 
-def needs_areas() -> Optional[int]:
-    """분야 판정이 없는 완료 영상 (v29.3 첫날: Gemini 가 쉬는 동안 '판정 실패'로 넘어간 것도 다시)."""
+def needs_areas(skip=()) -> Optional[int]:
+    """분야 판정이 없는 완료 영상 (v29.3 첫날: Gemini 가 쉬는 동안 '판정 실패'로 넘어간 것도 다시).
+    v32.8: 곧 풀릴 오류만이 아니라 되풀이해 봐야 같은 결과인 오류(비공개·키 없음)가 아닌 모든 판정 실패를 다시 —
+    10월 12일 Gemini 모델 바뀜(2.5-flash 404) 때 판정에 실패한 6편이 '기타' 렌즈 대기로 영영 멈춰 있었음. skip = 이번 실행에서 3번 실패한 것."""
     r = _q("SELECT id, data FROM yt_notes WHERE state = '완료' ORDER BY id")
     for x in r:
+        if x["id"] in skip:
+            continue
         try:
             d = json.loads(x["data"] or "{}")
         except ValueError:
             continue
-        if "areas" not in d or (not d["areas"] and d.get("areas_error") and transient(d["areas_error"])):
+        err = d.get("areas_error") or ""
+        if "areas" not in d or (not d["areas"] and err and not any(k in err for k in store._FINAL)):
             return x["id"]
     return None
+
+
+def revive_fixable_once() -> int:
+    """v32.8 한 번만: 이미 고친 원인(Gemini 2.5-flash 404 모델 바뀜)이나 '바쁨'으로 끝까지 '실패'가 된 렌즈 → 처음부터 다시 대기."""
+    c = _conn()
+    try:
+        c.execute("CREATE TABLE IF NOT EXISTS yt_meta (k TEXT PRIMARY KEY, v TEXT)")
+        if c.execute("SELECT 1 FROM yt_meta WHERE k = 'revive_v328'").fetchone():
+            return 0
+        n = 0
+        for r in c.execute("SELECT id, error FROM yt_lenses WHERE state = '실패'").fetchall():
+            if not any(k in (r["error"] or "") for k in store._FINAL):
+                c.execute("UPDATE yt_lenses SET state = '대기', tries = 0, next_try = NULL, error = NULL, updated_at = ? WHERE id = ?",
+                          (store._now(), r["id"]))
+                n += 1
+        c.execute("INSERT INTO yt_meta (k, v) VALUES ('revive_v328', ?)", (str(n),))
+        c.commit()
+        return n
+    finally:
+        c.close()
 
 
 def classify_saved(nid: int) -> list[str]:

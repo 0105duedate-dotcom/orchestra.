@@ -54,7 +54,7 @@ def _lens_step() -> bool:
 def _backfill_step() -> bool:
     """분야 판정 없이 저장된 예전 영상: 저장한 정리로 판정(영상 다시 안 봄) → 렌즈. 실패가 3번이면 빈 판정으로 넘어감."""
     from app.modules.youtube import lenses
-    nid = lenses.needs_areas()
+    nid = lenses.needs_areas(skip={k for k, v in _failed_areas.items() if v >= 3})
     if not nid:
         return False
     STATE["running"] = f"분야 판정 #{nid}"
@@ -105,6 +105,7 @@ def start() -> None:
         store.recheck_backfill()        # v29.6: 최근 요약 중 영상 길이를 다 덮지 못한 것 → 다시 볼 때를 잡음
         from app.modules.youtube import lenses as _L
         _L.revive_late_failures()
+        _L.revive_fixable_once()        # v32.8: 모델 바뀜·바쁨으로 끝난 렌즈 한 번 되살림
     except Exception:   # noqa: BLE001
         pass
     _stop.clear()

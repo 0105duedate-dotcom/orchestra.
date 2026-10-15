@@ -253,7 +253,8 @@
           <div class="ytchlist"></div>
         </details>
         <div class="row ytfilter">
-          ${all ? `<div class="filters ytareas" role="group" aria-label="분야"></div>` : ""}
+          ${all ? `<div class="filters ytareas" role="group" aria-label="분야"></div>`
+                : `<label class="tiny" title="이 칸은 '${esc(area)}' 분야(또는 그 분야 렌즈가 있는) 영상만 보여 줍니다"><input type="checkbox" class="ytallareas"> 다른 분야 요약도 보기</label>`}
           <input type="search" class="ytq" placeholder="제목·요약·내용에서 찾기">
           <span class="tiny ytcount"></span>
         </div>
@@ -278,13 +279,23 @@
       const list = $(".ytlist");
       const oldBody = openId ? list.querySelector(`.ytcard[data-id="${openId}"] .ytbody`) : null;   // 펼쳐 읽던 요약은 옮겨 붙임
       const redrawn = keepUI(list, items.length ? items.map(r => cardHtml(r, r.id === openId, fArea)).join("")
-        : `<p class="tiny">아직 ${fArea ? `${esc(fArea)} 렌즈가 있는 ` : ""}영상이 없습니다. 위에 주소를 넣고 [요약하기].</p>`);
+        : `<p class="tiny">아직 ${fArea ? `${esc(fArea)} 렌즈가 있는 ` : ""}영상이 없습니다. 위에 주소를 넣고 [요약하기].${!all && fArea ? " 다른 분야로 요약한 영상은 '다른 분야 요약도 보기'를 켜면 보입니다." : ""}</p>`);
       if (redrawn && oldBody && oldBody.innerHTML) {
         const nb = list.querySelector(`.ytcard[data-id="${openId}"] .ytbody`);
         if (nb) { nb.replaceWith(oldBody); oldBody.hidden = false; }
       }
       if (openId && items.some(r => r.id === openId)) openDetail(openId, false);
-      if (d.busy && el.offsetParent !== null) timer = setTimeout(load, 6000);
+      schedule(d.busy);
+    }
+
+    // v32.8 '오늘 본 영상 시간 표시도 지속적으로': 일이 돌 때 6초, 한가할 때도 30초마다 새로 받음(목록은 keepUI 라 같으면 안 건드림).
+    // 칸이 가려져 있으면 받지 않고 5초마다 보이는지만 봄 → 다시 보이면 바로 새로 받음.
+    function schedule(busy) {
+      clearTimeout(timer);
+      if (!el.isConnected) return;
+      if (el.offsetParent === null) { timer = setTimeout(() => schedule(busy), 5000); el._ytHidden = true; return; }
+      if (el._ytHidden) { el._ytHidden = false; load(); return; }
+      timer = setTimeout(() => { if ($(".ytchan")?.open) loadChannels(); load(); }, busy ? 6000 : 30000);
     }
 
     function chanHtml(c) {
@@ -425,6 +436,7 @@
     $(".yturl").addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
     let qt = null;
     $(".ytq").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(() => { q = $(".ytq").value.trim(); load(); }, 300); });
+    if (!all) $(".ytallareas").addEventListener("change", (e) => { fArea = e.target.checked ? "" : area; load(); });
     if (all) $(".ytareas").addEventListener("click", (e) => { const b = e.target.closest("[data-area]"); if (b) { fArea = b.dataset.area; load(); } });
     el.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches(".ythead")) { e.preventDefault(); e.target.click(); } });
     el.addEventListener("click", async (e) => {
