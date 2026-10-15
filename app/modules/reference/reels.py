@@ -252,9 +252,18 @@ def _suggest_run(fid: int, video_id: str) -> None:
 # ---------------------------------------------------------------- 만들기
 
 def _ffmpeg() -> str:
+    """ffmpeg 실행 파일. imageio-ffmpeg 의 파일 이름(ffmpeg-win-x86_64-v7.1.exe)은 yt-dlp 가 알아보지 못해 data/bin/ffmpeg(.exe) 로 한 번 복사."""
     try:
+        import os
         import imageio_ffmpeg
-        return imageio_ffmpeg.get_ffmpeg_exe()
+        src = Path(imageio_ffmpeg.get_ffmpeg_exe())
+        dst = Path(DATA_DIR) / "bin" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+        if not dst.exists() or dst.stat().st_size != src.stat().st_size:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            if os.name != "nt":
+                dst.chmod(0o755)
+        return str(dst)
     except Exception:   # noqa: BLE001
         exe = shutil.which("ffmpeg")
         if exe:
