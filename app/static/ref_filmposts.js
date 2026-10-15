@@ -189,7 +189,8 @@
       ${p.error ? `<p class="error">${esc(p.error)}</p>` : ""}
       ${warns ? sec("규칙 점검", `<ul class="fp-list">${warns}</ul>`) : ""}
       <div class="row" style="gap:6px;flex-wrap:wrap;margin:6px 0">
-        ${ready ? `<button type="button" class="send" data-cards="${p.id}">카드뉴스 만들기 (내가 글 쓰기)</button>` : ""}
+        ${ready ? `<button type="button" class="send" data-cards="${p.id}">카드뉴스 만들기 (내가 글 쓰기)</button>
+          <button type="button" class="mini" data-reels="${p.id}">릴스 영상 만들기</button>` : ""}
         ${p.state === "진행 중" ? `<button type="button" class="mini" data-tick="1">지금 다음 단계</button>` : ""}
         ${p.state === "멈춤" ? `<button type="button" class="mini" data-begin="${p.id}">이어서 다시</button>` : ""}
         ${["완성", "멈춤", "채택"].includes(p.state) && !p.manual ? `<button type="button" class="mini" data-redo="${p.id}" data-step="조사">조사부터 다시</button>
@@ -344,6 +345,8 @@
       }
       if (rd) return act(() => api(`${BASE}/${rd.dataset.redo}/redo`, { method: "POST", body: { step: rd.dataset.step } }), `${rd.dataset.step} 다시`);
       if (pk) return act(() => api(`${BASE}/${pk.dataset.pick}`, { method: "PATCH", body: { music_pick: Number(pk.dataset.n) } }));
+      const rl = t.closest("[data-reels]");
+      if (rl) { document.dispatchEvent(new CustomEvent("open-reels", { detail: Number(rl.dataset.reels) })); return; }
       const cd = t.closest("[data-cards]");
       if (cd) { document.dispatchEvent(new CustomEvent("open-cardnews", { detail: Number(cd.dataset.cards) })); return; }
       if (tk) return act(() => api(`${BASE}/tick`, { method: "POST" }), "다음 단계 진행 중");

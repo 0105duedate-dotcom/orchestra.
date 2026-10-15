@@ -7,3 +7,5 @@ httpx
 python-docx
 claude-agent-sdk
 pillow
+yt-dlp
+imageio-ffmpeg

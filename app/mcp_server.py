@@ -958,6 +958,39 @@ def answer_filmpost(
 
 
 @mcp.tool()
+def make_reel(
+    filmpost_id: Annotated[int, Field(description="카드뉴스 자료 번호")],
+    video_id: Annotated[str, Field(description="유튜브 영상 id 또는 주소 (자료의 예고편·곡 영상)")],
+    start: Annotated[str, Field(description="시작 (1:23 또는 83)")],
+    end: Annotated[str, Field(description="끝 (최대 60초 길이)")],
+    top_head: Annotated[Optional[str], Field(description="상단 머리글")] = None,
+    bot_body: Annotated[Optional[str], Field(description="하단 본문")] = None,
+    mute: Annotated[bool, Field(description="소리 끄기 (인스타 앱에서 음악을 붙일 때)")] = True,
+    wait: Annotated[bool, Field(description="다 만들 때까지 기다림 (최대 3분)")] = True,
+) -> dict:
+    """릴스 영상 하나를 만든다 (병철이 화면 '릴스 영상 만들기'에서 하는 것과 같음): 유튜브 구간만 받아 세로 1080×1920 영상 + 글 + 출처 줄.
+    결과는 노트북 data\\reels\\<자료 번호>\\reel_<번호>.mp4. 예고편은 배급사 저작물 — 게시 전 사용 범위는 병철이 확인."""
+    import time as _t
+    from app.modules.reference import reels
+    try:
+        opts = {"mute": mute, "fade": True, "credit": True, "band": True}
+        if top_head:
+            opts["top_head"] = top_head
+        if bot_body:
+            opts["bot_body"] = bot_body
+        r = reels.make(filmpost_id, video_id, start, end, opts)
+        if wait:
+            for _ in range(90):
+                _t.sleep(2)
+                r = reels.get(r["id"])
+                if r["state"] in ("완료", "실패"):
+                    break
+    except (reels.ReelError, ref_film.FilmError) as e:
+        raise ToolError(str(e)) from None
+    return {k: r.get(k) for k in ("id", "state", "file", "error", "start_s", "end_s", "title")}
+
+
+@mcp.tool()
 def musing_style(
     query: Annotated[Optional[str], Field(description="(선택) 이 말과 닮은 단상을 견본으로 몇 편 함께 돌려줌")] = None,
 ) -> dict:

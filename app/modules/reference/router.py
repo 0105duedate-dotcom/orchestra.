@@ -1153,6 +1153,83 @@ def fp_cards_preview(fid: int, m: CardPreviewIn):
     return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
+# ---- 릴스 영상 (v32.5 — reels.py: 예고편 대표 구간 → 세로 1080×1920 영상)
+
+def _rl(fn, *a, **k):
+    from app.modules.reference import reels
+    try:
+        return fn(*a, **k)
+    except (reels.ReelError, filmpost.FilmError) as e:
+        raise HTTPException(400, str(e)) from None
+
+
+class ReelSourceIn(BaseModel):
+    url: str = Field(max_length=500, description="유튜브 주소")
+
+
+class ReelHintIn(BaseModel):
+    video_id: str = Field(max_length=20)
+
+
+class ReelIn(BaseModel):
+    video_id: str = Field(max_length=20)
+    start: str = Field(max_length=20, description="시작 (1:23 또는 83)")
+    end: str = Field(max_length=20, description="끝")
+    opts: dict = Field(default_factory=dict, description="{mode 전체|꽉, mute, fade, credit, band, speed, font, head_size, body_size, color, align, top_head…bot_body}")
+
+
+@router.get("/filmposts/{fid}/reels")
+def fp_reels(fid: int):
+    from app.modules.reference import reels
+    return _rl(reels.listing, fid)
+
+
+@router.post("/filmposts/{fid}/reels/sources")
+def fp_reels_add_source(fid: int, m: ReelSourceIn):
+    from app.modules.reference import reels
+    return _rl(reels.add_source, fid, m.url)
+
+
+@router.post("/filmposts/{fid}/reels/find")
+def fp_reels_find(fid: int):
+    from app.modules.reference import reels
+    return _rl(reels.find_more, fid)
+
+
+@router.post("/filmposts/{fid}/reels/hints", status_code=202)
+def fp_reels_hints(fid: int, m: ReelHintIn):
+    from app.modules.reference import reels
+    return _rl(reels.suggest, fid, m.video_id)
+
+
+@router.post("/filmposts/{fid}/reels", status_code=202)
+def fp_reels_make(fid: int, m: ReelIn):
+    from app.modules.reference import reels
+    return _rl(reels.make, fid, m.video_id, m.start, m.end, m.opts)
+
+
+@router.post("/filmposts/{fid}/reels/{rid}/retry", status_code=202)
+def fp_reels_retry(fid: int, rid: int):
+    from app.modules.reference import reels
+    return _rl(reels.retry, rid)
+
+
+@router.delete("/filmposts/{fid}/reels/{rid}", status_code=204)
+def fp_reels_delete(fid: int, rid: int):
+    from app.modules.reference import reels
+    _rl(reels.delete, rid)
+
+
+@router.get("/filmposts/{fid}/reels/{rid}/file", include_in_schema=False)
+def fp_reels_file(fid: int, rid: int, dl: int = 0):
+    from app.modules.reference import reels
+    p = _rl(reels.file_path, rid)
+    name = None
+    if dl:
+        name = f"{_rl(filmpost.get, fid)['film_title']}_릴스_{rid}.mp4"
+    return FileResponse(p, media_type="video/mp4", filename=name, headers={"Cache-Control": "no-store"})
+
+
 class FontIn(BaseModel):
     name: str = Field(max_length=300)
     data: str

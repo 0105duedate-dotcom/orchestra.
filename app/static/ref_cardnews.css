@@ -45,3 +45,22 @@ body.cn-lock { overflow: hidden; }
 .cn-slot { border-left: 3px solid var(--line); padding-left: 6px; margin-top: 2px; }
 .cn-slotname { display: block; color: var(--muted); }
 .cn-slot textarea { min-height: 2.6em; }
+/* v32.5 릴스 작업대 (ref_reels.js) */
+.rl-src { display: flex; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.rl-src:first-of-type { border-top: 0; }
+.rl-src.on { background: color-mix(in srgb, var(--pine) 8%, transparent); }
+.rl-src > img { width: 160px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 3px; cursor: pointer; flex: none; background: var(--sunk); }
+.rl-srcbody { flex: 1; min-width: 0; font-size: 13px; }
+.rl-hints { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; line-height: 1.5; }
+.rl-hints li { margin-bottom: 6px; }
+.rl-edit { margin-top: 10px; }
+.rl-pv { margin-top: 8px; max-width: 640px; aspect-ratio: 16 / 9; background: #000; border-radius: 4px; overflow: hidden; }
+.rl-pv iframe { width: 100%; height: 100%; border: 0; }
+.rl-text { margin-top: 8px; }
+.rl-text input[type=text], .rl-text textarea, .rl-edit input[type=text], .rl-edit input[type=url] { background: var(--paper); border: 1px solid var(--line); border-radius: 3px; padding: 4px 6px; font-size: 12.5px; }
+.rl-text input[type=text], .rl-text textarea { width: 100%; margin-top: 3px; }
+.rl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-top: 8px; }
+.rl-reel video, .rl-wait { width: 100%; aspect-ratio: 9 / 16; background: #000; border-radius: 4px; display: block; }
+.rl-wait { display: grid; place-items: center; color: #ddd; font-size: 13px; }
+.rl-reel { display: flex; flex-direction: column; gap: 4px; }
+@media (max-width: 640px) { .rl-src { flex-direction: column; } .rl-src > img { width: 100%; } }

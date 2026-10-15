@@ -198,3 +198,12 @@
 - v32.4 (병철 2026-10-15 '머릿글과 본문의 크기를 각자 조절 · 상단 중단 하단에 각각 글을 삽입'): 사진 글 = 상단·중단·하단 칸마다 머리글·본문
   (카드 칸 top_head·top_body·mid_head·mid_body·bot_head·bot_body, 예전 head/body 는 '글 위치' 칸으로). 크기는 head_size·body_size 따로(아주 작게~가장 크게 8단계, 예전 size 는 둘 다).
   칸이 여럿이면 높이를 나눠 쓰고 사진을 고르게 어둡게. 화면은 사진 글에서 '글 위치' 대신 세 칸을 보여 줌.
+
+## v32.5 릴스 영상 (병철 2026-10-15 '릴스도 만들 수 있도록 영화를 대표할 짧은 영상도 준비해줘')
+- app/modules/reference/reels.py · 화면 static/ref_reels.js(자료 상세 [릴스 영상 만들기] → 따로 띄운 창, ref_cardnews.css 의 rl-*).
+- 재료: 자료 그림의 page_url 이 유튜브인 것(예고편·곡 영상) + research.reel_sources(예고편·영상 더 찾기 = filmpost.yt_search, 붙여 넣은 주소 = oEmbed).
+- 대표 장면: 표 ref_reel_hints — Gemini 가 유튜브 주소를 직접 보고(HINT_PROMPT, filmpost.ask parts=file_data) 5~15초 구간 4개(글자 화면·결말 피함, spoiler 표시).
+- 만들기: 표 ref_filmpost_reels(대기→만드는 중→완료/실패), 한 번에 하나(_LOCK). yt-dlp download_ranges 로 구간(앞뒤 1초)만 → ffmpeg(imageio-ffmpeg):
+  '전체'=흐린 같은 영상 위 원래 비율, '꽉'=가운데 자르기, 1080×1920·30fps·H.264, 빠르기 0.5~1.5, 서서히(fade), 소리 끄기(-an).
+  글 = text_layer(카드뉴스의 SIZES·COLORS·글꼴·상단·중단·하단, 인스타 화면 위 230px·아래 420px 피함, 글 뒤 반투명 띠) + 아래 출처 줄. 결과 data/reels/<fid>/reel_<id>.mp4.
+- 최대 60초. requirements.txt 에 yt-dlp · imageio-ffmpeg (업데이트 적용 때 깔림). 유튜브가 바뀌어 받기가 실패하면 yt-dlp 를 올려야 함(pip install -U yt-dlp).
