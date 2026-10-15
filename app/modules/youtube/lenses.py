@@ -453,15 +453,15 @@ def revive_fixable_once() -> int:
     c = _conn()
     try:
         c.execute("CREATE TABLE IF NOT EXISTS yt_meta (k TEXT PRIMARY KEY, v TEXT)")
-        if c.execute("SELECT 1 FROM yt_meta WHERE k = 'revive_v328'").fetchone():
+        if c.execute("SELECT 1 FROM yt_meta WHERE k = 'revive_v328b'").fetchone():
             return 0
         n = 0
-        for r in c.execute("SELECT id, error FROM yt_lenses WHERE state = '실패'").fetchall():
+        for r in c.execute("SELECT id, error FROM yt_lenses WHERE state = '실패' OR (state = '대기' AND error LIKE '%no longer available%')").fetchall():
             if not any(k in (r["error"] or "") for k in store._FINAL):
                 c.execute("UPDATE yt_lenses SET state = '대기', tries = 0, next_try = NULL, error = NULL, updated_at = ? WHERE id = ?",
                           (store._now(), r["id"]))
                 n += 1
-        c.execute("INSERT INTO yt_meta (k, v) VALUES ('revive_v328', ?)", (str(n),))
+        c.execute("INSERT INTO yt_meta (k, v) VALUES ('revive_v328b', ?)", (str(n),))
         c.commit()
         return n
     finally:

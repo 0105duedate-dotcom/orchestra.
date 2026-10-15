@@ -313,6 +313,7 @@ def gemini(parts: list[dict], *, json_mode: bool = True, max_tokens: int = 24000
     ok, why = ready()
     if not ok:
         raise YtError(why)
+    fixed = model is not None
     model = model or _model()
     cfg: dict = {"maxOutputTokens": max_tokens, "temperature": 0.3}
     if json_mode:
@@ -320,18 +321,30 @@ def gemini(parts: list[dict], *, json_mode: bool = True, max_tokens: int = 24000
     if low_res:
         cfg["mediaResolution"] = "MEDIA_RESOLUTION_LOW"
     body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": cfg}
-    for attempt in (1, 2):
+    for attempt in (1, 2, 3):
         try:
             resp = _post(model, body, timeout)
             break
         except _HttpErr as e:
             low = str(e).lower()
-            if attempt == 1 and e.status == 400 and "mediaresolution" in low.replace("_", ""):
+            if "mediaResolution" in cfg and e.status == 400 and "mediaresolution" in low.replace("_", ""):
                 cfg.pop("mediaResolution", None)        # 그 모델이 낮은 화질 설정을 모르면 빼고 다시
                 continue
-            if e.status == 429 or e.status >= 500:   # 너무 긴 영상(400) 등은 모델 탓이 아니라 쉬게 하지 않음
+            if e.status == 404 and ("no longer available" in low or "not found" in low):
+                _gone(model)          # v32.8: 없어진 모델(2.5-flash 404) — 하루 동안 고르지 않음
+            elif e.status == 429 or e.status >= 500:   # 너무 긴 영상(400) 등은 모델 탓이 아니라 쉬게 하지 않음
                 _cool(model, e)
+            if not fixed and attempt < 3 and (e.status == 404 or e.status >= 500):
+                try:                  # v32.8: 바쁨·없어진 모델이면 실패로 끝내지 말고 다음 모델로 한 번 더 (예전엔 3.8 이 바쁘면 2.5 로 가서 404)
+                    nxt = _model()
+                except YtError:
+                    nxt = None
+                if nxt and nxt != model:
+                    model = nxt
+                    continue
             raise YtError(_friendly(e)) from None
+    else:
+        raise YtError("Gemini 에 세 번 물었지만 답을 받지 못했습니다 — 조금 뒤 다시 합니다")
     text, use = _text_of(resp)
     use["model"] = model
     if not json_mode:
@@ -357,6 +370,14 @@ def _friendly(e: "_HttpErr") -> str:
     if s == 400 and ("private" in low or "unavailable" in low or "not supported" in low and "video" in low):
         return "이 영상은 Gemini 가 볼 수 없습니다(비공개·일부 공개·연령 제한·지역 제한일 수 있음). 원문: " + m[:160]
     return f"Gemini 오류 {s}: {m[:300]}"
+
+
+def _gone(model: str) -> None:
+    try:
+        from app.modules.chat import models as M
+        M.cool(model, 24 * 3600, "없어진 모델(404)")
+    except Exception:   # noqa: BLE001
+        pass
 
 
 def _cool(model: str, e: "_HttpErr") -> None:
