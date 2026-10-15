@@ -195,3 +195,6 @@
   에서 '가한' 이 실제로 그려지는 글꼴만. id = '파일이름#번호'. 카드 font(카드마다) · settings.font(모든 카드). GET/POST /api/references/cardfonts,
   /cardfonts/{id}/sample(글꼴 미리 보기 그림). 글꼴 올리기는 .ttf·.otf·.ttc, 한글 없으면 거절.
 - 한 장 미리 보기: POST /filmposts/{fid}/cards/preview {card, n, total, settings} → JPEG(저장 안 함). render 는 _ctx·_draw_card 로 나눔.
+- v32.4 (병철 2026-10-15 '머릿글과 본문의 크기를 각자 조절 · 상단 중단 하단에 각각 글을 삽입'): 사진 글 = 상단·중단·하단 칸마다 머리글·본문
+  (카드 칸 top_head·top_body·mid_head·mid_body·bot_head·bot_body, 예전 head/body 는 '글 위치' 칸으로). 크기는 head_size·body_size 따로(아주 작게~가장 크게 8단계, 예전 size 는 둘 다).
+  칸이 여럿이면 높이를 나눠 쓰고 사진을 고르게 어둡게. 화면은 사진 글에서 '글 위치' 대신 세 칸을 보여 줌.

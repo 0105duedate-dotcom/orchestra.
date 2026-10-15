@@ -78,6 +78,20 @@
     return k >= 0 ? r.files[k] : null;
   }
 
+  // v32.4 사진 글: 상단·중단·하단마다 머리글·본문 (병철 2026-10-15)
+  const SLOTS = [["top", "상단"], ["mid", "중단"], ["bot", "하단"]];
+  const SLOT_KEYS = SLOTS.flatMap(([e]) => [`${e}_head`, `${e}_body`]);
+  function slotFields(c, i) {
+    if ((c.head || c.body) && !SLOT_KEYS.some(k => c[k])) {   // 예전 머리말·본문은 '글 위치' 칸으로 옮김
+      const e = { "위": "top", "아래": "bot" }[c.pos] ?? "mid";
+      c[`${e}_head`] = c.head; c[`${e}_body`] = c.body; c.head = ""; c.body = "";
+    }
+    return SLOTS.map(([e, name]) => `<div class="cn-slot"><span class="tiny cn-slotname">${name}</span>
+        <input type="text" data-k="${e}_head" data-i="${i}" value="${esc(c[`${e}_head`] ?? "")}" maxlength="160" placeholder="${name} 머리글">
+        <textarea rows="2" data-k="${e}_body" data-i="${i}" placeholder="${name} 본문">${esc(c[`${e}_body`] ?? "")}</textarea></div>`).join("")
+      + `<p class="tiny" style="margin:0">칸마다 비워 두면 그 자리는 비고, 모두 비우면 사진만 나갑니다.</p>`;
+  }
+
   function placeholder(c) {
     if (c.tpl === "표지") return ["한 줄 제목 (예: 이 영화가 묻는 것)", "비워 두면 작품 이름만"];
     if (c.tpl === "인용") return ["머리말 (예: 철학 — 책 이름)", "인용 아래에 붙일 내 해설 (인용은 확인된 원문 번역이 자동으로 들어감)"];
@@ -135,13 +149,13 @@
         ${c.tpl === "인용" ? `<label class="tiny">인용할 작품 <select data-k="link" data-i="${i}">${opt("", "고르기", c.link ?? "")}
             ${links.map(b => opt(b.n, `${b.kind} · ${short(b.title, 22)}${b.quote ? "" : " (인용 없음)"}`, c.link ?? "")).join("")}</select></label>
           ${link?.quote ? `<p class="tiny cn-q">“${esc(link.quote)}” <span class="badge">${esc(link.check ?? "")}</span></p>` : ""}` : ""}
-        <input type="text" data-k="head" data-i="${i}" value="${esc(c.head)}" maxlength="120" placeholder="${esc(ph)}">
-        <textarea rows="5" data-k="body" data-i="${i}" placeholder="${esc(pb)}">${esc(c.body)}</textarea>
+        ${c.tpl === "사진 글" ? slotFields(c, i) : `<input type="text" data-k="head" data-i="${i}" value="${esc(c.head)}" maxlength="120" placeholder="${esc(ph)}">
+        <textarea rows="5" data-k="body" data-i="${i}" placeholder="${esc(pb)}">${esc(c.body)}</textarea>`}
         ${c.hint ? `<details><summary class="tiny">쓸 거리 (자료에서)</summary><p class="tiny cn-hint">${esc(c.hint)}</p></details>` : ""}
         <label class="tiny">배경 <select data-k="img" data-i="${i}">
           ${opt("", "자동 (자료 그림 하나)", c.img ?? "")}${imgs.map(m => opt(m.n, imgName(m.n), c.img ?? "")).join("")}${opt("없음", "그림 없이 (어두운 바탕)", c.img ?? "")}</select></label>
         <div class="row" style="gap:10px;flex-wrap:wrap">
-          <label class="tiny">글 위치 <select data-k="pos" data-i="${i}">${opt("", "자동", c.pos ?? "")}${pl.positions.map(p => opt(p, p, c.pos ?? "")).join("")}</select></label>
+          ${c.tpl === "사진 글" ? "" : `<label class="tiny">글 위치 <select data-k="pos" data-i="${i}">${opt("", "자동", c.pos ?? "")}${pl.positions.map(p => opt(p, p, c.pos ?? "")).join("")}</select></label>`}
           <label class="tiny">어둡게 <input type="range" min="0" max="0.85" step="0.05" value="${c.dim ?? 0.35}" data-k="dim" data-i="${i}">
             <span>${c.dim == null ? "자동" : Math.round(c.dim * 100) + "%"}</span></label>
           <label class="tiny"><input type="checkbox" data-k="spoiler" data-i="${i}"${c.spoiler ? " checked" : ""}> 스포일러</label>
@@ -150,7 +164,8 @@
           <label class="tiny">글꼴 <select data-k="font" data-i="${i}">${opt("", meta.font ? "모든 카드 글꼴 따름" : "기본", c.font ?? "")}${fontOpts(c.font)}</select></label>
           ${c.font && !["고딕", "명조"].includes(c.font) ? `<img class="cn-fontsample" src="/api/references/cardfonts/${encodeURIComponent(c.font)}/sample?text=${encodeURIComponent((c.head || "가나다 글꼴").slice(0, 20))}" alt="">` : ""}
           <div class="row" style="gap:8px;flex-wrap:wrap">
-            <label class="tiny">크기 <select data-k="size" data-i="${i}">${opt("", "기본", c.size ?? "")}${pl.sizes.map(x => opt(x, x, c.size ?? "")).join("")}</select></label>
+            <label class="tiny">머리글 크기 <select data-k="head_size" data-i="${i}">${opt("", "기본", c.head_size ?? c.size ?? "")}${pl.sizes.map(x => opt(x, x, c.head_size ?? c.size ?? "")).join("")}</select></label>
+            <label class="tiny">본문 크기 <select data-k="body_size" data-i="${i}">${opt("", "기본", c.body_size ?? c.size ?? "")}${pl.sizes.map(x => opt(x, x, c.body_size ?? c.size ?? "")).join("")}</select></label>
             <label class="tiny">정렬 <select data-k="align" data-i="${i}">${opt("", "기본", c.align ?? "")}${pl.aligns.map(x => opt(x, x, c.align ?? "")).join("")}</select></label>
             <label class="tiny">색 <select data-k="color" data-i="${i}">${opt("", "기본", c.color ?? "")}${pl.colors.map(x => opt(x, x, c.color ?? "")).join("")}</select></label>
           </div></div>` : ""}
@@ -220,7 +235,7 @@
                if (c.pos) o.pos = c.pos;
                if (c.dim != null) o.dim = Number(c.dim);
                if (c.hint) o.hint = c.hint;
-               for (const k of ["font", "size", "align", "color"]) if (c[k]) o[k] = c[k];
+               for (const k of ["font", "size", "head_size", "body_size", "align", "color", ...SLOT_KEYS]) if (c[k]) o[k] = c[k];
                return o; }),
              caption: meta.caption, hashtags: meta.hashtags, handle: meta.handle.trim(), credits: meta.credits, font: meta.font || null };
   }
@@ -309,7 +324,7 @@
     else if (k === "img") c.img = t.value === "" ? null : (t.value === "없음" ? "없음" : Number(t.value));
     else if (k === "link") c.link = t.value === "" ? null : Number(t.value);
     else if (k === "pos") c.pos = t.value || null;
-    else if (["font", "size", "align", "color"].includes(k)) { c[k] = t.value || null; touch(); return k === "font"; }
+    else if (["font", "size", "head_size", "body_size", "align", "color"].includes(k)) { c[k] = t.value || null; touch(); return k === "font"; }
     else c[k] = t.value;
     touch();
     return k === "tpl" || k === "link";   // 틀·인용 작품이 바뀌면 칸 모양이 달라지므로 다시 그림
@@ -361,7 +376,7 @@
 
   function onInput(e) {
     const t = e.target;
-    if (t.dataset.k && t.dataset.i !== undefined && ["head", "body", "dim"].includes(t.dataset.k)) { setCard(t); return; }
+    if (t.dataset.k && t.dataset.i !== undefined && ["head", "body", "dim", ...SLOT_KEYS].includes(t.dataset.k)) { setCard(t); return; }
     if (t.dataset.m && t.type !== "checkbox") { meta[t.dataset.m] = t.value; touch(); }
   }
 

@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS ref_filmpost_cards (
 """
 
 TEMPLATES = ("자동", "표지", "글", "사진 글", "인용", "음악", "마무리")   # v32.3 사진 글 = 내 이미지 위에 글을 자유롭게
-SIZES = {"작게": 0.8, "보통": 1.0, "크게": 1.25, "아주 크게": 1.6}
+SIZES = {"아주 작게": 0.62, "작게": 0.8, "조금 작게": 0.9, "보통": 1.0, "조금 크게": 1.12, "크게": 1.25, "아주 크게": 1.6, "가장 크게": 2.0}
+SLOTS = (("위", "top"), ("가운데", "mid"), ("아래", "bot"))   # v32.4 사진 글의 상단·중단·하단 글 칸
 ALIGNS = ("왼쪽", "가운데", "오른쪽")
 COLORS = {"흰색": (255, 255, 255), "검정": (24, 24, 24), "노랑": (255, 214, 120)}
 FONTS = ("고딕", "명조")
@@ -465,20 +466,32 @@ def _tpl_cover(bg, card: dict, p: dict, opt: dict):
 
 
 def _styled(opt: dict) -> bool:
-    return any(opt.get(k) for k in ("size", "align", "color", "font"))
+    return any(opt.get(k) for k in ("size", "head_size", "body_size", "align", "color", "font"))
+
+
+def _slots(card: dict, opt: dict) -> dict:
+    """사진 글의 글 칸: 상단·중단·하단마다 (머리글, 본문). 예전 head/body 는 '글 위치' 칸으로."""
+    out = {k: (card.get(f"{e}_head") or "", card.get(f"{e}_body") or "") for k, e in SLOTS}
+    if card.get("head") or card.get("body"):
+        k = opt.get("pos") if opt.get("pos") in dict(SLOTS) else "가운데"
+        h, b = out[k]
+        out[k] = (h or card.get("head") or "", b or card.get("body") or "")
+    return {k: v for k, v in out.items() if v[0].strip() or v[1].strip()}
 
 
 def _tpl_photo(bg, card: dict, p: dict, opt: dict):
-    """v32.3 사진 글: 그림 위에 머리말·본문을 글꼴·크기·정렬·색·위치를 골라 얹음 (병철 2026-10-15 '이미지 위에 텍스트')."""
+    """v32.3~4 사진 글: 그림 위 상단·중단·하단에 머리글·본문을 — 글꼴·머리글 크기·본문 크기·정렬·색을 골라 얹음
+    (병철 2026-10-15 '이미지 위에 텍스트' · '머릿글과 본문의 크기를 각자 조절' · '상단 중단 하단에 각각 글을 삽입')."""
     from PIL import Image, ImageDraw
-    pos = opt.get("pos") or "가운데"
-    s = SIZES.get(opt.get("size") or "보통", 1.0)
+    slots = _slots(card, opt)
+    sh = SIZES.get(opt.get("head_size") or opt.get("size") or "보통", 1.0)
+    sb = SIZES.get(opt.get("body_size") or opt.get("size") or "보통", 1.0)
     color = COLORS.get(opt.get("color") or "흰색", (255, 255, 255))
     dark_text = sum(color) < 200
     serif = (opt.get("font") or "고딕") == "명조"
     custom = opt.get("font") if opt.get("font") not in (None, "", "고딕", "명조") else None   # 고른 글꼴 id
     align = {"왼쪽": "left", "가운데": "center", "오른쪽": "right"}[opt.get("align") if opt.get("align") in ALIGNS else "가운데"]
-    if bg is not None and not (card["head"] or card["body"]):   # 글이 없으면 사진 그대로 (어둡게 할 때만)
+    if bg is not None and not slots:   # 글이 없으면 사진 그대로 (어둡게 할 때만)
         im = _cover(bg, W, H, opt.get("focus", 0.45))
         if opt.get("dim"):
             im = Image.blend(im, Image.new("RGB", im.size, (0, 0, 0)), max(0.0, min(0.9, opt["dim"])))
@@ -486,25 +499,33 @@ def _tpl_photo(bg, card: dict, p: dict, opt: dict):
         im = _cover(bg, W, H, opt.get("focus", 0.45))
         if dark_text:   # 검은 글씨는 밝게 깔아 줌
             im = Image.blend(im, Image.new("RGB", im.size, (255, 255, 255)), max(0.0, min(0.8, opt.get("dim", 0.12))))
-        else:
-            im = _shade(im, opt.get("dim", 0.22), pos)
+        elif len(slots) == 1:
+            im = _shade(im, opt.get("dim", 0.22), next(iter(slots)))
+        else:   # 여러 칸이면 고르게 어둡게 + 위·아래 칸 쪽으로 조금 더
+            im = Image.blend(im, Image.new("RGB", im.size, (0, 0, 0)), max(0.0, min(0.9, opt.get("dim", 0.3))))
     else:
         im = _plain((244, 241, 234) if dark_text else (18, 18, 22))
     d = ImageDraw.Draw(im)
     x, width = 72, W - 144
     fk_head = ("id:" + custom) if custom else ("serif" if serif else "bold")
     fk_body = ("id:" + custom) if custom else ("serif" if serif else "regular")
-    head_lines, hf, hlh = _block(d, card["head"], fk_head, int(60 * s), width, int(360 * s), 30, 1.32) if card["head"] else ([], None, 0)
-    body_lines, bf, blh = _block(d, card["body"], fk_body, int(38 * s), width, int(700 * min(s, 1.2)), 22, 1.68) if card["body"] else ([], None, 0)
-    gap = int(30 * s) if head_lines and body_lines else 0
-    total = len(head_lines) * hlh + gap + len(body_lines) * blh
-    y = {"아래": H - 120 - total, "위": 170, "가운데": (H - total) // 2}.get(pos, (H - total) // 2)
     shadow = not dark_text
-    if head_lines:
-        y = _draw_lines(d, head_lines, hf, hlh, x, y, fill=color, align=align, width=width, shadow=shadow)
-    if body_lines:
-        _draw_lines(d, body_lines, bf, blh, x, y + gap, fill=color if dark_text else tuple(min(255, c - 10) for c in color),
-                    align=align, width=width, shadow=shadow)
+    body_fill = color if dark_text else tuple(max(0, min(255, c - 10)) for c in color)
+    top_y, bot_y = 150, H - 110
+    room = (bot_y - top_y) // len(slots) - 30 if slots else 0   # 칸 하나가 쓸 수 있는 높이
+    blocks = {}
+    for k, (head, body) in slots.items():
+        head_lines, hf, hlh = _block(d, head, fk_head, int(60 * sh), width, int(min(room * 0.55, 380 * sh)) if body else room, 20, 1.3) if head else ([], None, 0)
+        used = len(head_lines) * hlh
+        gap = int(26 * max(sh, sb) ** 0.5) if head_lines and body else 0
+        body_lines, bf, blh = _block(d, body, fk_body, int(38 * sb), width, max(60, room - used - gap), 18, 1.66) if body else ([], None, 0)
+        blocks[k] = (head_lines, hf, hlh, gap, body_lines, bf, blh, used + gap + len(body_lines) * blh)
+    for k, (head_lines, hf, hlh, gap, body_lines, bf, blh, total) in blocks.items():
+        y = {"위": top_y, "가운데": (H - total) // 2, "아래": bot_y - total}[k]
+        if head_lines:
+            y = _draw_lines(d, head_lines, hf, hlh, x, y, fill=color, align=align, width=width, shadow=shadow)
+        if body_lines:
+            _draw_lines(d, body_lines, bf, blh, x, y + gap, fill=body_fill, align=align, width=width, shadow=shadow)
     return im
 
 
@@ -723,7 +744,12 @@ def _norm_card(c: dict, n_links: int, n_imgs: int) -> dict:
             pass
     if c.get("hint"):
         out["hint"] = str(c["hint"])[:800]
-    for k, ok in (("size", SIZES), ("align", ALIGNS), ("color", COLORS), ("font", FONTS)):   # v32.3 글 모양
+    for _, e in SLOTS:   # v32.4 사진 글의 상단·중단·하단 글
+        for part in ("head", "body"):
+            v = c.get(f"{e}_{part}")
+            if isinstance(v, str) and v.strip():
+                out[f"{e}_{part}"] = v[:2000]
+    for k, ok in (("size", SIZES), ("head_size", SIZES), ("body_size", SIZES), ("align", ALIGNS), ("color", COLORS), ("font", FONTS)):   # v32.3 글 모양
         if c.get(k) in ok:
             out[k] = c[k]
     if isinstance(c.get("font"), str) and re.fullmatch(r"[^/\\]{1,200}#\d", c["font"]):   # 고른 글꼴 id (파일이름#번호)
@@ -824,9 +850,13 @@ def _draw_card(ctx: dict, c: dict, n: int, total: int):
     opt = {"pos": c.get("pos") or ("아래" if tpl in ("표지", "글") else "가운데")}
     if "dim" in c:
         opt["dim"] = c["dim"]
-    for k in ("size", "align", "color", "font"):
+    for k in ("size", "head_size", "body_size", "align", "color", "font"):
         if c.get(k):
             opt[k] = c[k]
+    for _, e in SLOTS:   # 사진 글의 상단·중단·하단 글
+        for part in ("head", "body"):
+            if c.get(f"{e}_{part}"):
+                card[f"{e}_{part}"] = _clean(c[f"{e}_{part}"])
     if tpl in ("글", "마무리", "사진 글") and not opt.get("font") and ctx.get("font"):   # 모든 카드에 쓸 글꼴
         opt["font"] = ctx["font"]
     img_i = c.get("img")

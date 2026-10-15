@@ -41,3 +41,7 @@ body.cn-lock { overflow: hidden; }
 .cn-pvtag { position: absolute; left: 6px; top: 6px; background: rgba(0, 0, 0, .55); color: #fff; padding: 1px 6px; border-radius: 3px; }
 .cn-style { border-top: 1px dashed var(--line); padding-top: 5px; display: flex; flex-direction: column; gap: 4px; }
 .cn-fontsample { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 3px; background: #fff; }
+/* v32.4 사진 글 상단·중단·하단 칸 */
+.cn-slot { border-left: 3px solid var(--line); padding-left: 6px; margin-top: 2px; }
+.cn-slotname { display: block; color: var(--muted); }
+.cn-slot textarea { min-height: 2.6em; }
