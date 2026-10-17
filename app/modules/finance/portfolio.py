@@ -1007,6 +1007,8 @@ def save_baskets(baskets: list[dict]) -> list[dict]:
             raise FinanceError("바구니에는 이름과 종목 둘 이상이 필요합니다")
         out.append({"name": name, "symbols": syms, "weights": bk.get("weights") or None,
                     "shares": bk.get("shares") or None, "total": bk.get("total"), "cur": bk.get("cur"),   # v27 계좌 총액 · 주식 수
+                    "groups": [{"id": str(g.get("id"))[:24], "name": str(g.get("name") or "")[:20]} for g in (bk.get("groups") or []) if g.get("id") and g.get("name")][:20] or None,
+                    "gof": {clean_symbol(k): str(v)[:24] for k, v in (bk.get("gof") or {}).items() if v} or None,   # v33 세부 그룹
                     "saved_at": bk.get("saved_at") or _now()})
     _set_setting("corr_baskets", out)
     return out

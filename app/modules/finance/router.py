@@ -391,6 +391,8 @@ class BasketIn(BaseModel):
     shares: Optional[dict[str, float]] = None      # v27 주식 수 (계좌 총액 방식)
     total: Optional[float] = Field(None, ge=0)     # 계좌 총액 (cur 단위)
     cur: Optional[Literal["KRW", "USD"]] = None
+    groups: Optional[list[dict]] = Field(None, max_length=20)   # v33 세부 그룹 [{id, name}]
+    gof: Optional[dict[str, str]] = None                         # v33 종목 → 그룹 id
     saved_at: Optional[str] = None
 
 

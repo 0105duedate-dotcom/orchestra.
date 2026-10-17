@@ -1,7 +1,7 @@
 // 금융 탭 맨 위 '지수 캔들'과 ① 내 포트폴리오 · 상관 (v20, 병철 요청 2026-10-10).
 // - 캔들: Chart.js 막대 두 겹(가는 막대 = 고가~저가 꼬리, 굵은 막대 = 시가~종가 몸통) + 이동평균 선 6개 + 거래량. 플러그인 없이 Chart.js 만.
 // - 히트맵: 넓이 = 평가금액(원화 환산), 색 = 수익률 — FINVIZ 색(오름 초록·내림 빨강, 0 은 짙은 회색, v22 병철 요청). 직사각형 나누기(squarified treemap)는 직접 계산.
-// - 바구니 실험실(v25 → v27): 왼쪽 목록에서 끌어 바구니에 넣고 빼고 바꾸기 → 계좌 총액 안에서 주식 수 → 가격 그래프 vs S&P 500 · 3~24개월 상회/하회 · 상관 표.
+// - 바구니 실험실(v25 → v27 → v33 세부 그룹): 왼쪽 목록에서 끌어 바구니에 넣고 빼고 바꾸기 → 계좌 총액 안에서 주식 수 → 가격 그래프 vs S&P 500 · 3~24개월 상회/하회 · 상관 표.
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
@@ -365,6 +365,8 @@
     total: store.get("corr:total", null), cur: store.get("corr:cur", "KRW"), sh: store.get("corr:sh", null),
     cashIn: store.get("corr:cashin", true), frac: store.get("corr:frac", false),
     want: {}, alloc: null,   // want = 새로 담은 종목이 이어받을 금액, alloc = 가격이 오면 이 비중으로 주식 수를 나눔
+    // v33 세부 그룹(폴더): groups = [{id, name}] 순서대로, gof = {종목: 그룹 id}
+    groups: store.get("corr:groups", []), gof: store.get("corr:gof", {}), showGroups: store.get("corr:showgroups", false),
   };
   const ADJ_SHORT = { raw: "원래 수익률", excess: "지수를 뺀 수익률", beta: "β 만큼 지수를 뺀 수익률" };
   const nameOf = (s) => lab.pool?.names?.[s] ?? lab.px?.names?.[s] ?? lab.spName?.[s] ?? s;
@@ -391,6 +393,79 @@
     const cashW = lab.cashIn && tot > 0 && inv < tot ? (tot - inv) / tot : 0;
     return { w, inv, cashW, stockW: 1 - cashW };
   }
+  // ---------------------------------------------------------------- v33 세부 그룹 (폴더)
+  // 병철 2026-10-17 '계좌 안의 세부그룹 — 빅테크 폴더를 만들고 그 안에 종목을 넣으면 세부그룹의 비중이 나오게. 경기방어·기술주·고베타 등으로 구성해 보고 싶다'
+  // 그룹은 바구니 종목에 붙는 이름표일 뿐 — 주식 수·성과 계산은 그대로, 그룹마다 금액·비중·위험 기여·β·변동성·기간 수익을 더해 보여 줌.
+  const GCOLS = ["--clay", "--indigo", "--pine", "--gold", "--ma20", "--ma60", "--ma120", "--ma5", "--ma200"];
+  const GSUGGEST = ["빅테크", "기술주", "반도체", "경기방어", "고베타", "저베타", "배당", "금융", "헬스케어", "에너지", "소비재", "산업재", "국내", "ETF"];
+  const gcolor = (g) => css(GCOLS[Math.max(0, lab.groups.findIndex(x => x.id === g)) % GCOLS.length]);
+  const groupOf = (sym) => { const g = lab.gof[sym]; return g && lab.groups.some(x => x.id === g) ? g : ""; };
+  function saveGroups() { store.set("corr:groups", lab.groups); store.set("corr:gof", lab.gof); }
+  function addGroup(name) {
+    name = (name || "").trim().slice(0, 20);
+    if (!name) return null;
+    const have = lab.groups.find(g => g.name === name); if (have) return have.id;
+    const id = `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+    lab.groups.push({ id, name }); saveGroups(); return id;
+  }
+  // 그룹마다 숫자: 금액 · 계좌 비중 · 주식 중 비중 · 위험 기여(합) · β(금액 가중) · 연 변동성(그룹만 따로) · 고른 기간 수익
+  function groupStats(rs, path) {
+    const inv = invested(), tot = lab.total || 0;
+    const list = [...lab.groups.map(g => ({ ...g })), { id: "", name: "그룹 없음" }];
+    for (const g of list) {
+      g.syms = lab.basket.filter(s => groupOf(s) === g.id);
+      g.amt = g.syms.reduce((a, s) => a + amountOf(s), 0);
+      g.pct = tot > 0 ? g.amt / tot * 100 : null;
+      g.pinv = inv > 0 ? g.amt / inv * 100 : null;
+      if (rs) {
+        g.rc = g.syms.reduce((a, s) => a + (rs.rc[s] ?? 0), 0);
+        const ws = g.syms.filter(s => rs.idx[s] != null).map(s => [rs.idx[s], amountOf(s)]).filter(([, w]) => w > 0);
+        const sw = ws.reduce((a, [, w]) => a + w, 0);
+        if (sw > 0) {
+          g.beta = ws.reduce((a, [i, w]) => a + w * (rs.beta[i] ?? 0), 0) / sw;
+          let v = 0; for (const [i, wi] of ws) for (const [j, wj] of ws) v += wi * wj * rs.C[i][j];
+          g.vol = Math.sqrt(Math.max(v / sw / sw, 0) * 252) * 100;
+        }
+      }
+      if (path?.each) {
+        const ws = g.syms.filter(s => path.each[s]).map(s => [s, amountOf(s)]).filter(([, w]) => w > 0);
+        const sw = ws.reduce((a, [, w]) => a + w, 0);
+        if (sw > 0) {
+          g.line = path.each[ws[0][0]].map((_, t) => ws.reduce((a, [s, w]) => a + w * path.each[s][t], 0) / sw);
+          g.ret = (g.line.at(-1) - 1) * 100;
+        }
+      }
+    }
+    return list.filter(g => g.id || g.syms.length);
+  }
+  function drawGroups(rs, path, bret) {
+    const box = $("c-gsum"); if (!box) return;
+    const st = groupStats(rs, path);
+    for (const g of st) {   // 바구니 표의 그룹 머리 줄
+      const q = (k) => document.querySelector(`#c-chips [data-g${k}="${CSS.escape(g.id || "__none")}"]`);
+      const a = q("amt"), pc = q("pct"), rc = q("rc");
+      if (a) a.innerHTML = `<b>${fmtMoney(g.amt)}</b>`;
+      if (pc) pc.innerHTML = g.pct == null ? "–" : `<b>${pctf(g.pct)}</b>`;
+      if (rc) { rc.querySelector("i").style.width = `${Math.max(0, Math.min(g.rc ?? 0, 100))}%`; rc.querySelector("em").textContent = g.rc == null ? "" : `위험 ${g.rc.toFixed(0)}%`; }
+    }
+    if (!lab.groups.length) { box.innerHTML = ""; return; }
+    const tot = lab.total || 0, cash = Math.max(cashLeft(), 0);
+    const seg = st.filter(g => g.amt > 0).map(g => `<i style="width:${(g.amt / (tot || 1) * 100).toFixed(2)}%;background:${g.id ? gcolor(g.id) : "var(--muted)"}" title="${esc(g.name)} ${pctf(g.pct)}"></i>`).join("")
+      + (tot > 0 && cash > 0 ? `<i class="gcash" style="width:${(cash / tot * 100).toFixed(2)}%" title="현금 ${pctf(cash / tot * 100)}"></i>` : "");
+    const dot = (g) => `<span class="gdot" style="background:${g.id ? gcolor(g.id) : "var(--muted)"}"></span>`;
+    box.innerHTML = `<div class="gbar">${seg}</div>
+      <div class="tscroll"><table class="ftable gtable" data-nofold><thead><tr><th>그룹</th><th class="num">종목</th><th class="num">금액</th><th class="num">계좌 비중</th><th class="num">주식 중</th>
+        <th class="num" title="바구니 흔들림(최근 1년) 가운데 이 그룹 몫">위험 기여</th><th class="num" title="S&amp;P 500 이 1% 움직일 때 이 그룹이 평균 몇 % 움직였나 (최근 1년, 금액 가중)">β</th>
+        <th class="num" title="이 그룹만 따로 들고 있었을 때의 연 변동성">변동성</th><th class="num">${lab.range}개월 수익</th></tr></thead><tbody>`
+      + st.map(g => `<tr><td>${dot(g)}<b>${esc(g.name)}</b></td><td class="num">${g.syms.length}</td><td class="num">${fmtMoney(g.amt)}</td>
+          <td class="num"><b>${g.pct == null ? "–" : pctf(g.pct)}</b></td><td class="num">${g.pinv == null ? "–" : pctf(g.pinv)}</td>
+          <td class="num">${g.rc == null ? "–" : pctf(g.rc, 0)}</td><td class="num">${g.beta == null ? "–" : g.beta.toFixed(2)}</td>
+          <td class="num">${g.vol == null ? "–" : pctf(g.vol)}</td><td class="num ${updn(g.ret)}">${g.ret == null ? "–" : sgn(g.ret, 1)}</td></tr>`).join("")
+      + (tot > 0 ? `<tr class="gcashrow"><td><span class="gdot gcash"></span>현금</td><td></td><td class="num">${fmtMoney(cashLeft())}</td><td class="num">${pctf(cashLeft() / tot * 100)}</td><td></td><td></td><td></td><td></td><td class="num">${bret == null ? "" : `<span class="tiny">S&amp;P 500 ${sgn(bret, 1)}</span>`}</td></tr>` : "")
+      + `</tbody></table></div>
+      <p class="tiny">계좌 비중 = 계좌 총액 대비, 주식 중 = 담은 주식 금액 대비. β·변동성·위험 기여는 최근 1년 하루 수익률, 기간 수익은 그 기간 첫날에 지금 금액 비율대로 사서 들고 간 값입니다. ${esc(lab.px?.not_advice ?? "")}</p>`;
+  }
+
   // 목표 비중(합 아무거나) → 총액 안에서 주식 수로: 먼저 내림, 남은 돈은 목표보다 가장 모자란 종목에 한 주씩
   function allocate(target) {
     const tot = lab.total || 0, b = lab.basket;
@@ -511,24 +586,53 @@
     const b = lab.basket;
     if (lab.sh) for (const k of Object.keys(lab.sh)) if (!b.includes(k)) delete lab.sh[k];
     initShares();
-    $("c-chips").innerHTML = b.length ? `<div class="bwhead tiny"><span></span><span>종목 · 1주 값</span><span>주식 수</span><span class="num">금액</span><span class="num">비율</span><span>위험 기여</span><span></span></div>`
-      + b.map((s, i) => `<div class="bwrow slot" data-slot="${i}">
+    const gsel = (s) => lab.groups.length ? `<select class="bwg" data-gset="${esc(s)}" aria-label="${esc(nameOf(s))} 그룹" title="이 종목의 그룹">${[["", "그룹 없음"], ...lab.groups.map(g => [g.id, g.name])].map(([v, l]) => `<option value="${esc(v)}"${groupOf(s) === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>` : "";
+    const row = (s, i) => `<div class="bwrow slot" data-slot="${i}"${groupOf(s) ? ` style="border-left:3px solid ${gcolor(groupOf(s))}"` : ""}>
         <b class="cidx">${i + 1}</b>
-        <span class="bwname">${chip(s, "basket")}<span class="tiny bwpx" data-px="${esc(s)}"></span></span>
+        <span class="bwname">${chip(s, "basket")}<span class="tiny bwpx" data-px="${esc(s)}"></span>${gsel(s)}</span>
         <span class="bwnum"><button type="button" class="mini bws" data-ws="${esc(s)}" data-d="-1" title="한 주 줄이기">−</button><input type="number" class="bwn" data-wn="${esc(s)}" min="0" step="${stepOf(s)}" value="${shOf(s)}" aria-label="${esc(nameOf(s))} 주식 수"><span class="tiny">주</span><button type="button" class="mini bws" data-ws="${esc(s)}" data-d="1" title="한 주 늘리기">+</button></span>
         <span class="bwamt num" data-amt="${esc(s)}"></span>
         <span class="bwpct num" data-pct="${esc(s)}"></span>
         <span class="bwrc" data-rc="${esc(s)}" title="바구니 흔들림 가운데 이 종목 몫 (최근 1년)"><i></i><em></em></span>
-        <button type="button" class="cx" data-bx="${i}" title="바구니에서 빼기">×</button></div>`).join("")
+        <button type="button" class="cx" data-bx="${i}" title="바구니에서 빼기">×</button></div>`;
+    // v33 그룹이 있으면 그룹마다 머리 줄(금액·계좌 비중·위험 기여 합) 아래에 그 종목들, 마지막에 '그룹 없음'
+    const ghead = (g) => `<div class="bwrow bwgrp" data-gdrop="${esc(g.id)}" style="--gc:${g.id ? gcolor(g.id) : "var(--muted)"}">
+        <span class="gdot"></span>
+        <span class="bwname">${g.id ? `<input type="text" class="bwgname" data-gname="${esc(g.id)}" value="${esc(g.name)}" maxlength="20" aria-label="그룹 이름">` : `<b>그룹 없음</b>`}
+          <span class="tiny">${b.filter(s => groupOf(s) === g.id).length}종목 — 종목을 여기로 끌어 놓으면 이 그룹으로</span></span>
+        <span></span><span class="bwamt num" data-gamt="${esc(g.id || "__none")}"></span><span class="bwpct num" data-gpct="${esc(g.id || "__none")}"></span>
+        <span class="bwrc" data-grc="${esc(g.id || "__none")}"><i></i><em></em></span>
+        ${g.id ? `<button type="button" class="cx" data-gdel="${esc(g.id)}" title="그룹 지우기 (종목은 '그룹 없음'으로)">×</button>` : "<span></span>"}</div>`;
+    let rowsHtml;
+    if (lab.groups.length) {
+      const idx = new Map(b.map((s, i) => [s, i]));
+      rowsHtml = lab.groups.map(g => ghead(g) + b.filter(s => groupOf(s) === g.id).map(s => row(s, idx.get(s))).join("")).join("");
+      const none = b.filter(s => !groupOf(s));
+      if (none.length) rowsHtml += ghead({ id: "", name: "그룹 없음" }) + none.map(s => row(s, idx.get(s))).join("");
+    } else rowsHtml = b.map(row).join("");
+    $("c-chips").innerHTML = b.length ? `<div class="bwhead tiny"><span></span><span>종목 · 1주 값</span><span>주식 수</span><span class="num">금액</span><span class="num">비율</span><span>위험 기여</span><span></span></div>`
+      + rowsHtml
         + `<div class="bwrow bwcash"><span></span><span class="bwname"><b>현금</b> <span class="tiny">총액 − 담은 금액</span></span><span></span><span class="bwamt num" data-amt="__cash"></span><span class="bwpct num" data-pct="__cash"></span><span></span><span></span></div>`
       : `<span class="tiny cempty">왼쪽 목록에서 종목을 여기로 끌어 놓으세요 (누르기만 해도 들어옵니다)</span>`;
     if (b.length && b.length < MAXB) $("c-chips").insertAdjacentHTML("beforeend", `<div class="bwadd tiny">+ 여기에 놓으면 바구니에 더하기 · 줄 위에 놓으면 그 종목과 바꾸기(금액을 이어받음) · 목록으로 끌어내면 빠짐</div>`);
     for (const el of document.querySelectorAll("#c-pool .dchip")) el.classList.toggle("in", b.includes(el.dataset.dsym));
     store.set("corr:basket", b);
+    drawGroupTools();
     if (lab.pair && !(b.includes(lab.pair.a) && b.includes(lab.pair.b))) { $("c-pairbox").hidden = true; lab.pair = null; }   // 빠진 종목의 짝 그래프는 닫음
     schedule();
     schedulePx();
     updateMoney();
+  }
+
+  function drawGroupTools() {   // v33 그룹 만들기 · 한 번에 나누기
+    const box = $("c-gtools"); if (!box) return;
+    if (!box.firstChild) box.innerHTML = `<b class="tiny">세부 그룹</b>
+      <form class="row" id="c-gform" style="gap:4px"><input type="text" id="c-gnew" list="c-gsug" maxlength="20" placeholder="새 그룹 이름 (예: 빅테크)" style="width:150px"><datalist id="c-gsug">${GSUGGEST.map(x => `<option value="${esc(x)}">`).join("")}</datalist>
+        <button type="submit" class="mini">그룹 만들기</button></form>
+      <span class="seg pseg" role="group" aria-label="한 번에 나누기">
+        <button type="button" data-gauto="sector" title="S&amp;P 500 섹터 이름으로 (목록에 없는 종목은 그룹 없음)">섹터로 나누기</button><button type="button" data-gauto="beta" title="최근 1년 S&amp;P 500 대비 β: 고베타 ≥ 1.2 · 시장 0.8~1.2 · 저베타 < 0.8">β 로 나누기</button><button type="button" data-gauto="clear">그룹 모두 지우기</button>
+      </span>
+      <span class="tiny">종목 줄의 그룹 칸에서 고르거나, 종목을 그룹 머리 줄로 끌어 놓으세요.</span>`;
   }
 
   function drawAcct() {   // 계좌 총액 칸 (한 번만 그림 — 적는 중에 다시 그리지 않게)
@@ -654,8 +758,15 @@
       if (!ok) continue;
       syms.forEach((s, i) => R[i].push(Math.log(P.series[s][t] / P.series[s][t - 1])));
     }
+    const B = [];   // v33 같은 날 S&P 500(SPY) 하루 수익률 — 종목 β
+    for (let t = n0; t < D.length; t++) {
+      const ok = syms.every(s => P.series[s][t] != null && P.series[s][t - 1] != null);
+      if (ok) B.push(P.bench_close?.[t] != null && P.bench_close?.[t - 1] != null ? Math.log(P.bench_close[t] / P.bench_close[t - 1]) : 0);
+    }
     const T = R[0].length; if (T < 20) return null;
     const mu = R.map(r => r.reduce((a, x) => a + x, 0) / T);
+    const mb = B.reduce((a, x) => a + x, 0) / T, vb = B.reduce((a, x) => a + (x - mb) ** 2, 0) / (T - 1);
+    const beta = R.map((r, i) => { let c = 0; for (let t = 0; t < T; t++) c += (r[t] - mu[i]) * (B[t] - mb); return vb > 0 ? c / (T - 1) / vb : null; });
     const C = syms.map((_, i) => syms.map((_, j) => { let c = 0; for (let t = 0; t < T; t++) c += (R[i][t] - mu[i]) * (R[j][t] - mu[j]); return c / (T - 1); }));
     const W = wmap(); if (!(W.inv > 0)) return null;
     const w = syms.map(s => W.w[s]);
@@ -664,7 +775,8 @@
     const vol = Math.sqrt(Math.max(varp, 0) * 252) * 100;
     const each = C.map((row, i) => Math.sqrt(row[i] * 252) * 100);
     const avg = w.reduce((a, x, i) => a + x * each[i], 0);
-    return { syms, vol, avg, div: vol ? avg / vol : null, rc: Object.fromEntries(syms.map((s, i) => [s, varp ? w[i] * Sw[i] / varp * 100 : null])), days: T };
+    return { syms, vol, avg, div: vol ? avg / vol : null, rc: Object.fromEntries(syms.map((s, i) => [s, varp ? w[i] * Sw[i] / varp * 100 : null])), days: T,
+             C, beta, idx: Object.fromEntries(syms.map((s, i) => [s, i])) };
   }
 
   function drawPerf() {
@@ -673,6 +785,7 @@
     if (!P || !lab.basket.length) {
       charts["c-price"]?.destroy(); delete charts["c-price"];
       $("c-periods").innerHTML = ""; $("c-wstat").textContent = ""; if (!lab.basket.length) $("c-perfinfo").textContent = "";
+      drawGroups(null, null, null);
       return;
     }
     if ([...lab.basket].sort().join(",") !== lab.pxKey) { $("c-perfinfo").textContent = "가격 받는 중…"; return; }   // 바구니가 바뀌어 새 가격을 기다리는 중
@@ -727,16 +840,21 @@
     if (!p?.port) {
       charts["c-price"]?.destroy(); delete charts["c-price"];
       $("c-perfinfo").textContent = sel?.na ? `${lab.range}개월: ${sel.na} — 더 짧은 기간을 골라 보세요` : "";
+      drawGroups(rs, null, null);
       return;
     }
+    const gst = groupStats(rs, p);
+    drawGroups(rs, p, sel?.bret);
     $("c-perfinfo").innerHTML = `${esc(D[i0])} ~ ${esc(D.at(-1))} · 바구니 <b class="${updn(sel.ret)}">${sgn(sel.ret, 1)}</b> vs S&amp;P 500 <b class="${updn(sel.bret)}">${sgn(sel.bret, 1)}</b>`
-      + ` <label class="field" style="margin-left:6px"><input type="checkbox" id="c-showstocks" ${lab.showStocks ? "checked" : ""}> 종목별 선도</label>`;
+      + ` <label class="field" style="margin-left:6px"><input type="checkbox" id="c-showstocks" ${lab.showStocks ? "checked" : ""}> 종목별 선도</label>`
+      + (lab.groups.length ? ` <label class="field"><input type="checkbox" id="c-showgroups" ${lab.showGroups ? "checked" : ""}> 그룹별 선도</label>` : "");
     const labels = D.slice(i0);
     const port = p.port.map(v => +(v * 100).toFixed(2)), bench = p.bench.map(v => +(v * 100).toFixed(2));
     const COLS = ["--ma5", "--ma10", "--ma20", "--ma60", "--ma120", "--ma200", "--gold", "--pine", "--muted"];
     const stockSets = lab.showStocks ? p.syms.map((s, k) => ({ label: s, data: p.each[s].map(v => +(v * 100).toFixed(2)), borderColor: css(COLS[k % COLS.length]), borderWidth: 0.9, pointRadius: 0, order: 3, stock: true })) : [];
+    if (lab.showGroups && lab.groups.length) for (const g of gst) if (g.line) stockSets.push({ label: `[${g.name}]`, data: g.line.map(v => +(v * 100).toFixed(2)), borderColor: g.id ? gcolor(g.id) : css("--muted"), borderWidth: 1.6, borderDash: [2, 2], pointRadius: 0, order: 3, stock: true });
     const ch = charts["c-price"];
-    const sig = `${labels[0]}|${labels.length}|${lab.showStocks ? p.syms.join(",") : ""}`;
+    const sig = `${labels[0]}|${labels.length}|${lab.showStocks ? p.syms.join(",") : ""}|${lab.showGroups ? stockSets.filter(d => d.label.startsWith("[")).map(d => d.label).join(",") : ""}`;
     if (ch && ch._sig === sig) {   // 같은 기간·같은 선 — 값만 바꿔 끼움(비중 막대를 끄는 동안 깜빡이지 않게)
       ch.data.datasets[0].data = port; ch.data.datasets[1].data = bench;
       stockSets.forEach((d, k) => { if (ch.data.datasets[2 + k]) ch.data.datasets[2 + k].data = d.data; });
@@ -751,7 +869,7 @@
         ...stockSets] },
       options: { animation: false, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
         scales: { x: { ticks: { maxTicksLimit: 7, maxRotation: 0 }, grid: { display: false } }, y: { position: "right", grace: "3%" } },
-        plugins: { legend: { labels: { boxWidth: 12, boxHeight: 2, filter: (it, d) => !d.datasets[it.datasetIndex].stock || lab.showStocks } },
+        plugins: { legend: { labels: { boxWidth: 12, boxHeight: 2, filter: (it, d) => !d.datasets[it.datasetIndex].stock || lab.showStocks || lab.showGroups } },
           tooltip: { callbacks: {
             label: (x) => `${x.dataset.label.split(" (")[0]} ${x.raw.toFixed(1)}`,
             afterBody: (items) => { const k = items[0]?.dataIndex; if (k == null) return ""; const d = port[k] - bench[k]; return `차이 ${d > 0 ? "+" : ""}${d.toFixed(1)} (바구니 − S&P 500)`; } } } } },
@@ -771,6 +889,10 @@
       if (at >= 0) { b.splice(at, 1); b.push(info.sym); }
       else if (b.length < MAXB) b.push(info.sym);
       else { $("c-err").textContent = `바구니는 ${MAXB}개까지입니다`; return; }
+    } else if (target.kind === "group") {   // v33 그룹 머리 줄에 놓기 = 그 그룹으로 (목록에서 오면 바구니에 넣고)
+      if (at < 0) { if (b.length >= MAXB) { $("c-err").textContent = `바구니는 ${MAXB}개까지입니다`; return; } b.push(info.sym); }
+      if (target.id) lab.gof[info.sym] = target.id; else delete lab.gof[info.sym];
+      saveGroups();
     } else if (target.kind === "pool") {
       if (at >= 0) { b.splice(at, 1); if (lab.sh) delete lab.sh[info.sym]; }
     }
@@ -779,6 +901,8 @@
   }
 
   function targetOf(el) {
+    const gd = el.closest("[data-gdrop]");
+    if (gd) return { kind: "group", id: gd.dataset.gdrop };
     const slot = el.closest("[data-slot]");
     if (slot) return { kind: "slot", idx: +slot.dataset.slot };
     if (el.closest("#c-basket")) return { kind: "basket" };
@@ -805,7 +929,7 @@
       const t = targetOf(e.target); if (!t) return;
       e.preventDefault(); e.dataTransfer.dropEffect = "move";
       for (const x of root.querySelectorAll(".over")) x.classList.remove("over");
-      (e.target.closest("[data-slot], .bwadd") ?? e.target.closest("#c-basket, #c-pool"))?.classList.add("over");
+      (e.target.closest("[data-gdrop], [data-slot], .bwadd") ?? e.target.closest("#c-basket, #c-pool"))?.classList.add("over");
     });
     root.addEventListener("drop", (e) => {
       const t = targetOf(e.target); if (!t) return;
@@ -927,7 +1051,8 @@
     const list = P.baskets.filter(b => b.name !== name);
     const W = wmap();
     list.unshift({ name, symbols: lab.basket.slice(), weights: Object.fromEntries(lab.basket.map(s => [s, +((W.w[s] ?? 0) * 100).toFixed(2)])),
-                   shares: Object.fromEntries(lab.basket.map(s => [s, shOf(s)])), total: lab.total, cur: lab.cur });
+                   shares: Object.fromEntries(lab.basket.map(s => [s, shOf(s)])), total: lab.total, cur: lab.cur,
+                   groups: lab.groups.length ? lab.groups : null, gof: lab.groups.length ? Object.fromEntries(lab.basket.filter(s => groupOf(s)).map(s => [s, groupOf(s)])) : null });
     try { P.baskets = await api("/corr/baskets", { method: "PUT", body: { baskets: list } }); }
     catch (e) { $("c-err").textContent = e.message; return; }
     drawPool();
@@ -938,8 +1063,9 @@
     drawPool();
   }
   // 저장한 바구니 불러오기 — 주식 수가 있으면 그대로(총액도), 비중만 있으면(v25) 지금 총액 안에서 주식 수로 나눔
-  function loadBasket(symbols, weights, shares = null, total = null, cur = null) {
+  function loadBasket(symbols, weights, shares = null, total = null, cur = null, groups = undefined, gof = null) {
     lab.basket = symbols.slice(0, MAXB);
+    if (groups !== undefined) { lab.groups = Array.isArray(groups) ? groups : []; lab.gof = gof || {}; saveGroups(); }   // v33 저장한 바구니의 그룹 (없던 바구니면 그룹 없이)
     if (shares) {
       lab.sh = Object.fromEntries(lab.basket.map(s => [s, +shares[s] || 0]));
       if (total > 0) { lab.total = total; lab.cur = cur === "USD" ? "USD" : "KRW"; store.set("corr:total", lab.total); store.set("corr:cur", lab.cur); }
@@ -1054,7 +1180,50 @@
     $("c-acct").addEventListener("keydown", (e) => { if (e.target.id === "c-total" && e.key === "Enter") { e.preventDefault(); e.target.blur(); updateMoney(); } });
     $("c-range").addEventListener("click", (e) => { const b = e.target.closest("button[data-m]"); if (!b) return; lab.range = +b.dataset.m; store.set("corr:range", lab.range); drawPerf(); });
     $("c-periods").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-range]"); if (!tr) return; lab.range = +tr.dataset.range; store.set("corr:range", lab.range); drawPerf(); });
-    $("c-perfinfo").addEventListener("change", (e) => { if (e.target.id === "c-showstocks") { lab.showStocks = e.target.checked; store.set("corr:showstocks", lab.showStocks); drawPerf(); } });
+    $("c-perfinfo").addEventListener("change", (e) => {
+      if (e.target.id === "c-showstocks") { lab.showStocks = e.target.checked; store.set("corr:showstocks", lab.showStocks); drawPerf(); }
+      if (e.target.id === "c-showgroups") { lab.showGroups = e.target.checked; store.set("corr:showgroups", lab.showGroups); drawPerf(); }
+    });
+    // v33 세부 그룹
+    $("c-gtools").addEventListener("submit", (e) => {
+      if (e.target.id !== "c-gform") return;
+      e.preventDefault();
+      const id = addGroup($("c-gnew").value); if (!id) return;
+      $("c-gnew").value = ""; drawBasket();
+    });
+    $("c-gtools").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-gauto]"); if (!b) return;
+      const how = b.dataset.gauto;
+      if (how === "clear") { if (!lab.groups.length || !confirm("그룹을 모두 지울까요? (종목·주식 수는 그대로)")) return; lab.groups = []; lab.gof = {}; saveGroups(); drawBasket(); return; }
+      if (lab.groups.length && !confirm("지금 그룹을 지우고 새로 나눌까요?")) return;
+      lab.groups = []; lab.gof = {};
+      if (how === "sector") {
+        const sec = Object.fromEntries((lab.pool?.sp500 ?? []).map(x => [x.s, x.sec]));
+        for (const s of lab.basket) if (sec[s]) lab.gof[s] = addGroup(sec[s]);
+      } else if (how === "beta") {
+        const rs = riskStats();
+        if (!rs) { $("c-err").textContent = "β 를 구할 가격이 아직 없습니다 — 가격을 받은 뒤 다시 눌러 주세요"; saveGroups(); drawBasket(); return; }
+        const hi = addGroup("고베타 (β≥1.2)"), mid = addGroup("시장 (β 0.8~1.2)"), lo = addGroup("저베타 (β<0.8)");
+        for (const s of lab.basket) { const i = rs.idx[s], bt = i == null ? null : rs.beta[i]; if (bt != null) lab.gof[s] = bt >= 1.2 ? hi : bt >= 0.8 ? mid : lo; }
+        lab.groups = lab.groups.filter(g => lab.basket.some(s => lab.gof[s] === g.id));
+      }
+      saveGroups(); drawBasket();
+    });
+    $("c-chips").addEventListener("change", (e) => {
+      const gs = e.target.dataset.gset;
+      if (gs != null) { if (e.target.value) lab.gof[gs] = e.target.value; else delete lab.gof[gs]; saveGroups(); drawBasket(); return; }
+      const gn = e.target.dataset.gname;
+      if (gn) { const g = lab.groups.find(x => x.id === gn), v = e.target.value.trim().slice(0, 20); if (g && v) { g.name = v; saveGroups(); } drawBasket(); }
+    });
+    $("c-chips").addEventListener("keydown", (e) => { if (e.target.dataset.gname && e.key === "Enter") { e.preventDefault(); e.target.blur(); } });
+    $("c-chips").addEventListener("click", (e) => {
+      const gd = e.target.closest("[data-gdel]"); if (!gd) return;
+      const g = lab.groups.find(x => x.id === gd.dataset.gdel);
+      if (!g || !confirm(`'${g.name}' 그룹을 지울까요? (종목은 '그룹 없음'으로)`)) return;
+      lab.groups = lab.groups.filter(x => x.id !== g.id);
+      for (const s of Object.keys(lab.gof)) if (lab.gof[s] === g.id) delete lab.gof[s];
+      saveGroups(); drawBasket();
+    });
     $("c-matrix").addEventListener("click", (e) => {
       const td = e.target.closest("td[data-i]"); if (!td || !lab.res) return;
       openPair(lab.res.symbols[+td.dataset.i], lab.res.symbols[+td.dataset.j]);
@@ -1081,7 +1250,7 @@
       const bd = e.target.closest("[data-bdel]");
       if (bd) { e.stopPropagation(); deleteBasket(+bd.dataset.bdel); return; }
       const bl = e.target.closest("[data-bload]");
-      if (bl) { const b = lab.pool.baskets[+bl.dataset.bload]; loadBasket(b.symbols, b.weights, b.shares, b.total, b.cur); return; }
+      if (bl) { const b = lab.pool.baskets[+bl.dataset.bload]; loadBasket(b.symbols, b.weights, b.shares, b.total, b.cur, b.groups ?? null, b.gof); return; }
       if (e.target.id === "c-savecancel") { $("c-saveform").hidden = true; return; }
       const pc = e.target.closest("#c-pool [data-dsym]");
       if (pc) {

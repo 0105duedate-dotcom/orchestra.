@@ -199,3 +199,9 @@
     edge_research_plan, log_edge_research, add_market_view, list_market_views, us_index_quotes, 심층 분석 9개(위),
     price_candles·price_correlation(v20, 읽기만 — 계좌 비중은 빼고 돌려줌).
     결정·가중치 도구는 MCP에 만들지 않는다
+  - ① 바구니 실험실 v33 세부 그룹(병철 요청 2026-10-17 '계좌 안의 세부그룹 — 빅테크 폴더를 만들고 그 안에 종목을 넣으면 세부그룹의 비중이 나오게. 경기방어·기술주·고베타 등으로'):
+    그룹 = 바구니 종목에 붙는 이름표(localStorage corr:groups [{id,name}] · corr:gof {종목: id}) — 주식 수·성과 계산은 그대로. 바구니 위 #c-gtools: 새 그룹(추천 이름 datalist) ·
+    [섹터로 나누기](S&P 500 섹터, 목록 밖 종목은 그룹 없음) · [β 로 나누기](최근 1년 SPY 대비 β: ≥1.2 고베타 · 0.8~1.2 시장 · <0.8 저베타) · [그룹 모두 지우기].
+    바구니 표는 그룹마다 머리 줄(이름 바로 고치기 · 금액 · 계좌 비중 · 위험 기여 합 · ×) 아래에 종목, 마지막에 '그룹 없음'. 종목 줄의 그룹 칸에서 고르거나 머리 줄로 끌어 놓기(목록에서 끌면 바구니에 넣으면서).
+    표 아래 #c-gsum: 그룹 비중 막대(현금 빗금) + 표(종목 수 · 금액 · 계좌 비중 · 주식 중 비중 · 위험 기여 · β(금액 가중) · 그룹만의 연 변동성 · 고른 기간 수익).
+    riskStats 가 C(공분산)·beta(종목 β)·idx 를 함께 돌려줌. 그래프에 '그룹별 선도'(corr:showgroups). 저장한 바구니에 groups·gof 도 (BasketIn · save_baskets).
