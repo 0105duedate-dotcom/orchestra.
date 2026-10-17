@@ -367,6 +367,7 @@
     want: {}, alloc: null,   // want = 새로 담은 종목이 이어받을 금액, alloc = 가격이 오면 이 비중으로 주식 수를 나눔
     // v33 세부 그룹(폴더): groups = [{id, name}] 순서대로, gof = {종목: 그룹 id}
     groups: store.get("corr:groups", []), gof: store.get("corr:gof", {}), showGroups: store.get("corr:showgroups", false),
+    gfold: store.get("corr:gfold", {}),   // v33.1 접은 그룹 {그룹 id 또는 '__none': true}
   };
   const ADJ_SHORT = { raw: "원래 수익률", excess: "지수를 뺀 수익률", beta: "β 만큼 지수를 뺀 수익률" };
   const nameOf = (s) => lab.pool?.names?.[s] ?? lab.px?.names?.[s] ?? lab.spName?.[s] ?? s;
@@ -587,7 +588,8 @@
     if (lab.sh) for (const k of Object.keys(lab.sh)) if (!b.includes(k)) delete lab.sh[k];
     initShares();
     const gsel = (s) => lab.groups.length ? `<select class="bwg" data-gset="${esc(s)}" aria-label="${esc(nameOf(s))} 그룹" title="이 종목의 그룹">${[["", "그룹 없음"], ...lab.groups.map(g => [g.id, g.name])].map(([v, l]) => `<option value="${esc(v)}"${groupOf(s) === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>` : "";
-    const row = (s, i) => `<div class="bwrow slot" data-slot="${i}"${groupOf(s) ? ` style="border-left:3px solid ${gcolor(groupOf(s))}"` : ""}>
+    const folded = (s) => lab.groups.length && lab.gfold[groupOf(s) || "__none"];
+    const row = (s, i) => `<div class="bwrow slot" data-slot="${i}"${groupOf(s) ? ` style="border-left:3px solid ${gcolor(groupOf(s))}"` : ""}${folded(s) ? " hidden" : ""}>
         <b class="cidx">${i + 1}</b>
         <span class="bwname">${chip(s, "basket")}<span class="tiny bwpx" data-px="${esc(s)}"></span>${gsel(s)}</span>
         <span class="bwnum"><button type="button" class="mini bws" data-ws="${esc(s)}" data-d="-1" title="한 주 줄이기">−</button><input type="number" class="bwn" data-wn="${esc(s)}" min="0" step="${stepOf(s)}" value="${shOf(s)}" aria-label="${esc(nameOf(s))} 주식 수"><span class="tiny">주</span><button type="button" class="mini bws" data-ws="${esc(s)}" data-d="1" title="한 주 늘리기">+</button></span>
@@ -596,13 +598,13 @@
         <span class="bwrc" data-rc="${esc(s)}" title="바구니 흔들림 가운데 이 종목 몫 (최근 1년)"><i></i><em></em></span>
         <button type="button" class="cx" data-bx="${i}" title="바구니에서 빼기">×</button></div>`;
     // v33 그룹이 있으면 그룹마다 머리 줄(금액·계좌 비중·위험 기여 합) 아래에 그 종목들, 마지막에 '그룹 없음'
-    const ghead = (g) => `<div class="bwrow bwgrp" data-gdrop="${esc(g.id)}" style="--gc:${g.id ? gcolor(g.id) : "var(--muted)"}">
-        <span class="gdot"></span>
+    const ghead = (g) => { const fk = g.id || "__none", f = !!lab.gfold[fk]; return `<div class="bwrow bwgrp${f ? " folded" : ""}" data-gdrop="${esc(g.id)}" style="--gc:${g.id ? gcolor(g.id) : "var(--muted)"}">
+        <button type="button" class="gfold" data-gfold="${esc(fk)}" aria-expanded="${!f}" title="${f ? "펼치기" : "접기"}">${f ? "▸" : "▾"}</button>
         <span class="bwname">${g.id ? `<input type="text" class="bwgname" data-gname="${esc(g.id)}" value="${esc(g.name)}" maxlength="20" aria-label="그룹 이름">` : `<b>그룹 없음</b>`}
-          <span class="tiny">${b.filter(s => groupOf(s) === g.id).length}종목 — 종목을 여기로 끌어 놓으면 이 그룹으로</span></span>
+          <span class="tiny">${b.filter(s => groupOf(s) === g.id).length}종목${f ? " (접힘)" : ""} — 종목을 여기로 끌어 놓으면 이 그룹으로</span></span>
         <span></span><span class="bwamt num" data-gamt="${esc(g.id || "__none")}"></span><span class="bwpct num" data-gpct="${esc(g.id || "__none")}"></span>
         <span class="bwrc" data-grc="${esc(g.id || "__none")}"><i></i><em></em></span>
-        ${g.id ? `<button type="button" class="cx" data-gdel="${esc(g.id)}" title="그룹 지우기 (종목은 '그룹 없음'으로)">×</button>` : "<span></span>"}</div>`;
+        ${g.id ? `<button type="button" class="cx" data-gdel="${esc(g.id)}" title="그룹 지우기 (종목은 '그룹 없음'으로)">×</button>` : "<span></span>"}</div>`; };
     let rowsHtml;
     if (lab.groups.length) {
       const idx = new Map(b.map((s, i) => [s, i]));
@@ -632,6 +634,7 @@
       <span class="seg pseg" role="group" aria-label="한 번에 나누기">
         <button type="button" data-gauto="sector" title="S&amp;P 500 섹터 이름으로 (목록에 없는 종목은 그룹 없음)">섹터로 나누기</button><button type="button" data-gauto="beta" title="최근 1년 S&amp;P 500 대비 β: 고베타 ≥ 1.2 · 시장 0.8~1.2 · 저베타 < 0.8">β 로 나누기</button><button type="button" data-gauto="clear">그룹 모두 지우기</button>
       </span>
+      <span class="seg pseg" role="group" aria-label="그룹 접기"><button type="button" data-gfoldall="1">모두 접기</button><button type="button" data-gfoldall="0">모두 펼치기</button></span>
       <span class="tiny">종목 줄의 그룹 칸에서 고르거나, 종목을 그룹 머리 줄로 끌어 놓으세요.</span>`;
   }
 
@@ -1192,6 +1195,8 @@
       $("c-gnew").value = ""; drawBasket();
     });
     $("c-gtools").addEventListener("click", (e) => {
+      const fa = e.target.closest("[data-gfoldall]");
+      if (fa) { lab.gfold = fa.dataset.gfoldall === "1" ? Object.fromEntries([...lab.groups.map(g => g.id), "__none"].map(k => [k, true])) : {}; store.set("corr:gfold", lab.gfold); drawBasket(); return; }
       const b = e.target.closest("[data-gauto]"); if (!b) return;
       const how = b.dataset.gauto;
       if (how === "clear") { if (!lab.groups.length || !confirm("그룹을 모두 지울까요? (종목·주식 수는 그대로)")) return; lab.groups = []; lab.gof = {}; saveGroups(); drawBasket(); return; }
@@ -1217,6 +1222,8 @@
     });
     $("c-chips").addEventListener("keydown", (e) => { if (e.target.dataset.gname && e.key === "Enter") { e.preventDefault(); e.target.blur(); } });
     $("c-chips").addEventListener("click", (e) => {
+      const gf = e.target.closest("[data-gfold]");
+      if (gf) { const k = gf.dataset.gfold; if (lab.gfold[k]) delete lab.gfold[k]; else lab.gfold[k] = true; store.set("corr:gfold", lab.gfold); drawBasket(); return; }
       const gd = e.target.closest("[data-gdel]"); if (!gd) return;
       const g = lab.groups.find(x => x.id === gd.dataset.gdel);
       if (!g || !confirm(`'${g.name}' 그룹을 지울까요? (종목은 '그룹 없음'으로)`)) return;

@@ -1334,3 +1334,6 @@ details.fp-kv > summary.fp-k { display: list-item; cursor: pointer; }
 .gbar i { display: block; height: 100%; }
 .gbar i.gcash, .gdot.gcash { background: repeating-linear-gradient(45deg, var(--line), var(--line) 3px, transparent 3px, transparent 6px); }
 .gtable td, .gtable th { white-space: nowrap; }
+.bwgrp .gfold { justify-self: end; width: 18px; height: 18px; padding: 0; border: 0; background: transparent; color: var(--gc); font-size: 13px; line-height: 1; cursor: pointer; }
+.bwgrp.folded { opacity: .92; }
+.bwrow[hidden] { display: none; }
