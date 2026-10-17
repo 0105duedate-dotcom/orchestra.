@@ -684,6 +684,7 @@
         + (cash < -1e-6 ? ` <span class="error">— 총액보다 ${fmtMoney(-cash)} 많습니다. 주식 수를 줄이거나 총액을 늘려 주세요</span>` : "")
         + (lab.basket.some(s => unitPrice(s) == null && lastPrice(s) != null) ? ` <span class="error">— 환율이 없어 원화로 못 바꾼 종목이 있습니다</span>` : "");
     drawPerf();
+    scheduleCmp();   // v34 비교 표의 '지금 바구니'도 함께
   }
 
   function schedule() { clearTimeout(lab.timer); lab.timer = setTimeout(compute, 250); }
@@ -1058,7 +1059,7 @@
                    groups: lab.groups.length ? lab.groups : null, gof: lab.groups.length ? Object.fromEntries(lab.basket.filter(s => groupOf(s)).map(s => [s, groupOf(s)])) : null });
     try { P.baskets = await api("/corr/baskets", { method: "PUT", body: { baskets: list } }); }
     catch (e) { $("c-err").textContent = e.message; return; }
-    drawPool();
+    drawPool(); scheduleCmp();
   }
   async function deleteBasket(i) {
     const P = lab.pool; const list = P.baskets.filter((_, k) => k !== i);
@@ -1079,6 +1080,142 @@
     }
     drawBasket();
   }
+
+  // ================================================================ v34 포트폴리오끼리 비교
+  // 병철 2026-10-17 '포트폴리오끼리 수익률 비교하는 것도 구축해줘'
+  // 고를 수 있는 것: 지금 바구니 · 내 계좌(실제 평가금액 비율) · 저장한 바구니들. 각자 /basket/prices(20종목까지)를 따로 받아(날짜는 모두 SPY 거래일이라 같음)
+  // 기간 첫날에 그 포트폴리오의 금액 비율대로 사서 그대로 들고 간 값으로 비교 — 기간별 수익 · 최대 낙폭 · 변동성 · β · 수익/변동성, 그래프는 처음 = 100.
+  const cmp = { sel: store.get("corr:cmpsel", ["now", "acct"]), range: store.get("corr:cmprange", 12), px: {}, busy: {}, err: {} };
+  const CMP_COLS = ["--clay", "--pine", "--gold", "--ma20", "--ma60", "--ma120", "--ma5", "--ma200", "--muted"];
+  function cmpList() {   // [{key, name, syms, w(금액 비율 원본), total, cur, cashFixed}]
+    const out = [];
+    if (lab.basket?.length) out.push({ key: "now", name: "지금 바구니", syms: lab.basket.slice(), now: true });
+    const items = (pf?.current?.items ?? []).filter(it => it.symbol && it.value_krw > 0).sort((a, b) => b.value_krw - a.value_krw).slice(0, MAXB);
+    if (items.length) out.push({ key: "acct", name: "내 계좌 (실제)", syms: items.map(it => it.symbol), val: Object.fromEntries(items.map(it => [it.symbol, it.value_krw])) });
+    for (const b of lab.pool?.baskets ?? []) out.push({ key: `b:${b.name}`, name: b.name, syms: b.symbols.slice(0, MAXB), b });
+    return out;
+  }
+  function cmpWeights(P, r) {   // → {w: {종목: 비율 합 1}, cashW}
+    if (P.now) { const W = wmap(); return { w: W.w, cashW: W.cashW, inv: W.inv }; }
+    let amt = {};
+    if (P.val) amt = { ...P.val };
+    else if (P.b?.shares) {
+      const cur = P.b.cur === "USD" ? "USD" : "KRW";
+      for (const s of P.syms) {
+        const ser = r.series?.[s]; let last = null; if (ser) for (let k = ser.length - 1; k >= 0; k--) if (ser[k] != null) { last = ser[k]; break; }
+        const nc = r.currency?.[s] ?? (/^\d/.test(s) && s.length === 6 ? "KRW" : "USD");
+        const c = nc === cur ? 1 : r.fx ? (nc === "USD" ? r.fx : 1 / r.fx) : null;
+        amt[s] = last != null && c != null ? (+P.b.shares[s] || 0) * last * c : 0;
+      }
+    } else if (P.b?.weights) amt = { ...P.b.weights };
+    else amt = Object.fromEntries(P.syms.map(s => [s, 1]));
+    const inv = P.syms.reduce((a, s) => a + (+amt[s] || 0), 0);
+    const w = Object.fromEntries(P.syms.map(s => [s, inv > 0 ? (+amt[s] || 0) / inv : 0]));
+    const tot = P.b?.shares && P.b?.total > 0 ? P.b.total : null;
+    const cashW = lab.cashIn && tot && inv < tot ? (tot - inv) / tot : 0;
+    return { w, cashW, inv };
+  }
+  function cmpPath(r, W, i0) {
+    const syms = Object.keys(W.w).filter(s => W.w[s] > 0 && r.series?.[s]);
+    if (!syms.length) return { na: "담은 종목이 없음" };
+    const miss = syms.filter(s => r.series[s][i0] == null);
+    if (miss.length) return { na: `${miss.slice(0, 2).join(", ")}${miss.length > 2 ? " 등" : ""} — 그때 일봉 없음` };
+    const sw = syms.reduce((a, s) => a + W.w[s], 0), out = [];
+    for (let t = i0; t < r.dates.length; t++) {
+      let v = 0; for (const s of syms) v += W.w[s] / sw * closeAt(r.series[s], t) / r.series[s][i0];
+      out.push(W.cashW + (1 - W.cashW) * v);
+    }
+    return { port: out };
+  }
+  function betaOf(port, bench) {
+    const a = [], b = [];
+    for (let t = 1; t < port.length; t++) { a.push(Math.log(port[t] / port[t - 1])); b.push(Math.log(bench[t] / bench[t - 1])); }
+    if (a.length < 20) return null;
+    const ma = a.reduce((x, y) => x + y, 0) / a.length, mb = b.reduce((x, y) => x + y, 0) / b.length;
+    let c = 0, v = 0; for (let k = 0; k < a.length; k++) { c += (a[k] - ma) * (b[k] - mb); v += (b[k] - mb) ** 2; }
+    return v > 0 ? c / v : null;
+  }
+  function drawCmpPick() {
+    const box = $("c-cmppick"); if (!box) return;
+    const L = cmpList();
+    cmp.sel = cmp.sel.filter(k => L.some(P => P.key === k) || k === "now" || k === "acct");
+    box.innerHTML = L.length ? L.map(P => `<label class="cmpchip${cmp.sel.includes(P.key) ? " on" : ""}"><input type="checkbox" data-cmpk="${esc(P.key)}"${cmp.sel.includes(P.key) ? " checked" : ""}> ${esc(P.name)} <span class="tiny">${P.syms.length}종목</span></label>`).join("")
+      : `<span class="tiny">비교할 포트폴리오가 없습니다 — 바구니를 저장하면 여기 나옵니다.</span>`;
+    for (const b of document.querySelectorAll("#c-cmprange button")) b.setAttribute("aria-pressed", +b.dataset.m === cmp.range);
+  }
+  async function loadCmp() {
+    drawCmpPick();
+    const L = cmpList().filter(P => cmp.sel.includes(P.key));
+    const need = L.filter(P => { const k = [...P.syms].sort().join(","); return !(P.now && lab.px && k === lab.pxKey) && !cmp.px[k] && !cmp.busy[k]; });
+    if (need.length) $("c-cmpinfo").textContent = `가격 받는 중… (${need.length}개 포트폴리오)`;
+    await Promise.all(need.map(async (P) => {
+      const k = [...P.syms].sort().join(",");
+      cmp.busy[k] = true;
+      try { cmp.px[k] = await api(`/basket/prices?${new URLSearchParams({ symbols: P.syms.join(","), months: 24 })}`); delete cmp.err[k]; }
+      catch (e) { cmp.err[k] = e.message; }
+      finally { delete cmp.busy[k]; }
+    }));
+    drawCmp();
+  }
+  function drawCmp() {
+    const L = cmpList().filter(P => cmp.sel.includes(P.key));
+    const tb = $("c-cmptable"), info = $("c-cmpinfo");
+    if (!tb) return;
+    if (!L.length) { tb.innerHTML = ""; info.textContent = "위에서 비교할 포트폴리오를 둘 이상 고르세요"; charts["c-cmpchart"]?.destroy(); delete charts["c-cmpchart"]; return; }
+    const res = [];
+    let ref = null;
+    for (const P of L) {
+      const k = [...P.syms].sort().join(",");
+      const r = P.now && lab.px && k === lab.pxKey ? lab.px : cmp.px[k];
+      if (!r) { res.push({ P, na: cmp.err[k] ?? "가격 받는 중…" }); continue; }
+      ref = ref ?? r;
+      const W = cmpWeights(P, r);
+      if (!(W.inv > 0)) { res.push({ P, na: "모두 0주" }); continue; }
+      const row = { P, r, W, m: {} };
+      for (const mo of RANGES) {
+        const i0 = startIndex(r.dates, mo); if (i0 == null) continue;
+        const p = cmpPath(r, W, i0); if (!p.port) { row.m[mo] = { na: p.na }; continue; }
+        const bench = r.dates.slice(i0).map((_, t) => r.bench_close[i0 + t] / r.bench_close[i0]);
+        row.m[mo] = { port: p.port, bench, ret: (p.port.at(-1) - 1) * 100, bret: (bench.at(-1) - 1) * 100, mdd: mddOf(p.port), vol: volOf(p.port), beta: betaOf(p.port, bench), start: r.dates[i0] };
+      }
+      res.push(row);
+    }
+    const sel = cmp.range;
+    const best = {};
+    for (const mo of RANGES) best[mo] = Math.max(...res.map(x => x.m?.[mo]?.ret ?? -Infinity));
+    const sp = res.find(x => x.m?.[sel]?.bench);
+    tb.innerHTML = `<thead><tr><th>포트폴리오</th>${RANGES.map(mo => `<th class="num${mo === sel ? " on" : ""}">${mo}개월</th>`).join("")}
+        <th class="num" title="${sel}개월 동안 고점에서 가장 크게 빠진 폭">최대 낙폭</th><th class="num">변동성</th><th class="num" title="S&amp;P 500 이 1% 움직일 때 평균 몇 % (${sel}개월)">β</th><th class="num" title="${sel}개월 수익 ÷ 변동성 — 흔들림 한 단위당 번 수익">수익/변동성</th></tr></thead><tbody>`
+      + res.map((x, k) => {
+        const col = css(CMP_COLS[k % CMP_COLS.length]);
+        if (x.na) return `<tr><td><span class="gdot" style="background:${col}"></span><b>${esc(x.P.name)}</b></td><td colspan="${RANGES.length + 4}" class="tiny">${esc(x.na)}</td></tr>`;
+        const s0 = x.m[sel];
+        return `<tr><td><span class="gdot" style="background:${col}"></span><b>${esc(x.P.name)}</b><span class="tiny"> ${x.P.syms.length}종목${x.W.cashW > 0 ? ` · 현금 ${pctf(x.W.cashW * 100, 0)}` : ""}</span></td>`
+          + RANGES.map(mo => { const z = x.m[mo]; return `<td class="num ${updn(z?.ret)}${mo === sel ? " on" : ""}">${z?.ret == null ? `<span class="tiny" title="${esc(z?.na ?? "자료 모자람")}">${z?.na ? "상장 전 종목 있음" : "–"}</span>` : `${z.ret === best[mo] && res.filter(y => y.m?.[mo]?.ret != null).length > 1 ? "<b>" : ""}${sgn(z.ret, 1)}${z.ret === best[mo] ? "</b>" : ""}`}</td>`; }).join("")
+          + (s0?.na ? `<td colspan="4" class="tiny">${sel}개월: ${esc(s0.na)}</td></tr>` : "")
+          + (s0?.na ? "" : `<td class="num">${s0?.mdd == null ? "–" : pctf(s0.mdd)}</td><td class="num">${s0?.vol == null ? "–" : pctf(s0.vol)}</td>
+             <td class="num">${s0?.beta == null ? "–" : s0.beta.toFixed(2)}</td><td class="num">${s0?.ret != null && s0?.vol ? (s0.ret / s0.vol).toFixed(2) : "–"}</td></tr>`);
+      }).join("")
+      + (sp ? `<tr class="cmpspy"><td><span class="gdot" style="background:${css("--indigo")}"></span>S&amp;P 500 (SPY)</td>${RANGES.map(mo => { const z = res.find(x => x.m?.[mo]?.bench)?.m[mo]; return `<td class="num ${updn(z?.bret)}${mo === sel ? " on" : ""}">${z ? sgn(z.bret, 1) : "–"}</td>`; }).join("")}
+          <td class="num">${pctf(mddOf(sp.m[sel].bench))}</td><td class="num">${pctf(volOf(sp.m[sel].bench))}</td><td class="num">1.00</td><td class="num">${(sp.m[sel].bret / volOf(sp.m[sel].bench)).toFixed(2)}</td></tr>` : "")
+      + "</tbody>";
+    info.innerHTML = sp ? `${esc(sp.m[sel].start)} ~ ${esc(sp.r.dates.at(-1))} · 열을 누르면 그 기간 그래프 · 굵은 숫자 = 그 기간 가장 높은 수익. 그 기간 첫날에 지금 금액 비율대로 사서 들고 간 값(리밸런싱·거래 비용 없음)${lab.cashIn ? ", 저장한 바구니의 남은 현금은 0% 로 넣음" : ""}. ${esc(sp.r.not_advice ?? "")}`
+      : res.some(x => x.na === "가격 받는 중…") ? "가격 받는 중…" : `${sel}개월 자료가 모자랍니다 — 더 짧은 기간을 골라 보세요`;
+    // 그래프
+    const lines = res.map((x, k) => ({ x, k })).filter(({ x }) => x.m?.[sel]?.port);
+    if (!lines.length) { charts["c-cmpchart"]?.destroy(); delete charts["c-cmpchart"]; return; }
+    const labels = sp.r.dates.slice(sp.r.dates.length - sp.m[sel].port.length);
+    mkChart("c-cmpchart", $("c-cmpchart"), {
+      type: "line",
+      data: { labels, datasets: [...lines.map(({ x, k }) => ({ label: x.P.name, data: x.m[sel].port.map(v => +(v * 100).toFixed(2)), borderColor: css(CMP_COLS[k % CMP_COLS.length]), backgroundColor: css(CMP_COLS[k % CMP_COLS.length]), borderWidth: 2, pointRadius: 0 })),
+        { label: "S&P 500 (SPY)", data: sp.m[sel].bench.map(v => +(v * 100).toFixed(2)), borderColor: css("--indigo"), backgroundColor: css("--indigo"), borderWidth: 1.4, borderDash: [5, 3], pointRadius: 0 }] },
+      options: { animation: false, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
+        scales: { x: { ticks: { maxTicksLimit: 7, maxRotation: 0 }, grid: { display: false } }, y: { position: "right", grace: "3%" } },
+        plugins: { legend: { labels: { boxWidth: 12, boxHeight: 2 } }, tooltip: { callbacks: { label: (t) => `${t.dataset.label} ${t.raw.toFixed(1)}` } } } },
+    });
+  }
+  let cmpT = null;
+  function scheduleCmp() { clearTimeout(cmpT); cmpT = setTimeout(() => { if ($("c-cmp")?.open) loadCmp(); }, 400); }
   window.finLab = { load: loadBasket };
 
   async function addTyped() {
@@ -1187,6 +1324,16 @@
       if (e.target.id === "c-showstocks") { lab.showStocks = e.target.checked; store.set("corr:showstocks", lab.showStocks); drawPerf(); }
       if (e.target.id === "c-showgroups") { lab.showGroups = e.target.checked; store.set("corr:showgroups", lab.showGroups); drawPerf(); }
     });
+    // v34 포트폴리오 비교
+    $("c-cmp").addEventListener("toggle", () => { if ($("c-cmp").open) loadCmp(); });
+    $("c-cmppick").addEventListener("change", (e) => {
+      const k = e.target.dataset.cmpk; if (k == null) return;
+      cmp.sel = e.target.checked ? [...new Set([...cmp.sel, k])] : cmp.sel.filter(x => x !== k);
+      store.set("corr:cmpsel", cmp.sel); loadCmp();
+    });
+    const setCmpRange = (m) => { cmp.range = m; store.set("corr:cmprange", m); drawCmpPick(); drawCmp(); };
+    $("c-cmprange").addEventListener("click", (e) => { const b = e.target.closest("button[data-m]"); if (b) setCmpRange(+b.dataset.m); });
+    $("c-cmptable").addEventListener("click", (e) => { const th = e.target.closest("th, td"); if (!th) return; const i = [...th.parentElement.children].indexOf(th) - 1; if (i >= 0 && i < RANGES.length) setCmpRange(RANGES[i]); });
     // v33 세부 그룹
     $("c-gtools").addEventListener("submit", (e) => {
       if (e.target.id !== "c-gform") return;

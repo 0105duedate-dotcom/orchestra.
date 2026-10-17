@@ -234,6 +234,16 @@
               <div class="tscroll"><table class="ftable" id="c-periods" data-nofold></table></div>
               <p class="tiny" id="c-perfnote"></p>
             </div>
+            <details class="bcmp" id="c-cmp">
+              <summary><b class="ptitle">포트폴리오끼리 비교</b> <span class="tiny">지금 바구니 · 내 계좌 · 저장한 바구니의 수익률 · 낙폭 · 변동성 · β 를 나란히</span></summary>
+              <div class="row cmppick" id="c-cmppick"></div>
+              <div class="row"><span class="seg pseg" id="c-cmprange" role="group" aria-label="비교 기간">
+                <button type="button" data-m="3">3개월</button><button type="button" data-m="6">6개월</button><button type="button" data-m="9">9개월</button><button type="button" data-m="12">12개월</button><button type="button" data-m="24">24개월</button>
+              </span></div>
+              <div class="chartbox"><canvas id="c-cmpchart"></canvas></div>
+              <div class="tscroll"><table class="ftable cmptable" id="c-cmptable" data-nofold></table></div>
+              <p class="tiny" id="c-cmpinfo"></p>
+            </details>
             <div class="row cadj" style="margin-top:14px">
               <b class="tiny">상관계수</b>
               <label class="field">기간 <select id="c-period"><option value="3m">3개월</option><option value="6m">6개월</option><option value="1y" selected>1년</option><option value="3y">3년</option></select></label>

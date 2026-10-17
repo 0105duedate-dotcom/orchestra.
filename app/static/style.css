@@ -1337,3 +1337,13 @@ details.fp-kv > summary.fp-k { display: list-item; cursor: pointer; }
 .bwgrp .gfold { justify-self: end; width: 18px; height: 18px; padding: 0; border: 0; background: transparent; color: var(--gc); font-size: 13px; line-height: 1; cursor: pointer; }
 .bwgrp.folded { opacity: .92; }
 .bwrow[hidden] { display: none; }
+/* v34 포트폴리오 비교 */
+.bcmp { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
+.bcmp > summary { cursor: pointer; }
+.cmppick { gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.cmpchip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; font-size: 13px; }
+.cmpchip.on { border-color: var(--clay); background: color-mix(in srgb, var(--clay) 10%, transparent); }
+.cmptable td.on, .cmptable th.on { background: var(--sunk); }
+.cmptable th { cursor: pointer; white-space: nowrap; }
+.cmptable td { white-space: nowrap; }
+.cmptable tr.cmpspy td { color: var(--muted); border-top: 1px dashed var(--line); }
