@@ -392,12 +392,35 @@ def _cool(model: str, e: "_HttpErr") -> None:
 
 
 def _rest_left() -> float:
-    """쉬는 Gemini 모델이 풀리기까지 남은 초 (가장 긴 것)."""
+    """쉬는 Gemini 모델 가운데 가장 먼저 풀리는 것까지 남은 초.
+    v35.3: 예전엔 '가장 긴 것'이라, 없어진 모델(2.5-flash 404 → 하루 쉼)이 섞이면 잠깐 바쁜 것뿐인데도 모든 일이 하루 뒤로 밀렸다
+    (2026-10-20 실제: 장표 14개·렌즈 10개가 12~24시간 뒤로). 하나라도 풀리면 다시 할 수 있으므로 가장 짧은 것."""
     try:
         from app.modules.chat import models as M
-        return max([v[0] - time.monotonic() for k, v in M._COOL.items() if "gemini" in k] or [0])
+        now = time.monotonic()
+        left = [v[0] - now for k, v in M._COOL.items() if "gemini" in k and v[0] > now]
+        return min(left) if left else 0
     except Exception:   # noqa: BLE001
         return 0
+
+
+def revive_long_rests() -> int:
+    """서버를 켤 때: '쉬는 중'으로 1시간 넘게 밀려 있던 일(영상·렌즈·장표)을 10분 뒤로 당김 (v35.3 — 위 _rest_left 버그로 밀린 것).
+    쉼 표시는 프로세스 메모리에만 있어 다시 켜면 사라지므로, 진짜 하루 한도(quota)면 그때 다시 1시간씩 밀린다."""
+    soon = (datetime.now() + timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M:%S")
+    far = (datetime.now() + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
+    n = 0
+    c = _conn()
+    try:
+        tabs = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        with c:
+            for t in ("yt_notes", "yt_lenses", "yt_charts", "yt_chart_scans"):
+                if t in tabs:
+                    n += c.execute(f"UPDATE {t} SET next_try = ? WHERE state = '대기' AND next_try > ? AND error LIKE '%쉬는 중%'",
+                                   (soon, far)).rowcount
+    finally:
+        c.close()
+    return n
 
 
 def _resting(msg: str) -> bool:
