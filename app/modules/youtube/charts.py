@@ -182,7 +182,9 @@ def backfill_recent(days: int = SCAN_DAYS) -> int:
     최근 것부터 BACKFILL_MAX 편 · BACKFILL_MIN 분까지. 인터뷰 번역처럼 장표가 거의 없는 영상은 이 문턱에서 대부분 빠진다.
     나머지는 영상 카드의 [장표 찾기]로."""
     since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d 00:00:00")
-    n, mins = 0, 0.0
+    pend = _q("SELECT COUNT(*) AS n, COALESCE(SUM(y.duration_min), 0) AS m FROM yt_chart_scans s JOIN yt_notes y ON y.id = s.note_id "
+              "WHERE s.how = 'scan' AND s.state IN ('대기', '도는 중')")[0]   # 서버를 다시 켤 때마다 더 쌓이지 않게
+    n, mins, added = int(pend["n"] or 0), float(pend["m"] or 0), 0
     for r in _q("SELECT id, area, data, duration_min FROM yt_notes WHERE state = '완료' AND done_at >= ? "
                 "AND id NOT IN (SELECT note_id FROM yt_chart_scans) ORDER BY done_at DESC", (since,)):
         d = _j(r.get("data"), {})
@@ -196,8 +198,9 @@ def backfill_recent(days: int = SCAN_DAYS) -> int:
             continue
         _x("INSERT OR IGNORE INTO yt_chart_scans (note_id, state, how, at) VALUES (?, '대기', 'scan', ?)", (r["id"], _now()))
         n += 1
+        added += 1
         mins += m
-    return n
+    return added
 
 
 def scan_minutes_today() -> float:
@@ -271,50 +274,25 @@ def _ffmpeg() -> str:
 
 
 def grab_frames(vid: str, t: int, t_end: Optional[int], work: Path, n: int = N_FRAMES) -> list[Path]:
-    """t 앞 1초 ~ 뒤 SPAN_S 초(내려간 시각을 알면 그 안)를 1080p 이하로 받아 고르게 n 장."""
-    try:
-        import yt_dlp
-        from yt_dlp.utils import download_range_func
-    except ImportError:
-        raise ChartError("yt-dlp 가 없습니다 — [업데이트 적용]을 한 번 눌러 패키지를 깔아 주세요") from None
+    """t 앞 1초 ~ 뒤 SPAN_S 초(내려간 시각을 알면 그 안)를 받아 고르게 n 장.
+    받기는 reels._download 그대로 — 2026-10-15 릴스에서 이 노트북으로 실제로 받아진 방식(가장 좋은 화질 + 소리, 접속 방식 4가지를 차례로).
+    v35 처음엔 영상만(1080p 이하) 따로 받게 했는데 2026-10-20 실제로 기본 접속은 'Requested format is not available', tv 는
+    'page needs to be reloaded', 나머지는 ffmpeg 오류로 모두 실패해서 검증된 쪽으로 바꿈."""
+    from app.modules.reference import reels
     span = SPAN_S if not t_end else max(4, min(SPAN_S + 4, t_end - t))
     lo, hi = max(0, t - 1), t + span
     if work.exists():
         shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True, exist_ok=True)
     ff = _ffmpeg()
-    opts = {"outtmpl": str(work / "src.%(ext)s"), "download_ranges": download_range_func(None, [(lo, hi)]),
-            "force_keyframes_at_cuts": True, "ffmpeg_location": ff, "quiet": True, "no_warnings": True, "noprogress": True, "noplaylist": True}
     try:
-        import deno
-        opts["js_runtimes"] = {"deno": {"path": deno.find_deno_bin()}}
-    except Exception:   # noqa: BLE001
-        pass
-    fmts = ["bv*[height<=1080][height>=480]/bv*[height<=1080]", "b[height<=1080]/18"]
-    clients = [{}, {"extractor_args": {"youtube": {"player_client": ["tv", "web_safari"]}}},
-               {"extractor_args": {"youtube": {"player_client": ["android_vr"]}}}]
-    src, errs = None, []
-    for extra in clients:
-        for fmt in fmts:
-            try:
-                with yt_dlp.YoutubeDL({**opts, **extra, "format": fmt}) as y:
-                    y.download([S.watch_url(vid)])
-                src = next((f for f in sorted(work.glob("src*"), key=lambda p: p.stat().st_size, reverse=True)
-                            if f.suffix.lower() not in (".part", ".ytdl") and f.stat().st_size > 10_000), None)
-                if src:
-                    break
-            except Exception as e:   # noqa: BLE001
-                errs.append(re.sub(r"^ERROR:\s*", "", str(e))[:140])
-            for f in work.glob("src*"):
-                f.unlink(missing_ok=True)
-        if src:
-            break
-    if not src:
-        raise ChartError("유튜브에서 장표 구간을 받지 못했습니다 — " + " / ".join(dict.fromkeys(errs))[:300])
-    cmd = [ff, "-nostdin", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
+        src, _info = reels._download(vid, lo, hi, work)
+    except reels.ReelError as e:
+        raise ChartError(str(e).replace("유튜브에서 받지 못했습니다", "유튜브에서 장표 구간을 받지 못했습니다")) from None
+    cmd = [ff, "-nostdin", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src), "-an",
            "-vf", f"fps={n}/{hi - lo},scale='min({IMG_W},iw)':-2", "-frames:v", str(n), "-q:v", "2", str(work / "f_%d.jpg")]
     pr = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=120)
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=180)
     frames = sorted(work.glob("f_*.jpg"), key=lambda p: int(re.findall(r"\d+", p.stem)[0]))
     if not frames:
         raise ChartError("받은 구간에서 그림을 뽑지 못했습니다 — " + (pr.stderr or "")[-200:])
