@@ -91,3 +91,7 @@
 - 화면: 영상 카드(금융 관련 영상) '화면의 장표 · 그래프 → 투자로 잇기' — 장표 카드 + [장표 찾기] + '이 시각 장표 읽기'(12:34) · 금융 ⑧ 거시경제 · 유튜브 장표(fin 화면, 거시=주제별 · 섹터=섹터별 · 종목=티커별,
   localStorage ytcharts:macro) · ⑤ 심층 분석 '유튜브 장표 — 이 회사 · 같은 섹터'(fin_dossier.js 가 mountDossier). 카드의 심층 분석 칩 → window.finDossier.open(t).
 - MCP list_youtube_charts · get_youtube_chart · add_youtube_chart(note_id, at, wait_s) · dossier_facts 에 youtube_charts(직접·같은 섹터, 출처 규칙). 장표는 영상 제작자 저작물 — 개인 공부용, 출처 링크 늘.
+- v35.1~35.3 (2026-10-20 실제로 돌려 보고 고친 것): ① 직접 넣은 장표(병철·Claude)가 장표 찾기보다 먼저(claim_chart manual_only) ② 영상만 1080p 로 따로 받기는 모든 접속에서 실패
+  ('Requested format is not available' · 'page needs to be reloaded' · ffmpeg 오류) → reels._download(릴스에서 검증된 방식) 그대로 ③ backfill 한도에 이미 기다리는 장표 찾기도 셈
+  ④ store._rest_left 가 쉬는 모델 중 '가장 긴' 것을 기다려, 없어진 2.5-flash(하루 쉼) 때문에 잠깐 바쁜 것도 하루 뒤로 밀림(렌즈 10·장표 14) → '가장 짧은' 것,
+  서버 켤 때 store.revive_long_rests 가 '쉬는 중'으로 1시간 넘게 밀린 영상·렌즈·장표를 10분 뒤로. 첫 실제 결과: 김단테 'AI 펀드 청산?' 11:36 메타 Muse Spark Open 슬라이드 → 섹터(정보기술·커뮤니케이션), GOOGL·MSFT 직접.
