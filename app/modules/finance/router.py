@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.core import memory
-from app.modules.finance import analysis, collect, dossier, markets, optimizer, portfolio, scheduler, store
+from app.modules.finance import analysis, collect, corr_daily, dossier, markets, optimizer, portfolio, scheduler, store
 
 router = APIRouter(prefix="/api/finance", tags=["금융"])
 
@@ -350,6 +350,24 @@ def corr(symbols: str, period: Literal["3m", "6m", "1y", "3y"] = "1y", cap: floa
 def corr_pair(a: str, b: str, period: Literal["3m", "6m", "1y", "3y"] = "1y", window: int = Query(60, ge=20, le=250),
               adjust: Literal["raw", "excess", "beta"] = "raw", bench: str = "auto"):
     return _guard(portfolio.correlation_pair, a, b, period, window, adjust, bench)
+
+
+@router.get("/corr/daily")
+def corr_daily_view(set: str = "", period: Literal["3m", "1y"] = "3m", adjust: Literal["raw", "beta"] = "beta", days: int = Query(120, ge=10, le=800)):
+    """매일 상관계수 기록 (v35). set 을 비우면 기록하는 묶음 목록과 마지막 실행만, 주면 그 묶음의 흐름·가장 많이 바뀐 짝."""
+    out = corr_daily.overview()
+    if set:
+        h = _guard(corr_daily.history, set, period, adjust, days)
+        h.pop("all_movers", None)
+        out["history"] = h
+    return out
+
+
+@router.post("/corr/daily/run", status_code=202)
+def corr_daily_run():
+    """지금 기록 (뒤에서). 처음이면 지난 60거래일을 거슬러 계산."""
+    _guard(corr_daily.run_background)
+    return corr_daily.overview()
 
 
 @router.get("/basket/prices")

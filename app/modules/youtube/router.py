@@ -2,9 +2,10 @@
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app.modules.youtube import channels, lenses, store, worker
+from app.modules.youtube import channels, charts, lenses, store, worker
 
 router = APIRouter(prefix="/api/youtube", tags=["유튜브 요약"])
 
@@ -116,6 +117,85 @@ def check_channel(cid: int):
 def channel_videos(cid: int, limit: int = Query(20, ge=1, le=100)):
     _g(channels.get, cid)
     return channels.recent(cid, limit)
+
+
+# ---- 장표 → 투자 연결 (v35, charts.py) — '/{nid}' 보다 먼저
+
+class ChartAddIn(BaseModel):
+    t: str = Field(min_length=1, max_length=12, description="영상 시각 12:34 · 1:02:03 · 초")
+    note: Optional[str] = Field(None, max_length=800)
+
+
+class ChartPatchIn(BaseModel):
+    title: Optional[str] = Field(None, max_length=300)
+    scope: Optional[str] = None
+    theme: Optional[str] = None
+    sectors: Optional[list[str]] = None
+    tickers: Optional[list[str]] = None
+    what: Optional[str] = Field(None, max_length=3000)
+    reading: Optional[str] = Field(None, max_length=3000)
+
+
+@router.get("/charts")
+def chart_list(scope: str = "", ticker: str = "", sector: str = "", theme: str = "", q: str = "",
+               limit: int = Query(80, ge=1, le=300), values: bool = False):
+    """장표 목록 (scope 거시·섹터·종목·기타). values=1 이면 이은 거시 지표의 orchestra 최신 값·영상 날 값도."""
+    return _g(charts.listing, scope or None, ticker or None, sector or None, q or None, None, theme or None, False, limit, values)
+
+
+@router.get("/charts/dossier/{ticker}")
+def chart_for_dossier(ticker: str, limit: int = Query(30, ge=1, le=100)):
+    return _g(charts.for_dossier, ticker, limit)
+
+
+@router.get("/charts/{cid}")
+def chart_get(cid: int):
+    return _g(charts.get, cid)
+
+
+@router.get("/charts/{cid}/image")
+def chart_image(cid: int):
+    p = _g(charts.image_path, cid)
+    return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+
+@router.patch("/charts/{cid}")
+def chart_patch(cid: int, b: ChartPatchIn):
+    return _g(charts.patch, cid, b.model_dump(exclude_none=True))
+
+
+@router.post("/charts/{cid}/redo", status_code=202)
+def chart_redo(cid: int):
+    r = _g(charts.redo, cid)
+    worker.wake()
+    return r
+
+
+@router.delete("/charts/{cid}", status_code=204)
+def chart_delete(cid: int):
+    _g(charts.delete, cid)
+    return Response(status_code=204)
+
+
+@router.get("/{nid}/charts")
+def note_charts(nid: int):
+    return _g(charts.note_charts, nid)
+
+
+@router.post("/{nid}/charts", status_code=202)
+def note_chart_add(nid: int, b: ChartAddIn):
+    """이 시각의 장표도 읽어 줘 (병철이 직접)."""
+    r = _g(charts.add_manual, nid, b.t, b.note)
+    worker.wake()
+    return r
+
+
+@router.post("/{nid}/charts/scan", status_code=202)
+def note_chart_scan(nid: int):
+    """예전에 요약한 영상: 영상을 한 번 더 보고 장표 시각을 찾음 (그날 금융·보험 몫을 씀)."""
+    r = _g(charts.request_scan, nid)
+    worker.wake()
+    return r
 
 
 @router.get("/{nid}")

@@ -2,13 +2,13 @@
 개인용 로컬 웹사이트. Python 64비트 + FastAPI + SQLite. 5개월간 모듈을 하나씩 추가한다.
 
 ## 모듈 (요약만 — 세부 규칙·스키마·결정 이력은 docs/modules/<모듈>.md. 그 모듈을 고치거나 깊이 다룰 때만 Read 하고, 세부 변경 기록도 거기에 적는다)
-- finance(지수·캔들·포트폴리오·상관·섹터 강도·분기 실적·관계 그래프·심층 분석·거시 선행후행) → docs/modules/finance.md
+- finance(지수·캔들·포트폴리오·상관(+매일 상관 기록 v35)·섹터 강도·분기 실적·관계 그래프·심층 분석·거시 선행후행·⑧ 거시경제 장표) → docs/modules/finance.md
 - 화면 공통(명암·스크롤바·접기)·dashboard → docs/modules/ui.md
 - reference(카드뉴스 자료 — 영화·인디음악에서 시작해 애니·책·시·소설·산문을 엮는 자료, AI 는 자료만·글은 병철이 씀 · 카드뉴스 그림 · 이미지 모음 · 단상 · 인스타 두 겹 · 화면 배치) → docs/modules/reference.md
 - 영어 에세이 공장 — v32(2026-10-14)부터 멈추고 자료함에 보관만 → docs/modules/essay_factory.md
 - chat / AI 대화(Claude 구독 엔진 + 다른 회사 모델, Jev 자동 고르기) → docs/modules/chat.md
 - judgment 판단 사슬 → docs/modules/judgment.md
-- youtube 요약(Gemini, 하루 몫 절반 카드뉴스 · 절반 금융·보험) → docs/modules/youtube.md
+- youtube 요약(Gemini, 하루 몫 절반 카드뉴스 · 절반 금융·보험, v35 화면 장표 그림 → 거시경제·심층 분석에 잇기) → docs/modules/youtube.md
 - problem: 사회 문제 후보 수집 → 보험가능성 1차 판정 → 채택은 사용자가 결정
   - 코드: app/modules/problem/ (store.py 로직, router.py API), 화면 static/problem.js, 테이블 problems·insurability (스키마 v3)
   - 상태 변경은 store.decide() 하나뿐이고 화면 버튼에서만 부른다. 근거 필수, 결과는 byeong의 결정 note로 남는다

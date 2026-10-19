@@ -74,6 +74,24 @@ def _backfill_step() -> bool:
     return True
 
 
+def _chart_step() -> bool:
+    """v35 장표: 예전 금융 영상의 '장표 찾기'(영상을 한 번 더 봄, 금융·보험 몫) → 장표 하나(구간 받기 + 그림 읽기, 영상 한도 안 씀)."""
+    from app.modules.youtube import charts
+    sc = charts.claim_scan()
+    if sc:
+        STATE["running"] = f"장표 찾기 #{sc['note_id']}"
+        charts.process_scan(sc)
+        STATE["running"] = None
+        return True
+    c = charts.claim_chart()
+    if not c:
+        return False
+    STATE["running"] = f"장표 #{c['id']} (영상 #{c['note_id']} {c['t']}초)"
+    charts.process_chart(c)
+    STATE["running"] = None
+    return True
+
+
 def _loop() -> None:
     time.sleep(20)   # 서버가 다 뜬 뒤
     while not _stop.is_set():
@@ -86,6 +104,8 @@ def _loop() -> None:
                 STATE["running"] = None
                 continue          # 다음 것 바로
             if _backfill_step() or _lens_step():   # 분야 판정 먼저 (판정이 렌즈를 정함)
+                continue
+            if _chart_step():                      # v35: 장표는 요약·렌즈 다음
                 continue
         except Exception as e:   # noqa: BLE001
             STATE["error"] = f"{type(e).__name__}: {e}"[:300]
@@ -106,6 +126,9 @@ def start() -> None:
         from app.modules.youtube import lenses as _L
         _L.revive_late_failures()
         _L.revive_fixable_once()        # v32.8: 모델 바뀜·바쁨으로 끝난 렌즈 한 번 되살림
+        from app.modules.youtube import charts as _C
+        _C.reset_running()
+        _C.backfill_recent()            # v35: 이 기능 전에 요약한 최근 금융 영상 → 장표 찾기
     except Exception:   # noqa: BLE001
         pass
     _stop.clear()

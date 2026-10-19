@@ -95,6 +95,7 @@ OUT_SHAPE = """JSON 하나로만 답하세요 (한국어, 쉬운 말):
  "sections": [{"t": "mm:ss" 또는 "h:mm:ss" (영상 전체 기준 시작 시각), "heading": 소제목, "detail": 4~8문장 — 숫자·이름·논리를 빠뜨리지 말고}] — 영상 흐름 전체를 덮게 (나중에 영상을 다시 보지 않고 이 정리만으로 분야별로 깊게 생각합니다),
  "claims": [{"claim": 주장, "evidence": 영상이 든 근거(없으면 '근거 없음'), "kind": "사실|의견|전망", "t": "mm:ss"}],
  "numbers": [{"what": 무엇의 숫자, "value": 값과 단위, "when": 기준 시점, "t": "mm:ss"}],
+ "charts": [{"t": "mm:ss" (장표가 화면에 다 뜬 시각, 영상 전체 기준), "end": 내려간 시각, "title": 장표 제목(화면 글자 그대로), "said": 그때 한 말 한두 문장}] — 화면에 띄운 그래프·표·수치 슬라이드만(얼굴·썸네일·광고·구독 안내 화면은 빼고, 같은 장표가 다시 나오면 처음 한 번), 중요한 것부터 최대 15개. 경제·투자와 관계없는 영상이면 [],
  "tickers": [나온 회사 티커 (미국은 영문, 한국은 6자리 코드)],
  "tags": [주제어 3~8개],
  "areas": {"금융": {"score": 0~1, "why": 왜 닿나 한 줄, "focus": 이 분야로 볼 대목(시각 포함)}, "레퍼런스": {...}, "보험": {...}, "문제 정의": {...}},
@@ -568,6 +569,8 @@ def _clean(d: Any) -> dict:
     out["tags"] = [str(t).strip() for t in lst("tags") if str(t).strip()][:12]
     out["extra"] = d.get("extra") if isinstance(d.get("extra"), dict) else {}
     out["areas"] = _areas(d.get("areas"))
+    if isinstance(d.get("charts"), list):   # v35 장표 시각 (charts.py 가 그림을 받아 읽음) — 칸이 없던 예전 요약과 구별하려고 빈 목록도 남김
+        out["charts"] = [x for x in d["charts"] if isinstance(x, dict) and x.get("t")][:30]
     for k in ("title_ko", "speaker", "one_line", "summary", "caution"):
         out[k] = str(d.get(k) or "").strip()
     try:
@@ -713,6 +716,11 @@ def share_used() -> dict:
     used = {g: 0.0 for g in SHARE_GROUPS}
     for r in _q("SELECT area, COALESCE(duration_min, 0) AS m FROM yt_notes WHERE done_at >= ?", (datetime.now().strftime("%Y-%m-%d 00:00:00"),)):
         used[share_group(r["area"])] += float(r["m"] or 0)
+    try:   # v35: 예전 금융 영상에서 장표만 찾느라 따로 본 분량도 금융·보험 몫에
+        from app.modules.youtube import charts as CH
+        used["금융·보험"] += CH.scan_minutes_today()
+    except Exception:   # noqa: BLE001
+        pass
     cap = daily_minutes() / 2
     return {"used": {g: round(v, 1) for g, v in used.items()}, "cap_each": cap, "daily": daily_minutes(),
             "full": [g for g, v in used.items() if v >= cap]}
@@ -797,6 +805,11 @@ def process(r: dict) -> dict:
         if recheck:              # 새 요약으로 분야 렌즈 1층을 다시 (더 깊게 판 층이 있는 렌즈는 그대로)
             L.redo_after_recheck(nid)
         L.plan(nid)              # 분야별 렌즈를 대기열에 (영상 한도는 더 쓰지 않음)
+        try:                     # v35: 금융 영상이면 화면에 띄운 장표를 대기열에 (charts.py — 그림 받기·읽기는 일꾼이)
+            from app.modules.youtube import charts as CH
+            CH.enqueue_from_summary(nid)
+        except Exception:   # noqa: BLE001 — 장표가 막혀도 요약은 그대로
+            pass
         if not recheck:
             _remember(nid)
     except Exception as e:   # noqa: BLE001 — 한 영상이 망가져도 일꾼은 계속
@@ -887,6 +900,11 @@ def delete(nid: int) -> None:
     get(nid, full=False)
     from app.modules.youtube import lenses as L
     L.delete_of_note(nid)
+    try:
+        from app.modules.youtube import charts as CH
+        CH.delete_note(nid)
+    except Exception:   # noqa: BLE001
+        pass
     _x("DELETE FROM yt_notes WHERE id = ?", (nid,))
 
 

@@ -11,7 +11,7 @@ import threading
 from datetime import datetime
 from typing import Optional
 
-from app.modules.finance import collect, markets, optimizer, portfolio, store
+from app.modules.finance import collect, corr_daily, markets, optimizer, portfolio, store
 
 state = {"enabled": False, "running": None, "last_result": None, "last_error": None}
 _lock = threading.Lock()
@@ -22,7 +22,8 @@ PARTS = {"all": collect.refresh_all, "macro": collect.refresh_macro,
          "prices": collect.refresh_prices, "companies": collect.refresh_companies,
          "consensus": collect.refresh_consensus, "indices": markets.refresh_market_all,
          "candles": portfolio.refresh_extras, "markets": markets.refresh_all,
-         "optuni": optimizer.nightly}   # optuni = ⑦ 구성기 후보(S&P 500·SPY·국채 ETF) 일봉 이어 받기 (v24, 처음 받기는 화면 버튼)
+         "optuni": optimizer.nightly, "corrdaily": corr_daily.run}   # optuni = ⑦ 구성기 후보(S&P 500·SPY·국채 ETF) 일봉 이어 받기 (v24, 처음 받기는 화면 버튼)
+# corrdaily = 매일 상관계수 기록 (v35, 아침 7시 뒤 하루 한 번 — 미국 장 마감 뒤)
 # indices = 지수 종가 + 지수 캔들(ETF 일봉) + 내 계좌 (v20) + 시장 지표(지수·원자재·환율·금리, v23)
 INDEX_EVERY_HOURS = 3
 
@@ -34,6 +35,9 @@ def _summary(part: str, res: dict) -> dict:
                "기업": len(res["companies"]["companies"]),
                "컨센서스": f"{len((res.get('consensus') or {}).get('done') or [])}번 받음, "
                            f"남은 일 {(res.get('consensus') or {}).get('left')}"}
+    elif part == "corrdaily":
+        errs = res.get("errors", [])
+        got = {"상관 기록": sum(d.get("added", 0) for d in res.get("done") or []), "묶음": len(res.get("done") or [])}
     else:
         errs = res.get("errors", [])
         got = {part: len(res.get("series") or res.get("companies") or res.get("done") or {})}
@@ -109,6 +113,11 @@ def _loop() -> None:
                 run("indices")
         except Exception as e:
             state["last_error"] = f"{type(e).__name__}: {e}"
+        try:   # v35: 매일 상관계수 기록 — 다른 받기와 따로 (실패해도 다음 확인 때 다시)
+            if corr_daily.due() and not state["running"]:
+                run("corrdaily")
+        except Exception as e:
+            state["last_error"] = f"상관 기록: {type(e).__name__}: {e}"
         _stop.wait(30 * 60)
 
 

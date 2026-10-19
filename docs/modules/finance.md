@@ -210,3 +210,12 @@
     고르기(localStorage corr:cmpsel) = 지금 바구니 · 내 계좌(실제 — 평가금액 value_krw 비율, 큰 20종목) · 저장한 바구니(주식 수 × 최근 종가 × 환율 = 금액 비율, 주식 수 없으면 weights, 남은 현금은 '남은 현금도 계좌 수익에 넣기'를 따름).
     포트폴리오마다 /basket/prices(20종목까지)를 따로 받아(SPY 거래일이라 날짜가 같음) 3·6·9·12·24개월 수익(기간마다 가장 높은 것 굵게) + 고른 기간(corr:cmprange)의 최대 낙폭·변동성·β(하루 로그 수익률, SPY 대비)·수익/변동성, S&P 500 줄, 처음 = 100 그래프.
     계산은 그 기간 첫날에 지금 금액 비율대로 사서 들고 감(리밸런싱·거래 비용 없음). 바구니 줄을 바꾸거나 저장·지우면 열려 있을 때 다시.
+  - ① 매일 상관 기록 v35(병철 요청 2026-10-19 '종목 간 상관계수 업데이트를 매일 부탁할게', corr_daily.py · 화면 static/fin_corrdaily.js · 표 fin_corr_daily):
+    묶음 = 내 계좌(평가금액 큰 20종목 + 직접 적은 보유) · 저장한 바구니마다(corr_baskets). 거래일 하나 × 창 3m(63)·1y(252) × raw·beta 한 줄(PRIMARY KEY set_key·end·period·adjust).
+    계산은 portfolio.correlation 과 같음(일간 로그 수익률, 함께 거래된 날, shared_benchmark auto, 베타 보정 = 그 창의 시장 모형 잔차) — 2026-10-19 대조: 같은 날 값 일치(−0.0158 / −0.016).
+    처음(또는 묶음 종목이 바뀐 뒤 처음) = 지난 BACKFILL 60거래일을 그날까지의 가격만으로 거슬러 계산, 그 뒤엔 최근 5거래일 중 빠진 날만. 800일 넘은 줄 지움.
+    scheduler: 아침 RUN_HOUR(7)시 뒤 하루 한 번(fin_settings corr_daily_at.day) — part 'corrdaily'(다른 받기와 따로, 실패해도 30분 뒤 확인 때 다시).
+    history: 평균 상관 흐름 · 1주(5거래일)·1달(21거래일) 전과 견줘 가장 많이 바뀐 짝 12개(±BIG_MOVE 0.2 굵게, 최근 60거래일 작은 선) · 종목별 평균 상관 변화·β. headline = 묶음마다 한 줄.
+    화면 ① 바구니 실험실 '매일 상관 기록'(<details id=c-daily>, 열 때만 · localStorage corr:daily) · API GET /corr/daily?set&period&adjust · POST /corr/daily/run.
+    MCP corr_daily_history(basket, period, adjust) — 계좌 묶음은 내보내지 않음.
+  - ⑧ 거시경제 · 유튜브 장표 v35: 금융 왼쪽 목록 '시장 · 산업' 아래(#fv-macro, yt_charts.js mountMacro) — 자세한 것은 docs/modules/youtube.md v35. v20 에 뺀 거시 선행·후행 화면과는 별개.

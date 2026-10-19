@@ -668,6 +668,7 @@
       if (view === "dossier") document.dispatchEvent(new CustomEvent("findossier"));   // fin_dossier.js
       if (view === "judgment") window.judgmentUI?.mount($("fv-judgment"), "금융");   // judgment.js (v18)
       if (view === "youtube") window.ytUI?.mount($("f-youtube"), "금융");   // youtube.js (v29)
+      if (view === "macro") window.ytCharts?.mountMacro($("fv-macro"));   // yt_charts.js (v35) 거시경제 · 유튜브 장표
     } catch (e) { console.error(e); }
   }
 

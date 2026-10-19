@@ -69,3 +69,25 @@
 - 버그 2: 같은 404·'바쁨'으로 7번 다 써서 '실패'로 끝난 렌즈 14개 — revive_fixable_once(yt_meta 'revive_v328' 표시로 한 번만)로 다시 대기.
 - 오늘 본 영상 시간: 일이 없을 때도 30초마다(일이 돌면 6초) 새로 받음, 구독 칸이 열려 있으면 그 숫자도. 칸이 가려지면 쉬고 다시 보이면 바로 새로 받음.
 - 버그 3 (진짜 원인): store.gemini 가 3.8-flash 가 바쁘면(503 → 잠시 쉼) 다음 순위 2.5-flash 를 골랐는데, 2.5 는 새 사용자에게 404(없어진 모델)라 렌즈·판정이 계속 404 로 실패. 이제 404 'no longer available' 이면 그 모델을 하루 쉬게 하고, 바쁨·404 면 같은 요청 안에서 다음 모델로 바로 다시(최대 3번). revive 표시는 'revive_v328b' — 404 로 3시간 대기 중이던 렌즈도 바로 다시.
+
+## v35 장표 → 투자 연결 (병철 2026-10-19 '경제 유튜브에서 나오는 장표들이나 그래프들을 확인해서 투자에 연결할 수 있도록 — 특정 영상의 특정 그래프에 대한 설명을, 그 이미지와 내용까지. 거시 변수면 거시경제로, 개별 종목·섹터면 그 섹터 내부의 기업 심층분석에 덧붙이는 식으로')
+- 코드 charts.py · 화면 static/yt_charts.js(window.ytCharts: cardHtml · mountNote · mountMacro · mountDossier) · 표 yt_charts(한 줄 = 장표 하나, UNIQUE note_id+t) · yt_chart_scans(영상마다 장표를 어떻게 찾았나)
+- 1) 장표 시각: store.OUT_SHAPE 에 charts [{t, end, title, said}](최대 15, 경제와 무관하면 []) — 요약 때 같은 한 번 보기라 영상 한도를 더 안 씀. _clean 은 charts 칸이 있으면 빈 목록도 남김(예전 요약과 구별).
+  process() 끝에 charts.enqueue_from_summary(nid): 금융 관련도(area 금융 또는 areas.금융 ≥ FIN_MIN 0.35)면 대기열, 아니면 scans '건너뜀'. 6초 안 중복은 건너뜀.
+  예전 요약(charts 칸 없음) = '장표 찾기'(scan: SCAN_PROMPT 로 영상을 한 번 더 봄, 2.5시간 넘으면 1시간씩) — 분량은 store.share_used 의 금융·보험 몫에 더함(scan_minutes_today), claim_scan 도 _share_ok.
+  서버 켤 때 backfill_recent: 최근 3일 · 주 분야 금융 · 금융 관련도 0.9+ · 숫자 6개+ · 2시간 이하 · 최근 것부터 4편·180분까지(인터뷰 번역 영상처럼 장표가 없는 것은 빠지게). 나머지는 카드의 [장표 찾기].
+- 2) 그림: grab_frames = yt-dlp download_ranges(t−1 ~ t+10초, 내려간 시각을 알면 그 안 최대 14초) 1080p 이하 영상만 + force_keyframes_at_cuts, deno 실행기, ffmpeg 은 reels._ffmpeg →
+  ffmpeg fps=4/구간 · 가로 최대 1600 으로 4장. 받은 조각은 지움(data/yt_charts/_work). 접속 방식 3가지(기본·tv/web_safari·android_vr)를 차례로.
+- 3) 읽기: Gemini(이미지 inline_data 4장, low_res 아님) + CHART_PROMPT(영상 제목·채널·올린 날·그 무렵 sections 2개·힌트·병철 메모 · orchestra 지표 목록 M:시장 지표(markets.items)·S:FRED 월별(fin_series macro) ·
+  GICS 섹터 한국어 · 심층 분석 회사). 답 = best(가장 온전한 그림) · is_chart · title · chart_type · scope 거시/섹터/종목/기타 · theme(THEMES 12) · what(보이는 것) · reading(읽히는 것) · said(영상에서 한 말) ·
+  invest {meaning, chain, up, down, check, counter, links[{ticker, why}]} · numbers · macro[{name, series}] · sectors · tickers · as_of · source. 사라·팔라 금지, 그림에 안 보이는 숫자 금지.
+  is_chart false → state '아님'(그림 안 남김). 고른 그림 = data/yt_charts/{영상}_{초}_{id}.jpg. 실패는 store.retry_plan 그대로(10분 ×3 → 3시간 ×4).
+- 4) 잇기(읽을 때 계산 — 심층 분석 회사가 늘면 저절로): _row → dossiers = invest.links·tickers 중 심층 분석 회사(직접) + scope 섹터·종목이면 같은 GICS 섹터 심층 분석 회사(같은 섹터).
+  거시 values = series_value(id, 영상 올린 날) — orchestra DB 만(네트워크 없음): 지금 값 · 영상 날 값 · 그 뒤 변화(금리는 bp).
+- 일꾼: worker._chart_step = 장표 찾기 → 장표 하나, 요약·분야 판정·렌즈 다음 차례. 병철이 넣은 장표 먼저. 서버 켤 때 charts.reset_running · backfill_recent.
+- 병철이 고치기: PATCH title·scope·theme·sectors·tickers·what·reading → edited 에 남고, [다시 읽기]를 해도 고친 칸은 그대로.
+- API /api/youtube/charts(?scope&ticker&sector&theme&q&values) · /charts/dossier/{t} · /charts/{cid}(GET·PATCH·DELETE) · /charts/{cid}/image · POST /charts/{cid}/redo ·
+  GET·POST /{nid}/charts {t, note} · POST /{nid}/charts/scan — '/{nid}' 보다 먼저. 영상 지우면 charts.delete_note(그림 파일도).
+- 화면: 영상 카드(금융 관련 영상) '화면의 장표 · 그래프 → 투자로 잇기' — 장표 카드 + [장표 찾기] + '이 시각 장표 읽기'(12:34) · 금융 ⑧ 거시경제 · 유튜브 장표(fin 화면, 거시=주제별 · 섹터=섹터별 · 종목=티커별,
+  localStorage ytcharts:macro) · ⑤ 심층 분석 '유튜브 장표 — 이 회사 · 같은 섹터'(fin_dossier.js 가 mountDossier). 카드의 심층 분석 칩 → window.finDossier.open(t).
+- MCP list_youtube_charts · get_youtube_chart · add_youtube_chart(note_id, at, wait_s) · dossier_facts 에 youtube_charts(직접·같은 섹터, 출처 규칙). 장표는 영상 제작자 저작물 — 개인 공부용, 출처 링크 늘.

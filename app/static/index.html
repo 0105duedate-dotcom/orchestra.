@@ -153,6 +153,7 @@
       <button type="button" data-view="portfolio" aria-selected="true">① 내 포트폴리오 · 바구니</button>
       <span class="rside-g">시장 · 산업</span>
       <button type="button" data-view="sector" aria-selected="false">② 섹터 상대강도</button>
+      <button type="button" data-view="macro" aria-selected="false">⑧ 거시경제 · 유튜브 장표</button>
       <span class="rside-g">기업</span>
       <button type="button" data-view="company" aria-selected="false">③ 분기 실적 궤적</button>
       <button type="button" data-view="graph" aria-selected="false">④ 기업 관계</button>
@@ -244,6 +245,23 @@
               <div class="tscroll"><table class="ftable cmptable" id="c-cmptable" data-nofold></table></div>
               <p class="tiny" id="c-cmpinfo"></p>
             </details>
+            <details class="bcmp" id="c-daily">
+              <summary><b class="ptitle">매일 상관 기록</b> <span class="tiny" id="cd-sum">내 계좌 · 저장한 바구니의 상관을 거래일마다 남겨, 언제부터 같이(또는 따로) 움직였는지 봅니다</span></summary>
+              <div class="row">
+                <label class="field">묶음 <select id="cd-set"></select></label>
+                <span class="seg pseg" id="cd-period" role="group" aria-label="창 길이"><button type="button" data-p="3m" aria-pressed="true">3개월 창</button><button type="button" data-p="1y" aria-pressed="false">1년 창</button></span>
+                <span class="seg pseg" id="cd-adjust" role="group" aria-label="보는 방식"><button type="button" data-a="beta" aria-pressed="true">베타 보정</button><button type="button" data-a="raw" aria-pressed="false">원래 수익률</button></span>
+                <button type="button" class="mini" id="cd-run" style="margin-left:auto">지금 기록</button>
+              </div>
+              <p class="tiny" id="cd-info"></p>
+              <ul class="tiny cdhead" id="cd-head"></ul>
+              <div class="chartbox short"><canvas id="cd-chart"></canvas></div>
+              <div class="tscroll"><table class="ftable" id="cd-movers" data-nofold></table></div>
+              <div class="tscroll"><table class="ftable" id="cd-stocks" data-nofold></table></div>
+              <p class="tiny">아침 7시 뒤 하루 한 번 저절로 기록합니다(미국 장이 끝나고 일봉이 들어온 뒤). 처음 기록할 때는 지난 60거래일을 그날까지의 가격만으로 거슬러 계산해 둡니다.
+                창 = 그날로 끝나는 3개월(63거래일)·1년(252거래일). 3개월 창은 변화에 빨리 반응하고, 1년 창은 느리지만 덜 흔들립니다.
+                1주 = 5거래일 전, 1달 = 21거래일 전 기록과 견줌. ±0.2 넘게 바뀐 짝은 굵게. 과거 계산일 뿐 사라·팔라는 판단이 아닙니다.</p>
+            </details>
             <div class="row cadj" style="margin-top:14px">
               <b class="tiny">상관계수</b>
               <label class="field">기간 <select id="c-period"><option value="3m">3개월</option><option value="6m">6개월</option><option value="1y" selected>1년</option><option value="3y">3년</option></select></label>
@@ -318,6 +336,8 @@
         <div class="row"><button type="button" class="send" id="s-save">가중치 저장</button><span id="s-err" class="error"></span></div>
       </details>
     </div>
+
+    <div id="fv-macro" class="fview" hidden></div>
 
     <div id="fv-company" class="fview" hidden>
       <div class="panel">
@@ -525,6 +545,11 @@
             <span class="lg" style="--c:var(--clay)"></span>경쟁사 <span class="lg" style="--c:var(--gold)"></span>제휴·합작
             <span class="lg" style="--c:var(--ink)"></span>여러 겹(굵은 선) · 점선 = 추정 · 흐린 점선 원 = 범위 밖 회사 · 원을 누르면 아래 설명이 펼쳐집니다</p>
           <div id="dz-rel" class="foldlist"></div>
+        </div>
+        <div class="panel" data-fold="dz-ytcharts">
+          <div class="row"><b class="ptitle">유튜브 장표 — 이 회사 · 같은 섹터</b><span class="tiny" data-dzchinfo></span></div>
+          <p class="tiny" style="margin:4px 0 0">경제 유튜브 화면에 나온 그래프·표 가운데 이 회사가 나오거나(직접) 같은 GICS 섹터를 다룬 것. 영상 속 주장이므로 숫자는 공시·원자료로 확인하세요. Claude 가 다음 판을 쓸 때도 이 장표를 자료로 읽습니다.</p>
+          <div id="dz-ytcharts"></div>
         </div>
         <div class="row dztools"><button type="button" class="mini" id="dz-open">칸 모두 펼치기</button><button type="button" class="mini" id="dz-close">모두 접기</button></div>
         <div id="dz-sections"></div>
@@ -785,10 +810,12 @@
 <script src="/static/ref_cardnews.js"></script>
 <script src="/static/ref_reels.js"></script>
 <script src="/static/judgment.js"></script>
+<script src="/static/yt_charts.js"></script>
 <script src="/static/youtube.js"></script>
 <script src="/static/finance.js"></script>
 <script src="/static/fin_dossier.js"></script>
 <script src="/static/fin_portfolio.js"></script>
+<script src="/static/fin_corrdaily.js"></script>
 <script src="/static/fin_markets.js"></script>
 <script src="/static/fin_graph.js"></script>
 <script src="/static/chat.js"></script>

@@ -152,6 +152,13 @@
       ${d.caution ? `<p class="ytcaution"><b>주의</b> ${esc(d.caution)}</p>` : ""}`;
   }
 
+  // v35: 금융 영상이면 화면의 장표(yt_charts.js) — 금융이 주 분야이거나 금융 관련도 0.35 이상 · 금융 렌즈가 있음
+  const finRel = (r) => r.area === "금융" || (r.lenses || []).some(l => l.area === "금융") || ((r.data?.areas || {})["금융"]?.score || 0) >= 0.35;
+  function mountCharts(card) {
+    const box = card?.querySelector("[data-ytcharts]");
+    if (box && !box.childElementCount) window.ytCharts?.mountNote(box, Number(box.dataset.ytcharts));
+  }
+
   function detailHtml(r, pick) {
     const d = r.data || {};
     const lenses = r.lenses || [];
@@ -173,6 +180,7 @@
       ${Object.keys(areas).length ? `<div class="ytareabar tiny">분야마다 닿는 정도: ${LENS_AREAS.map(a => `<span class="ytrel" title="${esc(areas[a]?.why || "")}"><span class="ytrelbar"><i style="width:${Math.round((areas[a]?.score || 0) * 100)}%"></i></span>${esc(a)} ${pct(areas[a]?.score ?? 0)}</span>`).join("")}</div>` : ""}
       ${r.state === "완료" ? `<div class="filters yttabs" role="tablist">${tabs}</div>` : ""}
       <div class="ytpane">${cur === "공통" ? baseHtml(r) : lensHtml(lenses.find(l => l.area === cur), r.video_id)}</div>
+      ${r.state === "완료" && finRel(r) ? `<details class="ytsec ytchartsec" open><summary>화면의 장표 · 그래프 → 투자로 잇기</summary><div class="ytcharts" data-ytcharts="${r.id}"></div></details>` : ""}
       ${r.state === "완료" && missing.length ? `<div class="row ytaddlens"><span class="tiny">이 분야의 눈으로도 보기</span>
         <select data-act="lensarea">${missing.map(a => `<option>${a}</option>`).join("")}</select>
         <button type="button" class="mini" data-act="addlens">렌즈 더하기</button></div>` : ""}
@@ -404,6 +412,7 @@
         const r = await api(`${BASE}/${id}`);
         card._data = r;
         keepUI(body, detailHtml(r, picks[id] ?? (fArea && r.lenses?.some(l => l.area === fArea) ? fArea : undefined)));   // 저절로 새로 고쳐도 펼친 칸·스크롤 유지
+        mountCharts(card);
       } catch (err) { body.innerHTML = `<p class="error">${esc(err.message)}</p>`; }
     }
 
@@ -444,7 +453,7 @@
       if (tab) {
         const card = tab.closest(".ytcard"), id = Number(card.dataset.id);
         picks[id] = tab.dataset.tab;
-        if (card._data) card.querySelector(".ytbody").innerHTML = detailHtml(card._data, picks[id]);
+        if (card._data) { card.querySelector(".ytbody").innerHTML = detailHtml(card._data, picks[id]); mountCharts(card); }
         return;
       }
       const b = e.target.closest("[data-act]");
@@ -486,6 +495,7 @@
           const r = await api(`${BASE}/${id}/ask`, { method: "POST", body: { question, rewatch } });
           card._data = r;
           card.querySelector(".ytbody").innerHTML = detailHtml(r, picks[id]);
+          mountCharts(card);
         } catch (err) { msg.innerHTML = `<span class="error">${esc(err.message)}</span>`; b.disabled = false; }
       }
     });

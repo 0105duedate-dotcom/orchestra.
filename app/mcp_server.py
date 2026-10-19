@@ -104,6 +104,9 @@ mcp = MCPServer(
         "금융·레퍼런스·보험·문제 정의 일을 할 때 search_youtube_notes 로 저장한 영상 요약도 자료로 찾는다(영상의 주장은 출처와 함께, 사실 확인은 따로). "
         "채널을 지정해 자동 정리를 부탁하면 add_youtube_channel(서버가 3시간마다 새 영상을 요약 — 동영상·생방송 다시보기·재생목록 갈래, list_youtube_playlists). "
         "영상 하나는 분야 렌즈 여러 개로 나뉘어 깊게 정리된다(add_youtube_lens · deepen_youtube_lens)."
+        " 유튜브 장표(v35): 금융 영상 화면에 띄운 그래프·표는 서버가 그림으로 받아 Gemini 가 읽고 거시/섹터/종목으로 나눠 둔다 — "
+        "거시경제를 볼 때·심층 분석을 쓸 때 list_youtube_charts 로 찾고(dossier_facts 에도 youtube_charts 로 들어감), 영상의 주장은 영상·시각 출처와 함께 쓴다. "
+        "병철이 '이 영상 몇 분 몇 초 그래프'를 말하면 add_youtube_chart. 매일 상관 기록은 corr_daily_history(계좌 묶음은 내보내지 않음)."
     ),
 )
 
@@ -1436,7 +1439,16 @@ def dossier_facts(ticker: Annotated[str, Field(description="티커")]) -> dict:
     previous(지난 판의 칸), sections(칸마다 무엇을 쓰나), rules. 숫자는 여기 값을 쓰고, 그 밖의 숫자는 출처를 단다.
     financials.notes = 계산·다른 출처로 메운 지표의 정의(재무 칸에 밝힐 것), financials.blanks = 비어 있는 지표(원문에서 찾아 채울 것).
     주가·동종 회사 자료를 받느라 몇십 초 걸릴 수 있다."""
-    return _fin(fin_dossier.facts, ticker)
+    r = _fin(fin_dossier.facts, ticker)
+    try:   # v35: 이 회사·같은 섹터의 유튜브 장표 (영상의 주장 — 출처와 함께, 사실 확인은 따로)
+        from app.modules.youtube import charts as yt_ch
+        ch = yt_ch.for_dossier(ticker, 12)
+        r["youtube_charts"] = {"sector": ch["sector"], "direct": [yt_ch.brief(x) for x in ch["direct"]],
+                               "sector_charts": [yt_ch.brief(x) for x in ch["sector_charts"]],
+                               "rule": "유튜브 장표는 영상 속 주장이다 — 쓸 때는 채널·날짜·시각 링크를 출처로 달고, 숫자는 공시·원자료로 확인한 뒤에"}
+    except Exception as e:   # noqa: BLE001
+        r["youtube_charts"] = {"error": str(e)}
+    return r
 
 
 @mcp.tool()
@@ -1795,6 +1807,76 @@ def ask_youtube_note(
     r = _yt(yt.ask, note_id, question, rewatch)
     return {"id": note_id, "answer": (r["data"].get("qa") or [{}])[-1]}
 
+
+
+@mcp.tool()
+def list_youtube_charts(
+    scope: Annotated[Optional[Literal["거시", "섹터", "종목", "기타"]], Field(description="범위로 거르기")] = None,
+    ticker: Annotated[Optional[str], Field(description="이 티커가 나오거나 이 심층 분석 회사에 이어진 장표만")] = None,
+    sector: Annotated[Optional[str], Field(description="GICS 섹터 한국어 이름(정보기술·커뮤니케이션·경기소비재·필수소비재·에너지·금융·헬스케어·산업재·소재·부동산·유틸리티)")] = None,
+    theme: Annotated[Optional[str], Field(description="주제: 금리·통화정책 · 물가 · 고용·소비 · 성장·경기 · 환율·달러 · 원자재·에너지 · 유동성·신용 · 주식시장 전체 · 정책·지정학 · 업황·수요 · 실적·밸류에이션 · 기타")] = None,
+    query: Annotated[Optional[str], Field(description="찾을 말")] = None,
+    limit: Annotated[int, Field(ge=1, le=60)] = 20,
+) -> dict:
+    """경제·투자 유튜브 영상 화면의 장표(그래프·표)를 읽어 둔 것: 보이는 것(what·reading) · 영상에서 한 말(said) · 투자로 잇는 해석(meaning·chain·check·counter),
+    거시 지표(macro, orchestra 지표 id) · 섹터 · 티커 · 이어진 심층 분석 회사(dossiers). 거시면 이은 지표의 영상 날 값과 지금 값(values)도."""
+    from app.modules.youtube import charts as yt_ch
+    r = _yt(yt_ch.listing, scope, ticker, sector, query, None, theme, False, limit, scope == "거시")
+    return {"items": [{**yt_ch.brief(x), **({"values": [{k: v.get(k) for k in ("id", "name", "unit", "last", "at_video", "since_video")} for v in x.get("values") or []]}
+                                           if x.get("values") else {})} for x in r["items"]],
+            "counts": r["counts"], "waiting": r["waiting"]}
+
+
+@mcp.tool()
+def get_youtube_chart(chart_id: Annotated[int, Field(description="장표 번호")]) -> dict:
+    """장표 하나 전부 (그림 주소 image_url 은 orchestra 서버 안 — 화면에서 봄)."""
+    from app.modules.youtube import charts as yt_ch
+    c = _yt(yt_ch.get, chart_id)
+    return {**yt_ch.brief(c), "state": c["state"], "error": c.get("error"), "invest": c.get("invest"), "numbers": c.get("numbers"),
+            "values": c.get("values"), "image_url": c.get("image_url"), "chart_type": c.get("chart_type")}
+
+
+@mcp.tool()
+def add_youtube_chart(
+    note_id: Annotated[int, Field(description="유튜브 요약 번호 (search_youtube_notes 로 찾음)")],
+    at: Annotated[str, Field(description="영상 시각 12:34 · 1:02:03 · 초")],
+    note: Annotated[Optional[str], Field(description="이 장표에서 볼 것 (병철이 말한 것)")] = None,
+    wait_s: Annotated[int, Field(ge=0, le=240, description="읽을 때까지 기다릴 초 (0 이면 넣기만). 보통 30초~2분")] = 120,
+) -> dict:
+    """병철이 말한 영상의 그 시각 장표를 그림으로 받아 읽게 한다 (서버 일꾼이 함 — 서버가 켜져 있어야). 같은 시각(±2초)이 있으면 다시 읽음."""
+    import time as _t
+    from app.modules.youtube import charts as yt_ch
+    c = _yt(yt_ch.add_manual, note_id, at, note, "claude")
+    end = _t.time() + wait_s
+    while c["state"] in ("대기", "도는 중") and _t.time() < end:
+        _t.sleep(5)
+        c = yt_ch.get(c["id"])
+    out = {**yt_ch.brief(c), "state": c["state"], "error": c.get("error"), "invest": c.get("invest"), "image_url": c.get("image_url")}
+    if c["state"] in ("대기", "도는 중"):
+        out["hint"] = "아직 읽는 중 — 조금 뒤 get_youtube_chart(id)"
+    return out
+
+
+@mcp.tool()
+def corr_daily_history(
+    basket: Annotated[str, Field(description="저장한 바구니 이름 (corr_daily_history 를 이름 없이 부르면 목록)")] = "",
+    period: Annotated[Literal["3m", "1y"], Field(description="창 길이: 3m = 63거래일 · 1y = 252거래일")] = "3m",
+    adjust: Annotated[Literal["raw", "beta"], Field(description="raw = 원래 수익률 · beta = 베타 보정(지수와 함께 움직이는 몫을 뺀 잔차끼리)")] = "beta",
+) -> dict:
+    """매일 상관계수 기록(v35, 서버가 아침 7시 뒤 하루 한 번): 평균 상관 흐름 · 1주·1달 전과 견줘 가장 많이 바뀐 짝 · 종목별 평균 상관 변화.
+    병철의 계좌 묶음은 내보내지 않는다(저장한 바구니만). 과거 계산일 뿐 사라·팔라는 판단이 아니다."""
+    from app.modules.finance import corr_daily as fin_cd
+    ov = fin_cd.overview(include_account=False)
+    out = {"baskets": [{"name": x["name"], "symbols": x["symbols"], "days": x["days"], "last_end": x["last_end"]} for x in ov["sets"]],
+           "last_run": (ov["last"] or {}).get("at"), "headline": (ov["last"] or {}).get("headline")}
+    if basket:
+        h = _fin(fin_cd.history, f"basket:{basket}", period, adjust, 120)
+        h.pop("all_movers", None)
+        for m in h.get("movers") or []:
+            m.pop("series", None)
+        h["series"] = (h.get("series") or [])[-40:]
+        out["history"] = h
+    return out
 
 
 @mcp.tool()

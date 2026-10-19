@@ -119,7 +119,7 @@
 
     for (const id of ["dz-sumpanel", "dz-toc"]) $(id).hidden = !v;
     for (const k of ["dz-numbers", "dz-valuation"]) document.querySelector(`[data-fold="${k}"]`).hidden = !v?.facts?.financials;
-    if (!v) { $("dz-sections").innerHTML = ""; drawRelations(d.ticker); return; }
+    if (!v) { $("dz-sections").innerHTML = ""; drawRelations(d.ticker); window.ytCharts?.mountDossier($("dz-ytcharts"), d.ticker); return; }
 
     $("dz-summary").innerHTML = v.summary ? md(v.summary)
       : `<p class="tiny">아직 요약 전 (쓰는 중). 다 쓴 칸은 아래에서 먼저 볼 수 있습니다.</p>`;
@@ -134,6 +134,7 @@
     if (v.facts?.financials) { drawNumbers(v.facts.financials); drawValuation(v.facts.valuation); }
     drawSections(v, d.section_order);
     drawRelations(d.ticker);
+    window.ytCharts?.mountDossier($("dz-ytcharts"), d.ticker);   // v35 유튜브 장표
   }
 
   // ---- 숫자: 신호 · 작은 그래프 넷 · 최근 1년 vs 1년 전 · 회계연도
@@ -348,6 +349,9 @@
     $("dz-close").addEventListener("click", () => $("dz-sections").querySelectorAll("details.dzsec").forEach(d => { d.open = false; }));
     $("dz-tograph").addEventListener("click", () => window.finUI?.showGraph(cur));
   }
+
+  // v35: 다른 화면(유튜브 장표 카드)에서 그 회사 심층 분석 열기
+  window.finDossier = { open: (t) => { if (!inited) init(); cur = String(t || "").toUpperCase(); curN = null; window.finUI?.setView("dossier"); } };
 
   document.addEventListener("findossier", () => {
     if (!inited) init();
