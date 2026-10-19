@@ -77,6 +77,12 @@ def _backfill_step() -> bool:
 def _chart_step() -> bool:
     """v35 장표: 예전 금융 영상의 '장표 찾기'(영상을 한 번 더 봄, 금융·보험 몫) → 장표 하나(구간 받기 + 그림 읽기, 영상 한도 안 씀)."""
     from app.modules.youtube import charts
+    c = charts.claim_chart(manual_only=True)   # 직접 넣은 장표가 먼저 (장표 찾기는 영상을 통째로 다시 봐서 오래 걸림)
+    if c:
+        STATE["running"] = f"장표 #{c['id']} (영상 #{c['note_id']} {c['t']}초, 직접)"
+        charts.process_chart(c)
+        STATE["running"] = None
+        return True
     sc = charts.claim_scan()
     if sc:
         STATE["running"] = f"장표 찾기 #{sc['note_id']}"

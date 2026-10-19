@@ -423,10 +423,12 @@ def _clean_read(d: Any, n: int) -> dict:
             "as_of": str(d.get("as_of") or "")[:40] or None, "source": str(d.get("source") or "")[:200] or None}
 
 
-def claim_chart() -> Optional[dict]:
+def claim_chart(manual_only: bool = False) -> Optional[dict]:
+    """manual_only = 병철·Claude 가 직접 넣은 장표만 (일꾼이 장표 찾기보다 먼저 봄)."""
     with _LOCK:
         rows = _q("SELECT * FROM yt_charts WHERE state = '대기' AND (next_try IS NULL OR next_try <= ?) "
-                  "ORDER BY (added_by = 'auto'), id LIMIT 1", (_now(),))   # 병철이 직접 넣은 것 먼저
+                  + ("AND added_by != 'auto' " if manual_only else "")
+                  + "ORDER BY (added_by = 'auto'), id LIMIT 1", (_now(),))   # 병철이 직접 넣은 것 먼저
         if not rows:
             return None
         _x("UPDATE yt_charts SET state = '도는 중', tries = tries + 1, updated_at = ? WHERE id = ?", (_now(), rows[0]["id"]))
