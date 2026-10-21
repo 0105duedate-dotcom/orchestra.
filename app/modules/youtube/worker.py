@@ -109,6 +109,12 @@ def _loop() -> None:
                 STATE["last"] = store.process(r)["id"]
                 STATE["running"] = None
                 continue          # 다음 것 바로
+            nid = store.claim_time_fix()           # v37: 시점을 몰라 잘못 적은 요약 글 바로잡기 (영상 안 봄) — 렌즈보다 먼저
+            if nid:
+                STATE["running"] = f"시점 바로잡기 #{nid}"
+                store.process_time_fix(nid)
+                STATE["running"] = None
+                continue
             if _backfill_step() or _lens_step():   # 분야 판정 먼저 (판정이 렌즈를 정함)
                 continue
             if _chart_step():                      # v35: 장표는 요약·렌즈 다음
@@ -130,6 +136,7 @@ def start() -> None:
         store.revive_late_failures()    # v29.6: 3번 만에 '실패'가 된 것 → 3시간 간격 다시
         store.recheck_backfill()        # v29.6: 최근 요약 중 영상 길이를 다 덮지 못한 것 → 다시 볼 때를 잡음
         store.revive_long_rests()       # v35.3: '쉬는 중'으로 하루씩 밀렸던 일 → 10분 뒤
+        store.queue_time_fix_once()     # v37: 오늘 날짜를 몰라 '가상·미래·오류'로 잘못 적은 요약 13편 → 다시 보기 · 글 바로잡기
         from app.modules.youtube import lenses as _L
         _L.revive_late_failures()
         _L.revive_fixable_once()        # v32.8: 모델 바뀜·바쁨으로 끝난 렌즈 한 번 되살림

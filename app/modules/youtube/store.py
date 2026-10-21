@@ -308,12 +308,28 @@ def _text_of(resp: dict) -> tuple[str, dict]:
                   "finish": c.get("finishReason")}
 
 
+def time_rule(published: Optional[str] = None) -> str:
+    """v37 시점 규칙 (병철 2026-10-21 '제미나이가 며칠째 유튜브 영상을 잘못 읽는다'):
+    Gemini 는 학습한 때의 세상에 멈춰 있어, 오늘 날짜를 주지 않으면 영상 속 2025~2026년의 실제 일을
+    '미래 시점·가상 시나리오·별칭·오류'로 고쳐 적었다(연준 의장 워시를 '현직은 파월이라 오류', 스페이스X 2026년 3분기 실적을 '가상 자료',
+    SNDK 를 '가상의 티커', 코스피 영상 전체를 '2026년 가상 시나리오'로). 모든 Gemini 요청 앞에 붙인다."""
+    today = datetime.now().strftime("%Y-%m-%d")
+    pub = f" 이 영상을 올린 날은 {str(published)[:10]}입니다." if published else ""
+    return (f"[시점 규칙 — 가장 먼저 지킬 것] 오늘은 {today}(한국 시각)입니다.{pub} 당신이 학습한 지식은 오늘보다 1년 넘게 오래됐을 수 있습니다. "
+            "그래서 영상·자료에 나오는 최근 사실 — 사람의 직함(예: 중앙은행 의장·장관·CEO)·선거 결과·회사의 상장·분사·티커·실적·인수합병·"
+            "새 제품과 AI 모델 이름·2025~2026년의 날짜와 숫자 — 가 당신이 아는 것과 달라도 '틀렸다·오류·가상·미래 시점을 가정·별칭·코드명·존재하지 않음'이라고 "
+            "하지 마세요. 오늘 이전의 날짜는 과거·현재입니다. 영상이 말한 것은 '영상의 주장'으로 그대로 옮기고, 확인이 필요하면 '영상 주장 — 따로 확인 필요'라고만 쓰세요. "
+            "주의(caution)·반대 논리·사실 확인 칸에도 당신의 옛 지식으로 영상을 고치는 말을 쓰지 마세요 — 거기에는 광고·협찬·말하는 사람의 이해관계·과장·근거 없음·"
+            "영상 안에서 스스로 밝힌 연출(예: '이건 AI 로 만든 영상입니다')만 씁니다.\n\n")
+
+
 def gemini(parts: list[dict], *, json_mode: bool = True, max_tokens: int = 24000, low_res: bool = True,
-           timeout: float = 900, model: Optional[str] = None) -> tuple[Any, dict]:
-    """Gemini 한 번 → (JSON 이면 dict, 아니면 글, {in, out, model})."""
+           timeout: float = 900, model: Optional[str] = None, published: Optional[str] = None) -> tuple[Any, dict]:
+    """Gemini 한 번 → (JSON 이면 dict, 아니면 글, {in, out, model}). v37: 맨 앞에 시점 규칙(오늘 날짜·영상 올린 날)을 늘 붙임."""
     ok, why = ready()
     if not ok:
         raise YtError(why)
+    parts = [{"text": time_rule(published)}] + list(parts)
     fixed = model is not None
     model = model or _model()
     cfg: dict = {"maxOutputTokens": max_tokens, "temperature": 0.3}
@@ -477,7 +493,7 @@ def _too_long(msg: str) -> Optional[int]:
 # ---------------------------------------------------------------- 요약 만들기
 
 def _prompt(area: str, note: Optional[str], meta: dict, part: Optional[tuple[int, int]] = None) -> str:
-    who = f"제목: {meta.get('title') or '?'} / 채널: {meta.get('channel') or '?'}"
+    who = f"제목: {meta.get('title') or '?'} / 채널: {meta.get('channel') or '?'}" + (f" / 올린 날: {str(meta['published'])[:10]}" if meta.get("published") else "")
     seg = f"\n이번에는 영상의 {_hms(part[0])}~{_hms(part[1])} 구간만 봅니다(타임스탬프는 영상 전체 기준으로)." if part else ""
     want = [a for a in (area if isinstance(area, list) else [area]) if a in AREA_HINT]
     if meta.get("live"):
@@ -508,7 +524,7 @@ def summarize(vid: str, area, note: Optional[str], meta: dict) -> tuple[dict, di
     secs = int(meta.get("secs") or 0)
     if secs <= LONG_S:
         try:
-            d, use = gemini([_video_part(vid), {"text": _prompt(area, note, meta)}])
+            d, use = gemini([_video_part(vid), {"text": _prompt(area, note, meta)}], published=meta.get("published"))
             use["chunks"] = 1
             return _clean(d), use
         except YtError as e:
@@ -521,7 +537,7 @@ def summarize(vid: str, area, note: Optional[str], meta: dict) -> tuple[dict, di
     for i in range(n):
         a, b = i * CHUNK_S, (i + 1) * CHUNK_S
         try:
-            d, use = gemini([_video_part(vid, a, min(b, secs + 60)), {"text": _prompt(area, note, meta, (a, min(b, secs)))}])
+            d, use = gemini([_video_part(vid, a, min(b, secs + 60)), {"text": _prompt(area, note, meta, (a, min(b, secs)))}], published=meta.get("published"))
         except YtError as e:
             if parts and ("offset" in str(e).lower() or "invalid" in str(e).lower()):
                 break            # 영상이 끝났음
@@ -794,7 +810,7 @@ def process(r: dict) -> dict:
                ("생방송 중 — 끝나면 풀버전으로 정리합니다" if info.get("live_now") else "생방송 예정 — 끝나면 풀버전으로 정리합니다",
                 max(0, int(r.get("tries") or 0)), (datetime.now() + timedelta(minutes=LIVE_WAIT_MIN)).strftime("%Y-%m-%d %H:%M:%S"), _now(), nid))
             return get(nid, full=False)
-        meta.update({"secs": info.get("secs"), "live": info.get("live")})
+        meta.update({"secs": info.get("secs"), "live": info.get("live"), "published": info.get("published")})
         from app.modules.youtube import lenses as L
         d, use = summarize(vid, L.want_of(r) or [], r.get("note"), meta)
         if not d.get("duration_min") and info.get("secs"):
@@ -845,6 +861,90 @@ def process(r: dict) -> dict:
         _x("UPDATE yt_notes SET state = ?, error = ?, tries = ?, next_try = ?, updated_at = ? WHERE id = ?",
            (state, msg[:600], tries, (datetime.now() + timedelta(seconds=wait)).strftime("%Y-%m-%d %H:%M:%S") if state == "대기" else None, _now(), nid))
     return get(nid, full=False)
+
+
+# ---------------------------------------------------------------- v37 시점 바로잡기 (이미 저장된 요약)
+TIMEFIX_KEY = "timefix_v37"
+TIMEFIX_REWATCH = (20, 51, 82)          # 요약 본문까지 '가상·미래 시나리오'로 읽은 영상 → 다시 봄 (140분)
+TIMEFIX_TEXT = (5, 9, 17, 18, 19, 26, 48, 49, 50, 69)   # 주의·주장 칸 등만 틀림 → 글만 바로잡음 (#19 는 134분이라 글로)
+# 2026-10-21 저장된 요약 81편을 정규식(가상·미래 시점·현직·별칭·코드명·사실이 아니…)으로 훑고, '가상 세계·가상 테스트' 같은 정상 표현을 손으로 걸러 고른 것.
+
+TIMEFIX_PROMPT = """아래는 한 유튜브 영상을 Gemini 가 보고 정리한 JSON 의 일부입니다. 이 정리를 쓴 모델은 오늘 날짜를 몰라서,
+영상 속 2025~2026년의 실제 사실(사람의 직함, 회사 상장·티커·실적, AI 모델 이름, 날짜)을 '가상·미래 시점·별칭·오류·사실이 아님'으로 잘못 고쳐 적은 곳이 있습니다.
+그런 곳만 바로잡으세요: 영상이 말한 내용은 영상의 주장으로 그대로 두고, 모델의 옛 지식에서 나온 '틀렸다·가상이다' 판단은 지우거나 '영상 주장 — 따로 확인 필요'로 바꿉니다.
+영상 안에서 스스로 밝힌 연출(예: 만든 사람이 'AI 로 만든 영상'이라고 말함)이라는 근거가 정리에 분명히 있으면 그 말은 남깁니다.
+그 밖의 내용·문장·시각·숫자는 한 글자도 바꾸지 마세요.
+JSON 하나로만: {{"one_line": …, "summary": …, "caution": …, "claims": [같은 모양], "changed": ["무엇을 왜 고쳤나 한 줄씩"]}}
+
+[정리]
+{body}"""
+
+
+def queue_time_fix_once() -> dict:
+    """서버를 켤 때 한 번만(yt_meta 표시): 고른 영상들을 다시 보기 · 글 바로잡기 대기열에. 렌즈 1층은 새 요약으로 다시."""
+    from app.modules.youtube import lenses as L
+    c = _conn()
+    try:
+        c.execute("CREATE TABLE IF NOT EXISTS yt_meta (k TEXT PRIMARY KEY, v TEXT)")
+        if c.execute("SELECT 1 FROM yt_meta WHERE k = ?", (TIMEFIX_KEY,)).fetchone():
+            return {}
+        c.commit()
+    finally:
+        c.close()
+    done = {"rewatch": [], "text": []}
+    for nid in TIMEFIX_REWATCH:
+        if _q("SELECT 1 FROM yt_notes WHERE id = ? AND state = '완료'", (nid,)):
+            _x("UPDATE yt_notes SET state = '대기', tries = 0, next_try = NULL, error = ?, updated_at = ? WHERE id = ?",
+               ("시점 바로잡기(v37) — 오늘 날짜를 알려 주고 영상을 다시 봄", _now(), nid))
+            L.redo_after_recheck(nid)
+            done["rewatch"].append(nid)
+    for nid in TIMEFIX_TEXT:
+        r = _q("SELECT data FROM yt_notes WHERE id = ? AND state = '완료'", (nid,))
+        if r:
+            d = json.loads(r[0]["data"] or "{}")
+            d["time_fix"] = {"state": "대기", "at": _now()}
+            _x("UPDATE yt_notes SET data = ? WHERE id = ?", (json.dumps(d, ensure_ascii=False), nid))
+            done["text"].append(nid)
+    _x("INSERT OR REPLACE INTO yt_meta (k, v) VALUES (?, ?)", (TIMEFIX_KEY, json.dumps(done)))
+    return done
+
+
+def claim_time_fix() -> Optional[int]:
+    for r in _q("SELECT id, data FROM yt_notes WHERE state = '완료' AND data LIKE '%\"time_fix\"%'"):
+        tf = (json.loads(r["data"] or "{}").get("time_fix") or {})
+        if tf.get("state") == "대기" and (not tf.get("next_try") or tf["next_try"] <= _now()):
+            return r["id"]
+    return None
+
+
+def process_time_fix(nid: int) -> dict:
+    """저장된 요약의 one_line·summary·caution·claims 만 글로 바로잡음(영상 안 봄) → 렌즈 1층 다시."""
+    from app.modules.youtube import lenses as L
+    r = _q("SELECT one_line, summary, data FROM yt_notes WHERE id = ?", (nid,))[0]
+    d = json.loads(r["data"] or "{}")
+    body = {"one_line": r["one_line"], "summary": r["summary"], "caution": d.get("caution") or "", "claims": d.get("claims") or []}
+    try:
+        out, use = gemini([{"text": TIMEFIX_PROMPT.format(body=json.dumps(body, ensure_ascii=False))}], low_res=False, max_tokens=12000,
+                          published=d.get("published"))
+        if not isinstance(out, dict) or not str(out.get("summary") or "").strip():
+            raise YtError("바로잡은 답에 요약이 없습니다")
+        claims = out.get("claims") if isinstance(out.get("claims"), list) and len(out["claims"]) == len(body["claims"]) else body["claims"]
+        d.update(caution=str(out.get("caution") or ""), claims=claims,
+                 time_fix={"state": "완료", "at": _now(), "model": use.get("model"), "changed": [str(x) for x in out.get("changed") or []][:12],
+                           "before": {"one_line": body["one_line"], "caution": body["caution"]}})
+        _x("UPDATE yt_notes SET one_line = ?, summary = ?, data = ?, updated_at = ? WHERE id = ?",
+           (str(out.get("one_line") or body["one_line"]), str(out["summary"]), json.dumps(d, ensure_ascii=False), _now(), nid))
+        L.redo_after_recheck(nid)
+        return {"id": nid, "changed": d["time_fix"]["changed"]}
+    except Exception as e:   # noqa: BLE001
+        msg = str(e) if isinstance(e, YtError) else f"{type(e).__name__}: {e}"
+        tf = d.get("time_fix") or {}
+        tries = int(tf.get("tries") or 0) + (0 if _resting(msg) else 1)
+        wait = 3600 if "quota" in msg.lower() else max(RETRY_MIN * 60, int(_rest_left())) if _resting(msg) else RETRY_MIN * 60 * (1 + tries)
+        d["time_fix"] = {**tf, "state": "대기" if tries < 6 else "실패", "tries": tries, "error": msg[:300],
+                         "next_try": (datetime.now() + timedelta(seconds=wait)).strftime("%Y-%m-%d %H:%M:%S")}
+        _x("UPDATE yt_notes SET data = ? WHERE id = ?", (json.dumps(d, ensure_ascii=False), nid))
+        return {"id": nid, "error": msg}
 
 
 def _remember(nid: int) -> None:

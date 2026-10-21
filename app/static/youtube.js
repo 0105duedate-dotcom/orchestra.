@@ -176,6 +176,7 @@
         <span class="tiny">${esc(r.model || "")}${r.tokens_in ? ` · 읽은 양 ${Math.round(r.tokens_in / 1000)}k 토큰` : ""}${r.chunks > 1 ? ` · ${r.chunks}토막으로 나눠 봄` : ""}</span>
       </div>
       ${r.error && r.state !== "완료" ? `<p class="error">${esc(r.error)}</p>` : ""}
+      ${(r.data || {}).time_fix?.state === "완료" ? `<details class="tiny ytsec"><summary>시점 바로잡음 (${esc(String(r.data.time_fix.at || "").slice(5, 16))}) — 오늘 날짜를 몰라 최근 사실을 '가상·미래·오류'로 적었던 곳</summary><ul>${(r.data.time_fix.changed || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul>${r.data.time_fix.before?.caution ? `<p>고치기 전 주의 칸: ${esc(r.data.time_fix.before.caution)}</p>` : ""}</details>` : (r.data || {}).time_fix?.state === "대기" ? `<p class="tiny">시점 바로잡기 기다림 — 오늘 날짜를 몰라 잘못 적은 곳을 고칩니다</p>` : ""}
       ${(r.data || {}).incomplete ? `<p class="tiny warn">⚠ ${esc(r.data.incomplete)}${r.recheck_at ? ` — 다음 다시 보기 ${esc(String(r.recheck_at).slice(5, 16))}` : ""}</p>` : ""}
       ${Object.keys(areas).length ? `<div class="ytareabar tiny">분야마다 닿는 정도: ${LENS_AREAS.map(a => `<span class="ytrel" title="${esc(areas[a]?.why || "")}"><span class="ytrelbar"><i style="width:${Math.round((areas[a]?.score || 0) * 100)}%"></i></span>${esc(a)} ${pct(areas[a]?.score ?? 0)}</span>`).join("")}</div>` : ""}
       ${r.state === "완료" ? `<div class="filters yttabs" role="tablist">${tabs}</div>` : ""}
