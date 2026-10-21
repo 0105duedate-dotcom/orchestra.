@@ -232,3 +232,5 @@
     공식 기관 그림만 image_url 로 서버가 받아 둠(data/macro_imgs, https·image/*·5MB) — 리포트 그림은 받지 않음(저작물, 요약만). save_brief 거절: 본문 400자 미만 · 자료/장표 없음 · 사라·팔라 문구.
     API GET /macro-brief(?theme&days) · /macro-brief/brief?theme&week · /macro-brief/items/{id}/image · DELETE /macro-brief/items/{id} ('/macro/*' 는 거시 선행·후행이 씀).
     MCP macro_brief_plan(theme) · add_macro_item · save_macro_brief. 화면: 9분야 칸이 늘 그 순서(정리 배지·한 줄) → 칸 안 주간 정리(지난 주 고르기) · 지표 칩 · 공식 자료 · 리포트 · 유튜브 장표.
+    정기 작업 'orchestra 거시경제 주간 정리 (월요일 아침)'(trig_01MkL4u25iwKKxicpnMqWKbD, 매주 월 07:45 KST, 자동 승인): macro_brief_plan → due 분야마다 공식 1~3 · 리포트 1~3 add_macro_item → save_macro_brief, 검색 45번 이하.
+    첫 정리(2026-10-21, 손으로 시험): 물가 — BLS 9월 CPI(1년 3.7%·근원 2.6%) · TD(10월 냉각 예상) · MUFG(9월 미리 보기, 실제가 더 높았음) · 위폴 PPI 장표 #21.
