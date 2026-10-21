@@ -325,6 +325,16 @@ class ManualIn(BaseModel):
     rows: list[ManualRow] = Field(default_factory=list, max_length=60)
 
 
+class BuyFxIn(BaseModel):
+    rate: Optional[float] = Field(None, description="달러 자산 평균 매수 환율 (비우면 토스 계좌 수익률에서 계산)")
+
+
+@router.put("/portfolio/buyfx")
+def portfolio_buyfx(b: BuyFxIn):
+    """v36 원화 기준 수익률에 쓸 평균 매수 환율 직접 적기."""
+    return _guard(portfolio.set_buy_fx, b.rate)
+
+
 @router.put("/portfolio/manual")
 def portfolio_manual(m: ManualIn):
     return _guard(portfolio.set_manual, [r.model_dump() for r in m.rows])

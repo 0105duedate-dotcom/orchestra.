@@ -223,6 +223,11 @@
 
   // ================================================================ ① 내 계좌
   let pf = null, metric = store.get("pf:metric", "pl_rate"), pfBox = null;
+  // v36 원화 기준 · 달러 기준 (병철 2026-10-21): 원화 = 살 때 환율로 매입·지금 환율로 평가(주가 + 환율 효과), 달러 = 주가만
+  let basis = store.get("pf:basis", "KRW");
+  const usd = (v) => v == null ? "–" : `${v < 0 ? "−" : ""}$${num(Math.abs(v))}`;
+  const amt = (v) => basis === "USD" ? usd(v) : won(v);
+  const plus = (v, f) => v == null ? "–" : `${v > 0 ? "+" : ""}${f(v)}`;
   const SCALE = { pl_rate: 30, day_rate: 3 };   // 색이 가장 짙어지는 수익률 (%) — 오늘은 FINVIZ 와 같은 ±3%
   // FINVIZ 지도 색 7단계 (−3 · −2 · −1 · 0 · +1 · +2 · +3 칸). 그 사이는 RGB 를 선형으로 섞는다.
   const FINVIZ = ["#f63538", "#bf4045", "#8b444e", "#414554", "#35764e", "#2f9e4f", "#30cc5a"].map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
@@ -251,22 +256,45 @@
     const s = cur.summary;
     $("pf-src").textContent = `${s.source_label ?? ""}${s.accounts?.length ? " " + s.accounts.join(", ") : ""} · ${cur.taken_at?.slice(5, 16) ?? ""} 기준 · 30분마다 새로`;
     const card = (lbl, big, sub, cls = "") => `<div class="pfcard"><div class="tiny">${lbl}</div><div class="pfbig ${cls}">${big}</div><div class="tiny">${sub}</div></div>`;
-    $("pf-cards").innerHTML =
-      card("평가금액", won(s.value_krw), `매입 ${won(s.cost_krw)}`)
-      + card("계좌 수익률", sgn(s.pl_rate), `${s.pl_krw > 0 ? "+" : ""}${won(s.pl_krw)}${s.pl_rate_after_cost != null ? ` · 세금·수수료 빼면 ${sgn(s.pl_rate_after_cost)}` : ""}`, updn(s.pl_rate))
-      + card("오늘", sgn(s.day_rate), `${s.day_pl_krw > 0 ? "+" : ""}${won(s.day_pl_krw)}`, updn(s.day_rate))
-      + card("종목 · 환율", `${s.n}종목`, s.fx ? `1달러 = ${num(s.fx, 1)}원 (${esc(s.fx_source ?? "")})` : "환율 없음 — 달러 종목은 넓이에서 빠짐");
+    for (const b of document.querySelectorAll("#pf-basis button")) b.setAttribute("aria-pressed", b.dataset.b === basis);
+    const B = s.basis || { krw: { value: s.value_krw, cost: s.cost_krw, pl: s.pl_krw, pl_rate: s.pl_rate }, usd: {} };
+    const K = B.krw, U = B.usd;
+    const fxTxt = s.fx ? `1달러 = ${num(s.fx, 1)}원` : "환율 없음";
+    const gap = K.pl_rate != null && U.pl_rate != null ? K.pl_rate - U.pl_rate : null;
+    if (basis === "USD") {
+      $("pf-cards").innerHTML =
+        card("평가금액 (달러)", usd(U.value), `매입 ${usd(U.cost)}`)
+        + card("계좌 수익률 — 달러 기준", sgn(U.pl_rate), `${plus(U.pl, usd)} · 주가만의 수익 (환율 효과 없음)`, updn(U.pl_rate))
+        + card("오늘", sgn(U.day_rate), plus(U.day_pl, usd), updn(U.day_rate))
+        + card("환율", fxTxt, gap != null ? `원화로 보면 ${sgn(K.pl_rate)} — 차이 ${sgn(gap)}p 가 환율 효과` : esc(s.fx_source ?? ""));
+    } else {
+      $("pf-cards").innerHTML =
+        card("평가금액 (원화)", won(K.value), `매입 ${won(K.cost)}${K.buy_fx ? " (살 때 환율)" : ""}`)
+        + card("계좌 수익률 — 원화 기준", sgn(K.pl_rate), `${plus(K.pl, won)} = 주가 ${plus(K.price_effect, won)} · 환율 ${plus(K.fx_effect, won)}${s.pl_rate_after_cost != null ? ` · 세금·수수료 빼면 ${sgn(s.pl_rate_after_cost)}` : ""}`, updn(K.pl_rate))
+        + card("오늘", sgn(s.day_rate), plus(s.day_pl_krw, won), updn(s.day_rate))
+        + card("환율 — 지금 / 살 때", `${fxTxt}`, K.buy_fx ? `평균 매수 ${num(K.buy_fx, 1)}원 (${esc(K.buy_fx_how)}) · 달러로는 ${sgn(U.pl_rate)}` : `살 때 환율 ${esc(K.buy_fx_how ?? "모름")}`);
+    }
     $("pf-heat").hidden = false;
     drawHeat(cur.items);
-    $("pf-legend").innerHTML = `넓이 = 평가금액(원화 환산) · 색 = ${metric === "pl_rate" ? "총 수익률(매입 대비)" : "오늘 수익률(전날 종가 대비)"} — `
+    const rateName = basis === "USD" ? "달러 기준 총 수익률(주가만)" : "원화 기준 총 수익률(평균 매수 환율로 추정)";
+    $("pf-legend").innerHTML = `넓이 = 평가금액 · 색 = ${metric === "pl_rate" ? rateName : "오늘 수익률(전날 종가 대비)"} — `
       + `<span class="hmscale fvscale">${[-3, -2, -1, 0, 1, 2, 3].map(k => `<i style="background:${hmColor(k / 3 * SCALE[metric], metric)}">${k ? (k > 0 ? "+" : "−") + Math.abs(k / 3 * SCALE[metric]) + "%" : "0"}</i>`).join("")}</span> (FINVIZ 색) · 칸을 누르면 아래에 그 종목 캔들`
       + (s.errors?.length ? ` · <span class="error">${esc(s.errors.join(" / "))}</span>` : "");
-    $("pf-table").innerHTML = `<thead><tr><th>종목</th><th class="num">수량</th><th class="num">평균 단가</th><th class="num">현재가</th><th class="num">평가(원)</th><th class="num">비중</th><th class="num">수익률</th><th class="num">오늘</th></tr></thead><tbody>`
+    const krwV = basis !== "USD";
+    $("pf-table").innerHTML = `<thead><tr><th>종목</th><th class="num">수량</th><th class="num">평균 단가</th><th class="num">현재가</th><th class="num">평가(${krwV ? "원" : "달러"})</th><th class="num">비중</th>`
+      + (krwV ? `<th class="num" title="주가만의 수익률 (그 종목 통화)">주가 수익률</th><th class="num" title="평균 매수 환율로 추정한 원화 수익률 (종목마다 산 날이 달라 실제와 조금 다를 수 있음)">원화 수익률</th><th class="num">환율 효과</th>`
+              : `<th class="num">수익률</th><th class="num">손익($)</th>`)
+      + `<th class="num">오늘</th></tr></thead><tbody>`
       + cur.items.map(it => `<tr class="click" data-sym="${esc(it.symbol)}" data-name="${esc(it.name)}">
           <td><b>${esc(it.name)}</b> <span class="tiny">${esc(it.symbol)}</span></td><td class="num">${num(it.qty, it.qty % 1 ? 4 : 0)}</td>
-          <td class="num">${money(it.avg, it.currency)}</td><td class="num">${money(it.last, it.currency)}</td><td class="num">${won(it.value_krw)}</td>
+          <td class="num">${money(it.avg, it.currency)}</td><td class="num">${money(it.last, it.currency)}</td><td class="num">${krwV ? won(it.value_krw) : usd(it.value_usd)}</td>
           <td class="num">${it.weight == null ? "–" : it.weight.toFixed(1) + "%"}</td>
-          <td class="num ${updn(it.pl_rate)}">${sgn(it.pl_rate)}</td><td class="num ${updn(it.day_rate)}">${sgn(it.day_rate)}</td></tr>`).join("") + "</tbody>";
+          <td class="num ${updn(it.pl_rate)}">${sgn(it.pl_rate)}</td>`
+          + (krwV ? `<td class="num ${updn(it.pl_rate_krw)}">${sgn(it.pl_rate_krw)}</td><td class="num ${updn(it.fx_effect_krw)}">${it.currency === "USD" ? plus(it.fx_effect_krw, won) : "–"}</td>`
+                  : `<td class="num ${updn(it.pl_usd)}">${plus(it.pl_usd, usd)}</td>`)
+          + `<td class="num ${updn(it.day_rate)}">${sgn(it.day_rate)}</td></tr>`).join("") + "</tbody>";
+    $("pf-buyfx").value = pf.buy_fx_manual ?? "";
+    $("pf-buyfx").placeholder = K.buy_fx && !pf.buy_fx_manual ? `계산값 ${num(K.buy_fx, 1)}` : "예: 1349.3";
     drawHistory(d.history ?? []);
   }
 
@@ -305,23 +333,27 @@
     box.style.height = `${H}px`;
     const rects = squarify(list.map(it => it.value_krw), W, H);
     box.innerHTML = list.map((it, i) => {
-      const r = rects[i], v = it[metric], big = r.w > 90 && r.h > 54, mid = r.w > 46 && r.h > 30;
+      const r = rects[i], v = metric === "pl_rate" && basis !== "USD" ? (it.pl_rate_krw ?? it.pl_rate) : it[metric], big = r.w > 90 && r.h > 54, mid = r.w > 46 && r.h > 30;
       return `<button type="button" class="hm fv" data-sym="${esc(it.symbol)}" data-name="${esc(it.name)}"
         style="left:${r.x / W * 100}%;top:${r.y / H * 100}%;width:${r.w / W * 100}%;height:${r.h / H * 100}%;background:${hmColor(v, metric)}"
-        title="${esc(`${it.name} (${it.symbol}) · 비중 ${it.weight ?? "–"}% · 총 수익률 ${sgn(it.pl_rate)} · 오늘 ${sgn(it.day_rate)} · 평가 ${won(it.value_krw)}`)}">
+        title="${esc(`${it.name} (${it.symbol}) · 비중 ${it.weight ?? "–"}% · 주가 수익률 ${sgn(it.pl_rate)}${it.currency === "USD" ? ` · 원화 수익률(추정) ${sgn(it.pl_rate_krw)}` : ""} · 오늘 ${sgn(it.day_rate)} · 평가 ${won(it.value_krw)} / ${usd(it.value_usd)}`)}">
         ${mid ? `<span class="hmn">${esc(big ? it.name : it.symbol)}</span><span class="hmr">${sgn(v)}</span>${big ? `<span class="hmw">${it.weight?.toFixed(1)}% · ${esc(it.symbol)}</span>` : ""}` : ""}
       </button>`;
     }).join("");
   }
 
   function drawHistory(h) {
-    const pts = h.filter(x => x.pl_rate != null);
+    const key = basis === "USD" ? "pl_rate_usd" : "pl_rate_krw";
+    const pts = h.filter(x => (x[key] ?? x.pl_rate) != null);
     $("pf-histbox").hidden = pts.length < 2;
     if (pts.length < 2) return;
+    const other = basis === "USD" ? "pl_rate_krw" : "pl_rate_usd";
     mkChart("pf-hist", $("pf-hist"), {
       type: "line",
-      data: { labels: pts.map(x => x.day.slice(5)), datasets: [{ label: "계좌 수익률 %", data: pts.map(x => x.pl_rate), borderColor: css("--pine"), pointRadius: 2, borderWidth: 1.5, tension: 0 }] },
-      options: { animation: false, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { ticks: { callback: (v) => v + "%" } } } },
+      data: { labels: pts.map(x => x.day.slice(5)), datasets: [
+        { label: basis === "USD" ? "달러 기준 %" : "원화 기준 %", data: pts.map(x => x[key] ?? x.pl_rate), borderColor: css("--pine"), backgroundColor: css("--pine"), pointRadius: 2, borderWidth: 1.8, tension: 0 },
+        { label: basis === "USD" ? "원화 기준 % (비교)" : "달러 기준 % (비교)", data: pts.map(x => x[other]), borderColor: css("--muted"), backgroundColor: css("--muted"), borderDash: [4, 3], pointRadius: 0, borderWidth: 1.2, tension: 0 }] },
+      options: { animation: false, maintainAspectRatio: false, plugins: { legend: { display: true, labels: { boxWidth: 10 } }, tooltip: { mode: "index", intersect: false } }, scales: { y: { ticks: { callback: (v) => v + "%" } } } },
     });
   }
 
@@ -1433,6 +1465,18 @@
       metric = b.dataset.m; store.set("pf:metric", metric); drawPortfolio();
     });
     $("pf-refresh").addEventListener("click", () => loadPortfolio("now"));
+    $("pf-basis").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-b]"); if (!b) return;
+      basis = b.dataset.b; store.set("pf:basis", basis); drawPortfolio();
+    });
+    $("pf-buyfx-save").addEventListener("click", async () => {
+      const v = $("pf-buyfx").value.trim();
+      try {
+        await api("/portfolio/buyfx", { method: "PUT", body: { rate: v ? +v : null } });
+        $("pf-buyfx-msg").textContent = v ? `평균 매수 환율 ${v}원으로 계산합니다` : "지웠습니다 — 토스 계좌 수익률에서 계산합니다";
+        await loadPortfolio("no");
+      } catch (err) { $("pf-buyfx-msg").innerHTML = `<span class="error">${esc(err.message)}</span>`; }
+    });
     $("pf-manual-save").addEventListener("click", saveManual);
     if (window.ResizeObserver) {
       let w = 0;

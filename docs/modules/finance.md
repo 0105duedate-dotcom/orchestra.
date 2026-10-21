@@ -219,3 +219,9 @@
     화면 ① 바구니 실험실 '매일 상관 기록'(<details id=c-daily>, 열 때만 · localStorage corr:daily) · API GET /corr/daily?set&period&adjust · POST /corr/daily/run.
     MCP corr_daily_history(basket, period, adjust) — 계좌 묶음은 내보내지 않음.
   - ⑧ 거시경제 · 유튜브 장표 v35: 금융 왼쪽 목록 '시장 · 산업' 아래(#fv-macro, yt_charts.js mountMacro) — 자세한 것은 docs/modules/youtube.md v35. v20 에 뺀 거시 선행·후행 화면과는 별개.
+  - ① 내 계좌 원화 기준 · 달러 기준 v36(병철 요청 2026-10-21 '자산을 평가할 때 달러 기준으로 보기, 원화 기준으로 보기'): portfolio.with_basis · buy_fx_of · set_buy_fx, 화면 #pf-basis(localStorage pf:basis)
+    원화 기준 = 매입(달러) × 살 때 환율, 평가 = 지금 환율 → 원화 손익 = 주가 효과 (평가−매입)(달러)×지금 환율 + 환율 효과 매입(달러)×(지금 − 살 때 환율). 달러 기준 = 주가만(국내 종목은 지금 환율로 나눔).
+    살 때 환율: 토스 보유 종목 API 에 매수 환율 칸이 없음 → 계좌 하나일 때 토스 계좌 수익률(profitLoss.rate, 매수 당시 환율 기준 — 2026-10 기록에서 사고팔지 않은 날 같은 값 1,347.0)로
+    (평가(원) ÷ (1+수익률) − 국내 매입) ÷ 미국 매입(달러) 를 거꾸로 계산(지금 환율의 ±30% 밖이면 버림). 직접 적은 값(fin_settings portfolio_buy_fx, PUT /portfolio/buyfx) 먼저, 없으면 오늘 환율(환율 효과 0).
+    종목별 원화 수익률·환율 효과는 계좌 평균 매수 환율로 '추정'. 저장한 하루 줄을 읽을 때 계산 → 예전 줄도 history 에 pl_rate_krw·pl_rate_usd·buy_fx. 수익률 추이 그래프는 고른 기준 + 다른 기준 점선.
+    v36 전에는 카드의 계좌 수익률(토스, 매수 환율)과 손익 금액(지금 환율로 매입·평가)이 서로 다른 기준이었음(−0.64% 옆에 +134,851원) — 이제 원화 기준 카드에서 둘 다 매수 환율.

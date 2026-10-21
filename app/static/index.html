@@ -171,6 +171,9 @@
           <b class="ptitle">내 계좌</b>
           <span class="tiny" id="pf-src"></span>
           <span class="row" style="margin-left:auto">
+            <span class="seg pseg" id="pf-basis" role="group" aria-label="어느 돈으로 볼까" title="원화 기준 = 살 때 환율로 매입, 지금 환율로 평가 (주가 + 환율 효과) · 달러 기준 = 주가만의 수익">
+              <button type="button" data-b="KRW" aria-pressed="true">원화 기준</button><button type="button" data-b="USD" aria-pressed="false">달러 기준</button>
+            </span>
             <span class="seg pseg" id="pf-metric" role="group" aria-label="색으로 볼 수익률">
               <button type="button" data-m="pl_rate" aria-pressed="true">총 수익률</button><button type="button" data-m="day_rate" aria-pressed="false">오늘</button>
             </span>
@@ -188,6 +191,9 @@
           <p class="tiny">한 줄에 한 종목: <code>티커 수량 평균단가</code> (예: <code>PLTR 30 25.4</code>, 국내는 <code>005930 15 60000</code>). 통화는 국내 6자리면 원, 나머지는 달러로 봅니다. 비우고 저장하면 지워집니다.</p>
           <textarea id="pf-manual" placeholder="NVDA 10 120&#10;PLTR 30 25.4&#10;005930 15 60000"></textarea>
           <div class="row"><button type="button" class="send" id="pf-manual-save">저장</button><span id="pf-manual-err" class="error"></span></div>
+          <p class="tiny" style="margin-top:10px"><b>달러 자산 평균 매수 환율</b> — 원화 기준 수익률에 씁니다. 비워 두면 토스 계좌 수익률에서 거꾸로 계산하고(계좌가 하나일 때), 그것도 없으면 오늘 환율로 봅니다(환율 효과 0).</p>
+          <div class="row"><label class="field">1달러 = <input type="number" id="pf-buyfx" step="0.01" min="500" max="3000" style="width:110px" placeholder="예: 1349.3"> 원</label>
+            <button type="button" class="mini" id="pf-buyfx-save">적용</button><span id="pf-buyfx-msg" class="tiny"></span></div>
         </details>
       </div>
 

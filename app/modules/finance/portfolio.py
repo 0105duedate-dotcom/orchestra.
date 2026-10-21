@@ -322,6 +322,86 @@ def _finish(items: list[dict], fx: Optional[float]) -> tuple[list[dict], dict]:
     return items, summary
 
 
+# ---------------------------------------------------------------- 원화 기준 · 달러 기준 (v36, 병철 요청 2026-10-21 '자산을 평가할 때 달러 기준으로 보기, 원화 기준으로 보기')
+# 개념: 미국 주식 수익은 원화로 보면 (1 + 달러 수익률) × (지금 환율 ÷ 살 때 환율) − 1. 같은 계좌라도
+#   달러 기준 = 주가만의 수익(원화를 거치지 않음), 원화 기준 = 주가 수익 + 환율 수익.
+#   원화 손익 = 평가(달러) × 지금 환율 − 매입(달러) × 살 때 환율 = [주가 효과] (평가 − 매입)(달러) × 지금 환율 + [환율 효과] 매입(달러) × (지금 환율 − 살 때 환율).
+# 살 때 환율: 토스 Open API 보유 종목에는 '매수 환율' 칸이 없다. 그러나 계좌 하나일 때 토스가 주는 계좌 수익률(profitLoss.rate)은
+#   매수 당시 환율로 계산한 원화 수익률이라(2026-10 기록: 사고팔지 않은 10-17·10-18 에 같은 1,347.0, 사고판 날만 바뀜),
+#   평균 매수 환율 = (평가(원) ÷ (1 + 토스 수익률) − 국내 종목 매입(원)) ÷ 미국 종목 매입(달러) 로 거꾸로 구한다.
+#   병철이 직접 적은 값(fin_settings portfolio_buy_fx)이 있으면 그것을 먼저. 둘 다 없으면 오늘 환율(환율 효과 0, 화면에 그렇다고 적음).
+#   종목마다의 원화 수익률은 계좌 평균 매수 환율로 '추정' — 종목마다 산 날이 달라 실제와 조금 다를 수 있다.
+# 국내 종목을 달러로 볼 때도 같은 문제가 있지만(살 때 환율 모름) 오늘 환율로 나눈다 — 국내 종목의 달러 수익률은 주가 수익률과 같게 둠.
+
+def buy_fx_of(summary: dict, items: list[dict]) -> tuple[Optional[float], str]:
+    fx = _f(summary.get("fx"))
+    user = _setting("portfolio_buy_fx") or {}
+    if _f(user.get("rate")):
+        return float(user["rate"]), "직접 적은 값"
+    usd_cost = sum(_f(it.get("cost")) or 0 for it in items if it.get("currency") == "USD")
+    krw_cost = sum(_f(it.get("cost")) or 0 for it in items if it.get("currency") == "KRW")
+    rate = _f(summary.get("pl_rate"))
+    toss_rate = summary.get("source_label") == "토스증권 계좌" and len(summary.get("accounts") or []) == 1
+    if toss_rate and rate is not None and usd_cost > 0 and summary.get("value_krw") and fx:
+        fxb = (summary["value_krw"] / (1 + rate / 100) - krw_cost) / usd_cost
+        if 0.7 * fx < fxb < 1.3 * fx:
+            return round(fxb, 2), "토스 계좌 수익률에서 거꾸로 계산"
+    return None, "모름 — 오늘 환율로 계산(환율 효과 빠짐)"
+
+
+def with_basis(summary: dict, items: list[dict]) -> tuple[dict, list[dict]]:
+    """summary.basis = {krw, usd} · 종목마다 *_usd 와 원화 기준 수익률(pl_rate_krw, 추정). 저장한 줄을 읽을 때 계산(예전 줄도 됨)."""
+    fx = _f(summary.get("fx"))
+    fxb, how = buy_fx_of(summary, items)
+    buy = fxb or fx
+    k = {"value": 0.0, "cost": 0.0, "price": 0.0, "fxe": 0.0}
+    u = {"value": 0.0, "cost": 0.0, "day": 0.0}
+    for it in items:
+        v, c, pl, dpl = (_f(it.get(x)) for x in ("value", "cost", "pl", "day_pl"))
+        if it.get("currency") == "USD":
+            it.update(value_usd=v, cost_usd=c, pl_usd=pl, day_pl_usd=dpl)
+            ck = c * buy if c is not None and buy else _f(it.get("cost_krw"))
+            vk = _f(it.get("value_krw"))
+            it["cost_krw_buy"] = ck
+            it["pl_krw_buy"] = vk - ck if vk is not None and ck is not None else None
+            it["pl_rate_krw"] = round((vk / ck - 1) * 100, 2) if vk is not None and ck else None
+            it["fx_effect_krw"] = c * (fx - buy) if c is not None and fx and buy else 0.0
+            if v is not None and c is not None and fx:
+                k["price"] += (v - c) * fx
+            k["fxe"] += it["fx_effect_krw"] or 0
+        else:   # KRW
+            it.update(value_usd=v / fx if v is not None and fx else None, cost_usd=c / fx if c is not None and fx else None,
+                      pl_usd=pl / fx if pl is not None and fx else None, day_pl_usd=dpl / fx if dpl is not None and fx else None,
+                      cost_krw_buy=c, pl_krw_buy=pl, pl_rate_krw=it.get("pl_rate"), fx_effect_krw=0.0)
+            k["price"] += pl or 0
+        k["value"] += _f(it.get("value_krw")) or 0
+        k["cost"] += _f(it.get("cost_krw_buy")) or 0
+        u["value"] += it.get("value_usd") or 0
+        u["cost"] += it.get("cost_usd") or 0
+        u["day"] += it.get("day_pl_usd") or 0
+    pk = k["value"] - k["cost"]
+    pu = u["value"] - u["cost"]
+    prev_u = u["value"] - u["day"]
+    summary["basis"] = {
+        "krw": {"value": round(k["value"]), "cost": round(k["cost"]), "pl": round(pk), "pl_rate": round(pk / k["cost"] * 100, 2) if k["cost"] else None,
+                "price_effect": round(k["price"]), "fx_effect": round(k["fxe"]), "day_pl": summary.get("day_pl_krw"), "day_rate": summary.get("day_rate"),
+                "buy_fx": fxb, "buy_fx_how": how},
+        "usd": {"value": round(u["value"], 2), "cost": round(u["cost"], 2), "pl": round(pu, 2), "pl_rate": round(pu / u["cost"] * 100, 2) if u["cost"] else None,
+                "day_pl": round(u["day"], 2), "day_rate": round(u["day"] / prev_u * 100, 2) if prev_u else None},
+        "fx": fx,
+    }
+    return summary, items
+
+
+def set_buy_fx(rate: Optional[float]) -> dict:
+    """달러 자산 평균 매수 환율 직접 적기 (비우면 지움 → 토스 계좌 수익률에서 계산)."""
+    r = _f(rate)
+    if r is not None and not 500 <= r <= 3000:
+        raise FinanceError("환율은 1달러 = 500~3,000원 사이 숫자로")
+    _set_setting("portfolio_buy_fx", {"rate": r, "at": _now()} if r else {})
+    return {"rate": r}
+
+
 def _toss_items(overviews: list[dict]) -> list[dict]:
     merged: dict[str, dict] = {}
     for ov in overviews:
@@ -463,10 +543,16 @@ def latest_snapshot(source: Optional[str] = None) -> Optional[dict]:
 
 def history(days: int = 400) -> list[dict]:
     out = []
-    for r in _q("SELECT day, source, summary FROM fin_portfolio_days ORDER BY day DESC LIMIT ?", (days,)):
+    for r in _q("SELECT day, source, summary, items FROM fin_portfolio_days ORDER BY day DESC LIMIT ?", (days,)):
         s = json.loads(r["summary"])
+        try:   # v36 원화 기준(매수 환율)·달러 기준 수익률
+            b = with_basis(dict(s), json.loads(r["items"] or "[]"))[0]["basis"]
+        except Exception:   # noqa: BLE001
+            b = {"krw": {}, "usd": {}}
         out.append({"day": r["day"], "source": r["source"], "pl_rate": s.get("pl_rate"), "day_rate": s.get("day_rate"),
-                    "value_krw": s.get("value_krw"), "cost_krw": s.get("cost_krw")})
+                    "value_krw": s.get("value_krw"), "cost_krw": s.get("cost_krw"),
+                    "pl_rate_krw": b["krw"].get("pl_rate"), "pl_rate_usd": b["usd"].get("pl_rate"), "value_usd": b["usd"].get("value"),
+                    "fx": s.get("fx"), "buy_fx": b["krw"].get("buy_fx")})
     return out[::-1]
 
 
@@ -498,8 +584,12 @@ def portfolio(refresh: str = "auto") -> dict:
         cur = compute_manual()
     else:
         cur = snap   # 계좌 조회가 막혔으면 마지막으로 받은 것이라도
-    return {"toss_ready": toss, "error": err, "checked_at": meta.get("at"), "manual": manual,
-            "current": cur, "history": history(), "note": "수익률 = (평가금액 ÷ 매입금액 − 1). 미국 주식은 현재 환율로 원화 환산."}
+    if cur and cur.get("items"):   # v36 원화 기준 · 달러 기준
+        cur = {**cur}
+        cur["summary"], cur["items"] = with_basis(dict(cur["summary"]), [dict(it) for it in cur["items"]])
+    return {"toss_ready": toss, "error": err, "checked_at": meta.get("at"), "manual": manual, "buy_fx_manual": (_setting("portfolio_buy_fx") or {}).get("rate"),
+            "current": cur, "history": history(),
+            "note": "원화 기준 = 매입은 매수 당시 환율(평균), 평가는 지금 환율 → 주가 효과 + 환율 효과. 달러 기준 = 주가만의 수익(국내 종목은 지금 환율로 달러 환산)."}
 
 
 # ---------------------------------------------------------------- 상관계수 실험실
