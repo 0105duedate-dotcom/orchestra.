@@ -225,3 +225,10 @@
     (평가(원) ÷ (1+수익률) − 국내 매입) ÷ 미국 매입(달러) 를 거꾸로 계산(지금 환율의 ±30% 밖이면 버림). 직접 적은 값(fin_settings portfolio_buy_fx, PUT /portfolio/buyfx) 먼저, 없으면 오늘 환율(환율 효과 0).
     종목별 원화 수익률·환율 효과는 계좌 평균 매수 환율로 '추정'. 저장한 하루 줄을 읽을 때 계산 → 예전 줄도 history 에 pl_rate_krw·pl_rate_usd·buy_fx. 수익률 추이 그래프는 고른 기준 + 다른 기준 점선.
     v36 전에는 카드의 계좌 수익률(토스, 매수 환율)과 손익 금액(지금 환율로 매입·평가)이 서로 다른 기준이었음(−0.64% 옆에 +134,851원) — 이제 원화 기준 카드에서 둘 다 매수 환율.
+  - ⑧ 거시 분야별 주간 정리 v38(병철 요청 2026-10-21 '유튜브 장표뿐 아니라 각 거시분야에 맞는 장표들을 모아서 요약 및 정리' — 출처: 공식 기관 자료 · 증권사·기관 리포트, 정리: Claude 정기 작업 매주):
+    macro_brief.py · 화면 static/fin_macro.js(yt_charts.js mountMacro 의 '거시' 탭이 부름) · 표 macro_items(theme·kind 공식/리포트·source·title·published·url·points·numbers·image_url/image, UNIQUE theme+url) ·
+    macro_briefs(theme·week=그 주 월요일(KST)·headline·body·signals·watch·item_ids·chart_ids·sources·values_at, UNIQUE theme+week — 같은 주는 바꿈, 지난 주 판은 남음).
+    분야 9개(THEMES = 유튜브 장표 theme 중 거시) · GUIDE[분야] = about(개념) · official(찾아볼 공식 자료) · series(orchestra 지표: M:시장 지표 · S:FRED 월별 → indicator_values 지금 값·1주·1달 변화).
+    공식 기관 그림만 image_url 로 서버가 받아 둠(data/macro_imgs, https·image/*·5MB) — 리포트 그림은 받지 않음(저작물, 요약만). save_brief 거절: 본문 400자 미만 · 자료/장표 없음 · 사라·팔라 문구.
+    API GET /macro-brief(?theme&days) · /macro-brief/brief?theme&week · /macro-brief/items/{id}/image · DELETE /macro-brief/items/{id} ('/macro/*' 는 거시 선행·후행이 씀).
+    MCP macro_brief_plan(theme) · add_macro_item · save_macro_brief. 화면: 9분야 칸이 늘 그 순서(정리 배지·한 줄) → 칸 안 주간 정리(지난 주 고르기) · 지표 칩 · 공식 자료 · 리포트 · 유튜브 장표.

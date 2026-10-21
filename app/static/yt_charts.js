@@ -162,8 +162,8 @@
     if (!root._init) {
       root._init = true;
       root.innerHTML = `<div class="panel">
-          <div class="row"><b class="ptitle">거시경제 · 유튜브 장표</b>
-            <span class="tiny">경제 유튜브 화면에 띄운 그래프·표를 그림으로 받아 Gemini 가 읽고, 투자로 잇는 해석과 orchestra 의 같은 지표 값(영상 날 → 지금)을 나란히 둡니다.</span></div>
+          <div class="row"><b class="ptitle">거시경제 · 주간 정리 · 장표</b>
+            <span class="tiny">분야마다 매주 월요일 아침 Claude 가 공식 기관 자료(연준·BLS·BEA·한국은행 등)와 증권사·기관 리포트, 유튜브 장표, orchestra 지표를 모아 '이번 주 정리'를 씁니다. 유튜브 장표는 Gemini 가 그림을 읽은 것(영상 날 → 지금 값).</span></div>
           <div class="row"><span class="seg pseg" data-mtab role="group" aria-label="범위">
               <button type="button" data-t="거시">거시경제</button><button type="button" data-t="섹터">섹터</button><button type="button" data-t="종목">종목</button></span>
             <label class="field">주제 <select data-mtheme><option value="">모두</option></select></label>
@@ -204,7 +204,14 @@
       const items = d.items;
       clearTimeout(root._poll);
       if (d.waiting && visible(root)) root._poll = setTimeout(() => root._load(), 20000);   // 읽는 중이면 가끔 새로 (보일 때만)
-      if (!items.length) {
+      // v38 거시 탭: 분야마다 주간 정리 · 공식 자료 · 리포트 · 지표 (fin_macro.js) — 장표가 없어도 분야 칸은 보임
+      let M = null;
+      if (macroState.tab === "거시" && window.finMacro) {
+        try { M = await window.finMacro.load(); } catch (err) { M = null; }
+        window.finMacro.wire(root, () => root._load());
+      }
+      const mOf = (k) => M?.themes?.find(t => t.theme === k);
+      if (!items.length && !(M && !macroState.q)) {
         const why = macroState.q ? `'${macroState.q}'에 맞는` : macroState.theme ? `주제 '${macroState.theme}'의` : "";
         paint(q("[data-mlist]"), `<div class="panel"><p class="tiny">아직 ${esc(why)} ${esc(macroState.tab)} 장표가 없습니다. 금융 영상을 요약하면 화면의 장표를 저절로 읽고, ⑦ 유튜브 요약의 영상 카드에서 '이 시각 장표 읽기'로 직접 넣을 수도 있습니다.</p></div>`);
         return;
@@ -212,6 +219,7 @@
       // 거시 = 주제별, 섹터 = 섹터별, 종목 = 티커별로 묶음
       const key = (c) => macroState.tab === "거시" ? (c.theme || "기타") : macroState.tab === "섹터" ? ((c.sectors || [])[0] || "섹터 모름") : ((c.tickers || [])[0] || "티커 모름");
       const groups = new Map();
+      if (M && !macroState.q) for (const t of M.themes) if (!macroState.theme || t.theme === macroState.theme) groups.set(t.theme, []);   // 9분야 칸을 늘 그 순서로
       for (const c of items) { const k = key(c); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
       // 칸 순서 고정: 거시 = 주제 목록 순서, 섹터·종목 = 가나다 (새 장표가 들어와도 칸이 자리를 바꾸지 않게)
       const order = macroState.tab === "거시" ? (k) => { const i = d.themes.indexOf(k); return i < 0 ? 99 : i; } : null;
@@ -221,8 +229,17 @@
         if (g in openState) return openState[g];
         return keys.length === 1 || (macroState.theme ? k === macroState.theme : i === 0);   // 처음 보는 칸: 하나뿐이거나 고른 주제·맨 앞 칸만 열림
       };
-      paint(q("[data-mlist]"), keys.map((k, i) => { const cs = groups.get(k); return `<details class="panel chgroup" data-key="${esc(`${macroState.tab}|${k}`)}"${isOpen(k, i) ? " open" : ""}><summary><b class="ptitle">${esc(k)}</b> <span class="tiny">${cs.length}개</span></summary>
-        <div class="chlist">${cs.map(c => cardHtml(c)).join("")}</div></details>`; }).join(""));
+      const badge = (k, cs) => {
+        const t = mOf(k);
+        const parts = [];
+        if (t?.brief) parts.push(`<span class="mbbadge">${esc(t.brief.week.slice(5))} 주 정리</span> <span class="mbhl">${esc(t.brief.headline)}</span>`);
+        const n = (t?.items || []).length;
+        parts.push(`<span class="tiny">${[n ? `자료 ${n}` : "", cs.length ? `유튜브 장표 ${cs.length}` : ""].filter(Boolean).join(" · ") || "아직 비어 있음"}</span>`);
+        return parts.join(" ");
+      };
+      paint(q("[data-mlist]"), keys.map((k, i) => { const cs = groups.get(k); const yt = cs.map(c => cardHtml(c)).join("");
+        return `<details class="panel chgroup" data-key="${esc(`${macroState.tab}|${k}`)}"${isOpen(k, i) ? " open" : ""}><summary><b class="ptitle">${esc(k)}</b> ${M ? badge(k, cs) : `<span class="tiny">${cs.length}개</span>`}</summary>
+        ${M ? window.finMacro.groupInner(mOf(k), yt) : `<div class="chlist">${yt}</div>`}</details>`; }).join(""));
     }
     await load();
   }

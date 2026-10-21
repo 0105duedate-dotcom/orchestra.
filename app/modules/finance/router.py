@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.core import memory
-from app.modules.finance import analysis, collect, corr_daily, dossier, markets, optimizer, portfolio, scheduler, store
+from app.modules.finance import analysis, collect, corr_daily, dossier, macro_brief, markets, optimizer, portfolio, scheduler, store
 
 router = APIRouter(prefix="/api/finance", tags=["금융"])
 
@@ -378,6 +378,33 @@ def corr_daily_run():
     """지금 기록 (뒤에서). 처음이면 지난 60거래일을 거슬러 계산."""
     _guard(corr_daily.run_background)
     return corr_daily.overview()
+
+
+@router.get("/macro-brief")
+def macro_brief_view(theme: str = "", days: int = Query(45, ge=7, le=400)):
+    """v38 거시 분야별 주간 정리 · 공식 자료 · 리포트 · 지표 값 (⑧ 화면)."""
+    return _guard(macro_brief.overview, theme or None, days)
+
+
+@router.get("/macro-brief/brief")
+def macro_brief_week(theme: str, week: str):
+    return _guard(macro_brief.get_brief, theme, week) or {}
+
+
+@router.get("/macro-brief/items/{iid}/image")
+def macro_brief_image(iid: int):
+    from fastapi.responses import FileResponse
+    try:
+        return FileResponse(macro_brief.image_path(iid), headers={"Cache-Control": "max-age=86400"})
+    except collect.FinanceError as e:
+        raise HTTPException(404, str(e))
+
+
+@router.delete("/macro-brief/items/{iid}", status_code=204)
+def macro_brief_item_delete(iid: int):
+    _guard(macro_brief.delete_item, iid)
+    from fastapi import Response
+    return Response(status_code=204)
 
 
 @router.get("/basket/prices")

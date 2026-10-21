@@ -107,6 +107,7 @@ mcp = MCPServer(
         " 유튜브 장표(v35): 금융 영상 화면에 띄운 그래프·표는 서버가 그림으로 받아 Gemini 가 읽고 거시/섹터/종목으로 나눠 둔다 — "
         "거시경제를 볼 때·심층 분석을 쓸 때 list_youtube_charts 로 찾고(dossier_facts 에도 youtube_charts 로 들어감), 영상의 주장은 영상·시각 출처와 함께 쓴다. "
         "병철이 '이 영상 몇 분 몇 초 그래프'를 말하면 add_youtube_chart. 매일 상관 기록은 corr_daily_history(계좌 묶음은 내보내지 않음)."
+        " 거시 주간 정리(v38): 매주 정기 작업이 macro_brief_plan → 분야마다 공식 기관 자료·리포트를 찾아 add_macro_item → save_macro_brief(9분야)."
     ),
 )
 
@@ -1807,6 +1808,50 @@ def ask_youtube_note(
     r = _yt(yt.ask, note_id, question, rewatch)
     return {"id": note_id, "answer": (r["data"].get("qa") or [{}])[-1]}
 
+
+
+MacroTheme = Literal["금리·통화정책", "물가", "고용·소비", "성장·경기", "환율·달러", "원자재·에너지", "유동성·신용", "주식시장 전체", "정책·지정학"]
+
+
+@mcp.tool()
+def macro_brief_plan(theme: Annotated[Optional[MacroTheme], Field(description="한 분야만 자세히(지표 값·지난 본문까지). 비우면 9분야 차례")] = None) -> dict:
+    """거시 분야별 주간 정리(v38, Claude 정기 작업 매주) 차례: due = 이번 주(월요일 기준) 정리가 아직 없는 분야, 분야마다 지난 정리·그 뒤 들어온
+    유튜브 장표(youtube_new)·이번 주 모은 자료·찾아볼 공식 자료(official_to_check). theme 을 주면 orchestra 지표의 지금 값과 1주·1달 변화(indicators)도. rules 를 지킨다."""
+    from app.modules.finance import macro_brief as mb
+    return _fin(mb.plan, theme)
+
+
+@mcp.tool()
+def add_macro_item(
+    theme: Annotated[MacroTheme, Field(description="분야")],
+    kind: Annotated[Literal["공식", "리포트"], Field(description="공식 = 정부·중앙은행·통계 기관 발표 / 리포트 = 증권사·자산운용사·연구기관 리포트")],
+    source: Annotated[str, Field(description="기관·증권사 이름 (예: BLS, 연준, 골드만삭스)")],
+    title: Annotated[str, Field(description="자료 제목")],
+    url: Annotated[str, Field(description="원문 주소 (필수)")],
+    points: Annotated[str, Field(description="Claude 의 말로 요약한 핵심 — 이 자료·장표가 무엇을 보여 주나, 숫자(기준 기간), 왜 중요한가. 80자 이상, 인용은 300자 이하")],
+    published: Annotated[Optional[str], Field(description="발표일 YYYY-MM-DD")] = None,
+    numbers: Annotated[Optional[list[dict]], Field(description="[{what, value, when}] 자료의 핵심 숫자")] = None,
+    image_url: Annotated[Optional[str], Field(description="공식 기관 장표 그림 주소(https, png·jpg·svg) — 서버가 받아 둠. 리포트 그림은 넣지 않는다(저작물)")] = None,
+) -> dict:
+    """거시 분야 자료 하나 넣기 (같은 분야·같은 주소면 고침). ⑧ 거시경제 화면의 그 분야 칸에 '공식 자료'·'리포트'로 보인다."""
+    from app.modules.finance import macro_brief as mb
+    return _fin(mb.add_item, theme, kind, source, title, url, points, published, numbers, image_url, authors.current())
+
+
+@mcp.tool()
+def save_macro_brief(
+    theme: Annotated[MacroTheme, Field(description="분야")],
+    headline: Annotated[str, Field(description="이번 주 이 분야를 한 줄로")],
+    body: Annotated[str, Field(description="마크다운 400자 이상: 낯선 개념 먼저 → 지금 숫자(지표·공식 발표, 기준 시점) → 공식·리포트·유튜브가 각각 말하는 것 → 엇갈리는 곳 → 큰 그림. 투자 판단 금지")],
+    signals: Annotated[Optional[list[dict]], Field(description="[{what 무엇이, now 지금 값·상태, direction 오름/내림/그대로, why 왜 중요}] 3~6개")] = None,
+    watch: Annotated[Optional[list[dict]], Field(description="[{when 날짜, what 무슨 발표·사건, why 무엇을 볼까}] 다음에 볼 것")] = None,
+    item_ids: Annotated[Optional[list[int]], Field(description="이 정리에 쓴 add_macro_item 자료 번호")] = None,
+    chart_ids: Annotated[Optional[list[int]], Field(description="이 정리에 쓴 유튜브 장표 번호")] = None,
+    sources: Annotated[Optional[list[str]], Field(description="그 밖에 쓴 출처 (이름 · 날짜 · 주소)")] = None,
+) -> dict:
+    """분야의 이번 주(월요일 기준) 정리 저장 — 같은 주에 다시 쓰면 바꿈, 지난 주 판은 남는다. 기억 저장소에 한 줄 '수집'."""
+    from app.modules.finance import macro_brief as mb
+    return _fin(mb.save_brief, theme, headline, body, signals, watch, item_ids, chart_ids, sources, authors.current())
 
 
 @mcp.tool()
