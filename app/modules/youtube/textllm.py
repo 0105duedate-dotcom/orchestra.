@@ -17,8 +17,11 @@ import json
 import re
 from typing import Any, Optional
 
-YT_TEXT_ORDER = ["mistral", "groq", "gemini"]
+YT_TEXT_ORDER = ["mistral", "gemma", "openrouter", "groq", "gemini"]
+# gemma = Gemini 키로 부르는 Gemma(공개 모델) — Flash 와 무료 한도를 따로 써서 영상 보기와 겹치지 않음
+# openrouter = 무료(:free) 모델 — 키 하나에 하루 50번(충전 전)
 YT_MAX_CHARS = {"groq": 6000}          # 이보다 긴 프롬프트는 그 통로를 건너뜀 (없으면 제한 없음)
+OPENROUTER_PREFER = [r"nemotron-3-ultra", r"gemma-4-31b", r"nemotron-3-super-120b", r"^openrouter/free$"]
 YT_MAX_TOKENS = {"groq": 6000}
 SUB_CHUNK_CHARS = 60000                # 자막이 이보다 길면 나눠 정리하고 합침
 SUB_MAX_CHUNKS = 6
@@ -51,11 +54,8 @@ def status() -> list[dict]:
             ok, why = S.ready()
             out.append({"name": name, "usable": ok, "why": why or "", "note": "마지막 예비 (영상 보기와 같은 키)"})
             continue
-        if name not in FL.channels():
-            out.append({"name": name, "usable": False, "why": "설정에 없는 통로"})
-            continue
-        ok, why = FL.usable(name)
-        out.append({"name": name, "usable": ok, "why": why, "max_chars": YT_MAX_CHARS.get(name)})
+        ok = _usable(name)
+        out.append({"name": name, "usable": ok, "why": "" if ok else "키·설정 없음", "max_chars": YT_MAX_CHARS.get(name)})
     return out
 
 
@@ -79,7 +79,7 @@ def text_llm(prompt: str, *, max_tokens: int = 16000, published: Optional[str] =
                 errors.append(f"gemini: {str(e)[:160]}")
                 resting += int(S._resting(str(e)) or "바쁩니다" in str(e))
             continue
-        if name not in FL.channels() or not FL.usable(name)[0]:
+        if not _usable(name):
             continue
         lim = YT_MAX_CHARS.get(name)
         if lim and len(prompt) > lim:
@@ -107,10 +107,41 @@ def text_llm(prompt: str, *, max_tokens: int = 16000, published: Optional[str] =
     raise TextError((head + " — " + " / ".join(errors))[:900])
 
 
+def _chan(name: str) -> str:
+    """부를 때 쓸 통로 이름 (gemma 는 gemini 통로)."""
+    return "gemini" if name == "gemma" else name
+
+
+def _usable(name: str) -> bool:
+    from app.modules.chat import providers as P
+    from app.modules.reference import free_llm as FL
+    if name == "openrouter":
+        return P.has_key("openrouter")
+    ch = _chan(name)
+    return ch in FL.channels() and FL.usable(ch)[0]
+
+
 def candidates(name: str, n: int = 3) -> list[str]:
     """그 통로에서 prefer 순서대로 모델 몇 개 (하나가 막히면 같은 통로의 다음 것)."""
     import re as _re
     from app.modules.reference import free_llm as FL
+    if name == "gemma":
+        ids = [i for i in FL.models("gemini") if _re.match(r"^gemma-\d", i) and "-it" in i]
+        return sorted(ids, key=lambda i: (FL._ver(i)[:1], "31b" in i or "27b" in i), reverse=True)[:2]
+    if name == "openrouter":
+        from app.modules.chat import models as M
+        try:
+            free = [m["model_id"] for m in (M.catalog("openrouter") or {}).get("models", []) if str(m.get("model_id", "")).endswith(":free") or m.get("model_id") == "openrouter/free"]
+        except Exception:   # noqa: BLE001
+            import json as _j
+            from pathlib import Path
+            from app.core.db import DATA_DIR
+            free = [m["model_id"] for m in _j.loads((Path(DATA_DIR) / "ai_catalog_openrouter.json").read_text(encoding="utf-8")).get("models", [])
+                    if str(m.get("model_id", "")).endswith(":free") or m.get("model_id") == "openrouter/free"]
+        out = []
+        for pat in OPENROUTER_PREFER:
+            out += [i for i in free if _re.search(pat, i) and i not in out][:1]
+        return out[:n]
     c = FL.channels()[name]
     ids = FL.models(name)
     avoid = [a.lower() for a in c.get("avoid") or []]
@@ -129,12 +160,18 @@ def _try(name: str, mid: str, prompt: str, rule: str, max_tokens: int, errors: l
     if True:
         mt = min(max_tokens, YT_MAX_TOKENS.get(name, max_tokens))
         msgs = [{"role": "system", "content": rule}, {"role": "user", "content": prompt}]
+        def call(js: bool):
+            if name == "openrouter":
+                return P.stream("openrouter", mid, msgs, None, max_tokens=mt, timeout_s=300,
+                                body_override={"response_format": {"type": "json_object"}} if js else None)
+            return FL.chat(_chan(name), mid, msgs, mt, timeout_s=300, json_mode=js)
         try:
             try:
-                r = FL.chat(name, mid, msgs, mt, timeout_s=300, json_mode=True)
+                r = call(True)
             except P.ProviderError as e:
-                if e.status == 400:      # json 모드를 안 받는 모델
-                    r = FL.chat(name, mid, msgs, mt, timeout_s=300)
+                low = str(e).lower() + str(getattr(e, "raw", "") or "").lower()
+                if e.status == 400 or "json_validate" in low or "response_format" in low or "json mode" in low:   # json 모드를 안 받는 모델
+                    r = call(False)
                 else:
                     raise
             body = FL._json_from(r.get("text") or "")
