@@ -23,8 +23,8 @@ YT_TEXT_ORDER = ["mistral", "gemma", "openrouter", "groq", "gemini"]
 YT_MAX_CHARS = {"groq": 6000}          # 이보다 긴 프롬프트는 그 통로를 건너뜀 (없으면 제한 없음)
 OPENROUTER_PREFER = [r"nemotron-3-ultra", r"gemma-4-31b", r"nemotron-3-super-120b", r"^openrouter/free$"]
 YT_MAX_TOKENS = {"groq": 6000}
-SUB_CHUNK_CHARS = 18000                # 자막이 이보다 길면 나눠 정리하고 합침 (v41: Gemma 무료 분당 토큰에 맞춰 작게)
-SUB_MAX_CHUNKS = 10
+SUB_CHUNK_CHARS = 10000                # 자막이 이보다 길면 나눠 정리하고 합침 (v41.1: 18000자 묶음은 Gemma 가 빈 답 — 렌즈 크기에 맞춤)
+SUB_MAX_CHUNKS = 16
 SUB_LANGS = ["ko", "en", "ja"]
 
 
@@ -322,11 +322,46 @@ def summarize_subs(vid: str, area, note: Optional[str], meta: dict) -> tuple[dic
         return S._clean(d), use
     parts, tin, tout, model = [], 0, 0, None
     for i, ch in enumerate(chunks):
-        d, use = text_llm(_sub_prompt(area, note, meta, subs, (i, len(chunks))) + ch, published=meta.get("published"))
+        d, use = text_llm(_sub_prompt(area, note, meta, subs, (i, len(chunks))) + ch, max_tokens=8000, published=meta.get("published"))
         parts.append(S._clean(d))
         tin += use["in"]; tout += use["out"]; model = use["model"]
-    merged, use = text_llm("아래는 한 유튜브 영상의 자막을 나눠 정리한 JSON 들입니다. 겹치는 것을 합쳐 영상 전체 하나로 다시 정리하세요. "
-                           "sections 는 모두 이어 붙이고(시각 순서), summary·one_line·concepts·areas 는 전체 기준으로 새로. charts 는 [].\n"
-                           + S._prompt(area, note, meta) + "\n\n" + json.dumps(parts, ensure_ascii=False)[:120000],
-                           published=meta.get("published"))
-    return S._clean(merged), {"in": tin + use["in"], "out": tout + use["out"], "model": model or use["model"], "chunks": len(parts), "subs": info}
+    merged = _merge(parts)
+    # 전체 요약·한 줄만 따로 (묶음 요약들을 받아 짧게 — 큰 JSON 을 다시 쓰게 하지 않음)
+    try:
+        top, use = text_llm("아래는 한 유튜브 영상의 자막을 시간 순서로 나눠 정리한 묶음별 요약입니다. 영상 전체를 하나로 보고 JSON 으로만 답하세요: "
+                            '{"one_line": 한 줄 요약, "summary": 5~10문장 — 낯선 개념을 먼저 풀고 영상의 논리를 순서대로 따라가 큰 그림으로 마무리}\n\n'
+                            + "\n\n".join(f"[{i + 1}] {p.get('one_line', '')}\n{p.get('summary', '')}" for i, p in enumerate(parts))[:20000],
+                            max_tokens=3000, published=meta.get("published"))
+        tin += use["in"]; tout += use["out"]
+        merged["one_line"] = str(top.get("one_line") or merged["one_line"]).strip()
+        merged["summary"] = str(top.get("summary") or merged["summary"]).strip()
+    except TextError:
+        pass   # 묶음 요약을 이어 붙인 것 그대로
+    return merged, {"in": tin, "out": tout, "model": model, "chunks": len(parts), "subs": info}
+
+
+def _merge(parts: list[dict]) -> dict:
+    """묶음별 정리를 프로그램이 합침 (v41.1): 구간·주장·숫자는 이어 붙이고, 개념·티커·태그는 겹친 것을 뺌, 분야 관련도는 가장 높은 것."""
+    first = parts[0]
+    out: dict = {k: first.get(k) for k in ("title_ko", "speaker", "duration_min", "extra")}
+    for k in ("sections", "claims", "numbers", "questions"):
+        out[k] = [x for p in parts for x in (p.get(k) or [])]
+    seen, out["concepts"] = set(), []
+    for p in parts:
+        for c in p.get("concepts") or []:
+            key = str((c or {}).get("term") if isinstance(c, dict) else c).strip()
+            if key and key not in seen:
+                seen.add(key); out["concepts"].append(c)
+    out["tickers"] = sorted({t for p in parts for t in (p.get("tickers") or [])})[:30]
+    out["tags"] = list(dict.fromkeys(t for p in parts for t in (p.get("tags") or [])))[:12]
+    areas: dict = {}
+    for p in parts:
+        for a, v in (p.get("areas") or {}).items():
+            if a not in areas or (v or {}).get("score", 0) > (areas[a] or {}).get("score", 0):
+                areas[a] = v
+    out["areas"] = areas
+    out["charts"] = []
+    out["caution"] = " / ".join(dict.fromkeys(p.get("caution") for p in parts if p.get("caution")))[:1500]
+    out["one_line"] = first.get("one_line") or ""
+    out["summary"] = "\n\n".join(p.get("summary") or "" for p in parts if p.get("summary"))[:6000]
+    return out

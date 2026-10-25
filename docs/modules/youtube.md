@@ -149,3 +149,5 @@
 - dossier_link.py: videos(ticker) = 요약 tickers 또는 금융 렌즈 companies 에 그 티커가 있는 완료 영상 — 요약·주장(시각 링크)·숫자·주의·about_this(렌즈가 본 이 회사의 역할·긍정/부정·확인)·
   렌즈(논리·사슬·2차 효과·반대·확인할 지표·더 깊게). API GET /api/youtube/dossier-videos/{ticker}. 영상 요약은 yt_notes 에 그대로 — 여기선 읽기만.
 - 심층 분석 연결은 docs/modules/finance.md v41.
+- v41.1: 첫 확인 — #96(김단테) 자막+gemma-4-26b 로 요약(426자), recheck 18:37(Gemini 로 올림). #87·#97(위폴 2시간 생방송)은 18000자 묶음에 Gemma 가 빈 답 →
+  묶음 10000자·최대 16묶음, 묶음 정리는 _merge 가 프로그램으로 합침(구간·주장·숫자 이어 붙임, 개념·티커·태그 중복 제거, 분야는 최고 점수) + 전체 한 줄·요약만 짧게 한 번 더(실패하면 묶음 요약을 이어 붙인 것).
