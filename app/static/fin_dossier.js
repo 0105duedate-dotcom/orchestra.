@@ -351,6 +351,48 @@
   // ---- v39 구루의 눈: 유명 투자자 기준 평가 (우선 빌 애크먼)
   let guruKey = null;
   const GCLS = { "○": "ok", "△": "mid", "✕": "no", "?": "unk" };
+  const GLBL = { "○": "맞음", "△": "일부만 맞음", "✕": "어긋남", "?": "판단할 자료 부족" };
+  // v41 (병철 2026-10-25): 원칙 표를 좌우로 읽기 불편 → 원칙 목록만 두고, 누르면 팝업(그 원칙의 판정 · 뜻 · 이 회사는)
+  const CAN_POP = typeof HTMLDialogElement === "function";
+  let gpDlg = null, gpList = [], gpName = "", gpAt = 0;
+  function gpHtml(i) {
+    const c = gpList[i];
+    return `<div class="panel gpop">
+      <div class="gphead"><span class="g ${GCLS[c.grade] ?? ""}">${esc(c.grade)}</span><span class="gplbl ${GCLS[c.grade] ?? ""}">${esc(GLBL[c.grade] ?? "")}</span>
+        <span class="tiny">${esc(gpName)}의 원칙 ${i + 1} / ${gpList.length}</span><button type="button" class="mini" data-close>닫기 ✕</button></div>
+      <h3>${esc(c.title)}</h3>
+      ${c.what ? `<div class="gpsec"><b class="tiny">이 원칙이 뜻하는 것</b><p>${esc(c.what)}</p></div>` : ""}
+      <div class="gpsec"><b class="tiny">이 회사는</b><div class="md">${md(c.why)}</div></div>
+      <div class="gpnav"><button type="button" class="mini" data-gpgo="-1"${i ? "" : " disabled"}>‹ 앞 원칙</button>
+        <span class="tiny">← → 키로도 넘김 · Esc 닫기</span>
+        <button type="button" class="mini" data-gpgo="1"${i < gpList.length - 1 ? "" : " disabled"}>다음 원칙 ›</button></div>
+    </div>`;
+  }
+  function gpOpen(i) {
+    if (!gpDlg) {
+      gpDlg = document.createElement("dialog");
+      gpDlg.className = "jddialog gdialog";
+      document.body.appendChild(gpDlg);
+      gpDlg.addEventListener("click", (e) => {
+        if (e.target === gpDlg || e.target.closest("[data-close]")) { gpDlg.close(); return; }
+        const b = e.target.closest("[data-gpgo]"); if (b && !b.disabled) gpOpen(gpAt + Number(b.dataset.gpgo));
+      });
+      gpDlg.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowRight" && gpAt < gpList.length - 1) gpOpen(gpAt + 1);
+        else if (e.key === "ArrowLeft" && gpAt > 0) gpOpen(gpAt - 1);
+      });
+    }
+    gpAt = Math.max(0, Math.min(i, gpList.length - 1));
+    gpDlg.innerHTML = gpHtml(gpAt);
+    if (!gpDlg.open) gpDlg.showModal();
+  }
+  function gpListHtml(list) {
+    if (!CAN_POP)   // 팝업을 못 쓰는 브라우저 → 열고 닫기
+      return `<div class="gprin">${list.map(c => `<details class="gpitem"><summary><span class="g ${GCLS[c.grade] ?? ""}">${esc(c.grade)}</span><b>${esc(c.title)}</b></summary>
+        <div class="gpbody"><p class="tiny">${esc(GLBL[c.grade] ?? "")}</p>${c.what ? `<p class="gwhat">${esc(c.what)}</p>` : ""}<div class="md">${md(c.why)}</div></div></details>`).join("")}</div>`;
+    return `<div class="gprin">${list.map((c, i) => `<button type="button" class="gpitem" data-gp="${i}" title="${esc(GLBL[c.grade] ?? "")} — 눌러서 자세히">
+      <span class="g ${GCLS[c.grade] ?? ""}">${esc(c.grade)}</span><b>${esc(c.title)}</b><span class="gpmore tiny">자세히 ›</span></button>`).join("")}</div>`;
+  }
   const BASIS = { eps_next_fy: "다음 회계연도 EPS 컨센서스", eps_ttm: "최근 1년 EPS", fcf_per_share: "주당 잉여현금흐름", fcf_after_sbc_per_share: "주당 FCF(주식보상 뺌)" };
   async function drawGurus(t, n) {
     let g;
@@ -374,6 +416,8 @@
         <p class="tiny">아직 이 회사의 ${esc(G.name)} 평가가 없습니다 — 다음 정기 작업(심층 분석 갱신) 때 Claude 가 씁니다.</p>${lensHtml}`;
       return;
     }
+    gpList = r.checklist || []; gpName = G.name;
+    $("dz-gurus").onclick = (e) => { const b = e.target.closest("[data-gp]"); if (b) gpOpen(Number(b.dataset.gp)); };
     const T = r.tally || {};
     const old = n && r.dossier_n < n;
     const sc = r.scorecard || {}, V = sc.valuation || {}, C = sc.cash || {}, P2 = sc.predictability || {}, BL = sc.balance || {}, RT = sc.returns || {};
@@ -385,9 +429,8 @@
       <p class="gline">${esc(r.headline)}</p>
       <div class="gtally"><span>○ 맞음 <b>${T["○"] ?? 0}</b></span><span>△ 일부 <b>${T["△"] ?? 0}</b></span><span>✕ 어긋남 <b>${T["✕"] ?? 0}</b></span><span>? 자료 부족 <b>${T["?"] ?? 0}</b></span></div>
       <div class="gactual"><b class="tiny">${esc(G.name)}이(가) 이 회사에 실제로 한 일</b><div class="md">${md(r.actual)}</div></div>
-      <div class="tscroll"><table class="ftable gcheck" data-nofold><thead><tr><th></th><th>원칙</th><th>이 회사는</th></tr></thead><tbody>
-        ${r.checklist.map(c => `<tr><td class="g ${GCLS[c.grade] ?? ""}">${esc(c.grade)}</td><td><b>${esc(c.title)}</b><span class="gwhat">${esc(c.what ?? "")}</span></td><td>${inline(esc(c.why))}</td></tr>`).join("")}
-      </tbody></table></div>
+      <b class="tiny">원칙 ${r.checklist.length}개 — 누르면 판정 · 원칙의 뜻 · 이 회사는</b>
+      ${gpListHtml(r.checklist)}
       ${(r.scenarios || []).length ? `<b class="tiny">값 매기기 — 기준 주당 값 × (1 + 성장률)^년 × 그때 배수 → 지금 주가에서의 연 수익률 (배당 빼고, 계산은 프로그램). 기간 = 기준 값 시점까지(예: 다음 회계연도 끝) + 키우는 햇수</b>
       <div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>시나리오</th><th>기준</th><th class="num">기준 값</th><th class="num">성장/년</th><th class="num">기간(년)</th><th class="num">그때 배수</th><th class="num">그때 주가</th><th class="num">지금 주가</th><th class="num">연 수익률</th><th>가정의 이유</th></tr></thead><tbody>
         ${r.scenarios.map(s => `<tr><td><b>${esc(s.name)}</b></td><td class="tiny">${esc(BASIS[s.basis] ?? s.basis)}</td><td class="num">$${(+s.base).toFixed(2)}</td><td class="num">${s.growth}%</td><td class="num">${s.total_years ?? s.years}${s.lead_years ? `<span class="tiny"> (${s.lead_years}+${s.years})</span>` : ""}</td><td class="num">${s.exit_pe}배</td>

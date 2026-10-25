@@ -224,6 +224,7 @@
     if (el._yt) { el._yt.load(); return el._yt; }
     const all = !area;
     let fArea = area || "", q = "", items = [], openId = null, timer = null;
+    let fChan = "";        // v41 고른 채널 ("" = 모든 채널)
     const picks = {};      // 카드마다 고른 렌즈 탭
     const areaOpts = (def) => ["자동", ...AREAS].map(a => `<option value="${a}"${a === def ? " selected" : ""}>${a === "자동" ? "자동 (영상을 보고 닿는 분야마다)" : `${a} + 자동`}</option>`).join("");
     el.innerHTML = `
@@ -288,14 +289,18 @@
           <input type="search" class="ytq" placeholder="제목·요약·내용에서 찾기">
           <span class="tiny ytcount"></span>
         </div>
-        <div class="ytlist"></div>
+        <div class="filters ytchans" role="group" aria-label="채널" hidden></div>
+        <div class="ytchpane">
+          <div class="ytchhead" hidden></div>
+          <div class="ytlist"></div>
+        </div>
       </div>`;
     const $ = (sel) => el.querySelector(sel);
 
     async function load() {
       clearTimeout(timer);
       let d;
-      try { d = await api(`${BASE}?${new URLSearchParams({ area: fArea, q })}`); }
+      try { d = await api(`${BASE}?${new URLSearchParams({ area: fArea, q, channel: fChan })}`); }
       catch (err) { $(".ytlist").innerHTML = `<p class="error">${esc(err.message)}</p>`; return; }
       items = d.items;
       if (!d.ready) $(".ytmsg").innerHTML = `<span class="error">${esc(d.why)}</span>`;
@@ -304,6 +309,7 @@
         $(".ytareas").innerHTML = [["", "전체"], ...AREAS.map(a => [a, `${a} ${n[a] || 0}`])]
           .map(([v, l]) => `<button type="button" data-area="${esc(v)}" aria-pressed="${v === fArea}">${esc(l)}</button>`).join("");
       }
+      drawChans(d.channels || []);
       const sh = d.share;   // v32: 하루 몫(무료 Gemini 영상 8시간)을 카드뉴스·금융·보험이 반씩
       $(".ytcount").textContent = `${items.length}개` + (sh?.caps ? ` · 오늘 본 영상 ${Math.round(sh.total_used)}/${Math.round(sh.daily)}분 — `
         + AREAS.filter(a => sh.caps[a] > 0 || sh.used[a] > 0).map(a => `${a} ${Math.round(sh.used[a])}/${Math.round(sh.caps[a])}`).join(" · ") : "");
@@ -311,6 +317,7 @@
       const list = $(".ytlist");
       const oldBody = openId ? list.querySelector(`.ytcard[data-id="${openId}"] .ytbody`) : null;   // 펼쳐 읽던 요약은 옮겨 붙임
       const redrawn = keepUI(list, items.length ? items.map(r => cardHtml(r, r.id === openId, fArea)).join("")
+        : fChan ? `<p class="tiny">이 칸에는 '${esc(fChan)}' 채널 영상이 없습니다${q ? " (찾는 말과 맞는 것이 없음)" : ""}.</p>`
         : `<p class="tiny">아직 ${fArea ? `${esc(fArea)} 렌즈가 있는 ` : ""}영상이 없습니다. 위에 주소를 넣고 [요약하기].${!all && fArea ? " 다른 분야로 요약한 영상은 '다른 분야 요약도 보기'를 켜면 보입니다." : ""}</p>`);
       if (redrawn && oldBody && oldBody.innerHTML) {
         const nb = list.querySelector(`.ytcard[data-id="${openId}"] .ytbody`);
@@ -318,6 +325,26 @@
       }
       if (openId && items.some(r => r.id === openId)) openDetail(openId, false);
       schedule(d.busy);
+    }
+
+    // ---- v41 채널 고르기 (병철 2026-10-25): 채널을 고르면 그 채널 영상 요약만 따로 한 구획에
+    function drawChans(ch) {
+      if (fChan && !ch.some(c => c.channel === fChan)) ch = [{ channel: fChan, n: 0 }, ...ch];
+      const bar = $(".ytchans"), head = $(".ytchhead");
+      bar.hidden = !ch.length;
+      const total = ch.reduce((t, c) => t + c.n, 0);
+      keepUI(bar, `<span class="tiny ytchlbl">채널</span>`
+        + `<button type="button" data-chan="" aria-pressed="${!fChan}">모든 채널 ${total}</button>`
+        + ch.map(c => `<button type="button" data-chan="${esc(c.channel)}" aria-pressed="${c.channel === fChan}">${esc(c.channel)} ${c.n}</button>`).join(""));
+      head.hidden = !fChan;
+      $(".ytchpane").classList.toggle("bychan", !!fChan);
+      if (fChan) keepUI(head, `<b>${esc(fChan)}</b> <span class="tiny">이 채널 영상 요약 ${items.length}편${q ? " (찾는 말로 거름)" : ""}</span>
+        <button type="button" class="mini" data-chan="">모든 채널로</button>`);
+    }
+    function pickChan(e) {
+      const b = e.target.closest("[data-chan]"); if (!b) return;
+      if (b.dataset.chan === fChan) return;
+      fChan = b.dataset.chan; openId = null; load();
     }
 
     // v32.8 '오늘 본 영상 시간 표시도 지속적으로': 일이 돌 때 6초, 한가할 때도 30초마다 새로 받음(목록은 keepUI 라 같으면 안 건드림).
@@ -548,6 +575,8 @@
     $(".ytbquota").addEventListener("change", () => { bEdit = true; });
     $(".ytbrows").addEventListener("change", (e) => { if (e.target.classList.contains("ytbsub")) bEdit = true; });
     $(".yturl").addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
+    $(".ytchans").addEventListener("click", pickChan);
+    $(".ytchhead").addEventListener("click", pickChan);
     let qt = null;
     $(".ytq").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(() => { q = $(".ytq").value.trim(); load(); }, 300); });
     if (!all) $(".ytallareas").addEventListener("change", (e) => { fArea = e.target.checked ? "" : area; load(); });

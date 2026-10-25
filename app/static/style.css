@@ -1435,3 +1435,34 @@ button.ytchip.chdz { cursor: pointer; border: 1px solid var(--pine); }
 .dzvid p { margin: 6px 0; line-height: 1.6; }
 .dzvid ul { margin: 4px 0 4px 18px; padding: 0; }
 .dzv1, .dzvme { font-size: 13px; }
+
+/* v41 유튜브 채널 고르기 — 고른 채널은 한 구획으로 */
+.ytchans { margin: 6px 0 2px; }
+.ytchans .ytchlbl { margin-right: 2px; }
+.ytchpane.bychan { border: 1px solid var(--line); border-left: 3px solid var(--ink); border-radius: 5px; padding: 8px 10px; margin-top: 6px; background: var(--sunk); }
+.ytchhead { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-bottom: 8px; }
+.ytchhead b { font-size: 14px; }
+.ytchhead .mini { margin-left: auto; }
+
+/* v41 구루의 눈 — 원칙 목록 + 팝업 */
+.dzguru .gprin { display: grid; gap: 4px; margin: 6px 0 12px; }
+.dzguru .gpitem { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 7px 10px;
+  border: 1px solid var(--line); border-radius: 5px; background: var(--card); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
+.dzguru button.gpitem:hover { border-color: var(--ink); background: var(--sunk); }
+.dzguru .gpitem b { flex: 1; font-weight: 600; }
+.dzguru .gpitem .gpmore { color: var(--muted); white-space: nowrap; }
+.dzguru details.gpitem { display: block; }
+.dzguru details.gpitem summary { display: flex; gap: 10px; align-items: center; cursor: pointer; }
+.dzguru details.gpitem .gpbody { padding: 6px 0 2px 28px; }
+.dzguru .gpitem .g, .gpop .g { font-size: 17px; font-weight: 700; width: 18px; text-align: center; }
+.g.ok, .gplbl.ok { color: var(--pine); } .g.mid, .gplbl.mid { color: var(--gold); } .g.no, .gplbl.no { color: var(--clay); } .g.unk, .gplbl.unk { color: var(--muted); }
+.gdialog { max-width: min(680px, 94vw); }
+.gpop { padding: 16px 18px; }
+.gpop .gphead { display: flex; align-items: center; gap: 8px; }
+.gpop .gphead .g { font-size: 24px; width: auto; }
+.gpop .gphead .gplbl { font-weight: 700; font-size: 14px; }
+.gpop .gphead [data-close] { margin-left: auto; }
+.gpop h3 { margin: 10px 0 8px; font-size: 17px; }
+.gpop .gpsec { margin: 10px 0; padding: 8px 10px; border-left: 3px solid var(--line); background: var(--sunk); line-height: 1.6; }
+.gpop .gpsec p { margin: 4px 0 0; }
+.gpop .gpnav { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px; }

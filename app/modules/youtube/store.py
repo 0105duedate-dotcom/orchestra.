@@ -1152,12 +1152,19 @@ def get(nid: int, full: bool = True) -> dict:
     return out
 
 
-def listing(area: Optional[str] = None, q: Optional[str] = None, ticker: Optional[str] = None, limit: int = 60) -> dict:
+def listing(area: Optional[str] = None, q: Optional[str] = None, ticker: Optional[str] = None, limit: int = 60,
+            channel: Optional[str] = None) -> dict:
     from app.modules.youtube import lenses as L
     L._conn()
     where, params = [], []
     if area:   # 그 분야가 주 분야이거나 그 분야 렌즈가 있는 영상 (한 영상이 여러 탭에 나옴)
         where.append("(area = ? OR EXISTS (SELECT 1 FROM yt_lenses l WHERE l.note_id = yt_notes.id AND l.area = ?))"); params += [area, area]
+    # v41 채널 고르기 (병철 2026-10-25): 이 칸(분야)에 든 영상의 채널마다 편수 — 고르면 그 채널 영상만
+    chans = [{"channel": r["channel"], "n": r["n"]} for r in _q(
+        "SELECT channel, COUNT(*) AS n FROM yt_notes WHERE channel IS NOT NULL AND channel != ''"
+        + (" AND " + " AND ".join(where) if where else "") + " GROUP BY channel ORDER BY n DESC, channel", tuple(params))]
+    if channel:
+        where.append("channel = ?"); params.append(channel)
     if q:
         where.append("(title LIKE ? OR title_ko LIKE ? OR one_line LIKE ? OR summary LIKE ? OR data LIKE ? OR note LIKE ? OR channel LIKE ?)")
         params += [f"%{q}%"] * 7
@@ -1173,7 +1180,7 @@ def listing(area: Optional[str] = None, q: Optional[str] = None, ticker: Optiona
         x["lenses"] = L.brief_of_note(r["id"])
         items.append(x)
     busy = any(r["state"] in ("대기", "도는 중") or any(l["state"] in ("대기", "도는 중") for l in r["lenses"]) for r in items)
-    return {"items": items, "areas": AREAS, "counts": counts, "ready": ok, "why": why, "busy": busy, "share": share_used()}
+    return {"items": items, "areas": AREAS, "counts": counts, "ready": ok, "why": why, "busy": busy, "share": share_used(), "channels": chans}
 
 
 def set_note(nid: int, note: Optional[str] = None, area: Optional[str] = None) -> dict:

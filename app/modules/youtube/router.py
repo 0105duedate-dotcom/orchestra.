@@ -87,8 +87,8 @@ def text_models(probe: bool = False):
 
 
 @router.get("")
-def list_notes(area: str = "", q: str = "", ticker: str = "", limit: int = Query(60, ge=1, le=300)):
-    out = _g(store.listing, area or None, q or None, ticker or None, limit)
+def list_notes(area: str = "", q: str = "", ticker: str = "", limit: int = Query(60, ge=1, le=300), channel: str = ""):
+    out = _g(store.listing, area or None, q or None, ticker or None, limit, channel or None)
     out["worker"] = dict(worker.STATE)
     return out
 
