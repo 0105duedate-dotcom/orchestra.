@@ -639,6 +639,21 @@ table.ftable tr.dzme td { font-weight: 700; background: var(--sunk); }
 .dzdelta { margin: 8px 0 0; padding: 6px 10px; border-left: 3px solid var(--gold); background: var(--sunk); font-size: 12.5px; }
 .dzsrc { margin-top: 8px; }
 .dzsrc summary { cursor: pointer; }
+.dzguru .dzgurutabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.dzguru .dzgurutabs button.on { background: var(--ink); color: var(--card); }
+.dzguru .ghead { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin: 6px 0; }
+.dzguru .ghead b { font-size: 15px; }
+.dzguru .gline { font-size: 14px; margin: 6px 0; padding: 8px 10px; border-left: 3px solid var(--pine); background: var(--sunk); }
+.dzguru .gtally { display: flex; gap: 10px; font-size: 13px; }
+.dzguru .gtally span b { font-size: 15px; }
+.dzguru .gactual { margin: 8px 0; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 6px; }
+.dzguru .gcheck td.g { font-size: 18px; text-align: center; width: 36px; font-weight: 700; }
+.dzguru .gcheck td.g.ok { color: var(--pine); } .dzguru .gcheck td.g.mid { color: var(--gold); } .dzguru .gcheck td.g.no { color: var(--clay); } .dzguru .gcheck td.g.unk { color: var(--muted); }
+.dzguru .gcheck td { vertical-align: top; }
+.dzguru .gcheck .gwhat { display: block; color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+.dzguru .gret.hi { color: var(--pine); font-weight: 700; } .dzguru .gret.lo { color: var(--clay); }
+.dzguru details.glens { margin-top: 8px; }
+.dzguru details.glens summary { cursor: pointer; }
 .dzsrc ol { font-size: 12px; line-height: 1.6; padding-left: 20px; margin: 4px 0 0; }
 .md { font-size: 14px; line-height: 1.75; max-width: 78ch; }
 .md h4 { font-size: 14px; margin: 16px 0 4px; color: var(--pine); }

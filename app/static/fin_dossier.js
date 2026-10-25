@@ -119,6 +119,7 @@
 
     for (const id of ["dz-sumpanel", "dz-toc"]) $(id).hidden = !v;
     for (const k of ["dz-numbers", "dz-valuation"]) document.querySelector(`[data-fold="${k}"]`).hidden = !v?.facts?.financials;
+    document.querySelector('[data-fold="dz-gurus"]').hidden = !v;
     if (!v) { $("dz-sections").innerHTML = ""; drawRelations(d.ticker); window.ytCharts?.mountDossier($("dz-ytcharts"), d.ticker); return; }
 
     $("dz-summary").innerHTML = v.summary ? md(v.summary)
@@ -130,9 +131,10 @@
       const x = v.sections[s.key];
       const tag = !x ? "없음" : x.carried ? "그대로" : "새로";
       return `<button type="button" data-go="${s.key}" class="${!x ? "none" : x.carried ? "carried" : ""}" title="${tag === "그대로" ? "지난 판 그대로" : tag === "새로" ? "이번 판에 새로 씀" : "아직 안 씀"}">${i + 1}. ${esc(s.title)}</button>`;
-    }).join("");
+    }).join("") + `<button type="button" data-go="gurus">구루의 눈</button>`;
     if (v.facts?.financials) { drawNumbers(v.facts.financials); drawValuation(v.facts.valuation); }
     drawSections(v, d.section_order);
+    drawGurus(d.ticker, v.state === "완성" ? v.n : null);
     drawRelations(d.ticker);
     window.ytCharts?.mountDossier($("dz-ytcharts"), d.ticker);   // v35 유튜브 장표
   }
@@ -316,6 +318,70 @@
     }).join("");
   }
 
+  // ---- v39 구루의 눈: 유명 투자자 기준 평가 (우선 빌 애크먼)
+  let guruKey = null;
+  const GCLS = { "○": "ok", "△": "mid", "✕": "no", "?": "unk" };
+  const BASIS = { eps_next_fy: "다음 회계연도 EPS 컨센서스", eps_ttm: "최근 1년 EPS", fcf_per_share: "주당 잉여현금흐름", fcf_after_sbc_per_share: "주당 FCF(주식보상 뺌)" };
+  async function drawGurus(t, n) {
+    let g;
+    try { g = await api(`/dossiers/${encodeURIComponent(t)}/gurus${n ? `?n=${n}` : ""}`); }
+    catch (e) { $("dz-gurus").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    const items = g.items || [];
+    if (!items.find(x => x.guru.key === guruKey)) guruKey = (items.find(x => x.review) || items[0])?.guru.key;
+    $("dz-guruinfo").textContent = `${items.filter(x => x.review).length}/${items.length}명 평가`;
+    $("dz-gurutabs").innerHTML = items.length > 1 ? items.map(x => `<button type="button" class="mini${x.guru.key === guruKey ? " on" : ""}" data-guru="${esc(x.guru.key)}">${esc(x.guru.name)}${x.review ? "" : " (아직)"}</button>`).join("") : "";
+    $("dz-gurutabs").onclick = (e) => { const b = e.target.closest("[data-guru]"); if (b) { guruKey = b.dataset.guru; drawGurus(t, n); } };
+    const it = items.find(x => x.guru.key === guruKey);
+    if (!it) { $("dz-gurus").innerHTML = ""; return; }
+    const G = it.guru, r = it.review;
+    const lensHtml = `<details class="glens"><summary class="tiny">${esc(G.name)}의 방식 — 원칙·값 매기기·파는 이유·출처</summary>
+      <div class="md"><p>${esc(G.about)}</p><h4>값 매기는 방식</h4><p>${esc(G.valuation_how)}</p>
+      <h4>파는 이유 (실제 사례)</h4><ul>${G.sells.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+      <h4>피하는 것</h4><ul>${G.avoids.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>
+      <ol class="tiny">${G.sources.map(x => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a> ${esc(x.date ?? "")}</li>`).join("")}</ol></details>`;
+    if (!r) {
+      $("dz-gurus").innerHTML = `<div class="ghead"><b>${esc(G.name)}</b><span class="tiny">${esc(G.fund)} · ${esc(G.style)}</span></div>
+        <p class="tiny">아직 이 회사의 ${esc(G.name)} 평가가 없습니다 — 다음 정기 작업(심층 분석 갱신) 때 Claude 가 씁니다.</p>${lensHtml}`;
+      return;
+    }
+    const T = r.tally || {};
+    const old = n && r.dossier_n < n;
+    const sc = r.scorecard || {}, V = sc.valuation || {}, C = sc.cash || {}, P2 = sc.predictability || {}, BL = sc.balance || {}, RT = sc.returns || {};
+    const hurdle = 15;
+    $("dz-gurus").innerHTML = `
+      <div class="ghead"><b>${esc(G.name)}</b><span class="tiny">${esc(G.fund)}</span>
+        <span class="badge">${esc(r.holding)}</span><span class="badge ok">${r.dossier_n}판 기준</span>
+        ${old ? `<span class="badge s-후보">지금 보는 ${n}판보다 앞선 판 기준 — 다음 정기 작업 때 새로</span>` : ""}
+        <span class="tiny">${esc((r.updated_at || "").slice(0, 16))}</span></div>
+      <p class="gline">${esc(r.headline)}</p>
+      <div class="gtally"><span>○ 맞음 <b>${T["○"] ?? 0}</b></span><span>△ 일부 <b>${T["△"] ?? 0}</b></span><span>✕ 어긋남 <b>${T["✕"] ?? 0}</b></span><span>? 자료 부족 <b>${T["?"] ?? 0}</b></span></div>
+      <div class="gactual"><b class="tiny">${esc(G.name)}이(가) 이 회사에 실제로 한 일</b><div class="md">${md(r.actual)}</div></div>
+      <div class="tscroll"><table class="ftable gcheck" data-nofold><thead><tr><th></th><th>원칙</th><th>이 회사는</th></tr></thead><tbody>
+        ${r.checklist.map(c => `<tr><td class="g ${GCLS[c.grade] ?? ""}">${esc(c.grade)}</td><td><b>${esc(c.title)}</b><span class="gwhat">${esc(c.what ?? "")}</span></td><td>${inline(esc(c.why))}</td></tr>`).join("")}
+      </tbody></table></div>
+      ${(r.scenarios || []).length ? `<b class="tiny">값 매기기 — 기준 주당 값 × (1 + 성장률)^년 × 그때 배수 → 지금 주가에서의 연 수익률 (배당 빼고, 계산은 프로그램)</b>
+      <div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>시나리오</th><th>기준</th><th class="num">기준 값</th><th class="num">성장/년</th><th class="num">년</th><th class="num">그때 배수</th><th class="num">그때 주가</th><th class="num">지금 주가</th><th class="num">연 수익률</th><th>가정의 이유</th></tr></thead><tbody>
+        ${r.scenarios.map(s => `<tr><td><b>${esc(s.name)}</b></td><td class="tiny">${esc(BASIS[s.basis] ?? s.basis)}</td><td class="num">$${(+s.base).toFixed(2)}</td><td class="num">${s.growth}%</td><td class="num">${s.years}</td><td class="num">${s.exit_pe}배</td>
+          <td class="num">$${(+s.price_then).toLocaleString()}</td><td class="num">${s.price_now != null ? "$" + (+s.price_now).toLocaleString() : "–"}</td>
+          <td class="num gret ${s.annual_return >= 20 ? "hi" : s.annual_return < 10 ? "lo" : ""}">${s.annual_return != null ? P(s.annual_return, true) : "–"}</td><td class="tiny">${esc(s.why)}</td></tr>`).join("")}
+      </tbody></table></div>` : ""}
+      <details class="dzsrc"><summary class="tiny">원칙에 대 본 숫자 (쓸 때 ${esc(V.price_date ?? "")} 기준)</summary>
+        <div class="tscroll"><table class="ftable" data-nofold><tbody>
+          <tr><td>분기 매출 성장(YoY)이 음수였던 횟수</td><td class="num">${P2.negative_growth_quarters ?? "–"} / ${P2.of_quarters ?? "–"}분기</td></tr>
+          <tr><td>영업이익률 흔들림(표준편차)</td><td class="num">${P2.op_margin_stdev != null ? P2.op_margin_stdev + "%p" : "–"}</td></tr>
+          <tr><td>FCF 마진 · 주식보상 뺀 FCF 마진</td><td class="num">${P(C.fcf_margin)} · ${P(C.fcf_after_sbc_margin)}</td></tr>
+          <tr><td>FCF ÷ 순이익</td><td class="num">${X(C.fcf_to_net_income, 2)}</td></tr>
+          <tr><td>투하자본이익률(근사)</td><td class="num">${P(RT.roic_approx)}</td></tr>
+          <tr><td>순현금(+) · 순부채(−)</td><td class="num">${B(BL.net_cash)}B</td></tr>
+          <tr><td>주식 수 변화 (${esc(BL.shares_change_span ?? "")})</td><td class="num">${P(BL.shares_change_pct, true)}</td></tr>
+          <tr><td>PER · 선행 PER · FCF 수익률</td><td class="num">${X(V.pe)} · ${X(V.fwd_pe)} · ${P(V.fcf_yield)}</td></tr>
+        </tbody></table></div><p class="tiny">${esc(RT.roic_note ?? "")}</p></details>
+      <details class="dzsec" open><summary><b>평가 본문</b></summary><div class="md">${md(r.body)}</div></details>
+      ${(r.sources || []).length ? `<details class="dzsrc"><summary class="tiny">자료 ${r.sources.length}개</summary><ol>${r.sources.map(x =>
+        `<li>${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)}${x.date ? ` <span class="tiny">${esc(x.date)}</span>` : ""}</li>`).join("")}</ol></details>` : ""}
+      ${lensHtml}`;
+  }
+
   // ---------------------------------------------------------------- 손으로 하는 것: 멈춤 · 동종 회사 · 지우기
   function disarmDelete() { clearTimeout(delArm); delArm = null; $("dz-del").textContent = "목록에서 지우기"; }
 
@@ -343,7 +409,7 @@
     $("dz-toc").addEventListener("click", (e) => {
       const b = e.target.closest("[data-go]"); if (!b) return;
       const el = $(`dz-s-${b.dataset.go}`); if (!el) return;
-      el.open = true; el.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (el.tagName === "DETAILS") el.open = true; el.scrollIntoView({ behavior: "smooth", block: "start" });
     });
     $("dz-open").addEventListener("click", () => $("dz-sections").querySelectorAll("details.dzsec:not(.none)").forEach(d => { d.open = true; }));
     $("dz-close").addEventListener("click", () => $("dz-sections").querySelectorAll("details.dzsec").forEach(d => { d.open = false; }));

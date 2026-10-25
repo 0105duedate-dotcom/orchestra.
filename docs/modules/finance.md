@@ -194,6 +194,20 @@
     ② 1년치(TTM)가 없으면 EV 가 시가총액과 같던 것 → 최근 분기 말 잔액으로 ③ TTM 없을 때 valuation.run_rate(최근 분기 × 4: PSR·EV/EBITDA, 화면에 '연환산' 줄)
     ④ 실적 표에 지난해 분기가 없으면 같은 서류의 비교 기간 값으로 YoY(yoy_from) ⑤ ETF 자료의 이름 'n/a' 는 이름으로 안 씀(store.company_names·_save_universe)
     ⑥ 새로 등록한 회사는 연간 컨센서스가 없어 선행 PER 이 비던 것 → dossier.ensure_consensus(facts 때, 없으면 Alpha Vantage 최대 3번, 같은 날 두 번 안 부름)
+  - 구루의 눈 v39(병철 요청 2026-10-25 '매수하려는 종목을 다른 구루들은 어떻게 평가하는지, 가치를 부여하는 방식·종목을 고르는 원칙을 찾아 심층분석에 덧붙이는 기능 —
+    우선 빌 애크먼 방식으로, 지금까지 한 것과 앞으로 할 종목분석에', gurus.py · 표 fin_guru_reviews(모듈이 CREATE IF NOT EXISTS) · 화면 fin_dossier.js drawGurus):
+    GURUS[키] = 이름·펀드·스타일·about·principles(키·제목·what=그 사람의 말과 사례·check=무엇으로 대 보나)·valuation(how·years 4·exit_pe_ref 20·hurdles 15/20)·sells·avoids·sources.
+    애크먼 원칙 9개: simple 단순·예측 가능 / fcf 잉여현금흐름 / moat 지배적 지위·진입 장벽 / roic 자본 수익률·재투자 적음 / extrinsic 바깥 위험 / balance 재무 상태 /
+    management 경영진·지배구조 / valuation 기대 수익률 / catalyst 싼 이유를 고칠 수 있나. 출처: Pershing Square Holdco DRS/A 'Our Core Investment Strategy',
+    PSH 2025 연차 보고서(산 배수·기대 EPS 성장·'연 20~30%+'·힐튼 매도 이유), 2012 Big Think 강연, 2025-05-22 투자자 통화(아마존), 13F Q2 2026.
+    한 평가 = 회사 × 구루 × 가장 최근 완성 판(UNIQUE ticker·guru·dossier_n): headline(대조 결과 한 줄) · actual(그 구루가 실제로 한 일 — 13F·서한·발언, 날짜) ·
+    holding(보유 중/판 적 있음/보유·발언 없음/발언만 있음) · checklist(원칙마다 ○△✕? + 이유 30자+) · scenarios(기준 주당 값 eps_next_fy·eps_ttm·fcf_per_share·
+    fcf_after_sbc_per_share × (1+g)^년 × 출구 배수 → 연 수익률, 계산은 run_scenarios, 애크먼은 2개 이상) · body 600자+ · sources · scorecard(쓸 때 숫자 스냅숏).
+    scorecard = 예측 가능성(YoY 음수 횟수·영업이익률 표준편차) · 현금(FCF·FCF÷순이익·주식보상 뺀 FCF) · 투하자본이익률 근사 · 순현금·순부채÷EBITDA·주식 수 변화 · 밸류에이션.
+    hurdle_growth = 출구 20배로 연 15%·20%를 내려면 필요한 연 성장률. 거절: 원칙 빠짐 · 사라·팔라 말 · 미루는 말('찾지 못'은 사실이라 허용).
+    plan = 완성 판에 평가가 없거나 지난 판 기준이면 due → dossier_plan.guru_due, finish_dossier_version.guru_next(판이 끝나면 바로 이어 씀).
+    정기 작업 '기업 심층 분석 갱신(실적 뒤)'·'대화창 우편함'이 이어서 씀. API GET /dossiers/{t}/gurus?n · MCP guru_plan, guru_facts, save_guru_review, get_guru_review.
+    구루 추가 = GURUS 에 한 항목(GuruKey Literal 도 늘림) — 화면 탭·계획이 따라옴.
   - 혁신 가중치 변경도 화면에서만, 근거 필수 → byeong 결정 note
   - MCP: finance_status, refresh_finance, list_finance_series, macro_lead_lag(_table), company_quarters, company_reports, verify_company, add_finance_company,
     add_guidance, sector_strength, add_edge_candidate(항상 후보, why 필수), update_edge_candidate, set_pair_summary, company_relations, list_edges,

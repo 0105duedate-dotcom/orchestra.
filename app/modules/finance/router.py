@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.core import memory
-from app.modules.finance import analysis, collect, corr_daily, dossier, macro_brief, markets, optimizer, portfolio, scheduler, store
+from app.modules.finance import analysis, collect, corr_daily, dossier, gurus, macro_brief, markets, optimizer, portfolio, scheduler, store
 
 router = APIRouter(prefix="/api/finance", tags=["금융"])
 
@@ -274,6 +274,12 @@ def dossiers():
 @router.get("/dossiers/{ticker}")
 def dossier_one(ticker: str, n: Optional[int] = Query(None, ge=1)):
     return _guard(dossier.get_dossier, ticker, n)
+
+
+@router.get("/dossiers/{ticker}/gurus")
+def dossier_gurus(ticker: str, n: Optional[int] = Query(None, ge=1)):
+    """v39 구루의 눈: 이 회사(이 판까지)의 구루 평가."""
+    return _guard(gurus.for_dossier, ticker, n)
 
 
 class DossierPatch(BaseModel):

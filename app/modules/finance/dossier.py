@@ -670,7 +670,14 @@ def finish_version(ticker: str, summary: str, changes: Optional[str] = None) -> 
     finally:
         conn.close()
     told = announce_finished(t, v["n"], summary)
-    return {"ticker": t, "n": v["n"], "state": "완성", "rewritten": [k for k in SECTION_KEYS if not have[k]["carried"]], "announced": told}
+    out = {"ticker": t, "n": v["n"], "state": "완성", "rewritten": [k for k in SECTION_KEYS if not have[k]["carried"]], "announced": told}
+    try:   # v39 구루의 눈: 판이 끝나면 바로 이어서 구루 평가를 쓴다 (병철 2026-10-25 '앞으로 할 종목분석에도')
+        from app.modules.finance import gurus
+        out["guru_next"] = {"due": [d for d in gurus.plan()["due"] if d["ticker"] == t],
+                            "do": "이어서 구루마다 guru_facts(ticker, guru) → save_guru_review — 심층 분석 화면 '구루의 눈'에 붙는다"}
+    except Exception:   # noqa: BLE001
+        pass
+    return out
 
 
 def announce_finished(t: str, n: int, summary: str) -> list[int]:
@@ -734,4 +741,10 @@ def plan() -> dict:
         else:
             nxt = _q("SELECT MIN(announce_date) AS d FROM fin_estimates WHERE ticker = ? AND horizon = '분기' AND announce_date >= date('now')", (t,))
             waiting.append({**item, "next_announce": nxt[0]["d"] if nxt else None})
-    return {"due": due, "waiting": waiting, "sections": [{"key": k, "title": t2, "what": g} for k, t2, g in SECTIONS], "rules": RULES}
+    try:   # v39: 구루 평가가 없거나 지난 판 기준인 회사 (판을 새로 쓰지 않는 날에도 채움)
+        from app.modules.finance import gurus
+        guru_due = gurus.plan()["due"]
+    except Exception as e:   # noqa: BLE001
+        guru_due = [{"error": str(e)}]
+    return {"due": due, "waiting": waiting, "guru_due": guru_due,
+            "sections": [{"key": k, "title": t2, "what": g} for k, t2, g in SECTIONS], "rules": RULES}

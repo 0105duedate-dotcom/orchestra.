@@ -23,6 +23,7 @@ from app.core import authors, memory  # noqa: E402
 from app.core.db import init_db  # noqa: E402
 from app.modules.finance import collect as fin_collect  # noqa: E402
 from app.modules.finance import dossier as fin_dossier  # noqa: E402
+from app.modules.finance import gurus as fin_gurus  # noqa: E402
 from app.modules.finance import markets as fin_mk  # noqa: E402
 from app.modules.finance import portfolio as fin_pf  # noqa: E402
 from app.modules.finance import scheduler as fin_scheduler  # noqa: E402
@@ -94,6 +95,8 @@ mcp = MCPServer(
         "금융 심층 분석: 병철이 채팅에서 '○○ 심층 분석해줘'라고 할 때만 add_dossier → dossier_facts → start_dossier_version → "
         "(공시·실적 통화·애널리스트 보고서·기사를 충분히 읽고) save_dossier_section × 9 → finish_dossier_version. "
         "실적 뒤 갱신은 dossier_plan 이 알려 준다. 투자 판단(사라·팔라)은 쓰지 않는다. "
+        "구루의 눈(v39): 판을 끝내면(finish_dossier_version 의 guru_next) 이어서 guru_facts → 그 구루(우선 빌 애크먼)의 실제 보유·발언을 13F·서한·통화로 찾고 → "
+        "save_guru_review(원칙별 ○△✕?·값 매기기 시나리오). 밀린 것은 guru_plan(= dossier_plan.guru_due). "
         "오케스트라 대화창에서 넘어온 조사는 우편함(mailbox_plan → claim_mailbox → answer_mailbox)으로 처리하고 답은 같은 대화에 달린다. "
         "판단 사슬(v18): 수집·제안하기 전에 judgment_plan(분야)로 병철의 지난 결정에서 배우고(to_review → 규칙 → mark_judgment_reviewed), "
         "rethink 부터 다시 판단한다. 새 수집은 분야마다 2~4건만, 모든 수집·제안에 judgment(권고·확신·이유 단계)를 붙인다. "
@@ -1503,6 +1506,75 @@ def get_dossier(
                              "sources": s["sources"]} for k, s in v["sections"].items()}}
     return {k: d[k] for k in ("ticker", "name", "status", "note", "peers", "latest_report")} | {
         "versions": [{k: x[k] for k in ("n", "trigger", "state", "as_of_period", "finished_at")} for x in d["versions"]], "version": v}
+
+
+# ---- 구루의 눈 (v39, 병철 요청 2026-10-25): 심층 분석에 '유명 투자자 기준' 평가를 덧붙인다. 우선 빌 애크먼.
+
+GuruKey = Literal["ackman"]
+
+
+class GuruCheck(BaseModel):
+    key: str = Field(description="원칙 키 (guru_facts.checklist_keys — 애크먼: simple, fcf, moat, roic, extrinsic, balance, management, valuation, catalyst)")
+    grade: Literal["○", "△", "✕", "?"] = Field(description="○ 맞음 · △ 일부만 · ✕ 어긋남 · ? 판단할 자료 부족(이유에 무엇을 찾아봤나)")
+    why: str = Field(min_length=30, description="그 구루의 기준(말·사례) + 이 회사 숫자(scorecard·심층 분석)를 이어서, 쉬운 말로 2~4문장")
+
+
+class GuruScenario(BaseModel):
+    name: str = Field(description="보수적 · 기본 · 낙관 등")
+    basis: Literal["eps_next_fy", "eps_ttm", "fcf_per_share", "fcf_after_sbc_per_share"] = Field(
+        default="eps_next_fy", description="기준 주당 값 — scorecard.valuation 의 값을 프로그램이 넣는다 (적자면 FCF 쪽, 둘 다 없으면 base 에 직접)")
+    base: Optional[float] = Field(default=None, description="기준 값을 직접 줄 때만 (달러/주, 이유를 why 에)")
+    growth: float = Field(description="기준 값이 해마다 커지는 비율 % (자사주로 줄어드는 주식 수 포함)")
+    years: int = Field(default=4, ge=1, le=10, description="몇 년 뒤 (애크먼은 보통 3~5년)")
+    exit_pe: float = Field(description="그때 받을 배수 (PER 또는 주가÷FCF)")
+    why: str = Field(min_length=20, description="성장률·배수를 이렇게 잡은 이유 (가이던스·컨센서스·과거 범위·그 구루가 산 배수)")
+
+
+@mcp.tool()
+def guru_plan(guru: Annotated[Optional[GuruKey], Field(description="비우면 모든 구루")] = None) -> dict:
+    """구루 평가를 써야 할 곳: 심층 분석 회사마다 가장 최근 완성 판에 그 구루의 평가가 없으면 due (새 판이 나오면 다시 due).
+    done = 이미 쓴 평가 한 줄. rules = 지킬 것. dossier_plan 의 guru_due 와 같다."""
+    return _fin(fin_gurus.plan, guru)
+
+
+@mcp.tool()
+def guru_facts(
+    ticker: Annotated[str, Field(description="티커 (완성된 심층 분석 판이 있어야 함)")],
+    guru: Annotated[GuruKey, Field(description="구루")] = "ackman",
+) -> dict:
+    """구루 평가를 쓰기 전에 읽는 것: guru(원칙·값 매기는 방식·파는 이유·피하는 것·출처), dossier(최근 완성 판의 요약과 사업·해자·업종·경영진·리스크·
+    밸류에이션 칸), scorecard(원칙에 대 볼 숫자 — 예측 가능성·현금·자본 수익률·재무 상태·밸류에이션), hurdle_growth(그 구루의 기준 수익률을 내려면
+    이익이 해마다 몇 % 커야 하나), previous(지난 평가), rules. 그 뒤 13F·주주 서한·투자자 통화·인터뷰·X 글에서 그 구루가 이 회사에 실제로 한 일을 찾는다."""
+    return _fin(fin_gurus.facts, ticker, guru)
+
+
+@mcp.tool()
+def save_guru_review(
+    ticker: Annotated[str, Field(description="티커")],
+    guru: Annotated[GuruKey, Field(description="구루")],
+    headline: Annotated[str, Field(min_length=10, description="한 줄 — 판단이 아니라 대조 결과 (예: '9개 중 ○5 △3 ✕1 — 사업은 맞지만 가격이 기준에 못 미침')")],
+    actual: Annotated[str, Field(min_length=60, description="그 구루가 이 회사에 실제로 한 일 (마크다운): 보유·매수·매도(13F 기준 분기, 주식 수·비중), "
+                                                            "발언(날짜·자리·요지). 없으면 '보유·발언 없음'과 찾아본 곳")],
+    holding: Annotated[Literal["보유 중", "판 적 있음", "보유·발언 없음", "발언만 있음"], Field(description="지금 상태")],
+    checklist: Annotated[list[GuruCheck], Field(description="원칙마다 하나씩 모두")],
+    scenarios: Annotated[list[GuruScenario], Field(description="그 구루식 값 매기기 2~3개 — 연 수익률은 프로그램이 계산")],
+    body: Annotated[str, Field(min_length=600, description="본문 마크다운: 먼저 알아 둘 개념 → 원칙별로 본 이 회사 → 값 매기기(시나리오 읽는 법) → "
+                                                           "그 구루라면 더 확인할 것 → 큰 그림(심층 분석 결론과 어디서 같고 다른가). 사라·팔라는 쓰지 않는다")],
+    sources: Annotated[Optional[list[DossierSource]], Field(description="쓴 자료 (13F·서한·통화·기사)")] = None,
+) -> dict:
+    """구루 평가를 저장한다 (회사 × 구루 × 가장 최근 완성 판 — 같은 판에 다시 쓰면 바뀜). 원칙이 하나라도 빠지거나, 시나리오가 2개 미만이거나,
+    사라·팔라·미루는 말이 있으면 거절. 금융 탭 ⑤ 심층 분석 화면 '구루의 눈'에 붙는다."""
+    return _fin(fin_gurus.save_review, ticker, guru, headline, actual, holding, [c.model_dump() for c in checklist], body,
+                [x.model_dump() for x in scenarios], [x.model_dump() for x in sources or []], authors.current())
+
+
+@mcp.tool()
+def get_guru_review(
+    ticker: Annotated[str, Field(description="티커")],
+    guru: Annotated[GuruKey, Field(description="구루")] = "ackman",
+) -> dict:
+    """저장된 구루 평가 (가장 최근 판). 없으면 {review: null}."""
+    return {"review": _fin(fin_gurus.get_review, ticker, guru)}
 
 
 # ---- 업데이트 적용 (병철 요청 2026-09-26): 커밋 → 서버 다시 켜기 → 데스크톱 앱 다시 켜기를 한 번에 (tools/apply_update.py)
