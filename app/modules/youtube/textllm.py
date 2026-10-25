@@ -146,7 +146,8 @@ def _try(name: str, mid: str, prompt: str, rule: str, max_tokens: int, errors: l
             sw = P.switch_reason(e.status, str(e))
             if sw:
                 M.cool(mid, sw[1], f"{sw[0]} · {str(e)[:120]}")
-            errors.append(f"{name}:{mid}: {e.status} {str(e)[:160]}" + ("#429" if e.status == 429 else ""))
+            raw = re.sub(r"\s+", " ", str(getattr(e, "raw", "") or ""))[:220]
+            errors.append(f"{name}:{mid}: {e.status} {str(e)[:120]}" + (f" [원문 {raw}]" if raw else "") + ("#429" if e.status == 429 else ""))
         except ValueError as e:
             errors.append(f"{name}:{mid}: JSON 이 아닌 답 ({str(e)[:60]})")
         except Exception as e:   # noqa: BLE001
