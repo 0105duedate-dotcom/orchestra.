@@ -36,6 +36,23 @@ def _g(fn, *a, **k):
         raise HTTPException(400, str(e))
 
 
+class BudgetIn(BaseModel):
+    total: float = Field(ge=0, le=1440)
+    areas: dict[str, float]
+    leftover: bool = True
+
+
+@router.get("/budget")
+def get_budget():
+    """v39 하루 시청 시간 배분: 분야마다 몫(분)·오늘 쓴 분."""
+    return store.share_used()
+
+
+@router.put("/budget")
+def put_budget(body: BudgetIn):
+    return _g(store.set_budget, body.total, body.areas, body.leftover)
+
+
 @router.get("")
 def list_notes(area: str = "", q: str = "", ticker: str = "", limit: int = Query(60, ge=1, le=300)):
     out = _g(store.listing, area or None, q or None, ticker or None, limit)

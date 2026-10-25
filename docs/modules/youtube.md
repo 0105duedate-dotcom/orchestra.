@@ -57,6 +57,16 @@
 - 레퍼런스 렌즈(lenses.py) 다시 씀: 카드뉴스 자료용 — core_idea, subject, explain, scenes, concepts, works(kind), links_to_find, themes, orchestra_themes, quotes, questions_left,
   image_ideas, counter, big_picture. AREA_HINT 레퍼런스도 카드뉴스 자료로. 화면 youtube.js 에 새 칸 이름·오늘 몫 표시(.ytcount).
 
+- v39 에서 바뀜 → 아래 'v39 하루 시청 시간 배분'.
+
+## v39 하루 시청 시간 배분 (병철 2026-10-25 '제미나이가 영상을 읽고 정리할 시간을 전부 금융 쪽으로, 전체 가용시간 배분을 내가 조절 — 전체 480분이면 금융·보험·영화 등 분야마다')
+- store.budget()/set_budget(total, areas, leftover): yt_meta 'budget' = {total, areas{AREAS 분야: 분}, leftover, updated_at}. 처음 값 = 전부 금융(total 은 .env ORCHESTRA_YT_DAILY_MIN, 기본 480). 저장 때 byeong 메모(stage 유튜브).
+- share_used: 오늘 done_at 요약의 duration_min 을 (주)분야에, 장표 찾기(charts scan)는 금융에. 응답 used·caps·daily·total_used·total_left·unassigned·full.
+- _share_ok(area, waiting, channel_ref, s): 전체가 남고 그 분야 몫이 0보다 크고 아직 덜 썼으면 봄. 몫 0분 분야는 안 봄(대기로 남음). leftover 켜면 21시 뒤, 몫이 남은 분야에 기다리는 영상이 없을 때 다 쓴 분야가 남은 전체를 씀.
+- '자동' 영상(판정 전)은 _channel_guess(같은 channel_ref 의 가장 흔한 분야)로, 없으면 몫이 가장 큰 분야로 짐작. share_group 은 옛 이름(이제 분야 그대로).
+- API GET/PUT /api/youtube/budget. 화면 youtube.js 구독 칸 아래 <details class=ytbudget> — 하루 전체·분야마다 막대+숫자·오늘 쓴 막대·빠르게(전부 금융/반반/고르게)·밤 나눠 쓰기·[저장](합이 전체를 넘으면 막음). .ytcount 는 분야별 오늘 쓴/몫.
+- 레퍼런스 = 영화·음악·책(카드뉴스) — 영화를 따로 나누는 분야는 없음(AREAS 그대로).
+
 ## v32.8 — 구독 목록이 비어 보이고 구독도 안 되던 문제 (2026-10-15)
 병철 '구독은 아무것도 안되있다고하는데, 정작 구독을 추가하려니 구독이 안되는데?'
 - 원인: 카드뉴스 자료 탭의 유튜브 칸은 분야 '레퍼런스'(+자동) 구독만 보여 줌. 21:15 에 네 갈래(김단테·ARBTY·알상무·위폴)를 모두 '금융'으로 바꾸자 이 칸에서 사라져 '아직 구독이 없습니다'가 됨. 같은 채널을 다시 넣으면 '이미 같은 갈래로 구독했습니다'(400) — 둘이 서로 모순처럼 보였다.

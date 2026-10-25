@@ -686,7 +686,8 @@ def claim_recheck() -> Optional[dict]:
         with c:
             rows = c.execute("SELECT * FROM yt_notes WHERE state = '완료' AND recheck_at IS NOT NULL AND recheck_at <= ? ORDER BY recheck_at LIMIT 20",
                              (_now(),)).fetchall()
-            r = next((x for x in rows if _share_ok(x["area"], {share_group(y["area"]) for y in rows})), None)   # 하루 몫 안에서만
+            sh = share_used()
+            r = next((x for x in rows if _share_ok(x["area"], {share_area(y["area"], y["channel_ref"]) for y in rows}, x["channel_ref"], sh)), None)   # 하루 몫 안에서만
             if not r:
                 return None
             c.execute("UPDATE yt_notes SET recheck_at = NULL, rechecks = rechecks + 1, updated_at = ? WHERE id = ?", (_now(), r["id"]))
@@ -731,16 +732,21 @@ def revive_late_failures() -> int:
     return n
 
 
-# ---- 하루 몫 나누기 (v32, 병철 2026-10-14 '하루 할당량의 절반은 카드뉴스 쪽으로, 나머지는 금융·보험 쪽으로')
-# Gemini 무료 키는 하루 유튜브 영상 8시간(480분)까지 본다. 그 절반씩: 카드뉴스(분야 '레퍼런스') / 금융·보험(그 밖의 분야).
-# 오늘 이미 본 영상 길이(done_at 이 오늘인 요약의 duration_min)를 무리마다 더해, 몫을 다 쓴 무리의 영상은 내일로 미룬다.
-# 밤 SHARE_LEFTOVER_HOUR(21)시 뒤에는 한쪽이 기다리는 영상이 없으면 남은 몫을 다른 쪽이 써도 됨. 몫 바꾸기 .env ORCHESTRA_YT_DAILY_MIN
-SHARE_GROUPS = ("카드뉴스", "금융·보험")
+# ---- 하루 몫 나누기
+# v32(2026-10-14): 카드뉴스(레퍼런스) 절반 / 금융·보험 절반 으로 고정.
+# v39(병철 2026-10-25 '제미나이가 영상을 볼 수 있는 시간을 전부 금융 쪽으로 돌리고, 전체 가용시간 배분을 내가 조절할 수 있게.
+#     전체 480분이 있다고 하면 금융·보험·영화 등 분야마다 영상 시청 시간을 조절하는 식으로'):
+# - 하루 전체 분(total)과 분야(AREAS)마다 몫(분)을 yt_meta 'budget' 에 저장 — 화면 유튜브 칸의 [하루 시청 시간 배분]에서 바꿈.
+#   처음 값 = 전부 금융(병철 요청). total 의 처음 값은 .env ORCHESTRA_YT_DAILY_MIN(없으면 480 = Gemini 무료 하루 8시간).
+# - 오늘 쓴 분 = 오늘 done_at 인 요약의 duration_min 을 그 영상의 (주)분야에 + 장표 찾기(charts scan)는 금융에.
+# - 영상을 고를 때(claim_next·claim_recheck·charts.claim_scan): 그 분야 몫이 남아 있고 전체도 남아 있어야 봄. 몫 0분 분야는 보지 않음(대기로 남음).
+# - '자동' 영상(아직 분야 판정 전)은 같은 구독 채널이 예전에 받은 분야로 짐작, 짐작이 안 되면 몫이 가장 큰 분야로 짐작해 그 몫이 남았을 때만 봄.
+#   본 뒤에는 실제 분야 몫에 셈.
+# - leftover(기본 켬): 밤 SHARE_LEFTOVER_HOUR(21)시 뒤, 몫이 남은 분야에 기다리는 영상이 없으면 몫을 다 쓴 다른 분야가 남은 전체 시간을 씀
+#   (몫 0분 분야는 이때도 안 봄 — '그 분야는 보지 마'로 읽음).
 SHARE_LEFTOVER_HOUR = 21
-
-
-def share_group(area: Optional[str]) -> str:
-    return "카드뉴스" if (area or "") == "레퍼런스" else "금융·보험"
+BUDGET_KEY = "budget"
+BUDGET_MAX = 1440
 
 
 def daily_minutes() -> float:
@@ -750,28 +756,119 @@ def daily_minutes() -> float:
         return 480.0
 
 
+def _meta_get(k: str):
+    c = _conn()
+    try:
+        c.execute("CREATE TABLE IF NOT EXISTS yt_meta (k TEXT PRIMARY KEY, v TEXT)")
+        r = c.execute("SELECT v FROM yt_meta WHERE k = ?", (k,)).fetchone()
+        return json.loads(r[0]) if r and r[0] else None
+    finally:
+        c.close()
+
+
+def _meta_set(k: str, v) -> None:
+    c = _conn()
+    try:
+        with c:
+            c.execute("CREATE TABLE IF NOT EXISTS yt_meta (k TEXT PRIMARY KEY, v TEXT)")
+            c.execute("INSERT OR REPLACE INTO yt_meta (k, v) VALUES (?, ?)", (k, json.dumps(v, ensure_ascii=False)))
+    finally:
+        c.close()
+
+
+def budget() -> dict:
+    """{total, areas: {분야: 분}, leftover, updated_at}. 없으면 처음 값(전부 금융)."""
+    b = _meta_get(BUDGET_KEY)
+    if not isinstance(b, dict) or not isinstance(b.get("areas"), dict):
+        total = daily_minutes()
+        b = {"total": total, "areas": {a: (total if a == "금융" else 0) for a in AREAS}, "leftover": True, "updated_at": None}
+    b["areas"] = {a: float(b["areas"].get(a) or 0) for a in AREAS}   # 분야가 늘면 0분으로
+    b["total"] = float(b.get("total") or 0)
+    b["leftover"] = bool(b.get("leftover", True))
+    return b
+
+
+def set_budget(total: float, areas: dict, leftover: bool = True) -> dict:
+    try:
+        total = float(total)
+        areas = {a: float(areas.get(a) or 0) for a in AREAS}
+    except (TypeError, ValueError):
+        raise YtError("분은 숫자로")
+    if not 0 <= total <= BUDGET_MAX:
+        raise YtError(f"하루 전체는 0~{BUDGET_MAX}분")
+    if any(v < 0 for v in areas.values()):
+        raise YtError("분야 몫은 0분 이상")
+    if sum(areas.values()) > total + 0.01:
+        raise YtError(f"분야 몫의 합({round(sum(areas.values()))}분)이 하루 전체({round(total)}분)보다 큽니다")
+    b = {"total": round(total, 1), "areas": {a: round(v, 1) for a, v in areas.items()}, "leftover": bool(leftover), "updated_at": _now()}
+    _meta_set(BUDGET_KEY, b)
+    try:   # 병철이 바꾼 배분을 기억 저장소에 메모로 (결정은 아님 — 설정 바꾸기)
+        from app.core import memory
+        memory.add_note(who="byeong", kind="메모", stage="유튜브",
+                        body="유튜브 하루 시청 시간 배분: 전체 " + f"{round(total)}분 — "
+                             + " · ".join(f"{a} {round(v)}분" for a, v in areas.items() if v) + (" · 21시 뒤 남은 시간 나눠 쓰기" if leftover else ""))
+    except Exception:   # noqa: BLE001 — 메모가 안 돼도 설정은 그대로
+        pass
+    return share_used()
+
+
+def _channel_guess() -> dict:
+    """{channel_ref: 그 구독에서 받은 영상의 가장 흔한 분야}"""
+    out: dict = {}
+    for r in _q("SELECT channel_ref AS c, area, COUNT(*) AS n FROM yt_notes WHERE channel_ref IS NOT NULL AND area IN (%s) "
+                "GROUP BY channel_ref, area ORDER BY n DESC" % ",".join("?" * len(AREAS)), tuple(AREAS)):
+        out.setdefault(r["c"], r["area"])
+    return out
+
+
+def share_area(area: Optional[str], channel_ref=None, guess: Optional[dict] = None, b: Optional[dict] = None) -> str:
+    """이 영상을 어느 분야 몫으로 볼까. '자동'이면 짐작."""
+    if area in AREAS:
+        return area
+    g = (guess if guess is not None else _channel_guess()).get(channel_ref) if channel_ref else None
+    if g:
+        return g
+    b = b or budget()
+    return max(AREAS, key=lambda a: (b["areas"][a], a == "금융"))
+
+
+def share_group(area: Optional[str]) -> str:   # 옛 이름 (v32) — 이제 분야 그대로
+    return share_area(area)
+
+
 def share_used() -> dict:
-    """오늘 무리마다 본 영상 분 + 하루 몫."""
-    used = {g: 0.0 for g in SHARE_GROUPS}
-    for r in _q("SELECT area, COALESCE(duration_min, 0) AS m FROM yt_notes WHERE done_at >= ?", (datetime.now().strftime("%Y-%m-%d 00:00:00"),)):
-        used[share_group(r["area"])] += float(r["m"] or 0)
-    try:   # v35: 예전 금융 영상에서 장표만 찾느라 따로 본 분량도 금융·보험 몫에
+    """오늘 분야마다 본 영상 분 + 몫."""
+    b = budget()
+    used = {a: 0.0 for a in AREAS}
+    guess = None
+    for r in _q("SELECT area, channel_ref, COALESCE(duration_min, 0) AS m FROM yt_notes WHERE done_at >= ?", (datetime.now().strftime("%Y-%m-%d 00:00:00"),)):
+        if r["area"] not in AREAS and guess is None:
+            guess = _channel_guess()
+        used[share_area(r["area"], r["channel_ref"], guess or {}, b)] += float(r["m"] or 0)
+    try:   # v35: 예전 금융 영상에서 장표만 찾느라 따로 본 분량도 금융 몫에
         from app.modules.youtube import charts as CH
-        used["금융·보험"] += CH.scan_minutes_today()
+        used["금융"] += CH.scan_minutes_today()
     except Exception:   # noqa: BLE001
         pass
-    cap = daily_minutes() / 2
-    return {"used": {g: round(v, 1) for g, v in used.items()}, "cap_each": cap, "daily": daily_minutes(),
-            "full": [g for g, v in used.items() if v >= cap]}
+    tot_used = sum(used.values())
+    return {"used": {a: round(v, 1) for a, v in used.items()}, "caps": b["areas"], "daily": b["total"],
+            "total_used": round(tot_used, 1), "total_left": round(max(b["total"] - tot_used, 0), 1),
+            "unassigned": round(max(b["total"] - sum(b["areas"].values()), 0), 1), "leftover": b["leftover"],
+            "leftover_hour": SHARE_LEFTOVER_HOUR, "updated_at": b.get("updated_at"),
+            "full": [a for a in AREAS if used[a] >= b["areas"][a]], "areas": AREAS}
 
 
-def _share_ok(area: Optional[str], waiting_groups: set) -> bool:
-    s = share_used()
-    g = share_group(area)
-    if g not in s["full"]:
+def _share_ok(area: Optional[str], waiting_areas: set, channel_ref=None, s: Optional[dict] = None) -> bool:
+    s = s or share_used()
+    a = share_area(area, channel_ref)
+    if s["total_left"] <= 0 or s["caps"].get(a, 0) <= 0:
+        return False
+    if a not in s["full"]:
         return True
-    other = [x for x in SHARE_GROUPS if x != g][0]
-    return datetime.now().hour >= SHARE_LEFTOVER_HOUR and other not in waiting_groups and other not in s["full"]
+    if not s["leftover"] or datetime.now().hour < SHARE_LEFTOVER_HOUR:
+        return False
+    # 몫이 남은 분야에 기다리는 영상이 있으면 그쪽 먼저
+    return not any(w not in s["full"] and s["caps"].get(w, 0) > 0 for w in waiting_areas)
 
 
 def claim_next() -> Optional[dict]:
@@ -781,8 +878,9 @@ def claim_next() -> Optional[dict]:
             rows = c.execute("SELECT * FROM yt_notes WHERE state = '대기' AND (next_try IS NULL OR next_try <= ?) "
                              "ORDER BY (channel_ref IS NOT NULL), id LIMIT 60",   # 병철이 직접 넣은 것 먼저, 채널 구독은 뒤에
                              (_now(),)).fetchall()
-            waiting = {share_group(x["area"]) for x in rows}
-            r = next((x for x in rows if _share_ok(x["area"], waiting)), None)   # 오늘 몫을 다 쓴 무리는 건너뜀
+            guess, sh = _channel_guess(), share_used()
+            waiting = {share_area(x["area"], x["channel_ref"], guess) for x in rows}
+            r = next((x for x in rows if _share_ok(x["area"], waiting, x["channel_ref"], sh)), None)   # 오늘 몫을 다 쓴 분야는 건너뜀
             if not r:
                 return None
             c.execute("UPDATE yt_notes SET state = '도는 중', tries = tries + 1, updated_at = ? WHERE id = ?", (_now(), r["id"]))

@@ -7,6 +7,7 @@
   const BASE = "/api/youtube";
   const AREAS = ["금융", "레퍼런스", "보험", "문제 정의", "기타"];
   const LENS_AREAS = ["금융", "레퍼런스", "보험", "문제 정의"];
+  const AREA_LABEL = { "레퍼런스": "레퍼런스(영화·음악·책 · 카드뉴스)" };   // v39 배분 칸 이름
   const SOURCES = { videos: "올린 동영상", streams: "생방송 다시보기(풀버전)", all: "동영상 + 생방송", playlist: "재생목록 하나" };
   const KIND_CLS = { "사실": "fact", "의견": "opin", "전망": "fore" };
   // 렌즈 칸 이름 (lenses.py FRAMES · DEEPER 의 열쇠)
@@ -261,6 +262,22 @@
           <div class="tiny ytchmsg"></div>
           <div class="ytchlist"></div>
         </details>
+        <details class="ytbudget"><summary><b class="tiny">하루 시청 시간 배분</b> <span class="tiny ytbsum"></span></summary>
+          <p class="tiny">Gemini 가 하루에 영상을 볼 수 있는 시간(무료 8시간 = 480분)을 분야마다 나눕니다. 몫을 다 쓴 분야의 영상은 내일로 미뤄지고(대기),
+            0분인 분야의 영상은 보지 않습니다. 렌즈·[더 깊게]는 영상을 다시 보지 않아 이 시간을 쓰지 않습니다. '자동' 영상은 같은 구독 채널이 예전에 받은 분야로 셉니다.</p>
+          <div class="ytbtop">
+            <label class="tiny">하루 전체 <input type="number" class="ytbtotal" min="0" max="1440" step="10" style="width:70px">분</label>
+            <span class="tiny">빠르게:</span>
+            <button type="button" class="mini" data-bpre="fin">전부 금융</button>
+            <button type="button" class="mini" data-bpre="half">카드뉴스 반 · 금융 반</button>
+            <button type="button" class="mini" data-bpre="even">고르게</button>
+          </div>
+          <div class="ytbrows"></div>
+          <div class="ytbtop">
+            <label class="tiny"><input type="checkbox" class="ytbleft"> 밤 <span class="ytbhour">21</span>시 뒤, 몫이 남은 분야에 기다리는 영상이 없으면 남은 전체 시간을 다른 분야가 써도 됨 (0분 분야는 제외)</label>
+          </div>
+          <div class="ytbtop"><button type="button" class="send ytbsave">저장</button> <span class="tiny ytbmsg"></span></div>
+        </details>
         <div class="row ytfilter">
           ${all ? `<div class="filters ytareas" role="group" aria-label="분야"></div>`
                 : `<label class="tiny" title="이 칸은 '${esc(area)}' 분야(또는 그 분야 렌즈가 있는) 영상만 보여 줍니다"><input type="checkbox" class="ytallareas"> 다른 분야 요약도 보기</label>`}
@@ -284,7 +301,9 @@
           .map(([v, l]) => `<button type="button" data-area="${esc(v)}" aria-pressed="${v === fArea}">${esc(l)}</button>`).join("");
       }
       const sh = d.share;   // v32: 하루 몫(무료 Gemini 영상 8시간)을 카드뉴스·금융·보험이 반씩
-      $(".ytcount").textContent = `${items.length}개` + (sh ? ` · 오늘 본 영상 — 카드뉴스 ${Math.round(sh.used["카드뉴스"])}/${Math.round(sh.cap_each)}분 · 금융·보험 ${Math.round(sh.used["금융·보험"])}/${Math.round(sh.cap_each)}분` : "");
+      $(".ytcount").textContent = `${items.length}개` + (sh?.caps ? ` · 오늘 본 영상 ${Math.round(sh.total_used)}/${Math.round(sh.daily)}분 — `
+        + AREAS.filter(a => sh.caps[a] > 0 || sh.used[a] > 0).map(a => `${a} ${Math.round(sh.used[a])}/${Math.round(sh.caps[a])}`).join(" · ") : "");
+      if (sh?.caps) budgetShow(sh, false);
       const list = $(".ytlist");
       const oldBody = openId ? list.querySelector(`.ytcard[data-id="${openId}"] .ytbody`) : null;   // 펼쳐 읽던 요약은 옮겨 붙임
       const redrawn = keepUI(list, items.length ? items.map(r => cardHtml(r, r.id === openId, fArea)).join("")
@@ -299,6 +318,51 @@
 
     // v32.8 '오늘 본 영상 시간 표시도 지속적으로': 일이 돌 때 6초, 한가할 때도 30초마다 새로 받음(목록은 keepUI 라 같으면 안 건드림).
     // 칸이 가려져 있으면 받지 않고 5초마다 보이는지만 봄 → 다시 보이면 바로 새로 받음.
+    // ---- v39 하루 시청 시간 배분 (병철 2026-10-25)
+    let bEdit = false;   // 고치는 중이면 30초마다 새로 받아도 입력칸을 덮지 않음
+    function budgetRow(a, cap, used, total) {
+      const pct = cap > 0 ? Math.min(100, used / cap * 100) : (used > 0 ? 100 : 0);
+      return `<div class="ytbrow" data-ba="${esc(a)}">
+        <span class="ytbname">${esc(AREA_LABEL[a] ?? a)}</span>
+        <input type="range" class="ytbrange" min="0" max="${total}" step="10" value="${cap}" aria-label="${esc(a)} 몫">
+        <input type="number" class="ytbnum" min="0" max="${total}" step="5" value="${cap}" style="width:64px"><span class="tiny">분</span>
+        <span class="ytbbar" title="오늘 쓴 시간"><i style="width:${pct.toFixed(0)}%" class="${used >= cap && cap > 0 ? "full" : ""}"></i></span>
+        <span class="tiny">오늘 ${Math.round(used)}분</span></div>`;
+    }
+    function budgetSum() {
+      const total = +$(".ytbtotal").value || 0;
+      const sum = [...el.querySelectorAll(".ytbnum")].reduce((t, x) => t + (+x.value || 0), 0);
+      const over = sum > total;
+      $(".ytbmsg").innerHTML = `분야 몫 합 <b>${Math.round(sum)}</b> / ${Math.round(total)}분`
+        + (over ? ` <span class="error">— ${Math.round(sum - total)}분 넘음</span>` : sum < total ? ` · 나누지 않은 ${Math.round(total - sum)}분(밤 나눠 쓰기에만)` : "");
+      $(".ytbsave").disabled = over;
+    }
+    function budgetShow(sh, force) {
+      $(".ytbsum").textContent = `전체 ${Math.round(sh.daily)}분 — ` + AREAS.filter(a => sh.caps[a] > 0).map(a => `${a} ${Math.round(sh.caps[a])}`).join(" · ")
+        + ` · 오늘 ${Math.round(sh.total_used)}분 씀`;
+      $(".ytbhour").textContent = sh.leftover_hour ?? 21;
+      if (bEdit && !force) {   // 고치는 중: 오늘 쓴 막대만
+        for (const a of AREAS) {
+          const row = el.querySelector(`.ytbrow[data-ba="${a}"]`); if (!row) continue;
+          const cap = +row.querySelector(".ytbnum").value || 0, used = sh.used[a] || 0;
+          row.querySelector(".ytbbar i").style.width = `${cap > 0 ? Math.min(100, used / cap * 100) : (used > 0 ? 100 : 0)}%`;
+          row.querySelector(".tiny:last-child").textContent = `오늘 ${Math.round(used)}분`;
+        }
+        return;
+      }
+      $(".ytbtotal").value = sh.daily;
+      $(".ytbleft").checked = !!sh.leftover;
+      $(".ytbrows").innerHTML = AREAS.map(a => budgetRow(a, sh.caps[a] || 0, sh.used[a] || 0, sh.daily)).join("");
+      budgetSum();
+    }
+    function budgetSet(caps) {
+      for (const a of AREAS) {
+        const row = el.querySelector(`.ytbrow[data-ba="${a}"]`); if (!row) continue;
+        row.querySelector(".ytbnum").value = row.querySelector(".ytbrange").value = caps[a] ?? 0;
+      }
+      bEdit = true; budgetSum();
+    }
+
     function schedule(busy) {
       clearTimeout(timer);
       if (!el.isConnected) return;
@@ -443,6 +507,37 @@
       catch (err) { $(".ytchmsg").innerHTML = `<span class="error">${esc(err.message)}</span>`; }
     });
     $(".ytchan").addEventListener("toggle", () => { if ($(".ytchan").open) loadChannels(); });
+    $(".ytbudget").addEventListener("input", (e) => {
+      const row = e.target.closest(".ytbrow");
+      if (e.target.classList.contains("ytbtotal")) {
+        const t = +e.target.value || 0;
+        el.querySelectorAll(".ytbrange, .ytbnum").forEach(x => x.max = t);
+      } else if (row) {
+        const v = e.target.value;
+        if (e.target.classList.contains("ytbrange")) row.querySelector(".ytbnum").value = v;
+        else row.querySelector(".ytbrange").value = v;
+      }
+      bEdit = true; budgetSum();
+    });
+    $(".ytbudget").addEventListener("click", async (e) => {
+      const pre = e.target.dataset?.bpre;
+      const total = +$(".ytbtotal").value || 0;
+      if (pre) {
+        const caps = Object.fromEntries(AREAS.map(a => [a, 0]));
+        if (pre === "fin") caps["금융"] = total;
+        else if (pre === "half") { caps["레퍼런스"] = Math.floor(total / 2); caps["금융"] = total - caps["레퍼런스"]; }
+        else { const n = AREAS.length, each = Math.floor(total / n / 5) * 5; AREAS.forEach(a => caps[a] = each); caps["금융"] += total - each * n; }
+        budgetSet(caps); return;
+      }
+      if (e.target.classList.contains("ytbsave")) {
+        const areas = Object.fromEntries(AREAS.map(a => [a, +el.querySelector(`.ytbrow[data-ba="${a}"] .ytbnum`).value || 0]));
+        try {
+          const sh = await api(`${BASE}/budget`, { method: "PUT", body: { total, areas, leftover: $(".ytbleft").checked } });
+          bEdit = false; budgetShow(sh, true); $(".ytbmsg").textContent = "저장했습니다 — 다음 영상부터 이 배분으로"; load();
+        } catch (err) { $(".ytbmsg").innerHTML = `<span class="error">${esc(err.message)}</span>`; }
+      }
+    });
+    $(".ytbleft").addEventListener("change", () => { bEdit = true; });
     $(".yturl").addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
     let qt = null;
     $(".ytq").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(() => { q = $(".ytq").value.trim(); load(); }, 300); });
