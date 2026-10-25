@@ -245,7 +245,10 @@ def scorecard(ticker: str) -> dict:
         "balance": {
             "net_cash": ttm.get("net_cash"), "debt": debt, "cash_and_st": cash, "ebitda_ttm": ebitda,
             "net_debt_to_ebitda": _r(-ttm["net_cash"] / ebitda, 2) if ttm.get("net_cash") is not None and ebitda and ebitda > 0 and ttm["net_cash"] < 0 else None,
-            "shares_change_pct": _r((sh_new / sh_old - 1) * 100) if sh_old and sh_new else None,
+            # 주식 분할(예: NFLX 2025-11 10:1)이 끼면 표지 주식 수가 몇 배로 뛴다 — 0.6~1.6배 밖이면 비교하지 않음
+            "shares_change_pct": _r((sh_new / sh_old - 1) * 100) if sh_old and sh_new and 0.6 <= sh_new / sh_old <= 1.6 else None,
+            "shares_change_note": ("주식 분할이 끼어 표지 주식 수를 그대로 비교할 수 없음 — 자사주 효과는 심층 분석의 경영진 칸·자사주 금액으로"
+                                   if sh_old and sh_new and not 0.6 <= sh_new / sh_old <= 1.6 else None),
             "shares_change_span": f"{Q[0]['label']} → {Q[-1]['label']}" if Q else None,
         },
         "valuation": {

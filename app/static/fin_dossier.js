@@ -372,7 +372,7 @@
           <tr><td>FCF ÷ 순이익</td><td class="num">${X(C.fcf_to_net_income, 2)}</td></tr>
           <tr><td>투하자본이익률(근사)</td><td class="num">${P(RT.roic_approx)}</td></tr>
           <tr><td>순현금(+) · 순부채(−)</td><td class="num">${B(BL.net_cash)}B</td></tr>
-          <tr><td>주식 수 변화 (${esc(BL.shares_change_span ?? "")})</td><td class="num">${P(BL.shares_change_pct, true)}</td></tr>
+          <tr><td>주식 수 변화 (${esc(BL.shares_change_span ?? "")})</td><td class="num">${BL.shares_change_pct != null ? P(BL.shares_change_pct, true) : `<span class="tiny">${esc(BL.shares_change_note ?? "–")}</span>`}</td></tr>
           <tr><td>PER · 선행 PER · FCF 수익률</td><td class="num">${X(V.pe)} · ${X(V.fwd_pe)} · ${P(V.fcf_yield)}</td></tr>
         </tbody></table></div><p class="tiny">${esc(RT.roic_note ?? "")}</p></details>
       <details class="dzsec" open><summary><b>평가 본문</b></summary><div class="md">${md(r.body)}</div></details>

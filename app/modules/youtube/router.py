@@ -69,10 +69,13 @@ def subs_check(url: str):
 
 
 @router.get("/text-models")
-def text_models():
-    """v40 글 정리(렌즈·자막) 통로 순서와 쓸 수 있나."""
+def text_models(probe: bool = False):
+    """v40 글 정리(렌즈·자막) 통로 순서와 쓸 수 있나. probe=true 면 통로·모델마다 짧게 실제로 물어봄."""
     from app.modules.youtube import textllm
-    return {"order": textllm.status()}
+    out = {"order": textllm.status()}
+    if probe:
+        out["probe"] = textllm.probe()
+    return out
 
 
 @router.get("")

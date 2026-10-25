@@ -85,16 +85,48 @@ def text_llm(prompt: str, *, max_tokens: int = 16000, published: Optional[str] =
         if lim and len(prompt) > lim:
             continue
         try:
-            mid = FL.choose(name)
+            cands = candidates(name)
         except Exception as e:   # noqa: BLE001
             errors.append(f"{name}: 모델 목록 {type(e).__name__}")
             continue
-        if not mid:
-            continue
-        if M.cooling(mid):
+        live = [m for m in cands if not M.cooling(m)]
+        if cands and not live:
             resting += 1
-            errors.append(f"{name}: {mid} 쉬는 중")
+            errors.append(f"{name}: {cands[0]} 쉬는 중({M.cooling(cands[0])})")
             continue
+        for mid in live:
+            got = _try(name, mid, prompt, rule, max_tokens, errors)
+            if got is not None:
+                return got
+            if errors and errors[-1].endswith("#429"):
+                resting += 1
+                errors[-1] = errors[-1][:-4]
+    if not errors:
+        raise TextError("글 정리에 쓸 무료 LLM 통로가 없습니다 — .env 에 MISTRAL_API_KEY·GROQ_API_KEY 또는 GEMINI_API_KEY")
+    head = "글 정리 모델이 모두 잠시 쉬는 중입니다" if resting and resting >= len(errors) else "글 정리 모델을 부르지 못했습니다"
+    raise TextError((head + " — " + " / ".join(errors))[:900])
+
+
+def candidates(name: str, n: int = 3) -> list[str]:
+    """그 통로에서 prefer 순서대로 모델 몇 개 (하나가 막히면 같은 통로의 다음 것)."""
+    import re as _re
+    from app.modules.reference import free_llm as FL
+    c = FL.channels()[name]
+    ids = FL.models(name)
+    avoid = [a.lower() for a in c.get("avoid") or []]
+    ok = [i for i in ids if not any(a in i.lower() for a in avoid)]
+    out: list[str] = []
+    for pat in c.get("prefer") or []:
+        for i in sorted((i for i in ok if _re.search(pat, i, _re.I)), key=FL._ver, reverse=True)[:1]:
+            if i not in out:
+                out.append(i)
+    return out[:n] or ([FL.choose(name)] if FL.choose(name) else [])
+
+
+def _try(name: str, mid: str, prompt: str, rule: str, max_tokens: int, errors: list) -> Optional[tuple[Any, dict]]:
+    from app.modules.chat import models as M, providers as P
+    from app.modules.reference import free_llm as FL
+    if True:
         mt = min(max_tokens, YT_MAX_TOKENS.get(name, max_tokens))
         msgs = [{"role": "system", "content": rule}, {"role": "user", "content": prompt}]
         try:
@@ -113,18 +145,34 @@ def text_llm(prompt: str, *, max_tokens: int = 16000, published: Optional[str] =
         except P.ProviderError as e:
             sw = P.switch_reason(e.status, str(e))
             if sw:
-                M.cool(mid, sw[1], sw[0])
-            if e.status == 429:
-                resting += 1
-            errors.append(f"{name}: {str(e)[:160]}")
+                M.cool(mid, sw[1], f"{sw[0]} · {str(e)[:120]}")
+            errors.append(f"{name}:{mid}: {e.status} {str(e)[:160]}" + ("#429" if e.status == 429 else ""))
         except ValueError as e:
-            errors.append(f"{name}: JSON 이 아닌 답 ({str(e)[:60]})")
+            errors.append(f"{name}:{mid}: JSON 이 아닌 답 ({str(e)[:60]})")
         except Exception as e:   # noqa: BLE001
-            errors.append(f"{name}: {type(e).__name__} {str(e)[:120]}")
-    if not errors:
-        raise TextError("글 정리에 쓸 무료 LLM 통로가 없습니다 — .env 에 MISTRAL_API_KEY·GROQ_API_KEY 또는 GEMINI_API_KEY")
-    head = "글 정리 모델이 모두 잠시 쉬는 중입니다" if resting and resting >= len(errors) else "글 정리 모델을 부르지 못했습니다"
-    raise TextError((head + " — " + " / ".join(errors))[:900])
+            errors.append(f"{name}:{mid}: {type(e).__name__} {str(e)[:120]}")
+    return None
+
+
+def probe() -> list[dict]:
+    """통로·모델마다 아주 짧게 물어봄 (화면·점검용). 쉬는 표시는 무시하고 실제로 부름."""
+    out = []
+    for name in _order():
+        if name == "gemini":
+            continue
+        try:
+            cands = candidates(name)
+        except Exception as e:   # noqa: BLE001
+            out.append({"name": name, "ok": False, "error": f"모델 목록 {type(e).__name__}: {e}"[:300]})
+            continue
+        from app.modules.chat import models as M
+        for mid in cands:
+            errs: list = []
+            t0 = __import__("time").time()
+            got = _try(name, mid, '{"ok": true} 를 그대로 JSON 으로 답하세요.', "JSON 하나로만 답하세요.", 50, errs)
+            out.append({"name": name, "model": mid, "ok": got is not None, "s": round(__import__("time").time() - t0, 1),
+                        "error": errs[-1] if errs else None, "cooling": M.cooling(mid)})
+    return out
 
 
 # ---------------------------------------------------------------- 자막
