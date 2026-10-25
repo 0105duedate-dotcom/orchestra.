@@ -54,6 +54,20 @@ def put_budget(body: BudgetIn):
     return _g(store.set_budget, body.total, body.areas, body.leftover, body.subs)
 
 
+@router.get("/subs-check")
+def subs_check(url: str):
+    """v40 이 영상에 받을 수 있는 자막이 있나 (언어·자동 자막·글자 수·앞부분)."""
+    from app.modules.youtube import textllm
+    vid = _g(store.video_id, url)
+    try:
+        s = textllm.fetch_subs(vid)
+    except store.YtError as e:
+        return {"video_id": vid, "ok": False, "why": str(e)}
+    lines = textllm._blocks(s["items"])
+    return {"video_id": vid, "ok": True, "lang": s["lang"], "generated": s["generated"],
+            "chars": sum(len(x) for x in lines), "lines": len(lines), "head": lines[:3]}
+
+
 @router.get("/text-models")
 def text_models():
     """v40 글 정리(렌즈·자막) 통로 순서와 쓸 수 있나."""
