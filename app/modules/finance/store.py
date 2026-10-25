@@ -209,6 +209,13 @@ def index_quotes(spark_days: int = 60) -> dict:
         rows = _q("SELECT date, value FROM fin_daily WHERE series_id = ? ORDER BY date", (ix["id"],))
         item = {"id": ix["id"], "name": ix["name"], "proxy": ix.get("proxy"), "symbol": ix.get("symbol"),
                 "source": "FRED" if ix.get("source") == "fred" else (ix.get("symbol") or ix["id"]) + " ETF"}
+        if rows and ix.get("source") == "fred" and ix.get("candle"):
+            rows, est = _fill_lag_from_etf(rows, ix["candle"])
+            if est:
+                item.update(estimated=est, fred_date=est and rows[-len(est) - 1]["date"],
+                            estimate_note=f"FRED 가 {rows[-len(est) - 1]['date'][5:].replace('-', '/')} 까지만 올려서, "
+                                          f"그 뒤 {len(est)}거래일은 {ix['candle'].upper()} ETF 종가 등락률로 이어 붙인 추정치 "
+                                          f"(FRED 가 올리면 진짜 종가로 바뀜)")
         if rows:
             last = rows[-1]
             prev = rows[-2] if len(rows) > 1 else None
@@ -224,6 +231,29 @@ def index_quotes(spark_days: int = 60) -> dict:
         out.append(item)
     meta = get_setting("indices_at") or {}
     return {"indices": out, "fetched_at": meta.get("at"), "errors": meta.get("errors") or []}
+
+
+LAG_FILL_MAX = 7   # FRED 가 이보다 더 늦으면(거래일) 메우지 않는다 — 그땐 출처 자체가 멈춘 것이라 추정이 길어지면 안 됨
+
+
+def _fill_lag_from_etf(rows: list[dict], etf: str) -> tuple[list[dict], list[str]]:
+    """FRED 지수 종가가 늦게 올라온 날들을, 그 지수를 따라가는 ETF 일봉(토스, fin_ohlc) 종가의 등락률로 메운다.
+
+    왜: FRED 는 지수마다 올리는 때가 다르다(S&P 500 은 S&P 사 자료라 하루~이틀 늦는 일이 잦고, 나스닥도 가끔 늦음).
+    그래서 맨 위 칸이 지수마다 다른 날짜에 머물렀다(2026-10-25: 나스닥·다우 10/23, S&P 500 10/21).
+    방법: FRED 마지막 날 지수 값 × (그 뒤 ETF 종가 ÷ FRED 마지막 날 ETF 종가). 저장하지 않고 보여 줄 때만 계산하므로
+    FRED 가 진짜 값을 올리면 저절로 그 값으로 바뀐다. 오차는 ETF 의 추적 오차(보통 0.05% 안팎)와, 배당락 날의 배당만큼(SPY 분기 약 0.3%).
+    → (메운 rows, 추정한 날짜들)"""
+    last = rows[-1]["date"]
+    bars = _q("SELECT date, close FROM fin_ohlc WHERE symbol = ? AND date >= ? ORDER BY date", (etf.upper(), last))
+    if len(bars) < 2 or bars[0]["date"] != last or not bars[0]["close"]:
+        return rows, []
+    later = bars[1:]
+    if len(later) > LAG_FILL_MAX:
+        return rows, []
+    base_v, base_c = rows[-1]["value"], bars[0]["close"]
+    filled = [{"date": b["date"], "value": round(base_v * b["close"] / base_c, 2)} for b in later if b["close"]]
+    return rows + filled, [f["date"] for f in filled]
 
 
 # ---------------------------------------------------------------- 분기 궤적 (6b)

@@ -120,14 +120,15 @@
           <div class="ixv">${fmtNum(i.close)}</div>
           <div class="ixc ${pctCls(i.change_pct)}">${i.change == null ? "" : (i.change > 0 ? "+" : "") + fmtNum(i.change)} ${pctTxt(i.change_pct)}</div>
           ${cx.bars?.length ? miniCandles(cx.bars) : spark(i.spark)}
-          <div class="tiny">${esc(i.date.slice(5).replace("-", "/"))} 종가${cx.symbol ? ` · 캔들 ${esc(cx.symbol)}` : ""}</div>
+          <div class="tiny"${i.estimated?.length ? ` title="${esc(i.estimate_note ?? "")}"` : ""}>${esc(i.date.slice(5).replace("-", "/"))} 종가${i.estimated?.length ? ` <b>(추정 · FRED ${esc((i.fred_date ?? "").slice(5).replace("-", "/"))}까지)</b>` : ""}${cx.symbol ? ` · 캔들 ${esc(cx.symbol)}` : ""}</div>
           <div class="tiny">1개월 <span class="${pctCls(i.month_pct)}">${pctTxt(i.month_pct)}</span> · 올해 <span class="${pctCls(i.ytd_pct)}">${pctTxt(i.ytd_pct)}</span></div>
         </button>`;
     }).join("");
     const proxy = d.indices.find(i => i.proxy);
     $("f-indices-info").textContent = `숫자 = 미국 장 마감 지수 종가(FRED) · 작은 캔들 = 최근 40거래일, 지수를 따라가는 ETF 일봉으로 대신(지수 자체의 시가·고가·저가는 무료 출처가 없음) · 받은 때 ${d.fetched_at ? d.fetched_at.slice(5, 16) : "아직"} (3시간마다 확인)`
       + (c.loading ? " · 캔들 처음 받는 중(1~2분)…" : "")
-      + (proxy ? ` · ${proxy.name}: ${proxy.proxy}` : "") + (d.errors?.length ? ` · 오류: ${d.errors.join(" / ")}` : "");
+      + (proxy ? ` · ${proxy.name}: ${proxy.proxy}` : "")
+      + d.indices.filter(i => i.estimate_note).map(i => ` · ${i.name}: ${i.estimate_note}`).join("") + (d.errors?.length ? ` · 오류: ${d.errors.join(" / ")}` : "");
     if (c.loading) setTimeout(loadIndices, 20000);
   }
 

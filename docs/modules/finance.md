@@ -37,6 +37,7 @@
     collect.refresh_indices: 최근 약 14개월 일별 → fin_daily, 하루 한 번 월별 계열(fin_series kind=macro, '(월평균)'/'(IWM 월말)')도 만들어 거시 선행·후행에 들어감.
     미국 동부 16:15 전이면 오늘 줄은 버림(장중 값 방지). 서버가 3시간마다(scheduler INDEX_EVERY_HOURS) 확인, fin_settings indices_at.
     store.index_quotes: 종가·전일 대비·1개월(21거래일 전)·올해(지난해 마지막 종가 대비)·60거래일 선. 화면 금융 탭 맨 위 네 칸(한국식: 오름 빨강·내림 파랑) — v20 부터 칸 안은 작은 캔들(ETF 일봉 40개), 누르면 바로 아래 '지수 캔들'이 그 지수로.
+    v38.1 버그 고침(병철 2026-10-25 '상단 지수가 최신 거래일로 안 바뀜, 나스닥일 때도 S&P 일 때도'): FRED 는 지수마다 올리는 때가 달라(S&P 500 은 1~2일 늦는 일이 잦음) 칸마다 날짜가 어긋났음. store._fill_lag_from_etf: FRED 마지막 날 뒤(최대 7거래일)를 candle ETF(토스 fin_ohlc) 종가 등락률로 이어 붙임 — 저장하지 않고 보여 줄 때만 계산, FRED 가 올리면 진짜 값으로. 응답에 estimated(날짜들)·fred_date·estimate_note, 화면 날짜 줄에 '(추정 · FRED m/d까지)'. 지난 1년 검증 오차 중앙값 SPY 0.03%·ONEQ 0.04%·DIA 0.02%.
     config finance.json "indices" 로 목록 바꿀 수 있음. API GET /indices, 새로 받기 part=indices
   - ① 내 포트폴리오 · 상관 + 맨 위 지수 캔들(v20, 병철 요청 2026-10-10, portfolio.py · 화면 static/fin_portfolio.js). ① 거시 선행·후행 화면은 이때 뺐다
     (병철: '거시경제 대시보드 제거' — /macro/* API·MCP macro_lead_lag 는 그대로, 지운 화면은 커밋 f94341a 의 index.html·finance.js 에 있음)
