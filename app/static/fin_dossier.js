@@ -150,10 +150,10 @@
     if (info) info.textContent = `${d.items.length}편`;
     const KIND = { "사실": "fact", "의견": "opin", "전망": "fore" };
     const li = (xs, f) => (xs || []).length ? `<ul>${xs.map(f).join("")}</ul>` : "";
-    el.innerHTML = d.items.length ? d.items.map((v, i) => {
+    el.innerHTML = d.items.length ? `<details class="dzvids"><summary class="tiny">영상 ${d.items.length}편 펼치기</summary>` + d.items.map((v, i) => {
       const L = v.lens || {};
       const me = v.about_this || [];
-      return `<details class="dzvid"${i < 2 ? " open" : ""}>
+      return `<details class="dzvid">
         <summary><b>${esc(v.title || "")}</b> <span class="tiny">${esc(v.channel || "")} · ${esc(String(v.published || v.summarized_at || "").slice(0, 10))}${v.minutes ? ` · ${Math.round(v.minutes)}분` : ""}${v.how === "자막" ? " · 자막으로 정리" : ""}</span></summary>
         ${v.one_line ? `<p class="dzv1"><b>한 줄</b> ${esc(v.one_line)}</p>` : ""}
         ${me.length ? `<p class="dzvme"><b>이 회사</b> ${me.map(c => `${esc(c.role || "")}${c.stance ? ` <span class="badge">${esc(c.stance)}</span>` : ""}${c.check ? ` <span class="tiny">확인: ${esc(c.check)}</span>` : ""}`).join(" / ")}</p>` : ""}
@@ -166,7 +166,7 @@
         ${v.caution ? `<p class="tiny">주의: ${esc(v.caution)}</p>` : ""}
         <p class="tiny"><a href="${esc(v.url)}" target="_blank" rel="noopener">영상 보기</a></p>
       </details>`;
-    }).join("") : `<p class="tiny">아직 이 회사가 나온 요약 영상이 없습니다.</p>`;
+    }).join("") + `</details>` : `<p class="tiny">아직 이 회사가 나온 요약 영상이 없습니다.</p>`;
   }
 
   // ---- 숫자: 신호 · 작은 그래프 넷 · 최근 1년 vs 1년 전 · 회계연도

@@ -93,7 +93,7 @@ mcp = MCPServer(
         "묶음이 들어오면 list_batch_references 로 읽고 뜻이 통하는 다른 주제 쌍에 add_insight_link 로 이유를 단다. "
         "combine_references(mode='linked')는 연결을 따라 서로 다른 주제 3개 이상 × 주제당 1~2개를 모은다. "
         "금융 심층 분석: 병철이 채팅에서 '○○ 심층 분석해줘'라고 할 때만 add_dossier → dossier_facts → start_dossier_version → "
-        "(공시·실적 통화·애널리스트 보고서·기사를 충분히 읽고) save_dossier_section × 10 → finish_dossier_version (10번째 youtube = 이 회사가 나온 유튜브 영상의 논리와 투자 연결, dossier_facts.youtube_videos). "
+        "(공시·실적 통화·애널리스트 보고서·기사를 충분히 읽고) save_dossier_section × 10 → finish_dossier_version (10번째 youtube = 유튜브 종합 보고서 — 이 회사가 나온 영상들을 애널리스트 보고서처럼 하나로 녹임, dossier_facts.youtube_videos). "
         "실적 뒤 갱신은 dossier_plan 이 알려 준다. 투자 판단(사라·팔라)은 쓰지 않는다. "
         "구루의 눈(v39): 판을 끝내면(finish_dossier_version 의 guru_next) 이어서 guru_facts → 그 구루(우선 빌 애크먼)의 실제 보유·발언을 13F·서한·통화로 찾고 → "
         "save_guru_review(원칙별 ○△✕?·값 매기기 시나리오). 밀린 것은 guru_plan(= dossier_plan.guru_due). "
@@ -1471,7 +1471,7 @@ def save_dossier_section(
     key: Annotated[SectionKey, Field(description="business=사업 구조·매출 구성, financials=재무제표 흐름, industry=업종 특성, moat=기술적 해자, "
                                                   "relations=다른 기업과의 관계, management=경영진·자본 배분, analysts=애널리스트 보고서, "
                                                   "risks=리스크와 반대 논리, valuation=밸류에이션 숫자·체크포인트, "
-                                                  "youtube=유튜브 영상의 논리와 투자 연결(v41 — dossier_facts.youtube_videos)")],
+                                                  "youtube=유튜브 종합 보고서(v41 — dossier_facts.youtube_videos 를 영상별 나열이 아니라 애널리스트 보고서처럼 하나로 녹임)")],
     body: Annotated[str, Field(min_length=150, description="본문 (마크다운: '### 소제목', '- 목록', '**굵게**', 표는 '| a | b |'). 쉬운 말로, "
                                                            "전문 용어는 처음 한 번 풀어 쓴다. 숫자마다 기준 시점. 원문 복사 금지(인용 300자 이하)")],
     sources: Annotated[Optional[list[DossierSource]], Field(description="이 칸에 쓴 자료 (문서 이름·주소·날짜)")] = None,
