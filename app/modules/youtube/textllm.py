@@ -1,0 +1,246 @@
+"""유튜브 — 글만 다루는 일을 Gemini 밖 무료 LLM 으로 (v40, 병철 2026-10-25 '렌즈를 다른 LLM 으로 · 자막 경로 둘 다 해').
+
+왜: 영상 보기·장표 찾기·렌즈가 모두 GEMINI_API_KEY 하나의 요청 한도(분당·하루 요청 수)를 나눠 써서, 우선순위가 뒤인 렌즈가
+    10/14 부터 81개 밀려 있었다(오류 '모두 잠시 쉬는 중 — 요청이 몰려 막힘'). 영상을 직접 보는 일은 Gemini 만 되지만,
+    글을 읽고 쓰는 일은 어느 LLM 이든 된다.
+1. text_llm(prompt): 글 → JSON. 통로 순서 config/ai_providers.json 'youtube_text_order'(기본 mistral → groq → gemini).
+   통로마다 프롬프트 길이 한도(YT_MAX_CHARS — Groq 무료는 분당 토큰이 작아 짧은 것만). Gemini 는 마지막 예비(영상 한도와 같은 키라).
+   쓰는 곳: 분야 렌즈(lenses.process), 예전 영상 분야 판정(lenses.classify_saved), 자막 정리(아래).
+2. 자막 경로: youtube-transcript-api 로 자막(업로더 자막 → 자동 자막, 한국어 → 영어 → 아무거나)을 받아 text_llm 으로 첫 정리.
+   화면은 못 보므로 charts = [] (장표는 Gemini 가 본 영상에서만). 언제 쓰나는 store.claim_next·process 가 정함:
+   그 분야 시청 몫이 없고 budget.subs[분야] 가 켜져 있을 때 / Gemini 가 내용 검열(PROHIBITED_CONTENT·SAFETY)로 거부했을 때.
+   자막으로 정리한 영상(yt_notes.via='자막')은 하루 시청 시간에 세지 않는다.
+"""
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, Optional
+
+YT_TEXT_ORDER = ["mistral", "groq", "gemini"]
+YT_MAX_CHARS = {"groq": 6000}          # 이보다 긴 프롬프트는 그 통로를 건너뜀 (없으면 제한 없음)
+YT_MAX_TOKENS = {"groq": 6000}
+SUB_CHUNK_CHARS = 60000                # 자막이 이보다 길면 나눠 정리하고 합침
+SUB_MAX_CHUNKS = 6
+SUB_LANGS = ["ko", "en", "ja"]
+
+
+from app.modules.youtube.store import YtError
+
+
+class TextError(YtError):
+    pass
+
+
+def _order() -> list[str]:
+    from app.modules.chat import providers as P
+    try:
+        o = P.config().get("youtube_text_order")
+    except Exception:   # noqa: BLE001
+        o = None
+    return [x for x in (o or YT_TEXT_ORDER) if isinstance(x, str)]
+
+
+def status() -> list[dict]:
+    """화면용: 통로 순서와 쓸 수 있나."""
+    from app.modules.reference import free_llm as FL
+    out = []
+    for name in _order():
+        if name == "gemini":
+            from app.modules.youtube import store as S
+            ok, why = S.ready()
+            out.append({"name": name, "usable": ok, "why": why or "", "note": "마지막 예비 (영상 보기와 같은 키)"})
+            continue
+        if name not in FL.channels():
+            out.append({"name": name, "usable": False, "why": "설정에 없는 통로"})
+            continue
+        ok, why = FL.usable(name)
+        out.append({"name": name, "usable": ok, "why": why, "max_chars": YT_MAX_CHARS.get(name)})
+    return out
+
+
+def text_llm(prompt: str, *, max_tokens: int = 16000, published: Optional[str] = None, use_gemini: bool = True) -> tuple[Any, dict]:
+    """글 → (JSON dict, {in, out, model}). 통로를 차례로. 모두 막히면 TextError ('쉬는 중' 이 들어가면 시도 횟수로 안 셈)."""
+    from app.modules.chat import models as M, providers as P
+    from app.modules.reference import free_llm as FL
+    from app.modules.youtube import store as S
+    errors, resting = [], 0
+    rule = S.time_rule(published)
+    for name in _order():
+        if name == "gemini":
+            if not use_gemini:
+                continue
+            try:
+                body, use = S.gemini([{"text": prompt}], max_tokens=max_tokens, low_res=False, timeout=300, published=published)
+                if isinstance(body, dict) and body:
+                    return body, use
+                errors.append("gemini: 빈 답")
+            except S.YtError as e:
+                errors.append(f"gemini: {str(e)[:160]}")
+                resting += int(S._resting(str(e)) or "바쁩니다" in str(e))
+            continue
+        if name not in FL.channels() or not FL.usable(name)[0]:
+            continue
+        lim = YT_MAX_CHARS.get(name)
+        if lim and len(prompt) > lim:
+            continue
+        try:
+            mid = FL.choose(name)
+        except Exception as e:   # noqa: BLE001
+            errors.append(f"{name}: 모델 목록 {type(e).__name__}")
+            continue
+        if not mid:
+            continue
+        if M.cooling(mid):
+            resting += 1
+            errors.append(f"{name}: {mid} 쉬는 중")
+            continue
+        mt = min(max_tokens, YT_MAX_TOKENS.get(name, max_tokens))
+        msgs = [{"role": "system", "content": rule}, {"role": "user", "content": prompt}]
+        try:
+            try:
+                r = FL.chat(name, mid, msgs, mt, timeout_s=300, json_mode=True)
+            except P.ProviderError as e:
+                if e.status == 400:      # json 모드를 안 받는 모델
+                    r = FL.chat(name, mid, msgs, mt, timeout_s=300)
+                else:
+                    raise
+            body = FL._json_from(r.get("text") or "")
+            if not isinstance(body, dict) or not body:
+                raise ValueError("빈 답")
+            u = r.get("usage") or {}
+            return body, {"in": int(u.get("prompt_tokens") or 0), "out": int(u.get("completion_tokens") or 0), "model": f"{name}:{mid}"}
+        except P.ProviderError as e:
+            sw = P.switch_reason(e.status, str(e))
+            if sw:
+                M.cool(mid, sw[1], sw[0])
+            if e.status == 429:
+                resting += 1
+            errors.append(f"{name}: {str(e)[:160]}")
+        except ValueError as e:
+            errors.append(f"{name}: JSON 이 아닌 답 ({str(e)[:60]})")
+        except Exception as e:   # noqa: BLE001
+            errors.append(f"{name}: {type(e).__name__} {str(e)[:120]}")
+    if not errors:
+        raise TextError("글 정리에 쓸 무료 LLM 통로가 없습니다 — .env 에 MISTRAL_API_KEY·GROQ_API_KEY 또는 GEMINI_API_KEY")
+    head = "글 정리 모델이 모두 잠시 쉬는 중입니다" if resting and resting >= len(errors) else "글 정리 모델을 부르지 못했습니다"
+    raise TextError((head + " — " + " / ".join(errors))[:900])
+
+
+# ---------------------------------------------------------------- 자막
+
+def _api():
+    try:
+        from youtube_transcript_api import YouTubeTranscriptApi   # noqa: F401
+        return YouTubeTranscriptApi
+    except ImportError:
+        raise TextError("youtube-transcript-api 가 설치되지 않았습니다 — 업데이트(패키지 설치 포함)를 다시 적용하세요") from None
+
+
+def _snips(items) -> list[tuple[float, str]]:
+    out = []
+    for s in items:
+        if isinstance(s, dict):
+            t, txt = s.get("start"), s.get("text")
+        else:
+            t, txt = getattr(s, "start", None), getattr(s, "text", None)
+        txt = re.sub(r"\s+", " ", str(txt or "")).strip()
+        if txt and txt not in ("[음악]", "[Music]", "[박수]", "[Applause]"):
+            out.append((float(t or 0), txt))
+    return out
+
+
+def fetch_subs(vid: str) -> dict:
+    """→ {lang, generated, items: [(초, 글)]}. 없으면 TextError('자막 없음 …')."""
+    API = _api()
+    try:
+        if hasattr(API, "list_transcripts") and not hasattr(API, "fetch"):          # 옛 판 (0.x)
+            tl = API.list_transcripts(vid)
+        else:
+            tl = API().list(vid)
+        trs = list(tl)
+    except Exception as e:   # noqa: BLE001
+        name = type(e).__name__
+        if any(k in name for k in ("NoTranscript", "TranscriptsDisabled", "VideoUnavailable")):
+            raise TextError(f"자막 없음 — 이 영상에는 받을 수 있는 자막이 없습니다 ({name})") from None
+        raise TextError(f"자막을 받지 못했습니다 ({name}: {str(e)[:160]})") from None
+    if not trs:
+        raise TextError("자막 없음 — 이 영상에는 받을 수 있는 자막이 없습니다")
+
+    def rank(t):
+        code = (getattr(t, "language_code", "") or "").split("-")[0]
+        li = SUB_LANGS.index(code) if code in SUB_LANGS else len(SUB_LANGS)
+        return (li, bool(getattr(t, "is_generated", False)))
+    best = sorted(trs, key=rank)[0]
+    try:
+        items = _snips(best.fetch())
+    except Exception as e:   # noqa: BLE001
+        raise TextError(f"자막을 받지 못했습니다 ({type(e).__name__}: {str(e)[:160]})") from None
+    if sum(len(x[1]) for x in items) < 200:
+        raise TextError("자막 없음 — 자막이 거의 비어 있습니다(노래·음악 영상이면 정리할 말이 없음)")
+    return {"lang": getattr(best, "language_code", "?"), "generated": bool(getattr(best, "is_generated", False)), "items": items}
+
+
+def _blocks(items: list[tuple[float, str]], every: int = 30) -> list[str]:
+    """30초마다 한 줄: '[m:ss] 글'."""
+    from app.modules.youtube.store import _hms
+    out, cur, start = [], [], None
+    for t, txt in items:
+        if start is None:
+            start = t
+        if t - start >= every and cur:
+            out.append(f"[{_hms(start)}] " + " ".join(cur))
+            cur, start = [], t
+        cur.append(txt)
+    if cur:
+        out.append(f"[{_hms(start or 0)}] " + " ".join(cur))
+    return out
+
+
+def _sub_prompt(area, note, meta, subs: dict, part: Optional[tuple[int, int]] = None) -> str:
+    from app.modules.youtube import store as S
+    base = S._prompt(area, note, meta)
+    base = base.replace("이 유튜브 영상을 보고 정리합니다. 영상 화면의 글자·표·그래프도 함께 읽으세요.",
+                        "이 유튜브 영상의 자막(대본)을 읽고 정리합니다. 화면은 볼 수 없으니 화면에 무엇이 나왔는지는 짐작하지 말고, "
+                        "자막에 나온 말만으로 정리하세요. charts 는 [] 로 두세요.")
+    kind = "자동 자막(음성 인식 — 고유명사·숫자가 틀렸을 수 있음)" if subs.get("generated") else "업로더가 올린 자막"
+    seg = f" 중 {part[0] + 1}/{part[1]} 묶음" if part else ""
+    return (base + f"\n\n[자막{seg} — {kind}, 언어 {subs.get('lang')}. 줄 앞의 [시각]이 영상 전체 기준 시각이니 t 에 그대로 쓰세요]\n")
+
+
+def summarize_subs(vid: str, area, note: Optional[str], meta: dict) -> tuple[dict, dict]:
+    """자막으로 첫 정리 → (요약 dict, {in, out, model, chunks, subs})."""
+    from app.modules.youtube import store as S
+    subs = fetch_subs(vid)
+    lines = _blocks(subs["items"])
+    if meta.get("secs") is None and subs["items"]:
+        meta = dict(meta, secs=subs["items"][-1][0])
+    text = "\n".join(lines)
+    chunks: list[str] = []
+    if len(text) <= SUB_CHUNK_CHARS:
+        chunks = [text]
+    else:
+        cur = ""
+        for ln in lines:
+            if len(cur) + len(ln) > SUB_CHUNK_CHARS and cur:
+                chunks.append(cur)
+                cur = ""
+            cur += ln + "\n"
+        if cur:
+            chunks.append(cur)
+        chunks = chunks[:SUB_MAX_CHUNKS]
+    info = {"lang": subs["lang"], "generated": subs["generated"], "chars": len(text)}
+    if len(chunks) == 1:
+        d, use = text_llm(_sub_prompt(area, note, meta, subs) + chunks[0], published=meta.get("published"))
+        use.update(chunks=1, subs=info)
+        return S._clean(d), use
+    parts, tin, tout, model = [], 0, 0, None
+    for i, ch in enumerate(chunks):
+        d, use = text_llm(_sub_prompt(area, note, meta, subs, (i, len(chunks))) + ch, published=meta.get("published"))
+        parts.append(S._clean(d))
+        tin += use["in"]; tout += use["out"]; model = use["model"]
+    merged, use = text_llm("아래는 한 유튜브 영상의 자막을 나눠 정리한 JSON 들입니다. 겹치는 것을 합쳐 영상 전체 하나로 다시 정리하세요. "
+                           "sections 는 모두 이어 붙이고(시각 순서), summary·one_line·concepts·areas 는 전체 기준으로 새로. charts 는 [].\n"
+                           + S._prompt(area, note, meta) + "\n\n" + json.dumps(parts, ensure_ascii=False)[:120000],
+                           published=meta.get("published"))
+    return S._clean(merged), {"in": tin + use["in"], "out": tout + use["out"], "model": model or use["model"], "chunks": len(parts), "subs": info}

@@ -46,7 +46,8 @@ LATE_ROUNDS = 4           # 실패: 10분 간격 MAX_TRIES 번 뒤 3시간 간�
 RECHECK_MAX = 2           # 덜 된 요약: 3시간 뒤 다시 보기 최대 횟수
 COVER_MIN = 0.9           # 구간 시각이 영상 길이의 이만큼까지 와야 '다 봄'
 COVER_FROM_MIN = 20       # 이보다 짧은 영상은 덮은 정도를 따지지 않음
-_FINAL = ("비공개", "없는 영상", "지워졌", "GEMINI_API_KEY", "키가 없", "키를 넣")
+_FINAL = ("비공개", "없는 영상", "지워졌", "GEMINI_API_KEY", "키가 없", "키를 넣", "자막으로도 못 함")
+_BLOCKED = ("PROHIBITED_CONTENT", "SAFETY", "BLOCKLIST", "RECITATION")   # v40: Gemini 가 내용 때문에 거부 → 자막 경로로
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
 SCHEMA = """
@@ -129,7 +130,8 @@ def _conn():
         if "channel_ref" not in cols:
             c.execute("ALTER TABLE yt_notes ADD COLUMN channel_ref INTEGER")
             c.commit()
-        for col in ("recheck_at TEXT", "rechecks INTEGER NOT NULL DEFAULT 0", "coverage REAL"):   # v29.6 덜 된 요약 다시 보기
+        for col in ("recheck_at TEXT", "rechecks INTEGER NOT NULL DEFAULT 0", "coverage REAL",   # v29.6 덜 된 요약 다시 보기
+                    "via TEXT"):   # v40: NULL = Gemini 가 영상을 봄 · '자막' = 자막을 다른 LLM 이 읽음 · '자막없음' = 자막 경로 불가(시청 몫을 기다림)
             if col.split()[0] not in cols:
                 c.execute(f"ALTER TABLE yt_notes ADD COLUMN {col}")
                 c.commit()
@@ -747,6 +749,7 @@ def revive_late_failures() -> int:
 SHARE_LEFTOVER_HOUR = 21
 BUDGET_KEY = "budget"
 BUDGET_MAX = 1440
+SUBS_DEFAULT = {"금융": False}   # v40: 금융은 장표가 중요해 자막 대신을 기본으로 끔, 나머지 분야는 켬
 
 
 def daily_minutes() -> float:
@@ -783,12 +786,14 @@ def budget() -> dict:
         total = daily_minutes()
         b = {"total": total, "areas": {a: (total if a == "금융" else 0) for a in AREAS}, "leftover": True, "updated_at": None}
     b["areas"] = {a: float(b["areas"].get(a) or 0) for a in AREAS}   # 분야가 늘면 0분으로
+    subs = b.get("subs") if isinstance(b.get("subs"), dict) else {}
+    b["subs"] = {a: bool(subs.get(a, SUBS_DEFAULT.get(a, True))) for a in AREAS}   # v40: 몫이 없으면 자막으로 대신
     b["total"] = float(b.get("total") or 0)
     b["leftover"] = bool(b.get("leftover", True))
     return b
 
 
-def set_budget(total: float, areas: dict, leftover: bool = True) -> dict:
+def set_budget(total: float, areas: dict, leftover: bool = True, subs: Optional[dict] = None) -> dict:
     try:
         total = float(total)
         areas = {a: float(areas.get(a) or 0) for a in AREAS}
@@ -800,13 +805,17 @@ def set_budget(total: float, areas: dict, leftover: bool = True) -> dict:
         raise YtError("분야 몫은 0분 이상")
     if sum(areas.values()) > total + 0.01:
         raise YtError(f"분야 몫의 합({round(sum(areas.values()))}분)이 하루 전체({round(total)}분)보다 큽니다")
-    b = {"total": round(total, 1), "areas": {a: round(v, 1) for a, v in areas.items()}, "leftover": bool(leftover), "updated_at": _now()}
+    old_subs = budget()["subs"]
+    subs = {a: bool((subs or {}).get(a, old_subs[a])) for a in AREAS}
+    b = {"total": round(total, 1), "areas": {a: round(v, 1) for a, v in areas.items()}, "leftover": bool(leftover), "subs": subs,
+         "updated_at": _now()}
     _meta_set(BUDGET_KEY, b)
     try:   # 병철이 바꾼 배분을 기억 저장소에 메모로 (결정은 아님 — 설정 바꾸기)
         from app.core import memory
         memory.add_note(who="byeong", kind="메모", stage="유튜브",
                         body="유튜브 하루 시청 시간 배분: 전체 " + f"{round(total)}분 — "
-                             + " · ".join(f"{a} {round(v)}분" for a, v in areas.items() if v) + (" · 21시 뒤 남은 시간 나눠 쓰기" if leftover else ""))
+                             + " · ".join(f"{a} {round(v)}분" for a, v in areas.items() if v) + (" · 21시 뒤 남은 시간 나눠 쓰기" if leftover else "")
+                             + (" · 몫이 없으면 자막으로: " + ", ".join(a for a in AREAS if subs[a]) if any(subs.values()) else ""))
     except Exception:   # noqa: BLE001 — 메모가 안 돼도 설정은 그대로
         pass
     return share_used()
@@ -841,7 +850,12 @@ def share_used() -> dict:
     b = budget()
     used = {a: 0.0 for a in AREAS}
     guess = None
-    for r in _q("SELECT area, channel_ref, COALESCE(duration_min, 0) AS m FROM yt_notes WHERE done_at >= ?", (datetime.now().strftime("%Y-%m-%d 00:00:00"),)):
+    subs_today = {a: 0 for a in AREAS}
+    for r in _q("SELECT area, channel_ref, COALESCE(duration_min, 0) AS m, via FROM yt_notes WHERE done_at >= ?", (datetime.now().strftime("%Y-%m-%d 00:00:00"),)):
+        if r["via"] == "자막":   # v40: 자막으로 정리한 영상은 시청 시간을 쓰지 않음
+            if r["area"] in subs_today:
+                subs_today[r["area"]] += 1
+            continue
         if r["area"] not in AREAS and guess is None:
             guess = _channel_guess()
         used[share_area(r["area"], r["channel_ref"], guess or {}, b)] += float(r["m"] or 0)
@@ -854,7 +868,7 @@ def share_used() -> dict:
     return {"used": {a: round(v, 1) for a, v in used.items()}, "caps": b["areas"], "daily": b["total"],
             "total_used": round(tot_used, 1), "total_left": round(max(b["total"] - tot_used, 0), 1),
             "unassigned": round(max(b["total"] - sum(b["areas"].values()), 0), 1), "leftover": b["leftover"],
-            "leftover_hour": SHARE_LEFTOVER_HOUR, "updated_at": b.get("updated_at"),
+            "leftover_hour": SHARE_LEFTOVER_HOUR, "updated_at": b.get("updated_at"), "subs": b["subs"], "subs_today": subs_today,
             "full": [a for a in AREAS if used[a] >= b["areas"][a]], "areas": AREAS}
 
 
@@ -880,11 +894,14 @@ def claim_next() -> Optional[dict]:
                              (_now(),)).fetchall()
             guess, sh = _channel_guess(), share_used()
             waiting = {share_area(x["area"], x["channel_ref"], guess) for x in rows}
-            r = next((x for x in rows if _share_ok(x["area"], waiting, x["channel_ref"], sh)), None)   # 오늘 몫을 다 쓴 분야는 건너뜀
+            route, r = "video", next((x for x in rows if _share_ok(x["area"], waiting, x["channel_ref"], sh)), None)   # 오늘 몫을 다 쓴 분야는 건너뜀
+            if not r:   # v40: 몫이 없는 분야라도 '자막으로 대신'이 켜져 있으면 자막 경로로 (시청 시간을 안 씀)
+                route, r = "subs", next((x for x in rows if x["via"] != "자막없음"
+                                         and sh["subs"].get(share_area(x["area"], x["channel_ref"], guess))), None)
             if not r:
                 return None
             c.execute("UPDATE yt_notes SET state = '도는 중', tries = tries + 1, updated_at = ? WHERE id = ?", (_now(), r["id"]))
-            return dict(r)
+            return dict(r, route=route)
     finally:
         c.close()
 
@@ -909,8 +926,32 @@ def process(r: dict) -> dict:
                 max(0, int(r.get("tries") or 0)), (datetime.now() + timedelta(minutes=LIVE_WAIT_MIN)).strftime("%Y-%m-%d %H:%M:%S"), _now(), nid))
             return get(nid, full=False)
         meta.update({"secs": info.get("secs"), "live": info.get("live"), "published": info.get("published")})
-        from app.modules.youtube import lenses as L
-        d, use = summarize(vid, L.want_of(r) or [], r.get("note"), meta)
+        from app.modules.youtube import lenses as L, textllm as TL
+        via = None
+        if r.get("route") == "subs":       # v40: 시청 몫이 없어 자막으로
+            try:
+                d, use = TL.summarize_subs(vid, L.want_of(r) or [], r.get("note"), meta)
+                via = "자막"
+            except TL.TextError as e:
+                if "자막 없음" in str(e):   # 자막 경로는 막힘 → 시청 몫이 생기면 Gemini 가 봄 (시도 횟수로 안 셈)
+                    _x("UPDATE yt_notes SET state = '대기', via = '자막없음', tries = ?, next_try = NULL, error = ?, updated_at = ? WHERE id = ?",
+                       (max(0, int(r.get("tries") or 1) - 1), f"{e} — 이 분야에 시청 시간을 주면 Gemini 가 영상을 직접 봅니다", _now(), nid))
+                    return get(nid, full=False)
+                raise
+        else:
+            try:
+                d, use = summarize(vid, L.want_of(r) or [], r.get("note"), meta)
+            except YtError as e:
+                if not any(k in str(e) for k in _BLOCKED):
+                    raise
+                try:                        # v40: Gemini 가 내용 검열로 거부 → 자막을 다른 LLM 이 읽음
+                    d, use = TL.summarize_subs(vid, L.want_of(r) or [], r.get("note"), meta)
+                    via = "자막"
+                except TL.TextError as e2:
+                    raise YtError(f"{e} · 자막으로도 못 함: {e2}") from None
+        if via == "자막":
+            d.setdefault("charts", [])
+            d["via"] = {"how": "자막", "model": use.get("model"), **(use.get("subs") or {})}
         if not d.get("duration_min") and info.get("secs"):
             d["duration_min"] = round(info["secs"] / 60, 1)
         if info.get("live"):
@@ -926,6 +967,8 @@ def process(r: dict) -> dict:
                 return get(nid, full=False)
         qa = (json.loads(old[0]["data"] or "{}").get("qa") if old else None) or []
         body = {k: v for k, v in d.items() if k not in ("title_ko", "one_line", "summary", "duration_min")}
+        if via is None:
+            body.pop("via", None)
         if info.get("published"):
             body["published"] = info["published"]
         body["qa"] = qa
@@ -939,6 +982,7 @@ def process(r: dict) -> dict:
            (d["title_ko"], d["one_line"], d["summary"], json.dumps(body, ensure_ascii=False), d["duration_min"], use["model"], use["in"], use["out"],
             use.get("chunks"), _now(), _now(), cov if cov is not None else -1,
             _late() if incomplete and rechecks < RECHECK_MAX else None, nid))
+        _x("UPDATE yt_notes SET via = ? WHERE id = ?", (via, nid))   # v40
         if recheck:              # 새 요약으로 분야 렌즈 1층을 다시 (더 깊게 판 층이 있는 렌즈는 그대로)
             L.redo_after_recheck(nid)
         L.plan(nid)              # 분야별 렌즈를 대기열에 (영상 한도는 더 쓰지 않음)

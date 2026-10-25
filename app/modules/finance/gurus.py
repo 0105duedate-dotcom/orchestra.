@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import statistics
+from datetime import date
 from typing import Optional
 
 from app.core.db import get_conn
@@ -206,6 +207,14 @@ def scorecard(ticker: str) -> dict:
     sh_old = next((q.get("shares_out") for q in Q[:2] if q.get("shares_out")), None)
     sh_new = next((q.get("shares_out") for q in reversed(Q) if q.get("shares_out")), None)
     fwd = (val.get("fwd_eps") or {}).get("next_fy") or {}
+    nxt = _q("SELECT period_end FROM fin_estimates WHERE ticker = ? AND horizon = '연간' AND stage LIKE '%다음%' AND eps_avg IS NOT NULL "
+             "ORDER BY period_end DESC LIMIT 1", (t,))
+    lead = None
+    if nxt and nxt[0]["period_end"]:
+        try:
+            lead = round(max(0.0, (date.fromisoformat(str(nxt[0]["period_end"])[:10]) - date.today()).days / 365.25), 2)
+        except ValueError:
+            lead = None
     out = {
         "ticker": t, "ttm_label": ttm.get("label"), "quarters_seen": len(Q),
         "predictability": {
@@ -240,6 +249,7 @@ def scorecard(ticker: str) -> dict:
             "pe_range": val.get("pe_range"),
             "eps_ttm": _r(ni / shares, 2) if ni is not None and shares else None,
             "eps_next_fy": fwd.get("eps"), "eps_next_fy_label": fwd.get("fy"),
+            "eps_next_fy_end": nxt[0]["period_end"] if nxt else None, "eps_next_fy_lead_years": lead,
             "fcf_per_share": _r(fcf / shares, 2) if fcf is not None and shares else None,
             "fcf_after_sbc_per_share": _r((fcf - sbc) / shares, 2) if fcf is not None and sbc is not None and shares else None,
             "note": val.get("note"),
@@ -272,10 +282,16 @@ def run_scenarios(sc: dict, scenarios: list[dict]) -> list[dict]:
         why = (s.get("why") or "").strip()
         if len(why) < 20:
             raise FinanceError(f"시나리오 '{s.get('name')}': 가정의 이유(why)를 20자 이상")
+        # 기준 값이 미래 회계연도(다음 FY 컨센서스)면 그 회계연도 끝까지의 시간(lead)도 수익률 기간에 넣는다
+        lead = s.get("lead_years")
+        if lead is None:
+            lead = (v.get("eps_next_fy_lead_years") or 1.0) if basis == "eps_next_fy" and s.get("base") is None else 0.0
+        lead = max(0.0, min(float(lead), 3.0))
         pt = _price_then(base, g, n, m)
         out.append({"name": (s.get("name") or "").strip() or "시나리오", "basis": basis, "base": round(base, 2), "growth": g, "years": n,
+                    "lead_years": round(lead, 2), "total_years": round(n + lead, 2),
                     "exit_pe": m, "why": why, "price_now": price, "price_then": round(pt, 2),
-                    "annual_return": round(((pt / price) ** (1 / n) - 1) * 100, 1) if price else None})
+                    "annual_return": round(((pt / price) ** (1 / (n + lead)) - 1) * 100, 1) if price else None})
     return out
 
 
@@ -288,9 +304,12 @@ def hurdle_growth(sc: dict, guru: str) -> list[dict]:
         base = v.get(basis)
         if not price or not base or base <= 0:
             continue
+        lead = (v.get("eps_next_fy_lead_years") or 1.0) if basis == "eps_next_fy" else 0.0
         for h in g["hurdles"]:
-            need = (price * (1 + h / 100) ** g["years"] / (base * g["exit_pe_ref"])) ** (1 / g["years"]) - 1
-            out.append({"basis": basis, "hurdle": h, "years": g["years"], "exit_pe": g["exit_pe_ref"], "growth_needed": round(need * 100, 1)})
+            need = (price * (1 + h / 100) ** (g["years"] + lead) / (base * g["exit_pe_ref"])) ** (1 / g["years"]) - 1
+            out.append({"basis": basis, "hurdle": h, "years": g["years"], "lead_years": round(lead, 2), "exit_pe": g["exit_pe_ref"],
+                        "growth_needed": round(need * 100, 1),
+                        "reads": f"지금 주가에서 {round(g['years'] + lead, 1)}년 동안 연 {h}% 를 내려면, 기준 값이 {g['years']}년 동안 해마다 이만큼 커지고 그때 {g['exit_pe_ref']}배를 받아야 함"})
     return out
 
 

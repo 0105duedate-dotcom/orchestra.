@@ -347,7 +347,6 @@
     const T = r.tally || {};
     const old = n && r.dossier_n < n;
     const sc = r.scorecard || {}, V = sc.valuation || {}, C = sc.cash || {}, P2 = sc.predictability || {}, BL = sc.balance || {}, RT = sc.returns || {};
-    const hurdle = 15;
     $("dz-gurus").innerHTML = `
       <div class="ghead"><b>${esc(G.name)}</b><span class="tiny">${esc(G.fund)}</span>
         <span class="badge">${esc(r.holding)}</span><span class="badge ok">${r.dossier_n}판 기준</span>
@@ -359,9 +358,9 @@
       <div class="tscroll"><table class="ftable gcheck" data-nofold><thead><tr><th></th><th>원칙</th><th>이 회사는</th></tr></thead><tbody>
         ${r.checklist.map(c => `<tr><td class="g ${GCLS[c.grade] ?? ""}">${esc(c.grade)}</td><td><b>${esc(c.title)}</b><span class="gwhat">${esc(c.what ?? "")}</span></td><td>${inline(esc(c.why))}</td></tr>`).join("")}
       </tbody></table></div>
-      ${(r.scenarios || []).length ? `<b class="tiny">값 매기기 — 기준 주당 값 × (1 + 성장률)^년 × 그때 배수 → 지금 주가에서의 연 수익률 (배당 빼고, 계산은 프로그램)</b>
-      <div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>시나리오</th><th>기준</th><th class="num">기준 값</th><th class="num">성장/년</th><th class="num">년</th><th class="num">그때 배수</th><th class="num">그때 주가</th><th class="num">지금 주가</th><th class="num">연 수익률</th><th>가정의 이유</th></tr></thead><tbody>
-        ${r.scenarios.map(s => `<tr><td><b>${esc(s.name)}</b></td><td class="tiny">${esc(BASIS[s.basis] ?? s.basis)}</td><td class="num">$${(+s.base).toFixed(2)}</td><td class="num">${s.growth}%</td><td class="num">${s.years}</td><td class="num">${s.exit_pe}배</td>
+      ${(r.scenarios || []).length ? `<b class="tiny">값 매기기 — 기준 주당 값 × (1 + 성장률)^년 × 그때 배수 → 지금 주가에서의 연 수익률 (배당 빼고, 계산은 프로그램). 기간 = 기준 값 시점까지(예: 다음 회계연도 끝) + 키우는 햇수</b>
+      <div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>시나리오</th><th>기준</th><th class="num">기준 값</th><th class="num">성장/년</th><th class="num">기간(년)</th><th class="num">그때 배수</th><th class="num">그때 주가</th><th class="num">지금 주가</th><th class="num">연 수익률</th><th>가정의 이유</th></tr></thead><tbody>
+        ${r.scenarios.map(s => `<tr><td><b>${esc(s.name)}</b></td><td class="tiny">${esc(BASIS[s.basis] ?? s.basis)}</td><td class="num">$${(+s.base).toFixed(2)}</td><td class="num">${s.growth}%</td><td class="num">${s.total_years ?? s.years}${s.lead_years ? `<span class="tiny"> (${s.lead_years}+${s.years})</span>` : ""}</td><td class="num">${s.exit_pe}배</td>
           <td class="num">$${(+s.price_then).toLocaleString()}</td><td class="num">${s.price_now != null ? "$" + (+s.price_now).toLocaleString() : "–"}</td>
           <td class="num gret ${s.annual_return >= 20 ? "hi" : s.annual_return < 10 ? "lo" : ""}">${s.annual_return != null ? P(s.annual_return, true) : "–"}</td><td class="tiny">${esc(s.why)}</td></tr>`).join("")}
       </tbody></table></div>` : ""}

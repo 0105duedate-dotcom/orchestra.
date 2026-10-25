@@ -1525,7 +1525,8 @@ class GuruScenario(BaseModel):
         default="eps_next_fy", description="기준 주당 값 — scorecard.valuation 의 값을 프로그램이 넣는다 (적자면 FCF 쪽, 둘 다 없으면 base 에 직접)")
     base: Optional[float] = Field(default=None, description="기준 값을 직접 줄 때만 (달러/주, 이유를 why 에)")
     growth: float = Field(description="기준 값이 해마다 커지는 비율 % (자사주로 줄어드는 주식 수 포함)")
-    years: int = Field(default=4, ge=1, le=10, description="몇 년 뒤 (애크먼은 보통 3~5년)")
+    years: int = Field(default=4, ge=1, le=10, description="기준 값에서 몇 년 더 키우나 (애크먼은 보통 3~5년)")
+    lead_years: Optional[float] = Field(default=None, ge=0, le=3, description="오늘부터 기준 값의 시점까지 몇 년 — 비우면 eps_next_fy 는 그 회계연도 끝까지(scorecard.valuation.eps_next_fy_lead_years), 나머지는 0. 수익률 기간 = years + lead_years")
     exit_pe: float = Field(description="그때 받을 배수 (PER 또는 주가÷FCF)")
     why: str = Field(min_length=20, description="성장률·배수를 이렇게 잡은 이유 (가이던스·컨센서스·과거 범위·그 구루가 산 배수)")
 

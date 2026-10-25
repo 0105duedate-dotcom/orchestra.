@@ -375,7 +375,8 @@ def process(lens: dict) -> dict:
     lid = lens["id"]
     try:
         note = store.get(lens["note_id"])
-        body, use = store.gemini([{"text": _prompt(lens, note)}], max_tokens=16000, low_res=False, timeout=300)
+        from app.modules.youtube import textllm   # v40: Mistral → Groq → (마지막 예비) Gemini — 영상 보기와 요청 한도를 나눠 쓰지 않게
+        body, use = textllm.text_llm(_prompt(lens, note), max_tokens=16000, published=(note.get("data") or {}).get("published"))
         if not isinstance(body, dict) or not body:
             raise store.YtError("렌즈 답이 비었습니다")
         cur = get(lid)
@@ -470,9 +471,10 @@ def revive_fixable_once() -> int:
 
 def classify_saved(nid: int) -> list[str]:
     note = store.get(nid)
-    ans, _ = store.gemini([{"text": f"{AREAS_GUIDE}\n\n[영상 정리]\n{_notes_text(note)}\n"
-                                    + (f"[병철 메모] {note.get('note')}\n" if note.get("note") else "")
-                                    + f"\nJSON 하나로만:\n{AREAS_SHAPE}"}], max_tokens=4000, low_res=False, timeout=180)
+    from app.modules.youtube import textllm   # v40
+    ans, _ = textllm.text_llm(f"{AREAS_GUIDE}\n\n[영상 정리]\n{_notes_text(note)}\n"
+                              + (f"[병철 메모] {note.get('note')}\n" if note.get("note") else "")
+                              + f"\nJSON 하나로만:\n{AREAS_SHAPE}", max_tokens=4000)
     areas = store._areas(ans.get("areas") if isinstance(ans, dict) else None)
     c = _conn()
     try:
