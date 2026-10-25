@@ -19,7 +19,7 @@ BACKUP_DIR = DB_PATH.parent / "backups"
 WHO_VALUES = ("byeong", "claude", "meta")
 KIND_VALUES = ("질문", "제안", "결정", "반박", "메모", "결론", "수집")
 
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 
 # 문제 정의 모듈(5단계)
 PROBLEM_STATUS = ("후보", "보류", "채택", "기각")
@@ -640,14 +640,14 @@ CREATE TABLE IF NOT EXISTS ref_style_rules (
             conn.execute(stmt)
 
 
-DOSSIER_TRIGGERS = ("요청", "실적", "다시")
+DOSSIER_TRIGGERS = ("요청", "실적", "다시", "영상")   # v22: 영상 = 새 유튜브 영상 → 유튜브 종합 보고서 칸만
 
 
 def _migrate_to_16(conn: sqlite3.Connection) -> None:
     """기업 심층 분석(병철 요청 2026-09): 병철이 채팅에서 요청한 회사를 Claude 가 철저히 분석한 보고서.
 
     - fin_dossiers: 분석 중인 회사 (멈춤이면 실적 뒤 자동 갱신 안 함), 비교할 동종 회사
-    - fin_dossier_versions: 판 — 요청/실적/다시. 작성 중 → 완성. 기준 분기, 한눈에 요약, 지난 판과 달라진 것, 숫자 스냅숏(facts JSON)
+    - fin_dossier_versions: 판 — 요청/실적/다시(v22 부터 영상도). 작성 중 → 완성. 기준 분기, 한눈에 요약, 지난 판과 달라진 것, 숫자 스냅숏(facts JSON)
     - fin_dossier_sections: 판마다 10개 칸(사업 구조·재무 흐름·업종·해자·관계·경영진·애널리스트·리스크·밸류에이션 등)
     """
     who = _in_list(WHO_VALUES)
@@ -1042,11 +1042,37 @@ CREATE TABLE IF NOT EXISTS essay_runs (
             conn.execute(stmt)
 
 
+def _migrate_to_22(conn: sqlite3.Connection) -> None:
+    """v22 (병철 요청 2026-10-25 '영상 요약을 심층분석서에 녹여지도록'): 심층 분석 판 종류에 '영상'(새 유튜브 영상 → 유튜브 종합 보고서 칸만 새로)을 더한다.
+    SQLite 는 CHECK 를 바꿀 수 없어 fin_dossier_versions 를 새로 만들어 옮긴다 — 행·id·칸(fin_dossier_sections)은 그대로."""
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'fin_dossier_versions'").fetchone()
+    if not row:
+        return
+    sql = row[0]
+    if "'영상'" in sql:
+        return
+    new = sql.replace("CREATE TABLE fin_dossier_versions", "CREATE TABLE fin_dossier_versions_v22", 1) \
+             .replace("CHECK (trigger IN ('요청', '실적', '다시'))", f"CHECK (trigger IN ({_in_list(DOSSIER_TRIGGERS)}))", 1)
+    if "fin_dossier_versions_v22" not in new or "'영상'" not in new:
+        raise RuntimeError("fin_dossier_versions 모양이 예상과 달라 v22 마이그레이션을 멈춥니다")
+    conn.execute(new)
+    conn.execute("INSERT INTO fin_dossier_versions_v22 SELECT * FROM fin_dossier_versions")
+    seq = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'fin_dossier_versions'").fetchone()
+    n_old = conn.execute("SELECT COUNT(*) FROM fin_dossier_versions").fetchone()[0]
+    conn.execute("DROP TABLE fin_dossier_versions")
+    conn.execute("ALTER TABLE fin_dossier_versions_v22 RENAME TO fin_dossier_versions")
+    if seq is not None:   # 지운 판의 id 가 다시 쓰이지 않게
+        conn.execute("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'fin_dossier_versions'", (seq[0],))
+    if conn.execute("SELECT COUNT(*) FROM fin_dossier_versions").fetchone()[0] != n_old:
+        raise RuntimeError("v22: 옮긴 판 수가 다릅니다")
+
+
 MIGRATIONS = {2: _migrate_to_2, 3: _migrate_to_3, 4: _migrate_to_4, 5: _migrate_to_5, 6: _migrate_to_6,
               7: _migrate_to_7, 8: _migrate_to_8, 9: _migrate_to_9, 10: _migrate_to_10, 11: _migrate_to_11,
               12: _migrate_to_12, 13: _migrate_to_13, 14: _migrate_to_14,
               15: _migrate_to_15, 16: _migrate_to_16, 17: _migrate_to_17,
-              18: _migrate_to_18, 19: _migrate_to_19, 20: _migrate_to_20, 21: _migrate_to_21}
+              18: _migrate_to_18, 19: _migrate_to_19, 20: _migrate_to_20, 21: _migrate_to_21,
+              22: _migrate_to_22}
 
 
 def _backup(db_path: Path, from_version: int) -> Path:
