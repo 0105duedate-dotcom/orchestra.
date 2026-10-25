@@ -343,7 +343,9 @@ def plan(guru: Optional[str] = None) -> dict:
             item = {"ticker": t, "name": names.get(t, t), "guru": k, "dossier_n": last["n"], "as_of": last["as_of_period"]}
             if not have:
                 due.append({**item, "why": "아직 평가 없음"})
-            elif have[0]["dossier_n"] < last["n"]:
+            elif have[0]["dossier_n"] < last["n"] and _q(   # v41: 유튜브 칸만 바꾼 '영상' 판은 구루 평가를 다시 쓸 일이 아님
+                    "SELECT 1 FROM fin_dossier_versions WHERE ticker = ? AND state = '완성' AND n > ? AND trigger != '영상' LIMIT 1",
+                    (t, have[0]["dossier_n"])):
                 due.append({**item, "why": f"심층 분석 {last['n']}판이 새로 나옴 (지난 평가는 {have[0]['dossier_n']}판 기준)"})
             else:
                 done.append({**item, "headline": have[0]["headline"], "at": have[0]["updated_at"]})
