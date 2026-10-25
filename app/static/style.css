@@ -1428,3 +1428,10 @@ button.ytchip.chdz { cursor: pointer; border: 1px solid var(--pine); }
 .ytbbar i { display: block; height: 100%; background: #2d5da1; }
 .ytbbar i.full { background: #c0392b; }
 @media (max-width: 640px) { .ytbrow { grid-template-columns: 1fr auto auto; } .ytbrange, .ytbbar { grid-column: 1 / -1; } }
+
+/* v41 심층 분석 — 유튜브 영상 */
+.dzvid { border-top: 1px solid var(--line); padding: 6px 0; }
+.dzvid > summary { cursor: pointer; }
+.dzvid p { margin: 6px 0; line-height: 1.6; }
+.dzvid ul { margin: 4px 0 4px 18px; padding: 0; }
+.dzv1, .dzvme { font-size: 13px; }

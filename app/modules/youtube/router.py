@@ -41,6 +41,7 @@ class BudgetIn(BaseModel):
     areas: dict[str, float]
     leftover: bool = True
     subs: Optional[dict[str, bool]] = None   # v40: 몫이 없으면 자막으로 대신
+    quota_subs: Optional[bool] = None        # v41: Gemini 한도에 막히면 자막으로 먼저
 
 
 @router.get("/budget")
@@ -51,7 +52,14 @@ def get_budget():
 
 @router.put("/budget")
 def put_budget(body: BudgetIn):
-    return _g(store.set_budget, body.total, body.areas, body.leftover, body.subs)
+    return _g(store.set_budget, body.total, body.areas, body.leftover, body.subs, body.quota_subs)
+
+
+@router.get("/dossier-videos/{ticker}")
+def dossier_videos(ticker: str, limit: int = Query(15, ge=1, le=40)):
+    """v41 ⑤ 심층 분석: 이 회사가 나온 영상의 요약·주장·금융 렌즈."""
+    from app.modules.youtube import dossier_link
+    return {"ticker": ticker.upper(), "items": dossier_link.videos(ticker, limit)}
 
 
 @router.get("/subs-check")

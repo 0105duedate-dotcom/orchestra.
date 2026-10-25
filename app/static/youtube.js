@@ -277,6 +277,9 @@
           <div class="ytbtop">
             <label class="tiny"><input type="checkbox" class="ytbleft"> 밤 <span class="ytbhour">21</span>시 뒤, 몫이 남은 분야에 기다리는 영상이 없으면 남은 전체 시간을 다른 분야가 써도 됨 (0분 분야는 제외)</label>
           </div>
+          <div class="ytbtop">
+            <label class="tiny"><input type="checkbox" class="ytbquota"> Gemini 무료 한도에 막히면 기다리지 말고 자막으로 먼저 요약 (금융 영상은 3시간 뒤 Gemini 가 다시 봐서 장표까지 채움)</label>
+          </div>
           <div class="ytbtop"><button type="button" class="send ytbsave">저장</button> <span class="tiny ytbmsg"></span></div>
         </details>
         <div class="row ytfilter">
@@ -354,6 +357,7 @@
       }
       $(".ytbtotal").value = sh.daily;
       $(".ytbleft").checked = !!sh.leftover;
+      $(".ytbquota").checked = sh.quota_subs !== false;
       $(".ytbrows").innerHTML = AREAS.map(a => budgetRow(a, sh.caps[a] || 0, sh.used[a] || 0, sh.daily, sh.subs?.[a], sh.subs_today?.[a])).join("");
       budgetSum();
     }
@@ -535,12 +539,13 @@
         const areas = Object.fromEntries(AREAS.map(a => [a, +el.querySelector(`.ytbrow[data-ba="${a}"] .ytbnum`).value || 0]));
         try {
           const subs = Object.fromEntries(AREAS.map(a => [a, !!el.querySelector(`.ytbrow[data-ba="${a}"] .ytbsub`)?.checked]));
-          const sh = await api(`${BASE}/budget`, { method: "PUT", body: { total, areas, leftover: $(".ytbleft").checked, subs } });
+          const sh = await api(`${BASE}/budget`, { method: "PUT", body: { total, areas, leftover: $(".ytbleft").checked, subs, quota_subs: $(".ytbquota").checked } });
           bEdit = false; budgetShow(sh, true); $(".ytbmsg").textContent = "저장했습니다 — 다음 영상부터 이 배분으로"; load();
         } catch (err) { $(".ytbmsg").innerHTML = `<span class="error">${esc(err.message)}</span>`; }
       }
     });
     $(".ytbleft").addEventListener("change", () => { bEdit = true; });
+    $(".ytbquota").addEventListener("change", () => { bEdit = true; });
     $(".ytbrows").addEventListener("change", (e) => { if (e.target.classList.contains("ytbsub")) bEdit = true; });
     $(".yturl").addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
     let qt = null;

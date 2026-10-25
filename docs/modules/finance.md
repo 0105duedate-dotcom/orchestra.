@@ -249,3 +249,8 @@
     MCP macro_brief_plan(theme) · add_macro_item · save_macro_brief. 화면: 9분야 칸이 늘 그 순서(정리 배지·한 줄) → 칸 안 주간 정리(지난 주 고르기) · 지표 칩 · 공식 자료 · 리포트 · 유튜브 장표.
     정기 작업 'orchestra 거시경제 주간 정리 (월요일 아침)'(trig_01MkL4u25iwKKxicpnMqWKbD, 매주 월 07:45 KST, 자동 승인): macro_brief_plan → due 분야마다 공식 1~3 · 리포트 1~3 add_macro_item → save_macro_brief, 검색 45번 이하.
     첫 정리(2026-10-21, 손으로 시험): 물가 — BLS 9월 CPI(1년 3.7%·근원 2.6%) · TD(10월 냉각 예상) · MUFG(9월 미리 보기, 실제가 더 높았음) · 위폴 PPI 장표 #21.
+  - ⑤ 심층 분석 v41 유튜브 영상 칸(병철 요청 2026-10-25 '영상 요약을 투자의견에 연결 — 심층분석서에 녹여지도록'):
+    10번째 칸 youtube '유튜브 영상의 논리와 투자 연결'(SECTIONS). facts()['youtube_videos'] = youtube.dossier_link.videos(티커) brief 12개 + rule(dossier_facts 도 그대로).
+    trigger '영상'(TRIGGERS, MCP start_dossier_version Literal) — MUST_ON_VIDEO = youtube 칸만 새로. plan(): 지난 완성 판에 youtube 칸이 없는데 영상이 있음 / 지난 판 뒤 새 영상 → due '영상'(맨 뒤).
+    finish 는 10칸 모두 있어야 함 — 영상이 없는 회사(MRK)는 다음 판에서 '다룬 영상 없음 + 같은 섹터 장표'로 채움. 화면: '유튜브 영상 — 이 회사' 칸(fin_dossier.js drawVideos, 장표 칸 위) — 한 줄·이 회사·요약·투자 논리·사슬·주장·반대·확인할 지표.
+    정기 작업 '기업 심층 분석 갱신'(trig_01V7eiAG37GSQ2kHnkz4qUgk) 지시문에 10칸·영상 판(한 번에 최대 4곳 더) 추가.

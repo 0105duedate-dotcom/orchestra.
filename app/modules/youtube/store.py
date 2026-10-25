@@ -48,6 +48,20 @@ COVER_MIN = 0.9           # 구간 시각이 영상 길이의 이만큼까지 �
 COVER_FROM_MIN = 20       # 이보다 짧은 영상은 덮은 정도를 따지지 않음
 _FINAL = ("비공개", "없는 영상", "지워졌", "GEMINI_API_KEY", "키가 없", "키를 넣", "자막으로도 못 함")
 _BLOCKED = ("PROHIBITED_CONTENT", "SAFETY", "BLOCKLIST", "RECITATION")   # v40: Gemini 가 내용 때문에 거부 → 자막 경로로
+
+
+def _quota_like(msg: str, r: dict) -> bool:
+    """v41: Gemini 무료 한도(하루 요청 수) 또는 오래 쉬는 중 — 기다리면 풀리지만 그동안 요약이 비므로 자막으로 먼저.
+    잠깐 쉬는 것(분당 한도)은 갓 들어온 영상이면 기다림: 넣은 지 2시간 넘은 영상만."""
+    low = msg.lower()
+    if "exceeded your current quota" in low or "무료 한도에 걸렸" in msg:
+        return True
+    if "쉬는 중" in msg:
+        try:
+            return (datetime.now() - datetime.strptime(str(r.get("created_at"))[:19], "%Y-%m-%d %H:%M:%S")).total_seconds() > 7200
+        except ValueError:
+            return False
+    return False
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
 SCHEMA = """
@@ -788,12 +802,13 @@ def budget() -> dict:
     b["areas"] = {a: float(b["areas"].get(a) or 0) for a in AREAS}   # 분야가 늘면 0분으로
     subs = b.get("subs") if isinstance(b.get("subs"), dict) else {}
     b["subs"] = {a: bool(subs.get(a, SUBS_DEFAULT.get(a, True))) for a in AREAS}   # v40: 몫이 없으면 자막으로 대신
+    b["quota_subs"] = bool(b.get("quota_subs", True))   # v41: Gemini 한도에 막히면 자막으로 먼저 (금융은 나중에 Gemini 가 다시 봄)
     b["total"] = float(b.get("total") or 0)
     b["leftover"] = bool(b.get("leftover", True))
     return b
 
 
-def set_budget(total: float, areas: dict, leftover: bool = True, subs: Optional[dict] = None) -> dict:
+def set_budget(total: float, areas: dict, leftover: bool = True, subs: Optional[dict] = None, quota_subs: Optional[bool] = None) -> dict:
     try:
         total = float(total)
         areas = {a: float(areas.get(a) or 0) for a in AREAS}
@@ -808,7 +823,7 @@ def set_budget(total: float, areas: dict, leftover: bool = True, subs: Optional[
     old_subs = budget()["subs"]
     subs = {a: bool((subs or {}).get(a, old_subs[a])) for a in AREAS}
     b = {"total": round(total, 1), "areas": {a: round(v, 1) for a, v in areas.items()}, "leftover": bool(leftover), "subs": subs,
-         "updated_at": _now()}
+         "quota_subs": budget()["quota_subs"] if quota_subs is None else bool(quota_subs), "updated_at": _now()}
     _meta_set(BUDGET_KEY, b)
     try:   # 병철이 바꾼 배분을 기억 저장소에 메모로 (결정은 아님 — 설정 바꾸기)
         from app.core import memory
@@ -868,7 +883,7 @@ def share_used() -> dict:
     return {"used": {a: round(v, 1) for a, v in used.items()}, "caps": b["areas"], "daily": b["total"],
             "total_used": round(tot_used, 1), "total_left": round(max(b["total"] - tot_used, 0), 1),
             "unassigned": round(max(b["total"] - sum(b["areas"].values()), 0), 1), "leftover": b["leftover"],
-            "leftover_hour": SHARE_LEFTOVER_HOUR, "updated_at": b.get("updated_at"), "subs": b["subs"], "subs_today": subs_today,
+            "leftover_hour": SHARE_LEFTOVER_HOUR, "updated_at": b.get("updated_at"), "subs": b["subs"], "subs_today": subs_today, "quota_subs": b["quota_subs"],
             "full": [a for a in AREAS if used[a] >= b["areas"][a]], "areas": AREAS}
 
 
@@ -893,6 +908,8 @@ def claim_next() -> Optional[dict]:
                              "ORDER BY (channel_ref IS NOT NULL), id LIMIT 60",   # 병철이 직접 넣은 것 먼저, 채널 구독은 뒤에
                              (_now(),)).fetchall()
             guess, sh = _channel_guess(), share_used()
+            # v41: 몫이 큰 분야(지금은 금융)부터 → 그 안에서 직접 넣은 것 → 오래된 것
+            rows = sorted(rows, key=lambda x: (-sh["caps"].get(share_area(x["area"], x["channel_ref"], guess), 0), x["channel_ref"] is not None, x["id"]))
             waiting = {share_area(x["area"], x["channel_ref"], guess) for x in rows}
             route, r = "subs", next((x for x in rows if x["via"] == "검열"), None)   # v40: Gemini 가 거부한 영상은 자막으로
             if not r:
@@ -929,7 +946,7 @@ def process(r: dict) -> dict:
             return get(nid, full=False)
         meta.update({"secs": info.get("secs"), "live": info.get("live"), "published": info.get("published")})
         from app.modules.youtube import lenses as L, textllm as TL
-        via = None
+        via, upgrade = None, False
         if r.get("route") == "subs" or r.get("via") == "검열":       # v40: 시청 몫이 없어 / Gemini 가 거부해서 자막으로
             try:
                 d, use = TL.summarize_subs(vid, L.want_of(r) or [], r.get("note"), meta)
@@ -944,16 +961,25 @@ def process(r: dict) -> dict:
             try:
                 d, use = summarize(vid, L.want_of(r) or [], r.get("note"), meta)
             except YtError as e:
-                if not any(k in str(e) for k in _BLOCKED):
+                if not recheck and _quota_like(str(e), r) and budget()["quota_subs"]:
+                    try:                    # v41: Gemini 한도에 막힘 → 요약이 늘 남도록 자막으로 먼저 (시청 시간을 안 씀)
+                        d, use = TL.summarize_subs(vid, L.want_of(r) or [], r.get("note"), meta)
+                        via, upgrade = "자막", share_area(r.get("area"), r.get("channel_ref")) == "금융"
+                    except TL.TextError as e2:
+                        if "자막 없음" in str(e2):
+                            raise e from None          # 자막이 없으면 Gemini 한도가 풀리길 기다림
+                        raise YtError(f"{e} · 자막으로도 아직 못 함: {e2}"[:600]) from None
+                elif any(k in str(e) for k in _BLOCKED):
+                    try:                        # v40: Gemini 가 내용 검열로 거부 → 자막을 다른 LLM 이 읽음
+                        d, use = TL.summarize_subs(vid, L.want_of(r) or [], r.get("note"), meta)
+                        via = "자막"
+                    except TL.TextError as e2:
+                        if "자막 없음" in str(e2):
+                            raise YtError(f"{e} · 자막으로도 못 함: {e2}") from None
+                        _x("UPDATE yt_notes SET via = '검열' WHERE id = ?", (nid,))   # 다음엔 영상 대신 바로 자막으로
+                        raise YtError(f"Gemini 가 내용 때문에 거부해 자막으로 정리하려 했지만 — {e2}") from None
+                else:
                     raise
-                try:                        # v40: Gemini 가 내용 검열로 거부 → 자막을 다른 LLM 이 읽음
-                    d, use = TL.summarize_subs(vid, L.want_of(r) or [], r.get("note"), meta)
-                    via = "자막"
-                except TL.TextError as e2:
-                    if "자막 없음" in str(e2):
-                        raise YtError(f"{e} · 자막으로도 못 함: {e2}") from None
-                    _x("UPDATE yt_notes SET via = '검열' WHERE id = ?", (nid,))   # 다음엔 영상 대신 바로 자막으로
-                    raise YtError(f"Gemini 가 내용 때문에 거부해 자막으로 정리하려 했지만 — {e2}") from None
         if via == "자막":
             d.setdefault("charts", [])
             d["via"] = {"how": "자막", "model": use.get("model"), **(use.get("subs") or {})}
@@ -964,7 +990,7 @@ def process(r: dict) -> dict:
         secs = info.get("secs") or (d.get("duration_min") or 0) * 60
         cov = coverage(d, secs)
         old = _q("SELECT data, coverage, rechecks FROM yt_notes WHERE id = ?", (nid,))
-        if recheck and old:   # 다시 본 요약이 지난 것보다 덜 덮으면 지난 것을 그대로 둠
+        if recheck and old and _q("SELECT via FROM yt_notes WHERE id = ?", (nid,))[0]["via"] != "자막":   # 다시 본 요약이 지난 것보다 덜 덮으면 지난 것을 그대로 둠 (자막 요약은 Gemini 로 바꿈)
             prev = old[0]["coverage"]
             if cov is not None and prev is not None and prev >= 0 and cov <= prev:
                 more = int(old[0]["rechecks"] or 0) < RECHECK_MAX
@@ -986,8 +1012,8 @@ def process(r: dict) -> dict:
            "model = ?, tokens_in = ?, tokens_out = ?, chunks = ?, updated_at = ?, done_at = ?, coverage = ?, recheck_at = ? WHERE id = ?",
            (d["title_ko"], d["one_line"], d["summary"], json.dumps(body, ensure_ascii=False), d["duration_min"], use["model"], use["in"], use["out"],
             use.get("chunks"), _now(), _now(), cov if cov is not None else -1,
-            _late() if incomplete and rechecks < RECHECK_MAX else None, nid))
-        _x("UPDATE yt_notes SET via = ? WHERE id = ?", (via, nid))   # v40
+            _late() if (incomplete and rechecks < RECHECK_MAX) or upgrade else None, nid))
+        _x("UPDATE yt_notes SET via = ? WHERE id = ?", (via, nid))   # v40 (v41: 금융 자막 요약은 upgrade — 3시간 뒤 Gemini 가 다시 봐 장표까지)
         if recheck:              # 새 요약으로 분야 렌즈 1층을 다시 (더 깊게 판 층이 있는 렌즈는 그대로)
             L.redo_after_recheck(nid)
         L.plan(nid)              # 분야별 렌즈를 대기열에 (영상 한도는 더 쓰지 않음)

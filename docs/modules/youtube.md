@@ -138,3 +138,14 @@
   → 순서 mistral → gemma(Gemini 키의 gemma-4-31b/26b — Flash 와 무료 한도가 따로) → openrouter(:free — nemotron-3-ultra · gemma-4-31b · nemotron-3-super) → groq → gemini flash.
   통로 안에서 모델 3개까지(textllm.candidates), json 모드를 못 받으면 json 없이 다시, 오류에 원문(raw) 함께. 점검 GET /api/youtube/text-models?probe=true.
   확인: 렌즈 #110·#137(금융) 이 gemma-4-26b-a4b-it 로 완료(항목 13개 모두), 한 개에 약 80~90초. 자막: 5Xlq-lHjHtg(인터뷰) 한국어 자동 자막 4368자, 9obv5U0BWsI(커버곡) 자막 없음.
+
+## v41 요약이 늘 남게 · 심층 분석에 녹이기 (병철 2026-10-25 '어느 순간부터 요약글이 안 나와 — 핵심을 파악하고 투자의견에 연결, 심층분석서에 녹여지도록, 녹여지더라도 영상에 요약글은 기록되게')
+- 진단: 금융 영상 6편(#87·96·97·98·99·105, 위폴·김단테·알상무 구독)이 10/22~ 'Gemini 무료 한도(exceeded your current quota)'로 1시간씩 밀리기만 함.
+  하루 시청 분은 100~300분으로 480분 한참 아래 — 막힌 것은 무료 키의 하루 '요청 수'. 그리고 대기열이 직접 넣은 영상(레퍼런스·문제 정의) 먼저라 구독 금융 영상이 뒤로.
+- claim_next: 몫이 큰 분야(지금 금융) → 직접 넣은 것 → 오래된 것 순.
+- 한도 대신(_quota_like: quota 오류, 또는 '쉬는 중'인데 넣은 지 2시간 넘음) + budget.quota_subs(기본 켬, 배분 패널 체크) → 그 자리에서 자막 정리(textllm).
+  금융이면 upgrade — recheck_at = 3시간 뒤, 다시 볼 때 Gemini 가 영상을 봐 요약을 바꾸고 장표까지(자막 요약은 덮는 비율과 상관없이 바꿈). 자막이 없으면 한도가 풀리길 기다림.
+- textllm 자막 묶음 18000자(Gemma 무료 분당 토큰), 최대 10묶음.
+- dossier_link.py: videos(ticker) = 요약 tickers 또는 금융 렌즈 companies 에 그 티커가 있는 완료 영상 — 요약·주장(시각 링크)·숫자·주의·about_this(렌즈가 본 이 회사의 역할·긍정/부정·확인)·
+  렌즈(논리·사슬·2차 효과·반대·확인할 지표·더 깊게). API GET /api/youtube/dossier-videos/{ticker}. 영상 요약은 yt_notes 에 그대로 — 여기선 읽기만.
+- 심층 분석 연결은 docs/modules/finance.md v41.

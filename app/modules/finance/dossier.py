@@ -2,8 +2,8 @@
 
 흐름:
   1) 병철이 채팅에서 "○○ 심층 분석해줘" → Claude 가 add_dossier 로 등록하고 dossier_facts 로 숫자(재무 흐름·밸류에이션·컨센서스·
-     관계·저장된 견해)를 받은 뒤, Bigdata.com·웹에서 10-K·실적 발표 통화·애널리스트 보고서·기사를 읽어 9개 칸을 쓴다.
-     start_version → save_section × 9 → finish_version(한눈에 요약). 시간이 걸려도 철저히.
+     관계·저장된 견해)를 받은 뒤, Bigdata.com·웹에서 10-K·실적 발표 통화·애널리스트 보고서·기사를 읽어 10개 칸을 쓴다(v41: 10번째 = 유튜브 영상의 논리와 투자 연결 — 새 영상이 나오면 trigger '영상' 판으로 그 칸만).
+     start_version → save_section × 10 → finish_version(한눈에 요약). 시간이 걸려도 철저히.
   2) 분석 중인 회사는 새 분기 실적이 들어오면(fin_reports 에 매출이 채워지면) 정기 작업이 새 판을 쓴다(trigger='실적').
      바뀐 칸만 다시 쓰고 나머지는 지난 판에서 가져온다(carried). 판마다 '지난 판과 달라진 것'을 남긴다.
   3) 숫자는 여기서 계산한다(추측 없이 SEC 원본·토스증권 주가·Alpha Vantage 컨센서스). 글은 Claude 가 쓴다.
@@ -48,9 +48,18 @@ SECTIONS = [
     ("valuation", "밸류에이션 숫자·체크포인트",
      "facts.valuation 의 숫자(PER·선행 PER·PSR·EV/EBITDA·FCF 수익률)를 과거 범위(history)·동종 회사(peers)와 견주고, 지금 주가가 어떤 성장을 "
      "가정하는지 설명. 사라·팔라 판단은 쓰지 않는다. 끝에 체크포인트: 다음 실적 발표일, 그때 볼 지표, 예정된 이벤트."),
+    ("youtube", "유튜브 영상의 논리와 투자 연결",   # v41 (병철 2026-10-25 '영상 요약을 투자의견에 연결 — 심층분석서에 녹여지도록')
+     "facts.youtube_videos(이 회사가 나온 경제 유튜브 영상의 요약·주장·숫자·금융 렌즈)와 youtube_charts(화면 장표)로: "
+     "영상마다(최근·중요한 것부터, 보통 3~6편) 누가(채널·사람·이해관계) 언제 무엇을 말했나 핵심 논리를 2~4문장으로 → 이 회사에 어떻게 닿나(about_this 의 "
+     "역할·긍정/부정, lens_chain) → 이 심층 분석의 숫자(financials·valuation)·애널리스트 칸과 맞는지 어긋나는지 → 영상끼리 엇갈리는 곳 → "
+     "그래서 무엇을 확인해야 하나(lens_checkpoints, 날짜). 영상 숫자는 공시·원자료로 맞춘 뒤 쓰고, 출처에 영상 주소(시각 링크)를 단다. "
+     "영상은 주장일 뿐이니 사실·의견·전망을 구분한다. 이 회사가 나온 영상이 없으면 '최근 요약된 영상 중 이 회사를 다룬 것이 없음'과 "
+     "같은 섹터 장표(youtube_charts.sector_charts)에서 읽히는 것을 쓴다."),
 ]
 SECTION_KEYS = [k for k, _, _ in SECTIONS]
 MUST_ON_REPORT = ["financials", "analysts", "risks", "valuation"]   # 실적 판에서 반드시 다시 쓰는 칸
+MUST_ON_VIDEO = ["youtube"]          # v41 '영상' 판(새 유튜브 영상이 나옴)에서 반드시 다시 쓰는 칸
+TRIGGERS = ("요청", "실적", "다시", "영상")
 SECTION_TITLE = {k: t for k, t, _ in SECTIONS}
 RULES = [
     "숫자는 dossier_facts 의 값을 쓰고, 그 밖의 숫자는 출처(문서 이름·날짜·주소)를 sources 에 적는다. 추측으로 채우지 않는다.",
@@ -562,7 +571,38 @@ def facts(ticker: str) -> dict:
                      if prev else None),
         "sections": [{"key": k, "title": t2, "what": g} for k, t2, g in SECTIONS],
         "rules": RULES,
+        **_youtube_facts(t),
     }
+
+
+def _youtube_facts(t: str) -> dict:
+    """v41: 이 회사가 나온 유튜브 영상(요약·주장·금융 렌즈) — '유튜브 영상의 논리와 투자 연결' 칸의 자료."""
+    try:
+        from app.modules.youtube import dossier_link as YD
+        vs = YD.videos(t, limit=12)
+        return {"youtube_videos": {"count": len(vs), "items": [YD.brief(v) for v in vs], "rule": YD.RULE}}
+    except Exception as e:   # noqa: BLE001
+        return {"youtube_videos": {"count": 0, "items": [], "error": f"{type(e).__name__}: {e}"[:200]}}
+
+
+def _youtube_due(t: str, last: Optional[dict]) -> Optional[str]:
+    """새 영상 판이 필요한가 → 이유. 지난 완성 판 뒤에 이 회사 영상이 새로 요약됐거나, 지난 판에 영상 칸이 없는데 영상이 있음."""
+    if not last:
+        return None
+    try:
+        from app.modules.youtube import dossier_link as YD
+        vs = YD.videos(t, limit=30)
+    except Exception:   # noqa: BLE001
+        return None
+    if not vs:
+        return None
+    has = "youtube" in _sections(last["id"])
+    newer = [v for v in vs if (v["summarized_at"] or "") > (last["finished_at"] or "")]
+    if not has:
+        return f"유튜브 영상 칸이 아직 없음 (이 회사 영상 {len(vs)}편)"
+    if newer:
+        return f"지난 판 뒤 새 유튜브 영상 {len(newer)}편 — " + " · ".join((v["title"] or "")[:30] for v in newer[:3])
+    return None
 
 
 def start_version(ticker: str, trigger: str = "요청", created_by: str = "claude") -> dict:
@@ -570,8 +610,8 @@ def start_version(ticker: str, trigger: str = "요청", created_by: str = "claud
     작성 중인 판이 이미 있으면 그것을 이어서 쓴다."""
     t = store.norm_ticker(ticker)
     _dossier(t)
-    if trigger not in ("요청", "실적", "다시"):
-        raise FinanceError("trigger 는 요청 · 실적 · 다시")
+    if trigger not in TRIGGERS:
+        raise FinanceError("trigger 는 요청 · 실적 · 다시 · 영상")
     vs = _versions(t)
     draft = next((v for v in vs if v["state"] == "작성 중"), None)
     if draft:
@@ -644,7 +684,7 @@ def save_section(ticker: str, key: str, body: str, sources=None, delta: Optional
 
 
 def finish_version(ticker: str, summary: str, changes: Optional[str] = None) -> dict:
-    """판 마무리: 9개 칸이 모두 있어야 한다. 요청·다시 판은 모든 칸을 이번에 새로 써야 하고, 실적 판은 MUST_ON_REPORT 를 새로 써야 한다."""
+    """판 마무리: 10개 칸이 모두 있어야 한다. 영상 판은 유튜브 칸을 새로 써야 한다. 요청·다시 판은 모든 칸을 이번에 새로 써야 하고, 실적 판은 MUST_ON_REPORT 를 새로 써야 한다."""
     t = store.norm_ticker(ticker)
     v = _draft(t)
     summary = _clean(summary)
@@ -654,7 +694,7 @@ def finish_version(ticker: str, summary: str, changes: Optional[str] = None) -> 
     missing = [k for k in SECTION_KEYS if k not in have]
     if missing:
         raise FinanceError(f"아직 안 쓴 칸: {', '.join(SECTION_TITLE[k] for k in missing)}")
-    must = SECTION_KEYS if v["trigger"] in ("요청", "다시") else MUST_ON_REPORT
+    must = SECTION_KEYS if v["trigger"] in ("요청", "다시") else MUST_ON_VIDEO if v["trigger"] == "영상" else MUST_ON_REPORT
     stale = [k for k in must if have[k]["carried"]]
     if stale:
         raise FinanceError(f"이번 판에서 다시 써야 하는 칸: {', '.join(SECTION_TITLE[k] for k in stale)}")
@@ -703,7 +743,7 @@ def announce_finished(t: str, n: int, summary: str) -> list[int]:
                          (x, b["created_at"]))
                 (done if fin else left).append((x, fin[0] if fin else None))
             chat.add_message(b["thread_id"], "cowork",
-                             f"**{name}({t}) 심층 분석 {n}판이 완성됐습니다** — 금융 탭 ⑤ 기업 심층 분석 → {t} 에서 9칸 전체를 보세요.\n\n"
+                             f"**{name}({t}) 심층 분석 {n}판이 완성됐습니다** — 금융 탭 ⑤ 기업 심층 분석 → {t} 에서 전체 칸을 보세요.\n\n"
                              f"**한눈에 요약**\n{summary}"
                              + (f"\n\n_아직 쓰는 중: {', '.join(x for x, _ in left)} — 끝나는 대로 여기에 바로 알립니다._" if left else ""),
                              meta={"mailbox": b["id"], "dossier": t, "progress": True})
@@ -738,6 +778,8 @@ def plan() -> dict:
             due.append({**item, "why": f"새 분기 실적 {lr['label']} (지난 판 기준 {last['as_of_period']})", "trigger": "실적"})
         elif last["finished_at"] and last["finished_at"][:10] < (date.today() - timedelta(days=120)).isoformat():
             due.append({**item, "why": "120일 넘게 새 판이 없음", "trigger": "다시"})
+        elif (yw := _youtube_due(t, last)):   # v41 새 유튜브 영상 → 영상 칸만 다시 쓰는 판
+            due.append({**item, "why": yw, "trigger": "영상"})
         else:
             nxt = _q("SELECT MIN(announce_date) AS d FROM fin_estimates WHERE ticker = ? AND horizon = '분기' AND announce_date >= date('now')", (t,))
             waiting.append({**item, "next_announce": nxt[0]["d"] if nxt else None})
@@ -746,5 +788,6 @@ def plan() -> dict:
         guru_due = gurus.plan()["due"]
     except Exception as e:   # noqa: BLE001
         guru_due = [{"error": str(e)}]
+    due.sort(key=lambda x: x["trigger"] == "영상")   # v41 영상 판(유튜브 칸만)은 가벼우니 뒤로
     return {"due": due, "waiting": waiting, "guru_due": guru_due,
             "sections": [{"key": k, "title": t2, "what": g} for k, t2, g in SECTIONS], "rules": RULES}

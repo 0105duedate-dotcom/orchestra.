@@ -93,7 +93,7 @@ mcp = MCPServer(
         "묶음이 들어오면 list_batch_references 로 읽고 뜻이 통하는 다른 주제 쌍에 add_insight_link 로 이유를 단다. "
         "combine_references(mode='linked')는 연결을 따라 서로 다른 주제 3개 이상 × 주제당 1~2개를 모은다. "
         "금융 심층 분석: 병철이 채팅에서 '○○ 심층 분석해줘'라고 할 때만 add_dossier → dossier_facts → start_dossier_version → "
-        "(공시·실적 통화·애널리스트 보고서·기사를 충분히 읽고) save_dossier_section × 9 → finish_dossier_version. "
+        "(공시·실적 통화·애널리스트 보고서·기사를 충분히 읽고) save_dossier_section × 10 → finish_dossier_version (10번째 youtube = 이 회사가 나온 유튜브 영상의 논리와 투자 연결, dossier_facts.youtube_videos). "
         "실적 뒤 갱신은 dossier_plan 이 알려 준다. 투자 판단(사라·팔라)은 쓰지 않는다. "
         "구루의 눈(v39): 판을 끝내면(finish_dossier_version 의 guru_next) 이어서 guru_facts → 그 구루(우선 빌 애크먼)의 실제 보유·발언을 13F·서한·통화로 찾고 → "
         "save_guru_review(원칙별 ○△✕?·값 매기기 시나리오). 밀린 것은 guru_plan(= dossier_plan.guru_due). "
@@ -1391,7 +1391,7 @@ def list_edges(
 
 # ---- 기업 심층 분석 (v16): 병철이 채팅에서 요청한 회사만. 판(version)마다 9개 칸 + 한눈에 요약
 
-SectionKey = Literal["business", "financials", "industry", "moat", "relations", "management", "analysts", "risks", "valuation"]
+SectionKey = Literal["business", "financials", "industry", "moat", "relations", "management", "analysts", "risks", "valuation", "youtube"]
 
 
 class DossierSource(BaseModel):
@@ -1432,7 +1432,7 @@ def list_dossiers() -> list[dict]:
 @mcp.tool()
 def dossier_plan() -> dict:
     """실적 뒤 자동 갱신 차례. due = 지금 써야 하는 회사(작성 중인 판 마저 쓰기 / 아직 판 없음 / 새 분기 실적이 들어옴 / 120일 넘음)와
-    trigger(요청·실적·다시), waiting = 다음 실적 발표를 기다리는 회사. sections·rules = 칸마다 무엇을 쓰나·지켜야 할 규칙."""
+    trigger(요청·실적·다시·영상 — 영상 = 지난 판 뒤 이 회사 유튜브 영상이 새로 요약됨, youtube 칸만), waiting = 다음 실적 발표를 기다리는 회사. sections·rules = 칸마다 무엇을 쓰나·지켜야 할 규칙."""
     return _fin(fin_dossier.plan)
 
 
@@ -1440,7 +1440,7 @@ def dossier_plan() -> dict:
 def dossier_facts(ticker: Annotated[str, Field(description="티커")]) -> dict:
     """쓰기 전에 읽는 숫자와 자료 한 묶음: financials(분기 흐름·TTM·회계연도·signals), valuation(PER·선행 PER·PSR·EV/EBITDA·
     FCF 수익률, 과거 범위, 동종 회사), estimates(컨센서스), next_announce, relations(관계도), market_views(저장된 견해),
-    previous(지난 판의 칸), sections(칸마다 무엇을 쓰나), rules. 숫자는 여기 값을 쓰고, 그 밖의 숫자는 출처를 단다.
+    previous(지난 판의 칸), sections(칸마다 무엇을 쓰나), rules, youtube_videos(v41 이 회사가 나온 유튜브 영상의 요약·주장·금융 렌즈 — youtube 칸 자료), youtube_charts. 숫자는 여기 값을 쓰고, 그 밖의 숫자는 출처를 단다.
     financials.notes = 계산·다른 출처로 메운 지표의 정의(재무 칸에 밝힐 것), financials.blanks = 비어 있는 지표(원문에서 찾아 채울 것).
     주가·동종 회사 자료를 받느라 몇십 초 걸릴 수 있다."""
     r = _fin(fin_dossier.facts, ticker)
@@ -1458,7 +1458,8 @@ def dossier_facts(ticker: Annotated[str, Field(description="티커")]) -> dict:
 @mcp.tool()
 def start_dossier_version(
     ticker: Annotated[str, Field(description="티커")],
-    trigger: Annotated[Literal["요청", "실적", "다시"], Field(description="요청 = 병철이 처음 요청 / 실적 = 새 분기 실적 뒤 갱신 / 다시 = 병철이 처음부터 다시 요청")] = "요청",
+    trigger: Annotated[Literal["요청", "실적", "다시", "영상"], Field(description="요청 = 병철이 처음 요청 / 실적 = 새 분기 실적 뒤 갱신 / 다시 = 병철이 처음부터 다시 요청 / "
+                                                                    "영상 = 이 회사가 나온 유튜브 영상이 새로 요약됨(v41 — youtube 칸만 새로 쓰면 됨)")] = "요청",
 ) -> dict:
     """새 판을 시작한다 (숫자 스냅숏 저장, 지난 판의 칸은 '가져옴'으로 복사). 작성 중인 판이 있으면 그것을 이어 쓴다(resumed, have)."""
     return _fin(fin_dossier.start_version, ticker, trigger, authors.current())
@@ -1469,7 +1470,8 @@ def save_dossier_section(
     ticker: Annotated[str, Field(description="티커")],
     key: Annotated[SectionKey, Field(description="business=사업 구조·매출 구성, financials=재무제표 흐름, industry=업종 특성, moat=기술적 해자, "
                                                   "relations=다른 기업과의 관계, management=경영진·자본 배분, analysts=애널리스트 보고서, "
-                                                  "risks=리스크와 반대 논리, valuation=밸류에이션 숫자·체크포인트")],
+                                                  "risks=리스크와 반대 논리, valuation=밸류에이션 숫자·체크포인트, "
+                                                  "youtube=유튜브 영상의 논리와 투자 연결(v41 — dossier_facts.youtube_videos)")],
     body: Annotated[str, Field(min_length=150, description="본문 (마크다운: '### 소제목', '- 목록', '**굵게**', 표는 '| a | b |'). 쉬운 말로, "
                                                            "전문 용어는 처음 한 번 풀어 쓴다. 숫자마다 기준 시점. 원문 복사 금지(인용 300자 이하)")],
     sources: Annotated[Optional[list[DossierSource]], Field(description="이 칸에 쓴 자료 (문서 이름·주소·날짜)")] = None,
@@ -1488,7 +1490,7 @@ def finish_dossier_version(
                                                               "해자와 약점, 강세·약세 논리의 핵심, 다음에 볼 것. 사라·팔라 판단은 쓰지 않는다")],
     changes: Annotated[Optional[str], Field(description="두 번째 판부터 필수: 지난 판과 달라진 것 (숫자·견해·관계·리스크)")] = None,
 ) -> dict:
-    """판을 마무리한다. 9칸이 모두 있어야 하고, 요청·다시 판은 모든 칸을, 실적 판은 재무·애널리스트·리스크·밸류에이션을 이번에 새로 써야 한다."""
+    """판을 마무리한다. 10칸이 모두 있어야 하고(영상 판은 youtube 칸을 새로), 요청·다시 판은 모든 칸을, 실적 판은 재무·애널리스트·리스크·밸류에이션을 이번에 새로 써야 한다."""
     return _fin(fin_dossier.finish_version, ticker, summary, changes)
 
 

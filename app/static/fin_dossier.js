@@ -120,11 +120,11 @@
     for (const id of ["dz-sumpanel", "dz-toc"]) $(id).hidden = !v;
     for (const k of ["dz-numbers", "dz-valuation"]) document.querySelector(`[data-fold="${k}"]`).hidden = !v?.facts?.financials;
     document.querySelector('[data-fold="dz-gurus"]').hidden = !v;
-    if (!v) { $("dz-sections").innerHTML = ""; drawRelations(d.ticker); window.ytCharts?.mountDossier($("dz-ytcharts"), d.ticker); return; }
+    if (!v) { $("dz-sections").innerHTML = ""; drawRelations(d.ticker); drawVideos(d.ticker); window.ytCharts?.mountDossier($("dz-ytcharts"), d.ticker); return; }
 
     $("dz-summary").innerHTML = v.summary ? md(v.summary)
       : `<p class="tiny">아직 요약 전 (쓰는 중). 다 쓴 칸은 아래에서 먼저 볼 수 있습니다.</p>`;
-    $("dz-sumwhen").textContent = `${v.n}판 · ${v.trigger === "실적" ? "실적 뒤 갱신" : v.trigger === "다시" ? "다시 쓴 판" : "처음 요청"}`;
+    $("dz-sumwhen").textContent = `${v.n}판 · ${v.trigger === "실적" ? "실적 뒤 갱신" : v.trigger === "다시" ? "다시 쓴 판" : v.trigger === "영상" ? "새 유튜브 영상 반영" : "처음 요청"}`;
     $("dz-changes").hidden = !v.changes;
     $("dz-changes").innerHTML = v.changes ? `<b>${v.n - 1}판과 달라진 것</b>${md(v.changes)}` : "";
     $("dz-toc").innerHTML = d.section_order.map((s, i) => {
@@ -136,7 +136,37 @@
     drawSections(v, d.section_order);
     drawGurus(d.ticker, v.state === "완성" ? v.n : null);
     drawRelations(d.ticker);
+    drawVideos(d.ticker);                                         // v41 유튜브 영상 요약
     window.ytCharts?.mountDossier($("dz-ytcharts"), d.ticker);   // v35 유튜브 장표
+  }
+
+  // ---- v41 유튜브 영상 — 이 회사 (요약·주장·금융 렌즈)
+  async function drawVideos(t) {
+    const el = $("dz-ytvideos"); if (!el) return;
+    const info = document.querySelector("[data-dzvinfo]");
+    let d;
+    try { d = await fetch(`/api/youtube/dossier-videos/${encodeURIComponent(t)}`).then(r => r.ok ? r.json() : Promise.reject(new Error(`오류 ${r.status}`))); }
+    catch (err) { el.innerHTML = `<p class="error">${esc(err.message)}</p>`; return; }
+    if (info) info.textContent = `${d.items.length}편`;
+    const KIND = { "사실": "fact", "의견": "opin", "전망": "fore" };
+    const li = (xs, f) => (xs || []).length ? `<ul>${xs.map(f).join("")}</ul>` : "";
+    el.innerHTML = d.items.length ? d.items.map((v, i) => {
+      const L = v.lens || {};
+      const me = v.about_this || [];
+      return `<details class="dzvid"${i < 2 ? " open" : ""}>
+        <summary><b>${esc(v.title || "")}</b> <span class="tiny">${esc(v.channel || "")} · ${esc(String(v.published || v.summarized_at || "").slice(0, 10))}${v.minutes ? ` · ${Math.round(v.minutes)}분` : ""}${v.how === "자막" ? " · 자막으로 정리" : ""}</span></summary>
+        ${v.one_line ? `<p class="dzv1"><b>한 줄</b> ${esc(v.one_line)}</p>` : ""}
+        ${me.length ? `<p class="dzvme"><b>이 회사</b> ${me.map(c => `${esc(c.role || "")}${c.stance ? ` <span class="badge">${esc(c.stance)}</span>` : ""}${c.check ? ` <span class="tiny">확인: ${esc(c.check)}</span>` : ""}`).join(" / ")}</p>` : ""}
+        <div class="md">${md(v.summary || "")}</div>
+        ${L.thesis ? `<p><b>투자 논리(금융 렌즈)</b> ${esc(L.thesis)}</p>` : `<p class="tiny">금융 렌즈 아직 없음 — 렌즈가 밀려 있으면 곧 채워집니다.</p>`}
+        ${L.chain?.length ? `<details class="tiny"><summary>논리 사슬 ${L.chain.length}단계</summary>${li(L.chain, c => `<li><b>${esc(c.step || "")}</b> ${esc(c.text || "")}${c.t ? ` <span class="tiny">${esc(c.t)}</span>` : ""}</li>`)}</details>` : ""}
+        ${v.claims?.length ? `<details class="tiny"><summary>주장과 근거 ${v.claims.length}개</summary>${li(v.claims, c => `<li><span class="ytk ${KIND[c.kind] || ""}">${esc(c.kind || "")}</span> ${esc(c.claim || "")} — <span class="tiny">${esc(c.evidence || "")}</span>${c.url ? ` <a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.t || "")}</a>` : ""}</li>`)}</details>` : ""}
+        ${L.counter ? `<details class="tiny"><summary>반대 논리 · 약점</summary>${Array.isArray(L.counter) ? li(L.counter, c => `<li>${esc(typeof c === "string" ? c : (c.point || c.text || JSON.stringify(c)))}</li>`) : `<p>${esc(L.counter)}</p>`}</details>` : ""}
+        ${L.checkpoints?.length ? `<details class="tiny"><summary>맞았는지 확인할 지표</summary>${li(L.checkpoints, c => `<li><b>${esc(c.what || "")}</b>${c.when ? ` (${esc(c.when)})` : ""} — ${esc(c.means || "")}</li>`)}</details>` : ""}
+        ${v.caution ? `<p class="tiny">주의: ${esc(v.caution)}</p>` : ""}
+        <p class="tiny"><a href="${esc(v.url)}" target="_blank" rel="noopener">영상 보기</a></p>
+      </details>`;
+    }).join("") : `<p class="tiny">아직 이 회사가 나온 요약 영상이 없습니다.</p>`;
   }
 
   // ---- 숫자: 신호 · 작은 그래프 넷 · 최근 1년 vs 1년 전 · 회계연도

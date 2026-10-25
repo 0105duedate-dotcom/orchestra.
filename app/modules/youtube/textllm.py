@@ -23,8 +23,8 @@ YT_TEXT_ORDER = ["mistral", "gemma", "openrouter", "groq", "gemini"]
 YT_MAX_CHARS = {"groq": 6000}          # 이보다 긴 프롬프트는 그 통로를 건너뜀 (없으면 제한 없음)
 OPENROUTER_PREFER = [r"nemotron-3-ultra", r"gemma-4-31b", r"nemotron-3-super-120b", r"^openrouter/free$"]
 YT_MAX_TOKENS = {"groq": 6000}
-SUB_CHUNK_CHARS = 60000                # 자막이 이보다 길면 나눠 정리하고 합침
-SUB_MAX_CHUNKS = 6
+SUB_CHUNK_CHARS = 18000                # 자막이 이보다 길면 나눠 정리하고 합침 (v41: Gemma 무료 분당 토큰에 맞춰 작게)
+SUB_MAX_CHUNKS = 10
 SUB_LANGS = ["ko", "en", "ja"]
 
 
