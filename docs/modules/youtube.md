@@ -133,3 +133,8 @@
     Gemini 가 _BLOCKED(PROHIBITED_CONTENT·SAFETY·BLOCKLIST·RECITATION)로 거부 → 그 자리에서 자막으로, 자막도 쉬는 중이면 via='검열'(다음엔 바로 자막).
   - yt_notes.via: NULL(Gemini 가 봄) · '자막'(시청 시간에 안 셈, 다시 보기 안 함, data.via = {how, model, lang, generated, chars}) · '자막없음'(시청 몫이 생기면 Gemini 가) · '검열'.
   - 화면: 카드에 '자막으로 정리' 표시, 배분 패널 분야마다 '몫 없으면 자막' 체크 · '오늘 자막 n편'.
+- v40.1(같은 날, 배포 후 점검): Mistral 은 모델을 바꿔도 계정 전체가 429 'Rate limit exceeded'(code 1300) — 무료 한도 소진으로 보임(console.mistral.ai 에서 확인).
+  Groq gpt-oss-120b 는 json 모드에서 json_validate_failed, qwen3.8-27b 는 되지만 무료 분당 토큰이 작아 6000자 이하만.
+  → 순서 mistral → gemma(Gemini 키의 gemma-4-31b/26b — Flash 와 무료 한도가 따로) → openrouter(:free — nemotron-3-ultra · gemma-4-31b · nemotron-3-super) → groq → gemini flash.
+  통로 안에서 모델 3개까지(textllm.candidates), json 모드를 못 받으면 json 없이 다시, 오류에 원문(raw) 함께. 점검 GET /api/youtube/text-models?probe=true.
+  확인: 렌즈 #110·#137(금융) 이 gemma-4-26b-a4b-it 로 완료(항목 13개 모두), 한 개에 약 80~90초. 자막: 5Xlq-lHjHtg(인터뷰) 한국어 자동 자막 4368자, 9obv5U0BWsI(커버곡) 자막 없음.
