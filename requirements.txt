@@ -10,3 +10,4 @@ pillow
 yt-dlp[default]
 deno
 imageio-ffmpeg
+youtube-transcript-api>=1.0

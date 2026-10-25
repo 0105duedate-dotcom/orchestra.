@@ -40,6 +40,7 @@ class BudgetIn(BaseModel):
     total: float = Field(ge=0, le=1440)
     areas: dict[str, float]
     leftover: bool = True
+    subs: Optional[dict[str, bool]] = None   # v40: 몫이 없으면 자막으로 대신
 
 
 @router.get("/budget")
@@ -50,7 +51,14 @@ def get_budget():
 
 @router.put("/budget")
 def put_budget(body: BudgetIn):
-    return _g(store.set_budget, body.total, body.areas, body.leftover)
+    return _g(store.set_budget, body.total, body.areas, body.leftover, body.subs)
+
+
+@router.get("/text-models")
+def text_models():
+    """v40 글 정리(렌즈·자막) 통로 순서와 쓸 수 있나."""
+    from app.modules.youtube import textllm
+    return {"order": textllm.status()}
 
 
 @router.get("")

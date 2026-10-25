@@ -75,7 +75,11 @@ GURUS: dict[str, dict] = {
              "check": "주가가 눌린 이유(일시적 공포 vs 구조적 문제), 경영진이 바꿀 수 있는 것, 예정된 이벤트"},
         ],
         "valuation": {
-            "how": ("① 3~5년 뒤 주당 이익(EPS) 또는 주당 잉여현금흐름을 스스로 추정한다(회사 가이던스·성장 동력·마진 개선·자사주로 줄어드는 주식 수). "
+            "how": ("퍼싱 2026 2분기 주주 서한(2026-08-12)이 밝힌 방식: 주식을 '사업의 일부 소유'로 보고, 5~10년의 '경제적 EPS'(회계상 일회성을 걷어 낸 주당 이익)를 "
+                    "추정한 뒤 성장과 위험에 맞는 마지막 배수(terminal multiple)를 곱한다. 보유 회사는 3~5년 동안 EPS 를 연 15% 이상(절반은 20% 이상) 키울 것으로 본다. "
+                    "짧게는 배수 변화가 이익 성장을 압도하지만, 길게 보면 수익률은 EPS 성장률에 가까워진다. 안전 마진이 핵심 — 성장 추정이 틀려도 괜찮은 수익이 나도록 "
+                    "내재가치보다 싸게 산다. 단계로 쓰면: "
+                    "① 3~5년 뒤 주당 이익(EPS) 또는 주당 잉여현금흐름을 스스로 추정한다(회사 가이던스·성장 동력·마진 개선·자사주로 줄어드는 주식 수). "
                     "② 그때 받을 만한 PER 을 정한다(좋은 회사라도 지나치게 높은 배수를 가정하지 않음 — 보유 회사들의 산 값은 대체로 16~26배). "
                     "③ 지금 주가에서 그 미래 주가까지 가는 연 수익률을 계산해, 높은 기준(퍼싱 2025 보고서 '연 20~30%+'를 기대할 수 있는 값)과 견준다. "
                     "④ 결과가 기준 아래면 아무리 좋은 회사여도 기다리거나 판다."),
@@ -98,6 +102,7 @@ GURUS: dict[str, dict] = {
             {"title": "Pershing Square Holdco, L.P. Form DRS/A — 'Our Core Investment Strategy'", "url": "https://www.sec.gov/Archives/edgar/data/2026053/000114036126005549/filename1.htm", "date": "2026"},
             {"title": "Pershing Square Holdings Ltd. 2025 Annual Report", "url": "https://assets.pershingsquareholdings.com/wp-content/uploads/2026/02/18175039/Pershing-Square-Holdings-Ltd.-2025-Annual-Report.pdf", "date": "2026-02"},
             {"title": "Bill Ackman — Everything You Need to Know About Finance and Investing in Under an Hour (Big Think, 요약)", "url": "https://marketfolly.com/2012/12/bill-ackman-on-everything-you-need-to.html", "date": "2012-12"},
+            {"title": "Pershing Square Inc. 2Q26 Letter to Shareholders (넷플릭스·마이크로소프트·아마존·비자·마스터카드·S&P 글로벌, 값 매기는 방식)", "url": "https://pershingsquareinc.com/wp-content/uploads/2026/08/PS-Inc.-2Q26-Letter-to-Shareholders.pdf", "date": "2026-08-12"},
             {"title": "Hedge Fund Alpha — Pershing Square buys Amazon at lowest multiple (2025-05-22 투자자 통화)", "url": "https://hedgefundalpha.com/news/pershing-square-buys-amazon-lowest-multiple/", "date": "2025-05-23"},
             {"title": "Hedge Fund Alpha — Bill Ackman Portfolio: Pershing Square Top Holdings (13F Q2 2026)", "url": "https://hedgefundalpha.com/strategies/bill-ackman-portfolio/", "date": "2026-08"},
         ],

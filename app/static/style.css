@@ -1421,7 +1421,7 @@ button.ytchip.chdz { cursor: pointer; border: 1px solid var(--pine); }
 .ytbudget > summary { cursor: pointer; }
 .ytbudget p { margin: 6px 0; line-height: 1.55; }
 .ytbtop { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
-.ytbrow { display: grid; grid-template-columns: minmax(90px, 210px) minmax(80px, 1fr) auto auto minmax(60px, 120px) auto; gap: 6px; align-items: center; margin: 3px 0; }
+.ytbrow { display: grid; grid-template-columns: minmax(90px, 210px) minmax(80px, 1fr) auto auto minmax(60px, 120px) auto auto; gap: 6px; align-items: center; margin: 3px 0; }
 .ytbname { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ytbrange { width: 100%; }
 .ytbbar { height: 6px; background: var(--sunk); border-radius: 3px; overflow: hidden; display: block; }

@@ -120,3 +120,16 @@
   칸을 늘 open 으로 그렸음. 고침(yt_charts.js): keepUI 로 그림(같으면 안 그림·연 칸/스크롤/적던 글 유지) · 칸마다 열고 닫은 것 localStorage ytcharts:open(키 = 탭|칸, data-key — 거시·섹터에 같은 이름 칸이 있어도 섞이지 않게) ·
   처음 보는 칸은 하나뿐이거나 고른 주제·맨 앞 칸만 열림 · 칸 순서 고정(거시 = THEMES 순, 섹터·종목 = 가나다) · 자동 새로 고침 20초·보일 때만 · 검색칸 적는 중엔 안 덮음 · 주제 목록은 바뀔 때만 다시 ·
   영상 카드 장표 칸(8초)도 keepUI(시각 입력칸 글이 지워지던 것) · ⑤ 심층 분석 장표 칸 버튼이 처음 연 회사에 묶여 있던 것(el._reload).
+
+## v40 글 정리는 Gemini 밖 무료 LLM · 자막 경로 (병철 2026-10-25 '레퍼런스가 실제로 정리되지 않아 — 다른 LLM 이 유튜브를 읽게', '둘 다 해')
+- 진단(2026-10-25): 레퍼런스 영상의 첫 정리(Gemini 가 봄)는 거의 다 완료. 막힌 것은 렌즈 — 81개 대기(레퍼런스 25, 10/14 부터), 오류 '모두 잠시 쉬는 중 — 요청이 몰려 막힘'
+  = 영상 보기·장표·렌즈가 GEMINI_API_KEY 하나의 요청 수 한도를 나눠 씀. #90(28년 후 결말 해석)은 PROHIBITED_CONTENT(내용 검열)로 6번 거부.
+- textllm.py text_llm(prompt): 통로 순서 config ai_providers.json 'youtube_text_order'(기본 mistral → groq → gemini). Groq 는 프롬프트 6000자 이하만(무료 분당 토큰 작음).
+  쉬는 통로(M.cooling)는 건너뜀, 429 면 쉬게. 모두 막히면 '글 정리 모델이 모두 잠시 쉬는 중' (retry_plan 이 횟수로 안 셈). 모델 이름은 'mistral:mistral-large-latest' 처럼 남음.
+  쓰는 곳: lenses.process(렌즈·더 깊게) · lenses.classify_saved(예전 영상 분야 판정) · 자막 정리. API GET /api/youtube/text-models.
+- 자막 경로: youtube-transcript-api(requirements) — 한국어 → 영어 → 일본어 → 아무거나, 업로더 자막 먼저. 30초씩 '[m:ss] 글' 로 묶어 text_llm(OUT_SHAPE 그대로, charts=[]).
+  60000자 넘으면 묶음마다 정리 후 합침(최대 6묶음). 200자 미만(노래 영상)은 '자막 없음'.
+  - 언제: claim_next 에서 시청 몫으로 볼 영상이 없을 때, budget.subs[분야](기본 금융 끔·나머지 켬, 배분 패널 '몫 없으면 자막') 켜진 분야의 대기 영상 → route 'subs'.
+    Gemini 가 _BLOCKED(PROHIBITED_CONTENT·SAFETY·BLOCKLIST·RECITATION)로 거부 → 그 자리에서 자막으로, 자막도 쉬는 중이면 via='검열'(다음엔 바로 자막).
+  - yt_notes.via: NULL(Gemini 가 봄) · '자막'(시청 시간에 안 셈, 다시 보기 안 함, data.via = {how, model, lang, generated, chars}) · '자막없음'(시청 몫이 생기면 Gemini 가) · '검열'.
+  - 화면: 카드에 '자막으로 정리' 표시, 배분 패널 분야마다 '몫 없으면 자막' 체크 · '오늘 자막 n편'.

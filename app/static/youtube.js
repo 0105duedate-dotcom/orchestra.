@@ -174,7 +174,7 @@
         <a class="mini" href="${esc(r.watch_url)}" target="_blank" rel="noopener">유튜브에서 보기</a>
         <button type="button" class="mini" data-act="redo" title="Gemini 가 영상을 처음부터 다시 봅니다 (하루 영상 한도를 씀)">다시 요약</button>
         <button type="button" class="mini danger" data-act="del">지우기</button>
-        <span class="tiny">${esc(r.model || "")}${r.tokens_in ? ` · 읽은 양 ${Math.round(r.tokens_in / 1000)}k 토큰` : ""}${r.chunks > 1 ? ` · ${r.chunks}토막으로 나눠 봄` : ""}</span>
+        <span class="tiny">${r.data?.via?.how === "자막" ? `<b title="Gemini 가 영상을 보지 않고, 자막(${esc(r.data.via.generated ? "자동 자막" : "업로더 자막")} · ${esc(r.data.via.lang || "")})을 다른 LLM 이 읽고 정리 — 화면(장표·장면)은 못 봄">자막으로 정리</b> · ` : ""}${esc(r.model || "")}${r.tokens_in ? ` · 읽은 양 ${Math.round(r.tokens_in / 1000)}k 토큰` : ""}${r.chunks > 1 ? ` · ${r.chunks}토막으로 나눠 봄` : ""}</span>
       </div>
       ${r.error && r.state !== "완료" ? `<p class="error">${esc(r.error)}</p>` : ""}
       ${(r.data || {}).time_fix?.state === "완료" ? `<details class="tiny ytsec"><summary>시점 바로잡음 (${esc(String(r.data.time_fix.at || "").slice(5, 16))}) — 오늘 날짜를 몰라 최근 사실을 '가상·미래·오류'로 적었던 곳</summary><ul>${(r.data.time_fix.changed || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul>${r.data.time_fix.before?.caution ? `<p>고치기 전 주의 칸: ${esc(r.data.time_fix.before.caution)}</p>` : ""}</details>` : (r.data || {}).time_fix?.state === "대기" ? `<p class="tiny">시점 바로잡기 기다림 — 오늘 날짜를 몰라 잘못 적은 곳을 고칩니다</p>` : ""}
@@ -264,7 +264,8 @@
         </details>
         <details class="ytbudget"><summary><b class="tiny">하루 시청 시간 배분</b> <span class="tiny ytbsum"></span></summary>
           <p class="tiny">Gemini 가 하루에 영상을 볼 수 있는 시간(무료 8시간 = 480분)을 분야마다 나눕니다. 몫을 다 쓴 분야의 영상은 내일로 미뤄지고(대기),
-            0분인 분야의 영상은 보지 않습니다. 렌즈·[더 깊게]는 영상을 다시 보지 않아 이 시간을 쓰지 않습니다. '자동' 영상은 같은 구독 채널이 예전에 받은 분야로 셉니다.</p>
+            0분인 분야의 영상은 보지 않습니다 — 단 '몫 없으면 자막'을 켠 분야는 Gemini 대신 자막을 다른 LLM(Mistral → Groq)이 읽고 정리합니다(시청 시간을 안 씀, 화면은 못 봄, 노래뿐인 영상은 자막이 없어 못 함).
+            렌즈·[더 깊게]는 영상을 다시 보지 않고, v40부터 Gemini 대신 Mistral → Groq 가 먼저 씁니다(Gemini 는 마지막 예비). '자동' 영상은 같은 구독 채널이 예전에 받은 분야로 셉니다.</p>
           <div class="ytbtop">
             <label class="tiny">하루 전체 <input type="number" class="ytbtotal" min="0" max="1440" step="10" style="width:70px">분</label>
             <span class="tiny">빠르게:</span>
@@ -320,14 +321,15 @@
     // 칸이 가려져 있으면 받지 않고 5초마다 보이는지만 봄 → 다시 보이면 바로 새로 받음.
     // ---- v39 하루 시청 시간 배분 (병철 2026-10-25)
     let bEdit = false;   // 고치는 중이면 30초마다 새로 받아도 입력칸을 덮지 않음
-    function budgetRow(a, cap, used, total) {
+    function budgetRow(a, cap, used, total, subs, nsub) {
       const pct = cap > 0 ? Math.min(100, used / cap * 100) : (used > 0 ? 100 : 0);
       return `<div class="ytbrow" data-ba="${esc(a)}">
         <span class="ytbname">${esc(AREA_LABEL[a] ?? a)}</span>
         <input type="range" class="ytbrange" min="0" max="${total}" step="10" value="${cap}" aria-label="${esc(a)} 몫">
         <input type="number" class="ytbnum" min="0" max="${total}" step="5" value="${cap}" style="width:64px"><span class="tiny">분</span>
         <span class="ytbbar" title="오늘 쓴 시간"><i style="width:${pct.toFixed(0)}%" class="${used >= cap && cap > 0 ? "full" : ""}"></i></span>
-        <span class="tiny">오늘 ${Math.round(used)}분</span></div>`;
+        <label class="tiny ytbsubs" title="이 분야 시청 몫이 없거나 다 쓰면, Gemini 대신 자막을 다른 LLM(Mistral 등)이 읽고 정리 — 시청 시간을 안 씀, 화면은 못 봄"><input type="checkbox" class="ytbsub"${subs ? " checked" : ""}> 몫 없으면 자막</label>
+        <span class="tiny ytbused">오늘 ${Math.round(used)}분${nsub ? ` · 자막 ${nsub}편` : ""}</span></div>`;
     }
     function budgetSum() {
       const total = +$(".ytbtotal").value || 0;
@@ -346,13 +348,13 @@
           const row = el.querySelector(`.ytbrow[data-ba="${a}"]`); if (!row) continue;
           const cap = +row.querySelector(".ytbnum").value || 0, used = sh.used[a] || 0;
           row.querySelector(".ytbbar i").style.width = `${cap > 0 ? Math.min(100, used / cap * 100) : (used > 0 ? 100 : 0)}%`;
-          row.querySelector(".tiny:last-child").textContent = `오늘 ${Math.round(used)}분`;
+          row.querySelector(".ytbused").textContent = `오늘 ${Math.round(used)}분` + (sh.subs_today?.[a] ? ` · 자막 ${sh.subs_today[a]}편` : "");
         }
         return;
       }
       $(".ytbtotal").value = sh.daily;
       $(".ytbleft").checked = !!sh.leftover;
-      $(".ytbrows").innerHTML = AREAS.map(a => budgetRow(a, sh.caps[a] || 0, sh.used[a] || 0, sh.daily)).join("");
+      $(".ytbrows").innerHTML = AREAS.map(a => budgetRow(a, sh.caps[a] || 0, sh.used[a] || 0, sh.daily, sh.subs?.[a], sh.subs_today?.[a])).join("");
       budgetSum();
     }
     function budgetSet(caps) {
@@ -532,12 +534,14 @@
       if (e.target.classList.contains("ytbsave")) {
         const areas = Object.fromEntries(AREAS.map(a => [a, +el.querySelector(`.ytbrow[data-ba="${a}"] .ytbnum`).value || 0]));
         try {
-          const sh = await api(`${BASE}/budget`, { method: "PUT", body: { total, areas, leftover: $(".ytbleft").checked } });
+          const subs = Object.fromEntries(AREAS.map(a => [a, !!el.querySelector(`.ytbrow[data-ba="${a}"] .ytbsub`)?.checked]));
+          const sh = await api(`${BASE}/budget`, { method: "PUT", body: { total, areas, leftover: $(".ytbleft").checked, subs } });
           bEdit = false; budgetShow(sh, true); $(".ytbmsg").textContent = "저장했습니다 — 다음 영상부터 이 배분으로"; load();
         } catch (err) { $(".ytbmsg").innerHTML = `<span class="error">${esc(err.message)}</span>`; }
       }
     });
     $(".ytbleft").addEventListener("change", () => { bEdit = true; });
+    $(".ytbrows").addEventListener("change", (e) => { if (e.target.classList.contains("ytbsub")) bEdit = true; });
     $(".yturl").addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
     let qt = null;
     $(".ytq").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(() => { q = $(".ytq").value.trim(); load(); }, 300); });

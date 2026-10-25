@@ -894,7 +894,9 @@ def claim_next() -> Optional[dict]:
                              (_now(),)).fetchall()
             guess, sh = _channel_guess(), share_used()
             waiting = {share_area(x["area"], x["channel_ref"], guess) for x in rows}
-            route, r = "video", next((x for x in rows if _share_ok(x["area"], waiting, x["channel_ref"], sh)), None)   # 오늘 몫을 다 쓴 분야는 건너뜀
+            route, r = "subs", next((x for x in rows if x["via"] == "검열"), None)   # v40: Gemini 가 거부한 영상은 자막으로
+            if not r:
+                route, r = "video", next((x for x in rows if _share_ok(x["area"], waiting, x["channel_ref"], sh)), None)   # 오늘 몫을 다 쓴 분야는 건너뜀
             if not r:   # v40: 몫이 없는 분야라도 '자막으로 대신'이 켜져 있으면 자막 경로로 (시청 시간을 안 씀)
                 route, r = "subs", next((x for x in rows if x["via"] != "자막없음"
                                          and sh["subs"].get(share_area(x["area"], x["channel_ref"], guess))), None)
@@ -928,7 +930,7 @@ def process(r: dict) -> dict:
         meta.update({"secs": info.get("secs"), "live": info.get("live"), "published": info.get("published")})
         from app.modules.youtube import lenses as L, textllm as TL
         via = None
-        if r.get("route") == "subs":       # v40: 시청 몫이 없어 자막으로
+        if r.get("route") == "subs" or r.get("via") == "검열":       # v40: 시청 몫이 없어 / Gemini 가 거부해서 자막으로
             try:
                 d, use = TL.summarize_subs(vid, L.want_of(r) or [], r.get("note"), meta)
                 via = "자막"
@@ -948,7 +950,10 @@ def process(r: dict) -> dict:
                     d, use = TL.summarize_subs(vid, L.want_of(r) or [], r.get("note"), meta)
                     via = "자막"
                 except TL.TextError as e2:
-                    raise YtError(f"{e} · 자막으로도 못 함: {e2}") from None
+                    if "자막 없음" in str(e2):
+                        raise YtError(f"{e} · 자막으로도 못 함: {e2}") from None
+                    _x("UPDATE yt_notes SET via = '검열' WHERE id = ?", (nid,))   # 다음엔 영상 대신 바로 자막으로
+                    raise YtError(f"Gemini 가 내용 때문에 거부해 자막으로 정리하려 했지만 — {e2}") from None
         if via == "자막":
             d.setdefault("charts", [])
             d["via"] = {"how": "자막", "model": use.get("model"), **(use.get("subs") or {})}
@@ -973,7 +978,7 @@ def process(r: dict) -> dict:
             body["published"] = info["published"]
         body["qa"] = qa
         rechecks = int((old[0]["rechecks"] if old else 0) or 0)
-        incomplete = cov is not None and cov < COVER_MIN
+        incomplete = cov is not None and cov < COVER_MIN and via is None   # 자막 정리는 영상을 다시 보지 않음
         if incomplete:
             body["incomplete"] = (f"영상 {round(secs / 60)}분 중 앞 {round(cov * secs / 60)}분 정도만 정리됨 — 갓 끝난 생방송이면 다시보기가 아직 덜 만들어졌을 수 있음"
                                   + (f" · {LATE_H}시간 뒤 다시 봄 ({rechecks + 1}/{RECHECK_MAX})" if rechecks < RECHECK_MAX else " · 다시 보기 횟수를 다 씀"))
