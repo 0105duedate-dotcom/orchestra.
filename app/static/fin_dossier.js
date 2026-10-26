@@ -377,14 +377,17 @@
         if (e.target === gpDlg || e.target.closest("[data-close]")) { gpDlg.close(); return; }
         const b = e.target.closest("[data-gpgo]"); if (b && !b.disabled) gpOpen(gpAt + Number(b.dataset.gpgo));
       });
-      gpDlg.addEventListener("keydown", (e) => {
-        if (e.key === "ArrowRight" && gpAt < gpList.length - 1) gpOpen(gpAt + 1);
-        else if (e.key === "ArrowLeft" && gpAt > 0) gpOpen(gpAt - 1);
+      // v41.4: 내용을 새로 그리면 초점이 사라져 dialog 의 keydown 이 첫 장에서만 됐음 → 문서 전체에서 받고, 팝업이 열려 있을 때만
+      document.addEventListener("keydown", (e) => {
+        if (!gpDlg.open || e.altKey || e.ctrlKey || e.metaKey) return;
+        if (e.key === "ArrowRight" && gpAt < gpList.length - 1) { e.preventDefault(); gpOpen(gpAt + 1); }
+        else if (e.key === "ArrowLeft" && gpAt > 0) { e.preventDefault(); gpOpen(gpAt - 1); }
       });
     }
     gpAt = Math.max(0, Math.min(i, gpList.length - 1));
     gpDlg.innerHTML = gpHtml(gpAt);
     if (!gpDlg.open) gpDlg.showModal();
+    gpDlg.querySelector(".gpop").tabIndex = -1; gpDlg.querySelector(".gpop").focus({ preventScroll: true });   // 초점을 팝업 안에 (Esc · 스크롤 키)
   }
   function gpListHtml(list) {
     if (!CAN_POP)   // 팝업을 못 쓰는 브라우저 → 열고 닫기
