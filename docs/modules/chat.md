@@ -99,3 +99,8 @@
      앞 대화는 claude_text 가 병철 말·Claude 답(각 2,500자, 합 12,000자)으로 넘김. 예전 thread 2 는 세션 누계 $22.8 까지 이어 말하고 있었음.
   ② chat_runs.result: cost_usd = 이번 실행 몫(예전엔 세션 누계였음), cost_session = 누계, session_id, tokens_in(입력+캐시)·tokens_cached·tokens_out. 화면 실행 줄에 '읽음 Nk(캐시 %) · 씀 Nk'.
   ③ autoroute effort_cap(기본 high): 자동 고르기는 노력 'max' 를 쓰지 않음(병철이 모델을 콕 집은 requested 는 예외). config router.effort_cap 으로 바꿈.
+- v41.5(2026-10-29 병철 '로그인이 필요합니다 … 해결해봐'): 실제 오류 = 'Failed to authenticate: OAuth session expired and could not be refreshed'(실행 #39·#40, 그 전 #37·#38 은 initialize 시간 초과).
+  엔진이 노트북 Claude Code(%USERPROFILE%\.local\bin\claude.exe)와 ~/.claude/.credentials.json 을 같이 써서, 한쪽이 열쇠를 새로 받으면 다른 쪽 refresh 열쇠가 무효가 되는 일이 생김.
+  → tools\claude_token.bat(claude setup-token, 1년 열쇠) + tools\save_claude_token.py(.env CLAUDE_CODE_OAUTH_TOKEN 에 넣음, 화면에 안 보임).
+  engine.oauth_token() 이 .env 를 매번 읽어 _env 에 CLAUDE_CODE_OAUTH_TOKEN 으로 넘김(서버 다시 켤 필요 없음). 없으면 예전처럼 공유 로그인.
+  friendly_error: 전용 열쇠가 있으면 '열쇠 만료 → claude_token.bat 다시', 없으면 claude_token.bat 권함(+원래 오류 문구). status 에 own_token.

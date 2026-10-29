@@ -120,7 +120,8 @@ def status() -> dict:
     out["cli"] = bool(cli)
     out["cli_from"] = where or None
     creds = Path.home() / ".claude" / ".credentials.json"
-    out["logged_in"] = (creds.exists() or bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"))) if auth_mode() == "subscription" else None
+    out["own_token"] = bool(oauth_token())
+    out["logged_in"] = (creds.exists() or out["own_token"]) if auth_mode() == "subscription" else None
     out["api_key_in_env"] = bool(os.environ.get("ANTHROPIC_API_KEY"))
     hints = []
     if not out["sdk"]:
@@ -352,11 +353,25 @@ def maybe_new_session(tid: int, next_model: Optional[str]) -> Optional[str]:
     return why
 
 
+def oauth_token() -> str:
+    """v41.5 (병철 2026-10-29): 오케스트라 전용 1년 열쇠(tools\\claude_token.bat → .env CLAUDE_CODE_OAUTH_TOKEN).
+    .env 를 매번 새로 읽어 서버를 다시 켜지 않아도 바로 쓰임. 없으면 '' → 예전처럼 ~/.claude 로그인을 같이 씀."""
+    try:
+        from dotenv import dotenv_values
+        v = (dotenv_values(ROOT / ".env").get("CLAUDE_CODE_OAUTH_TOKEN") or "").strip()
+    except Exception:   # noqa: BLE001
+        v = ""
+    return v or (os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or "").strip()
+
+
 def _env() -> dict:
     env: dict[str, str] = {}
     if auth_mode() == "subscription":
         env["ANTHROPIC_API_KEY"] = ""      # 구독 로그인으로 (API 요금이 나가지 않게)
         env["ANTHROPIC_AUTH_TOKEN"] = ""
+        tok = oauth_token()
+        if tok:   # 전용 열쇠 — 노트북의 Claude Code 와 로그인 파일을 같이 쓰다 열쇠가 엇갈려 무효가 되는 일을 피함
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = tok
     return env
 
 
@@ -378,8 +393,14 @@ def friendly_error(e: BaseException, stderr_tail: str = "") -> str:
     if name == "CLINotFoundError":
         return CLI_MISSING
     if any(w in low for w in ("/login", "not logged in", "invalid api key", "authentication", "401", "oauth")):
-        return ("로그인이 필요합니다 — C:\\orchestra\\tools\\claude_login.bat 을 실행해 Claude 구독 계정으로 로그인한 뒤 다시 보내 주세요."
-                if auth_mode() == "subscription" else "API 키 인증에 실패했습니다 — .env 의 ANTHROPIC_API_KEY 를 확인하세요.")
+        if auth_mode() != "subscription":
+            return "API 키 인증에 실패했습니다 — .env 의 ANTHROPIC_API_KEY 를 확인하세요."
+        if oauth_token():
+            return ("오케스트라 전용 Claude 열쇠(.env CLAUDE_CODE_OAUTH_TOKEN)가 만료됐거나 취소됐습니다 — "
+                    "C:\\orchestra\\tools\\claude_token.bat 을 다시 실행해 새 열쇠를 받은 뒤 다시 보내 주세요 (서버는 그대로).")
+        return ("Claude 로그인이 풀렸습니다 — C:\\orchestra\\tools\\claude_token.bat 을 실행해 오케스트라 전용 1년 열쇠를 받으면 다시 보내기만 하면 됩니다"
+                " (노트북의 Claude Code 와 로그인을 같이 쓰다 엇갈려 풀리는 일이 다시 안 생김). 급하면 claude_login.bat 으로 다시 로그인해도 됩니다."
+                + (f"\n\n원래 오류: {text.strip()[:200]}" if "expired" in low or "refresh" in low else ""))
     if any(w in low for w in ("rate limit", "usage limit", "429", "overloaded")):
         return "사용 한도에 걸렸거나 서버가 바쁩니다 — 조금 뒤에 다시 보내 주세요."
     if "git-bash" in low or "git bash" in low:
