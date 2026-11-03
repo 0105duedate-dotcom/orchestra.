@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.core import memory
-from app.modules.finance import analysis, collect, corr_daily, dossier, gurus, macro_brief, markets, optimizer, portfolio, scheduler, store
+from app.modules.finance import analysis, collect, corr_daily, dossier, gurus, macro_brief, markets, optimizer, perf, portfolio, scheduler, store
 
 router = APIRouter(prefix="/api/finance", tags=["금융"])
 
@@ -339,6 +339,23 @@ class BuyFxIn(BaseModel):
 def portfolio_buyfx(b: BuyFxIn):
     """v36 원화 기준 수익률에 쓸 평균 매수 환율 직접 적기."""
     return _guard(portfolio.set_buy_fx, b.rate)
+
+
+# ---- ① 기간 성과 v42 (perf.py) — 기준일 계좌에서 바꾼 것 · 실현손익 · 지수 비교
+@router.get("/portfolio/perf")
+def portfolio_perf(base: str = Query(perf.BASE_DEFAULT, pattern=r"^\d{4}-\d{2}-\d{2}$"), refresh_orders: bool = False):
+    """기준일(한국 날짜) 계좌 기록부터 지금까지: 매매·실현손익·시간가중수익률 vs SPY·QQQ."""
+    return _guard(perf.performance, base, refresh_orders)
+
+
+class PerfPriceIn(BaseModel):
+    key: str = Field(min_length=5, max_length=40, description="'티커|거래일|BUY/SELL'")
+    price: Optional[float] = Field(None, description="1주 체결가(그 종목 통화). 비우면 지움")
+
+
+@router.put("/portfolio/perf/price")
+def portfolio_perf_price(b: PerfPriceIn):
+    return _guard(perf.set_price, b.key, b.price)
 
 
 @router.put("/portfolio/manual")
