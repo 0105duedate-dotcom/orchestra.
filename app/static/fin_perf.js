@@ -35,7 +35,7 @@
       card("나스닥 100 (QQQ)", pct(R.QQQ), updn(R.QQQ), `내 계좌 − 지수 ${exq == null ? "–" : `<b class="${updn(exq)}">${exq >= 0 ? "+" : "−"}${Math.abs(exq).toFixed(2)}%p</b>`} · 낙폭 ${pct(R.mdd_QQQ)}`),
       card("기준일 그대로 뒀다면", pct(R.hold_usd), updn(R.hold_usd), R.hold_usd != null && R.twr_usd != null ? `바꾼 효과 ${R.twr_usd - R.hold_usd >= 0 ? "+" : "−"}${Math.abs(R.twr_usd - R.hold_usd).toFixed(2)}%p` : ""),
       card("실현손익 <span class='tiny'>(판 것)</span>", usd(M.realized_usd), updn(M.realized_usd), `${won(M.realized_krw)} (판 날 환율)`),
-      card("기간 손익 금액", usd(M.profit_usd), updn(M.profit_usd), `= 실현 ${usd(M.realized_usd)} + 평가손익 변화 ${usd(M.unrealized_change_usd)}`),
+      card("기간 손익 금액", usd(M.profit_usd), updn(M.profit_usd), `= 실현 ${usd(M.realized_usd)} + 평가손익 변화 ${usd(M.unrealized_change_usd)}${M.buy_fees_usd ? ` − 살 때 수수료 $${num(M.buy_fees_usd)}` : ""}`),
       card("순매수 <span class='tiny'>(산 것 − 판 것)</span>", usd(M.net_in_usd), "", `산 것 ${usdP(M.bought_usd)} · 판 것 ${usdP(M.sold_usd)}`),
     ].join("");
     $("pp-ex").innerHTML = ex == null ? "" : ex >= 0
@@ -70,7 +70,7 @@
         <td class="${updn(h.unrealized_usd)}">${h.unrealized_usd == null ? "" : usd(h.unrealized_usd)}</td></tr>`).join("") + "</tbody>";
 
     // 매매 목록
-    const editable = (t) => t.price_from !== "토스 체결" && t.price_from !== "매입금액 변화";
+    const editable = (t) => t.price_from === "직접 적음" || t.price_from.includes("추정");
     $("pp-trades").innerHTML = `<caption class="tiny" style="text-align:left">기준일 뒤 사고판 것 (계좌 기록끼리 수량이 바뀐 것 — 같은 날 사고팔아 수량이 그대로면 안 보임)</caption>
       <thead><tr><th>거래일</th><th>종목</th><th></th><th>수량</th><th>체결가</th><th>금액</th><th>실현손익</th><th>값을 어디서</th></tr></thead><tbody>`
       + (d.trades.length ? d.trades.map(t => `<tr${t.check ? ' class="cdbig"' : ""}><td>${esc(t.session.slice(5))}</td><td>${esc(t.name)} <span class="tiny">${esc(t.symbol)}</span></td>

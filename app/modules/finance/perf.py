@@ -211,15 +211,16 @@ def performance(base: str = BASE_DEFAULT, refresh_orders: bool = False) -> dict:
 
     orders = _toss_fills(base_d - timedelta(days=1), refresh_orders)
     manual = portfolio._setting("perf:prices") or {}
-    by_sess: dict[tuple, dict] = {}   # (symbol, session, side) → 합친 체결
-    for f in orders.get("fills") or []:
-        t = _parse(f["at"])
-        sess = next((d for d in tdays if d > d0 and close_kst(date.fromisoformat(d)) >= t), None) if t else None
-        if not sess:
-            continue
-        k = (f["symbol"], sess, f["side"])
-        g = by_sess.setdefault(k, {"qty": 0.0, "amt": 0.0, "fee": 0.0})
-        g["qty"] += f["qty"]; g["amt"] += f["qty"] * f["price"]; g["fee"] += f.get("fee") or 0
+    fills = [(t, f) for f in orders.get("fills") or [] if (t := _parse(f["at"]))]
+
+    def fills_between(t_from: datetime, t_to: datetime) -> dict[tuple, dict]:
+        """앞 기록 ~ 이번 기록 사이에 체결된 것 (주간거래·장전·장후 포함) → (symbol, side) 로 합침."""
+        out: dict[tuple, dict] = {}
+        for t, f in fills:
+            if t_from < t <= t_to:
+                g = out.setdefault((f["symbol"], f["side"]), {"qty": 0.0, "amt": 0.0, "fee": 0.0})
+                g["qty"] += f["qty"]; g["amt"] += f["qty"] * f["price"]; g["fee"] += f.get("fee") or 0
+        return out
 
     def usd(amount: float, it: dict, d: str) -> float:
         if (it.get("currency") or "USD").upper() == "KRW":
@@ -243,10 +244,13 @@ def performance(base: str = BASE_DEFAULT, refresh_orders: bool = False) -> dict:
                **{x: 100.0 for x, _ in BENCH}}]
     trades, realized = [], {}
     prevV, prevVK, twr, twr_k = V0, V0 * (fx0 or 0), 1.0, 1.0
+    prev_sn = b
     for d in sessions:
         sn = snap_for(d)
         new = sn["items"]
         flow = 0.0
+        win = fills_between(prev_sn["taken"], sn["taken"]) if sn is not prev_sn else {}
+        prev_sn = sn
         for sym in sorted(set(hold) | set(new)):
             a, n = hold.get(sym), new.get(sym)
             qa, qn = (a or {}).get("qty") or 0.0, (n or {}).get("qty") or 0.0
@@ -256,7 +260,7 @@ def performance(base: str = BASE_DEFAULT, refresh_orders: bool = False) -> dict:
             it = n or a
             close = px(sym, d, sn)
             side = "BUY" if dq > 0 else "SELL"
-            tf = by_sess.get((sym, d, side))
+            tf = win.get((sym, side))
             fee = 0.0
             key = f"{sym}|{d}|{side}"
             seen = [p for p in (close, (a or {}).get("last"), (n or {}).get("last")) if p]
@@ -383,7 +387,8 @@ def performance(base: str = BASE_DEFAULT, refresh_orders: bool = False) -> dict:
         "money": {"profit_usd": round(profit, 2), "realized_usd": round(real_usd, 2), "realized_krw": round(real_krw),
                   "unrealized_change_usd": round(unreal_n - unreal_b, 2), "unrealized_base_usd": round(unreal_b, 2),
                   "unrealized_now_usd": round(unreal_n, 2), "bought_usd": round(buys, 2), "sold_usd": round(sells, 2),
-                  "net_in_usd": round(flows, 2)},
+                  "net_in_usd": round(flows, 2),
+                  "buy_fees_usd": round(sum(usd(t["fee"] or 0, t, t["session"]) for t in trades if t["side"] == "BUY"), 2)},
         "bench": [{"symbol": x, "label": lb} for x, lb in BENCH],
         "series": series, "holdings": rows, "trades": trades[::-1],
         "orders": {"error": orders.get("error"), "checked": orders.get("checked"), "fills": len(orders.get("fills") or [])},
