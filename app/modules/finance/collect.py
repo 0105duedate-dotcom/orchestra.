@@ -239,6 +239,7 @@ def fetch_prices_toss(symbol: str, years: float = 15) -> list[tuple[str, float]]
     oldest = (date.today() - timedelta(days=int(years * 366))).isoformat()
     closes: dict[str, tuple[str, float]] = {}
     before = None
+    cut = None if is_kr_symbol(symbol) else us_last_done()   # 미국: 아직 안 끝난 장(장외 거래로 생긴 봉)은 빼고
     for _ in range(int(years * 1.4) + 2):  # 200거래일 ≈ 9.5개월
         params = {"symbol": symbol.upper(), "interval": "1d", "count": 200, "adjusted": "true"}
         if before:
@@ -249,6 +250,8 @@ def fetch_prices_toss(symbol: str, years: float = 15) -> list[tuple[str, float]]
             break
         for c in candles:
             day = str(c.get("timestamp", ""))[:10]
+            if cut and day > cut:
+                continue
             try:
                 v = float(c["closePrice"])
             except (KeyError, TypeError, ValueError):
@@ -833,6 +836,37 @@ def _us_eastern_now() -> datetime:
     return utc - timedelta(hours=4 if mar <= utc < nov else 5)
 
 
+def us_last_done() -> str:
+    """마지막으로 끝난 미국 정규장(동부 09:30~16:00)의 날짜. 동부 16:15 전이면 어제(동부 기준)까지.
+    토스는 장전·장후·주간거래(한국 낮)도 거래돼서, 아직 정규장이 열리지 않은 날짜의 봉(거래량이 아주 적은)을 미리 만든다
+    (2026-11-05 한국 14시 = 동부 11/5 00시에 SPY·QQQ 등 11/5 봉이 들어와 상단 지수가 장외 값으로 움직였음, 병철 2026-11-05).
+    → 이 날짜보다 뒤의 미국 봉은 받지도 저장하지도 않는다. 주말·휴장일은 그냥 봉이 없는 날이라 상관없음."""
+    et = _us_eastern_now()
+    d = et.date() if (et.hour, et.minute) >= (16, 15) else et.date() - timedelta(days=1)
+    return d.isoformat()
+
+
+def purge_unfinished_us() -> int:
+    """이미 저장된 '아직 안 끝난 미국 장' 봉·종가를 지운다 (fin_ohlc 미국 종목·ETF, fin_daily 러셀(IWM)·PX:미국 종목).
+    국내 종목, 'TI:'·'FRED:'·'M:' 같은 지표 키는 건드리지 않는다."""
+    cut = us_last_done()
+    conn = get_conn()
+    n = 0
+    try:
+        with conn:
+            for sym, in conn.execute("SELECT DISTINCT symbol FROM fin_ohlc WHERE date > ?", (cut,)).fetchall():
+                if ":" in sym or is_kr_symbol(sym):
+                    continue
+                n += conn.execute("DELETE FROM fin_ohlc WHERE symbol = ? AND date > ?", (sym, cut)).rowcount
+            for sid, in conn.execute("SELECT DISTINCT series_id FROM fin_daily WHERE date > ?", (cut,)).fetchall():
+                us = sid == "RUSSELL2000" or (sid.startswith("PX:") and not is_kr_symbol(sid[3:]))
+                if us:
+                    n += conn.execute("DELETE FROM fin_daily WHERE series_id = ? AND date > ?", (sid, cut)).rowcount
+    finally:
+        conn.close()
+    return n
+
+
 def fetch_daily_closes(symbol: str, start: str) -> list[tuple[str, float]]:
     """미국 ETF 일별 종가 [(YYYY-MM-DD, 종가)]. 아직 장이 끝나지 않은 오늘 봉은 뺀다 (종가 기준)."""
     src = price_source()
@@ -868,11 +902,8 @@ def fetch_daily_closes(symbol: str, start: str) -> list[tuple[str, float]]:
                 rows[r["Date"]] = float(r["Close"])
             except (KeyError, TypeError, ValueError):
                 continue
-    et = _us_eastern_now()
-    today = et.strftime("%Y-%m-%d")
-    if today in rows and (et.hour, et.minute) < (16, 15):   # 장중이면 오늘 값은 종가가 아님
-        rows.pop(today)
-    out = sorted((d, v) for d, v in rows.items() if d >= start)
+    cut = us_last_done()   # 장중·장외(주간거래·장전)로 생긴 아직 안 끝난 날 봉은 종가가 아님
+    out = sorted((d, v) for d, v in rows.items() if start <= d <= cut)
     if not out:
         raise FinanceError(f"{symbol}: 일별 종가가 없습니다")
     return out
@@ -1244,10 +1275,10 @@ def _drop_unfinished(rows: dict, symbol: str) -> None:
         now = _kst_now()
         if (now.hour, now.minute) < (15, 40):
             rows.pop(now.strftime("%Y-%m-%d"), None)
-    else:
-        et = _us_eastern_now()
-        if (et.hour, et.minute) < (16, 15):
-            rows.pop(et.strftime("%Y-%m-%d"), None)
+    else:   # 동부 '오늘'만이 아니라, 끝난 정규장 뒤 날짜는 모두 (토스 주간거래 봉은 한국 날짜라 동부 내일일 수 있음)
+        cut = us_last_done()
+        for d in [d for d in rows if d > cut]:
+            rows.pop(d, None)
 
 
 def fetch_ohlc(symbol: str, start: str) -> list[tuple]:

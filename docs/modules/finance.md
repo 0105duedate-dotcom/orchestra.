@@ -38,6 +38,12 @@
     미국 동부 16:15 전이면 오늘 줄은 버림(장중 값 방지). 서버가 3시간마다(scheduler INDEX_EVERY_HOURS) 확인, fin_settings indices_at.
     store.index_quotes: 종가·전일 대비·1개월(21거래일 전)·올해(지난해 마지막 종가 대비)·60거래일 선. 화면 금융 탭 맨 위 네 칸(한국식: 오름 빨강·내림 파랑) — v20 부터 칸 안은 작은 캔들(ETF 일봉 40개), 누르면 바로 아래 '지수 캔들'이 그 지수로.
     v38.1 버그 고침(병철 2026-10-25 '상단 지수가 최신 거래일로 안 바뀜, 나스닥일 때도 S&P 일 때도'): FRED 는 지수마다 올리는 때가 달라(S&P 500 은 1~2일 늦는 일이 잦음) 칸마다 날짜가 어긋났음. store._fill_lag_from_etf: FRED 마지막 날 뒤(최대 7거래일)를 candle ETF(토스 fin_ohlc) 종가 등락률로 이어 붙임 — 저장하지 않고 보여 줄 때만 계산, FRED 가 올리면 진짜 값으로. 응답에 estimated(날짜들)·fred_date·estimate_note, 화면 날짜 줄에 '(추정 · FRED m/d까지)'. 지난 1년 검증 오차 중앙값 SPY 0.03%·ONEQ 0.04%·DIA 0.02%.
+    v42.1(병철 2026-11-05 '상단 지수 추이는 이전 거래일 정규장으로만 — 한국 낮이면 미국은 장외'): 토스는 장전·장후·주간거래(한국 낮)도 거래돼서,
+      아직 정규장이 열리지 않은 날짜의 봉을 미리 만든다(11/5 한국 14시 = 동부 00시에 SPY 11/5 봉 거래량 5.4만 — 정규장 날 봉은 수천만). 예전엔 동부 '오늘'만 버려서 이 봉이 저장돼
+      상단 칸(_fill_lag_from_etf 추정)·캔들·러셀(IWM fin_daily)·PX:ALAB 등이 장외 값으로 움직였음.
+      collect.us_last_done() = 마지막으로 끝난 정규장 날짜(동부 16:15 전이면 동부 어제) → fetch_ohlc(_drop_unfinished)·fetch_daily_closes·fetch_prices_toss 가 그 뒤 날짜를 버림.
+      collect.purge_unfinished_us(): 이미 저장된 그 뒤 미국 봉(fin_ohlc 미국 종목·ETF, fin_daily RUSSELL2000·PX:미국)을 지움 — scheduler 루프가 켤 때·30분마다 부름. 국내·'TI:'·'FRED:' 키는 그대로.
+      대조(2026-11-05): 끝난 날 토스 일봉 = Alpha Vantage 정규장 일봉(SPY 11/2~11/4 시가·고가·저가·종가 같음), FRED 지수 ÷ ETF 종가 비율 ±0.05% 안 → 끝난 봉은 정규장 값, 문제는 안 끝난 날 봉뿐.
     config finance.json "indices" 로 목록 바꿀 수 있음. API GET /indices, 새로 받기 part=indices
   - ① 내 포트폴리오 · 상관 + 맨 위 지수 캔들(v20, 병철 요청 2026-10-10, portfolio.py · 화면 static/fin_portfolio.js). ① 거시 선행·후행 화면은 이때 뺐다
     (병철: '거시경제 대시보드 제거' — /macro/* API·MCP macro_lead_lag 는 그대로, 지운 화면은 커밋 f94341a 의 index.html·finance.js 에 있음)

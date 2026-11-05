@@ -101,6 +101,10 @@ def _indices_due() -> bool:
 def _loop() -> None:
     _stop.wait(20)  # 서버가 다 뜬 뒤에
     while not _stop.is_set():
+        try:   # 장외(주간거래·장전)로 미리 생긴 미국 봉 지우기 — 상단 지수·캔들은 끝난 정규장까지만 (2026-11-05)
+            collect.purge_unfinished_us()
+        except Exception as e:
+            state["last_error"] = f"장외 봉 지우기: {type(e).__name__}: {e}"
         try:
             if _due() and not state["running"]:
                 run("all")
