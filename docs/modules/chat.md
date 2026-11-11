@@ -113,7 +113,7 @@
      → 한 칸 내려가는 점수가 경계에서 sticky_margin(0.3) 안쪽이고 앞 말이 sticky_minutes(30) 안이면 앞 칸 유지. 올라가는 쪽은 막지 않음. 잇는 말에는 쓰지 않음.
   문턱은 config router 에 같은 이름으로 적으면 바뀜(기본은 autoroute.DEFAULT).
 - v46.1(2026-11-12 병철 '이어받더라도 단순히 같은 모델로 하면 안 되지 · 검색이 필요하면 검색 모델과 설명 모델을 분리'):
-  ② 다시: 잇는 말(follow ≥ follow_min 0.6, 8자 이하면 0.3, 앞 말이 follow_hours 24 안)이면 앞 모델을 베끼지 않고 Jev 를 한 번 더 부름 —
+  ② 다시: 잇는 말(follow ≥ follow_min 0.6 — 실제 Jev: '다시 시도해봐'·'진행해' 0.98, '고마워' 0.39, 앞 말이 follow_hours 24 안)이면 앞 모델을 베끼지 않고 Jev 를 한 번 더 부름 —
      request = '앞 부탁 + 이번 말'(지금 실제로 할 일을 매기라는 머리말) 로 수준·노력·자료·fresh 를 전부 새로 받음. route.followed, 이유 줄 '앞 부탁과 묶어 다시 매김'.
      두 번째 Jev 를 못 부르면 이번 말만 본 답 그대로.
   검색 담당 / 설명 모델 나누기: web 이고 router.split_search(기본 True)·코드 수정 아님(code < 0.6)이면 route.search = {model, label}(router.search_target, 기본 claude:haiku).

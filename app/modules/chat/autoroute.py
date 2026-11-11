@@ -331,7 +331,7 @@ def decide(tid: int, text: str) -> dict:
     # 앞 부탁 + 이번 말을 한 덩어리로 Jev 에게 다시 물어 '지금 실제로 해야 할 일'의 수준·노력·자료·최신 정보를 새로 매긴다.
     follow_p = jev.p_yes(A.get("follow")) or 0.0
     followed = bool(prev) and prev["age_min"] <= float(c.get("follow_hours", 24)) * 60 and \
-        (follow_p >= float(c.get("follow_min", 0.6)) or (len(text.strip()) <= 8 and follow_p >= 0.3))
+        follow_p >= float(c.get("follow_min", 0.6))   # 짧다고 문턱을 낮추지 않음 — '고마워'(0.39)가 앞 부탁으로 묶여 검색까지 갔음
     if followed:
         joined = ("(The new message continues an earlier task. Judge the task that must actually be carried out now: "
                   "if it only says 'try again' or 'go ahead', that is the earlier task itself; if it picks an option or asks for "
