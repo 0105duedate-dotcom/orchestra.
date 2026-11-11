@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.core import memory
-from app.modules.finance import analysis, collect, corr_daily, dossier, gurus, macro_brief, markets, narrative, news, optimizer, paper, perf, portfolio, scheduler, store
+from app.modules.finance import briefing, analysis, collect, corr_daily, dossier, gurus, macro_brief, markets, narrative, news, optimizer, paper, perf, portfolio, scheduler, store
 
 router = APIRouter(prefix="/api/finance", tags=["금융"])
 
@@ -438,6 +438,19 @@ def narratives_run():
 
 
 # ---- ① 아침 신문 v44 (paper.py) — 매일 9시, 그때까지 모은 기업·섹터·거시 정보를 한 장으로
+@router.get("/briefing")
+def briefing_view(day: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$")):
+    """v45 아침 사전 정리본 (밤사이 미국 시장 · 미국 전문가 코멘트 · 한국 아침 방송·매체) — 신문이 쓰기 전에 다른 LLM 들이 정리해 둔 것."""
+    return _guard(briefing.view, day)
+
+
+@router.post("/briefing/run", status_code=202)
+def briefing_run(force: bool = Query(True)):
+    """지금 사전 정리 (뒤에서). force = 세 갈래 모두 다시."""
+    _guard(briefing.run_background, force)
+    return {"state": briefing.STATE}
+
+
 @router.get("/paper")
 def paper_view(day: str = Query("", pattern=r"^(\d{4}-\d{2}-\d{2})?$")):
     """그날 호(비우면 가장 최근 호): 재료(data) + LLM 이 쓴 기사(story) + 지난 호 날짜 목록."""

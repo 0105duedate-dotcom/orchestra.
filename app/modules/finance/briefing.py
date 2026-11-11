@@ -1,0 +1,374 @@
+"""아침 사전 정리 (v45, 병철 요청 2026-11-11 '오전 9시 혹은 그 이후에 작업하는 이유는, 그 시간 이전에 한국에서 유튜브나 다른 매체에서
+미국시장 정리, 전문가들을 초빙해서 의견을 듣는 방송을 하고, 야간 동안 미국 전문가들의 코멘트를 확인하기 위함 — 조간 신문을 만들기 이전에
+유튜브 정리본·각종 매체 정리본을 미리 다른 LLM 들이 처리하도록').
+
+무엇을: 아침 신문(paper.py, 9시)이 쓰기 전에, 밤사이·아침에 나온 것을 갈래마다 '다른 무료 LLM'이 먼저 정리해 둔다. 신문은 이 정리본을 재료로 받는다.
+  us_wrap    밤사이 미국 시장 — 뉴욕 증시 마감 기사(영어·한국어, Google 뉴스 RSS 제목·요약) + 종가판 숫자 → 무슨 일이 있었고 시장이 꼽는 이유. 먼저 쓸 통로 gemma
+  experts    미국 전문가 코멘트 — 전략가·애널리스트·연준 인사 발언 기사 → 누가(이름·기관) 무엇을 말했나, 낙관/신중/비관. 먼저 쓸 통로 mistral
+  kr_morning 한국 아침 방송·매체 — 어제 오후부터 정리된 금융 유튜브 요약(yt_notes: 한국 아침 방송·미국 시장 정리 영상) + 한국 아침 시황 기사
+             → 방송들이 함께 짚은 것, 출연자·매체별 의견, 엇갈리는 곳, 오늘 한국장에서 볼 것. 먼저 쓸 통로 openrouter
+  (통로가 막히면 textllm 의 나머지 순서로 넘어간다 — 누가 썼는지는 model 칸에.)
+언제: us_wrap·experts 는 8:15, kr_morning 은 8:40 뒤(한국 시각). 호재·악재 정리·내러티브가 도는 동안은 기다린다(같은 무료 LLM).
+  kr_morning 은 오늘 새벽 뒤 들어온 금융 영상이 아직 요약 중이면 9:10 까지 기다렸다가 쓴다. 못 쓴 갈래는 10분 뒤 다시(4번까지).
+  신문(paper.due)은 이 정리가 끝나기를 기다린다(45분까지). 유튜브 쪽은 channels.due 가 5~9시에 금융 채널을 20분마다 본다.
+규칙: 기사 제목·요약과 영상 요약에 있는 것만. 발언은 '누가 말했는지'가 자료 제목·요약에 드러난 것만(검사해서 아니면 버림). 사라·팔라 없음. 원문을 옮기지 않음.
+표 fin_briefing(day × kind: body JSON · sources JSON · model). 400일.
+"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+from datetime import datetime, timedelta
+from typing import Optional
+
+from app.core.db import get_conn
+from app.modules.finance import narrative, news
+from app.modules.finance.collect import FinanceError
+
+KINDS = {
+    "us_wrap": {"label": "밤사이 미국 시장", "prefer": "gemma", "at": (8, 15)},
+    "experts": {"label": "미국 전문가 코멘트", "prefer": "mistral", "at": (8, 15)},
+    "kr_morning": {"label": "한국 아침 방송 · 매체", "prefer": "openrouter", "at": (8, 40)},
+}
+QUERIES = {
+    "us_wrap": [("en", '"stock market today"'), ("en", '"Wall Street" stocks close'), ("en", "S&P 500 Nasdaq Dow closes"),
+                ("ko", "뉴욕증시 마감"), ("ko", "뉴욕증시")],
+    "experts": [("en", "strategist says stocks"), ("en", '"Wall Street" analyst outlook market'), ("en", "Fed official says rates"),
+                ("en", "economist warns OR expects market"), ("en", "chief investment officer says"), ("ko", "월가 전략가"), ("ko", "월가 전망 연준 발언")],
+    "kr_morning": [("ko", "미국 증시 마감 시황"), ("ko", "오늘 증시 전망 코스피"), ("ko", "개장 전 체크 증시"), ("ko", "증권가 오늘 전망")],
+}
+PER_FEED = 12
+MAX_ITEMS = 40
+VIDEO_WAIT_UNTIL = (9, 10)
+RETRY_MIN = 10
+TRIES = 4
+KEEP_DAYS = 400
+STANCES = ("낙관", "신중", "비관", "중립")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS fin_briefing (
+    day        TEXT NOT NULL,              -- 한국 날짜 (그날 아침)
+    kind       TEXT NOT NULL,              -- us_wrap · experts · kr_morning
+    body       TEXT,                       -- 정리본 (JSON) — 못 썼으면 NULL
+    sources    TEXT,                       -- 읽은 자료 (JSON [{n, title, url, publisher, published, kind}])
+    model      TEXT,
+    error      TEXT,
+    tries      INTEGER NOT NULL DEFAULT 0,
+    made_at    TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (day, kind)
+);
+"""
+
+_lock = threading.Lock()
+STATE = {"running": False, "progress": None, "error": None}
+_kst, _now, _clean, _j = news._kst, news._now, news._clean, narrative._j
+_ADVICE = re.compile(r"(매수|매도)\s*(추천|권유|하세요|하라)|사세요|파세요|비중을?\s*(늘리|줄이)(세요|라)")
+
+
+def _conn():
+    c = get_conn()
+    c.executescript(SCHEMA)
+    return c
+
+
+def _q(sql: str, params=()) -> list[dict]:
+    c = _conn()
+    try:
+        return [dict(r) for r in c.execute(sql, params).fetchall()]
+    finally:
+        c.close()
+
+
+def _txt(v, n: int) -> str:
+    s = re.sub(r"[ \t]+", " ", str(v or "")).strip()[:n]
+    return "" if _ADVICE.search(s) else s
+
+
+# ---------------------------------------------------------------- 자료 모으기
+
+def _feeds(kind: str, since: str) -> tuple[list[dict], list[str]]:
+    """Google 뉴스 RSS — since(한국 시각 'YYYY-MM-DD HH:MM') 뒤에 나온 것만, 같은 제목은 하나로."""
+    got, seen, errors = [], set(), []
+    for lang, q in QUERIES[kind]:
+        try:
+            rows = news._rss(news._google(f"{q} when:1d", lang), f"google_{lang}")[:PER_FEED]
+        except Exception as e:   # noqa: BLE001 — 한 검색이 막혀도 나머지로
+            errors.append(f"{q}: {str(e)[:80]}")
+            continue
+        for x in rows:
+            k = news._title_key(x["title"])
+            if len(k) < 10 or k in seen or (x.get("published") and x["published"] < since):
+                continue
+            seen.add(k)
+            got.append({"title": x["title"], "snippet": _clean(x.get("snippet") or "", 200), "url": x["url"], "publisher": x.get("publisher"),
+                        "published": x.get("published"), "kind": "기사", "lang": lang})
+    got.sort(key=lambda x: x.get("published") or "", reverse=True)
+    return got[:MAX_ITEMS], errors
+
+
+def _videos(since: str) -> list[dict]:
+    """since 뒤에 정리가 끝난 금융 유튜브 요약 (한국 아침 방송·미국 시장 정리 영상)."""
+    if not _q("SELECT name FROM sqlite_master WHERE name = 'yt_notes'"):
+        return []
+    out = []
+    for r in _q("SELECT id, title, title_ko, channel, one_line, summary, data, url, done_at FROM yt_notes WHERE area = '금융' AND state = '완료' AND done_at > ? "
+                "ORDER BY done_at DESC LIMIT 8", (since,)):
+        d = _j(r["data"], {})
+        claims = [f"{c.get('claim')} ({c.get('kind') or '주장'})" for c in (d.get("claims") or [])[:6] if isinstance(c, dict) and c.get("claim")]
+        out.append({"title": r["title_ko"] or r["title"], "url": r["url"], "publisher": r["channel"], "published": (r["done_at"] or "")[:16], "kind": "영상",
+                    "snippet": _clean(r["one_line"] or "", 240), "summary": _clean(r["summary"] or "", 700), "claims": claims,
+                    "speaker": _clean(str(d.get("speaker") or ""), 120)})
+    return out
+
+
+def pending_videos() -> int:
+    """오늘 새벽 4시 뒤 들어왔는데 아직 요약이 안 끝난 금융 영상 수 (kr_morning·신문이 조금 기다리려고)."""
+    if not _q("SELECT name FROM sqlite_master WHERE name = 'yt_notes'"):
+        return 0
+    t = _kst().replace(hour=4, minute=0, second=0, microsecond=0).strftime("%Y-%m-%d %H:%M:%S")
+    return _q("SELECT COUNT(*) n FROM yt_notes WHERE area = '금융' AND state IN ('대기', '도는 중') AND created_at >= ?", (t,))[0]["n"]
+
+
+def _numbers() -> str:
+    """종가판 숫자 (LLM 이 지수 숫자를 지어내지 않게 사실로 준다)."""
+    try:
+        from app.modules.finance import closes
+        b = closes.board()
+    except Exception:   # noqa: BLE001
+        return ""
+    L = [f"- {i['name']} {i['close']:,.2f} ({i['change_pct']:+.2f}%, {i['date']} 종가)" for i in b["indices"] if i.get("change_pct") is not None]
+    for m in b["markets"]:
+        ch = f"{m['change']:+.3f}%p" if m["rate"] and m.get("change") is not None else (f"{m['change_pct']:+.2f}%" if m.get("change_pct") is not None else "")
+        L.append(f"- {m['name']} {m['close']:,.2f}{'%' if m['unit'] == '%' else ''} ({ch}, {m['date']} 종가)")
+    return "\n".join(L)
+
+
+def _listing(items: list[dict]) -> str:
+    L = []
+    for i, x in enumerate(items, 1):
+        if x["kind"] == "영상":
+            L.append(f"{i}. [영상 · {x.get('publisher') or ''} · {x.get('published') or ''}] {x['title']} — {x.get('summary') or x.get('snippet') or ''}"
+                     + (f" / 출연·진행: {x['speaker']}" if x.get("speaker") else "") + (" / 주장: " + " | ".join(x["claims"]) if x.get("claims") else ""))
+        else:
+            L.append(f"{i}. [{x.get('publisher') or '기사'} · {x.get('published') or ''}] {x['title']}" + (f" — {x['snippet']}" if x.get("snippet") else ""))
+    return "\n".join(L)
+
+
+COMMON = ("규칙: 아래 '자료'의 제목·요약에 있는 것만 쓰세요. 없는 사실·숫자·발언을 지어내지 마세요. 원문 문장을 그대로 옮기지 말고 쉬운 한국어로 풀어 쓰세요. "
+          "낯선 말은 처음 나올 때 괄호로 짧게 풉니다. '사라·팔라' 같은 말은 쓰지 않습니다. n 은 근거가 된 자료 번호입니다.\n")
+
+
+def _prompt(kind: str, items: list[dict], day: str) -> str:
+    head = f"오늘은 {day} (한국 시각 아침)입니다. 당신은 아침 신문 편집부의 자료 정리 담당입니다.\n" + COMMON
+    nums = _numbers()
+    if kind == "us_wrap":
+        return (head + "할 일: 밤사이 미국 증시가 어떻게 끝났고, 기사들이 그 이유로 무엇을 꼽는지 정리합니다. 지수 숫자는 '종가판'의 값만 씁니다.\n"
+                "- headline: 한 줄 (30자 안팎)\n- summary: 4~6문장 — 지수가 어떻게 끝났나 → 기사들이 꼽는 이유(여러 개면 비중 순) → 눈에 띈 업종·종목 → 기사끼리 해석이 갈리는 곳\n"
+                "- drivers: 시장을 움직였다고 기사들이 꼽은 것 2~5개 [{what: 무엇, why: 왜 주가에 영향인지 쉬운 한 문장, n: [자료 번호]}]\n"
+                "- movers: 기사에 이름이 나온 눈에 띈 종목·업종 0~6개 [{name, move: 기사에 적힌 움직임(없으면 빈 문자열), why, n: [번호]}]\n\n"
+                f"===== 종가판 =====\n{nums}\n===== 자료 =====\n{_listing(items)}\n===== 끝 =====\n\n"
+                'JSON 으로만: {"headline": "", "summary": "", "drivers": [{"what": "", "why": "", "n": [1]}], "movers": [{"name": "", "move": "", "why": "", "n": [1]}]}')
+    if kind == "experts":
+        return (head + "할 일: 밤사이 미국의 전문가(증권사 전략가·애널리스트·이코노미스트·운용사·연준 인사)가 무슨 말을 했는지 모읍니다.\n"
+                "- voices: 3~10개 [{who: 사람 이름(없으면 빈 문자열), org: 소속 기관, said: 그 사람이 말한 요지를 쉬운 한국어 한두 문장으로, "
+                "stance: 낙관|신중|비관|중립 (주식시장·경기를 보는 방향), topic: 무엇에 대한 말인지 짧게, n: 자료 번호 하나}]\n"
+                "  ※ 제목·요약에 사람 이름이나 기관 이름이 드러난 발언만 넣으세요. 누가 말했는지 모르는 '전문가들은…' 식의 글은 넣지 않습니다. who·org 는 자료에 적힌 표기 그대로.\n"
+                "- summary: 3~4문장 — 전문가들 의견이 어디로 모이고 어디서 갈리는지\n\n"
+                f"===== 자료 =====\n{_listing(items)}\n===== 끝 =====\n\n"
+                'JSON 으로만: {"voices": [{"who": "", "org": "", "said": "", "stance": "신중", "topic": "", "n": 1}], "summary": ""}')
+    return (head + "할 일: 오늘 아침까지 한국의 방송·유튜브·신문이 미국 시장과 오늘 장을 어떻게 정리했는지 모읍니다. 영상 요약은 그 채널·출연자의 주장입니다.\n"
+            "- headline: 한 줄 (30자 안팎)\n- summary: 4~6문장 — 방송·매체들이 함께 짚은 것 → 출연자·매체마다 다른 해석 → 그래서 오늘 무엇을 보라고 하는지\n"
+            "- points: 3~8개 [{who: 채널·방송·매체 이름(출연자 이름이 자료에 있으면 '채널 — 출연자'), what: 그들이 말한 요지 한두 문장, n: 자료 번호 하나}]\n"
+            "- kr_watch: 오늘 한국 시장에서 볼 것 0~4개 (각 한 문장, 자료에 있는 것만)\n- split: 서로 엇갈리는 견해가 있으면 한두 문장, 없으면 빈 문자열\n\n"
+            f"===== 종가판 =====\n{nums}\n===== 자료 =====\n{_listing(items)}\n===== 끝 =====\n\n"
+            'JSON 으로만: {"headline": "", "summary": "", "points": [{"who": "", "what": "", "n": 1}], "kr_watch": [""], "split": ""}')
+
+
+def _named(name: str, src: dict) -> bool:
+    """이름(사람·기관)이 그 자료에 정말 나오나 — 지어낸 발언을 걸러 낸다. 이름의 낱말 가운데 하나라도 자료 글에 있으면 통과."""
+    hay = " ".join(str(src.get(k) or "") for k in ("title", "snippet", "summary", "publisher", "speaker")).lower()
+    for w in re.findall(r"[a-z]{3,}|[가-힣]{2,}", (name or "").lower()):
+        if w in hay:
+            return True
+    return False
+
+
+def _ns(v, n_items: int) -> list[int]:
+    vs = v if isinstance(v, list) else [v]
+    return [i for i in (int(x) for x in vs if isinstance(x, (int, float)) or (isinstance(x, str) and x.isdigit())) if 1 <= i <= n_items][:4]
+
+
+def _shape(kind: str, body: dict, items: list[dict]) -> Optional[dict]:
+    n = len(items)
+    if kind == "us_wrap":
+        out = {"headline": _txt(body.get("headline"), 80), "summary": _txt(body.get("summary"), 1500), "drivers": [], "movers": []}
+        for d in body.get("drivers") or []:
+            if isinstance(d, dict) and _txt(d.get("what"), 120) and _ns(d.get("n"), n):
+                out["drivers"].append({"what": _txt(d["what"], 120), "why": _txt(d.get("why"), 300), "n": _ns(d.get("n"), n)})
+        for m in body.get("movers") or []:
+            if isinstance(m, dict) and _txt(m.get("name"), 60) and _ns(m.get("n"), n):
+                out["movers"].append({"name": _txt(m["name"], 60), "move": _txt(m.get("move"), 60), "why": _txt(m.get("why"), 240), "n": _ns(m.get("n"), n)})
+        return out if out["summary"] else None
+    if kind == "experts":
+        out = {"voices": [], "summary": _txt(body.get("summary"), 900), "dropped": 0}
+        for v in body.get("voices") or []:
+            ns = _ns((v or {}).get("n"), n) if isinstance(v, dict) else []
+            who, org, said = (_txt(v.get("who"), 60), _txt(v.get("org"), 80), _txt(v.get("said"), 400)) if isinstance(v, dict) else ("", "", "")
+            if not ns or not said or not (who or org) or not _named(f"{who} {org}", items[ns[0] - 1]):
+                out["dropped"] += 1
+                continue
+            st = str(v.get("stance") or "").strip()
+            out["voices"].append({"who": who, "org": org, "said": said, "stance": st if st in STANCES else "중립", "topic": _txt(v.get("topic"), 60), "n": ns[0]})
+        return out if out["voices"] or out["summary"] else None
+    out = {"headline": _txt(body.get("headline"), 80), "summary": _txt(body.get("summary"), 1500), "points": [],
+           "kr_watch": [w for w in (_txt(w, 240) for w in (body.get("kr_watch") or [])[:4]) if w], "split": _txt(body.get("split"), 400)}
+    for p in body.get("points") or []:
+        ns = _ns((p or {}).get("n"), n) if isinstance(p, dict) else []
+        if ns and _txt(p.get("what"), 400) and _named(str(p.get("who") or ""), items[ns[0] - 1]):
+            out["points"].append({"who": _txt(p.get("who"), 80), "what": _txt(p["what"], 400), "n": ns[0]})
+    return out if out["summary"] else None
+
+
+# ---------------------------------------------------------------- 한 갈래 쓰기
+
+def _since(kind: str, now: datetime) -> str:
+    if kind == "kr_morning":      # 어제 오후 3시 뒤 (한국 장 마감 뒤 방송부터 오늘 아침까지)
+        return (now - timedelta(days=1)).replace(hour=15, minute=0).strftime("%Y-%m-%d %H:%M")
+    try:                          # 미국 것: 지난 미국 장이 끝나기 3시간 전부터
+        from app.modules.finance import closes, perf
+        from datetime import date as _d
+        ref = closes.refs(now)["us"]
+        if ref:
+            return (perf.close_kst(_d.fromisoformat(ref)) - timedelta(hours=3)).strftime("%Y-%m-%d %H:%M")
+    except Exception:   # noqa: BLE001
+        pass
+    return (now - timedelta(hours=20)).strftime("%Y-%m-%d %H:%M")
+
+
+def make(kind: str) -> dict:
+    """한 갈래를 정리해 적는다."""
+    from app.modules.youtube import textllm
+    now = _kst()
+    day, since = now.strftime("%Y-%m-%d"), _since(kind, now)
+    items, errors = _feeds(kind, since)
+    if kind == "kr_morning":
+        items = _videos(since.replace(" ", " ") + ":00") + items
+    items = items[:MAX_ITEMS]
+    body, model, err = None, None, None
+    if len(items) < 3:
+        err = f"자료가 {len(items)}건뿐이라 쓰지 않았습니다" + (f" ({'; '.join(errors)[:160]})" if errors else "")
+    else:
+        try:
+            raw, use = textllm.text_llm(_prompt(kind, items, day), max_tokens=5000, use_gemini=True, prefer=KINDS[kind]["prefer"])
+            model = (use or {}).get("model")
+            body = _shape(kind, raw, items) if isinstance(raw, dict) else None
+            if body is None:
+                err = "LLM 이 쓸 수 있는 답을 주지 않았습니다"
+        except Exception as e:   # noqa: BLE001 — 통로가 모두 막힘 → 다음에 다시
+            err = f"무료 LLM 이 막힘 — {str(e)[:200]}"
+    srcs = [{"n": i, "title": x["title"], "url": x["url"], "publisher": x.get("publisher"), "published": x.get("published"), "kind": x["kind"]}
+            for i, x in enumerate(items, 1)]
+    c = _conn()
+    try:
+        with c:
+            old = c.execute("SELECT tries, made_at, body FROM fin_briefing WHERE day = ? AND kind = ?", (day, kind)).fetchone()
+            if body is None and old and old["body"]:      # 다시 쓰다 실패 — 먼저 쓴 것을 둔다
+                c.execute("UPDATE fin_briefing SET error = ?, tries = tries + 1, updated_at = ? WHERE day = ? AND kind = ?", (err, _now(), day, kind))
+            else:
+                c.execute("INSERT OR REPLACE INTO fin_briefing (day, kind, body, sources, model, error, tries, made_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                          (day, kind, json.dumps(body, ensure_ascii=False) if body else None, json.dumps(srcs, ensure_ascii=False), model, err,
+                           (old["tries"] if old else 0) + 1, old["made_at"] if old else _now(), _now()))
+            c.execute("DELETE FROM fin_briefing WHERE day < date('now', ?)", (f"-{KEEP_DAYS} days",))
+    finally:
+        c.close()
+    return {"kind": kind, "items": len(items), "ok": body is not None, "model": model, "error": err}
+
+
+def _todo(now: datetime, force: bool = False) -> list[str]:
+    day = now.strftime("%Y-%m-%d")
+    rows = {r["kind"]: r for r in _q("SELECT kind, body, tries, updated_at FROM fin_briefing WHERE day = ?", (day,))}
+    out = []
+    for kind, cfg in KINDS.items():
+        if force:
+            out.append(kind)
+            continue
+        if (now.hour, now.minute) < cfg["at"]:
+            continue
+        r = rows.get(kind)
+        if r is None:
+            if kind == "kr_morning" and (now.hour, now.minute) < VIDEO_WAIT_UNTIL and pending_videos():
+                continue      # 아침 방송 영상이 아직 요약 중 — 조금 기다렸다가
+            out.append(kind)
+        elif not r["body"] and r["tries"] < TRIES:
+            try:
+                if (now - datetime.strptime(r["updated_at"], "%Y-%m-%d %H:%M:%S")).total_seconds() > RETRY_MIN * 60:
+                    out.append(kind)
+            except ValueError:
+                pass
+    return out
+
+
+def due() -> bool:
+    if STATE["running"] or news.STATE["running"] or narrative.STATE["running"]:
+        return False
+    return bool(_todo(_kst()))
+
+
+def waiting() -> bool:
+    """신문이 기다려야 하나: 정리가 돌고 있거나, 쓸 갈래가 남았거나, 아침 방송 영상 요약을 기다리는 중."""
+    now = _kst()
+    if STATE["running"] or _todo(now):
+        return True
+    day = now.strftime("%Y-%m-%d")
+    have = {r["kind"] for r in _q("SELECT kind FROM fin_briefing WHERE day = ?", (day,))}
+    return "kr_morning" not in have and (now.hour, now.minute) >= KINDS["kr_morning"]["at"] and (now.hour, now.minute) < VIDEO_WAIT_UNTIL and pending_videos() > 0
+
+
+def run(force: bool = False, kinds: Optional[list[str]] = None) -> dict:
+    if not _lock.acquire(blocking=False):
+        raise FinanceError("아침 사전 정리를 이미 하는 중입니다")
+    try:
+        STATE.update(running=True, error=None, progress=None)
+        todo = [k for k in (kinds or _todo(_kst(), force)) if k in KINDS]
+        done = []
+        for i, kind in enumerate(todo, 1):
+            STATE["progress"] = f"{i}/{len(todo)} {KINDS[kind]['label']} 정리 중"
+            done.append(make(kind))
+        return {"done": done}
+    except Exception as e:
+        STATE["error"] = f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        STATE.update(running=False, progress=None)
+        _lock.release()
+
+
+def run_background(force: bool = False) -> None:
+    if STATE["running"]:
+        raise FinanceError("아침 사전 정리를 이미 하는 중입니다")
+
+    def go():
+        try:
+            run(force)
+        except Exception:   # noqa: BLE001 — STATE 에 남음
+            pass
+    threading.Thread(target=go, name="fin-briefing", daemon=True).start()
+
+
+# ---------------------------------------------------------------- 읽기
+
+def today(day: Optional[str] = None) -> dict:
+    """그날의 정리본 — {kind: {label, body, sources, model, error, updated_at}} (신문 재료 · 화면)."""
+    day = day or _kst().strftime("%Y-%m-%d")
+    out = {}
+    for r in _q("SELECT * FROM fin_briefing WHERE day = ?", (day,)):
+        out[r["kind"]] = {"label": KINDS.get(r["kind"], {}).get("label", r["kind"]), "body": _j(r["body"], None), "sources": _j(r["sources"], []),
+                          "model": r["model"], "error": r["error"], "tries": r["tries"], "updated_at": r["updated_at"]}
+    return out
+
+
+def view(day: Optional[str] = None) -> dict:
+    return {"day": day or _kst().strftime("%Y-%m-%d"), "items": today(day), "state": dict(STATE), "pending_videos": pending_videos(),
+            "kinds": {k: {"label": v["label"], "prefer": v["prefer"], "at": f"{v['at'][0]:02d}:{v['at'][1]:02d}"} for k, v in KINDS.items()}}

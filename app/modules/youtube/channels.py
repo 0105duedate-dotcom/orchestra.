@@ -565,10 +565,20 @@ def check(cid: int) -> dict:
     return {"id": cid, "title": f["title"], "new": len(new), "queued": queued, "skipped": skipped, "held": held, "live": live, "via": f["via"]}
 
 
+MORNING = (5, 9)           # v45: 아침 신문(9시) 전 — 이 시각(한국) 사이에는 금융 채널을 MORNING_MIN 분마다 본다 (밤사이·아침 방송을 9시 전에 정리하려고)
+MORNING_MIN = 20
+
+
 def due() -> list[int]:
-    cut = (datetime.now() - timedelta(hours=CHECK_EVERY_H)).strftime("%Y-%m-%d %H:%M:%S")
-    return [r["id"] for r in _q("SELECT id FROM yt_channels WHERE enabled = 1 AND (last_check IS NULL OR last_check <= ?) "
-                                "ORDER BY (source = 'playlist') DESC, last_check", (cut,))]   # 재생목록 갈래 먼저 (다른 갈래가 겹쳐 넣지 않게)
+    now = datetime.now()
+    cut = (now - timedelta(hours=CHECK_EVERY_H)).strftime("%Y-%m-%d %H:%M:%S")
+    ids = [r["id"] for r in _q("SELECT id FROM yt_channels WHERE enabled = 1 AND (last_check IS NULL OR last_check <= ?) "
+                               "ORDER BY (source = 'playlist') DESC, last_check", (cut,))]   # 재생목록 갈래 먼저 (다른 갈래가 겹쳐 넣지 않게)
+    if MORNING[0] <= now.hour < MORNING[1]:
+        cut2 = (now - timedelta(minutes=MORNING_MIN)).strftime("%Y-%m-%d %H:%M:%S")
+        ids += [r["id"] for r in _q("SELECT id FROM yt_channels WHERE enabled = 1 AND area IN ('금융', ?) AND last_check <= ? "
+                                    "ORDER BY (source = 'playlist') DESC, last_check", (store.AUTO, cut2)) if r["id"] not in ids]
+    return ids
 
 
 def check_due() -> list[dict]:

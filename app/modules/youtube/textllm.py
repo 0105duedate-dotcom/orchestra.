@@ -59,14 +59,19 @@ def status() -> list[dict]:
     return out
 
 
-def text_llm(prompt: str, *, max_tokens: int = 16000, published: Optional[str] = None, use_gemini: bool = True) -> tuple[Any, dict]:
-    """글 → (JSON dict, {in, out, model}). 통로를 차례로. 모두 막히면 TextError ('쉬는 중' 이 들어가면 시도 횟수로 안 셈)."""
+def text_llm(prompt: str, *, max_tokens: int = 16000, published: Optional[str] = None, use_gemini: bool = True,
+             prefer: Optional[str] = None) -> tuple[Any, dict]:
+    """글 → (JSON dict, {in, out, model}). 통로를 차례로. 모두 막히면 TextError ('쉬는 중' 이 들어가면 시도 횟수로 안 셈).
+    prefer = 먼저 써 볼 통로 이름(v45 — 아침 사전 정리가 갈래마다 다른 LLM 에 나눠 맡기려고). 막히면 나머지 순서대로."""
     from app.modules.chat import models as M, providers as P
     from app.modules.reference import free_llm as FL
     from app.modules.youtube import store as S
     errors, resting = [], 0
     rule = S.time_rule(published)
-    for name in _order():
+    order = _order()
+    if prefer in order:
+        order = [prefer] + [x for x in order if x != prefer]
+    for name in order:
         if name == "gemini":
             if not use_gemini:
                 continue

@@ -1,11 +1,14 @@
-// 금융 탭 ① 아침 신문 (v44, 병철 2026-11-11 '매일 추합된 정보들을 신문처럼 쭉 읽기 편하게 매일 아침 9시에 그 이전까지의 정보 종합해서').
-// 서버 app/modules/finance/paper.py 가 매일 9시에 한 호: 재료(data — 시세판·보유 종목·섹터 내러티브·거시·영상·견해) + 무료 LLM 이 쓴 기사(story).
-// 기사가 없으면(LLM 이 막힘) 재료만으로 같은 틀에 앉힌다. 색은 한국식: 오름·호재 빨강 계열(--clay), 내림·악재 파랑 계열(--indigo).
+// 금융 탭 ① 아침 신문 (v44 → v45 신문 판형, 병철 2026-11-11 '실제 신문과 유사하게 · 사진도 포함 — 금융데이터·통계 장표만, 인물만 나온 것은 금지').
+// 서버 app/modules/finance/paper.py 가 매일 9시에 한 호: 재료(data) + 무료 LLM 이 쓴 기사(story).
+//   v45 재료: 시세판·내 계좌는 모두 '끝난 지난 거래일 종가'(closes.py) · 아침 사전 정리본(briefing.py — 밤사이 미국 시장 · 미국 전문가 코멘트 · 한국 아침 방송·매체)
+//   · 그림(figures): orchestra 숫자로 직접 그리는 장표(own, 여기서 SVG 로 그림) + 검사를 통과한 유튜브 화면 장표·공식 기관 그림(사람이 나온 화면은 서버가 걸러 냄).
+// 기사가 없으면(LLM 이 막힘) 재료만으로 같은 판에 앉힌다. 색은 한국식: 오름·호재 빨강 계열(--clay), 내림·악재 파랑 계열(--indigo).
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
   const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
   const CLS = { "우호": "g", "비우호": "b", "혼조": "m" };
+  const STANCE = { "낙관": "g", "비관": "b", "신중": "m", "중립": "" };
   let inited = false, res = null, day = "", poll = null;
 
   async function api(path, opts = {}) {
@@ -23,32 +26,85 @@
   const sgn = (v, u = "%", d = 2) => v == null ? "–" : `${v > 0 ? "+" : ""}${v.toFixed(d)}${u}`;
   const paras = (s) => String(s || "").split(/\n+/).map(x => x.trim()).filter(Boolean).map(x => `<p>${esc(x)}</p>`).join("");
   const link = (x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title_ko || x.title)}</a>`;
+  const srcLinks = (ns, sources) => (Array.isArray(ns) ? ns : [ns]).map(n => (sources || []).find(s => s.n === n)).filter(Boolean)
+    .map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener" title="${esc(s.title)}">${esc(s.publisher || (s.kind === "영상" ? "영상" : "기사"))}</a>`).join(" · ");
 
-  // ---- 시세판
-  function board(D) {
-    const ix = (D.indices || []).map(i => `<div class="ppq"><span>${esc(i.name)}</span><b>${num(i.close)}</b><i class="${ud(i.change_pct)}">${arrow(i.change_pct)}</i>
-      <small>${md(i.date)} 종가${i.estimated ? " · 추정" : ""}</small></div>`);
-    const mk = (D.markets || []).map(m => `<div class="ppq"><span>${esc(m.name)}</span><b>${num(m.close, m.rate ? 2 : m.close >= 1000 ? 1 : 2)}${m.rate ? "%" : ""}</b>
-      <i class="${ud(m.change)}">${m.rate ? sgn(m.change, "%p", 3) : arrow(m.change_pct)}</i><small>${md(m.date)}</small></div>`);
-    const pf = D.portfolio?.day_rate != null ? [`<div class="ppq mine"><span>내 계좌 (하루)</span><b class="${ud(D.portfolio.day_rate)}">${sgn(D.portfolio.day_rate)}</b><i></i><small>${hm(D.portfolio.taken_at)} 기록</small></div>`] : [];
-    return `<div class="ppboard">${[...pf, ...ix, ...mk].join("")}</div>`;
+  // ---- 직접 그리는 장표 (SVG) — orchestra 가 가진 숫자만
+  function svgBars(f) {
+    const S = f.series || [], W = 520, rowH = 26, L = 150, R = 64, H = S.length * rowH + 14;
+    const max = Math.max(0.5, ...S.map(s => Math.abs(s.value ?? 0)));
+    const neg = S.some(s => s.value < 0), pos = S.some(s => s.value > 0);
+    const x0 = L + (neg ? (pos ? (W - L - R) / 2 : (W - L - R)) : 0), span = (neg && pos ? (W - L - R) / 2 : (W - L - R));
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(f.title)}" class="ppsvg">
+      <line x1="${x0}" y1="4" x2="${x0}" y2="${H - 6}" class="axis"/>
+      ${S.map((s, i) => { const w = Math.abs(s.value ?? 0) / max * span, y = 8 + i * rowH, up = s.value >= 0;
+        return `<text x="${L - 8}" y="${y + 13}" text-anchor="end" class="lab">${esc(String(s.label).slice(0, 14))}</text>
+          <rect x="${up ? x0 : x0 - w}" y="${y}" width="${Math.max(1, w)}" height="${rowH - 9}" class="${s.ref ? "ref" : up ? "up" : "dn"}"/>
+          <text x="${up ? x0 + w + 5 : x0 - w - 5}" y="${y + 13}" text-anchor="${up ? "start" : "end"}" class="val ${s.ref ? "" : up ? "g" : "b"}">${sgn(s.value, f.unit || "", 2)}</text>`; }).join("")}
+    </svg>`;
+  }
+  function svgLines(f) {
+    const S = f.series || [], W = 520, H = 220, P = { l: 38, r: 74, t: 10, b: 20 };
+    const all = S.flatMap(s => s.values), lo = Math.min(...all), hi = Math.max(...all), pad = (hi - lo) * 0.08 || 1;
+    const n = Math.max(...S.map(s => s.values.length));
+    const X = (i) => P.l + i / (n - 1) * (W - P.l - P.r), Y = (v) => P.t + (hi + pad - v) / (hi - lo + 2 * pad) * (H - P.t - P.b);
+    const ticks = [lo, (lo + hi) / 2, hi];
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(f.title)}" class="ppsvg">
+      ${ticks.map(t => `<line x1="${P.l}" x2="${W - P.r}" y1="${Y(t)}" y2="${Y(t)}" class="grid"/><text x="${P.l - 5}" y="${Y(t) + 4}" text-anchor="end" class="tick">${t.toFixed(0)}</text>`).join("")}
+      ${lo < 100 && hi > 100 ? `<line x1="${P.l}" x2="${W - P.r}" y1="${Y(100)}" y2="${Y(100)}" class="axis"/>` : ""}
+      ${S.map((s, k) => `<polyline points="${s.values.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(" ")}" class="ln ln${k}"/>
+        <text x="${W - P.r + 5}" y="${Y(s.values.at(-1)) + 4 + (k ? 0 : 0)}" class="lab ln${k}t">${esc(s.label)} ${s.values.at(-1).toFixed(1)}</text>`).join("")}
+      <text x="${P.l}" y="${H - 4}" class="tick">60거래일 전</text><text x="${W - P.r}" y="${H - 4}" text-anchor="end" class="tick">${esc(md(S[0]?.last) || "최근")}</text>
+    </svg>`;
+  }
+  function figure(f, caption, cls = "") {
+    if (!f) return "";
+    const pic = f.kind === "own" ? (f.type === "lines" ? svgLines(f) : svgBars(f))
+      : `<a href="${esc(f.url || f.img)}" target="_blank" rel="noopener" title="원자료 열기"><img src="${esc(f.img)}" alt="${esc(f.title)}" loading="lazy"></a>`;
+    const cap = caption || f.what || "";
+    return `<figure class="ppfig ${f.kind === "own" ? "own" : "pic"} ${cls}">
+      ${f.kind === "own" ? `<div class="ppfig-t">${esc(f.title)}</div>` : ""}${pic}
+      <figcaption><b>▲ ${esc(f.kind === "own" ? "그래픽" : f.title)}</b> ${esc(cap)}
+        <span class="ppsrc">자료: ${f.url ? `<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.source || "")}</a>` : esc(f.source || "")}${f.as_of ? ` · ${esc(f.as_of)} 기준` : ""}</span></figcaption>
+    </figure>`;
   }
 
-  // ---- 기업
-  function company(h, S) {
+  // ---- 시세판 (모두 지난 거래일 종가)
+  function board(D) {
+    const cell = (name, val, chg, cls, d, late, est) => `<div class="ppq${late ? " late" : ""}"><span>${esc(name)}</span><b>${val}</b><i class="${cls}">${chg}</i>
+      ${late ? `<small title="이 지표는 기준일 값이 아직 안 올라와 그 전 값입니다">${md(d)} 종가 †</small>` : est ? `<small title="FRED 가 아직 안 올려 ETF 등락률로 이은 추정치">추정</small>` : ""}</div>`;
+    const ix = (D.indices || []).map(i => cell(i.name, num(i.close), arrow(i.change_pct), ud(i.change_pct), i.date, i.late ?? (D.ref_us && i.date < D.ref_us), i.estimated));
+    const mk = (D.markets || []).map(m => { const pct = m.unit === "%" || (m.rate && m.unit !== "%p");
+      return cell(m.name, `${num(m.close, m.close >= 1000 ? 1 : 2)}${pct ? "%" : ""}`, m.rate ? sgn(m.change, "%p", 2) : arrow(m.change_pct), ud(m.rate ? m.change : m.change_pct),
+        m.date, m.late ?? false, false); });
+    const refs = D.ref_us || D.ref_kr ? `<div class="ppboard-h"><b>지난 거래일 종가</b> 미국 ${esc(md(D.ref_us) || "–")} · 한국 ${esc(md(D.ref_kr) || "–")}
+      ${(D.late || []).length ? `<span class="late">† 기준일 값이 아직 안 나온 지표는 그 전 종가</span>` : ""}</div>` : "";
+    return `${refs}<div class="ppboard">${[...ix, ...mk].join("")}</div>`;
+  }
+  function accountBox(D) {
+    const p = D.portfolio || {};
+    if (p.day_rate == null) return `<div class="ppear"><span class="k">내 계좌</span><span class="tiny">자료 없음</span></div>`;
+    const closeBasis = p.basis === "종가";
+    return `<div class="ppear"><span class="k">내 계좌 · ${closeBasis ? `${esc(md(p.date))} 종가 기준` : `${esc(hm(p.taken_at))} 기록`}</span>
+      <b class="${ud(p.day_rate)}">${arrow(p.day_rate)}</b><span class="tiny">하루${p.pl_rate != null ? ` · 매수가 대비 <b class="${ud(p.pl_rate)}">${sgn(p.pl_rate)}</b>` : ""}</span>
+      ${closeBasis && p.n_missing ? `<span class="tiny">종가를 못 받은 종목 ${p.n_missing}</span>` : ""}</div>`;
+  }
+
+  // ---- 기업 기사
+  function company(h, S, fig) {
     const s = (h.sessions || []).at(-1);
     const st = (S?.companies || []).find(c => c.symbol === h.symbol);
     const bars = (h.sessions || []).map(x => `<i class="${ud(x.move)}${x.big ? " big" : ""}" style="--h:${Math.min(100, Math.abs(x.move) * 14 + 8)}%" title="${esc(x.date)} ${sgn(x.move)}${x.excess != null ? ` · 지수 대비 ${sgn(x.excess, "%p")}` : ""}"></i>`).join("");
-    const head = `<div class="ppco-h"><b>${esc(h.name)}</b><span class="tiny">${esc(h.symbol)}${h.etf ? " · ETF" : ""}</span>
-      ${s ? `<span class="ppmv ${ud(s.move)}">${arrow(s.move)}</span><span class="tiny">${md(s.date)} 종가 ${num(s.close)}${s.excess != null ? ` · 지수 대비 ${sgn(s.excess, "%p")}` : ""}</span>` : `<span class="tiny">주가 자료 없음</span>`}
+    const kicker = `<div class="ppkick"><b>${esc(h.name)}</b><span>${esc(h.symbol)}${h.etf ? " · ETF" : ""}</span>
+      ${s ? `<span class="ppmv ${ud(s.move)}">${arrow(s.move)}</span><span>${md(s.date)} 종가 ${num(s.close)}${s.excess != null ? ` · 지수 대비 ${sgn(s.excess, "%p")}` : ""}${h.pl_rate != null ? ` · 매수가 대비 ${sgn(h.pl_rate)}` : ""}</span>` : `<span>주가 자료 없음</span>`}
       <span class="ppbars" aria-hidden="true">${bars}</span></div>`;
-    if (h.etf) return `<article class="ppco etf">${head}</article>`;
+    if (h.etf) return `<article class="ppart etf">${kicker}</article>`;
     const keys = [...(h.key_good || []), ...(h.key_bad || [])];
     const fresh = [...(h.good || []), ...(h.bad || [])];
-    const title = st?.title || "";
     const body = st?.body || h.headline || (fresh.length ? "" : "지난 호 뒤 새로 들어온 호재·악재가 없습니다.");
-    return `<article class="ppco">${head}
-      ${title ? `<h5>${esc(title)}</h5>` : ""}
+    return `<article class="ppart">${kicker}
+      ${st?.title ? `<h4>${esc(st.title)}</h4>` : ""}
+      ${fig ? figure(fig.f, fig.caption, "inart") : ""}
       ${body ? `<div class="ppbody">${paras(body)}</div>` : ""}
       ${keys.length ? `<ul class="ppkey">${keys.map(k => `<li class="${k.tone === "호재" ? "g" : "b"}"><b>${k.tone === "호재" ? "주가를 올린 호재" : "주가를 내린 악재"}</b>
         <span class="tiny">${md(k.tday)} ${arrow(k.move)}</span> ${link(k)}${k.key_why ? `<div class="tiny">${esc(k.key_why)}</div>` : ""}</li>`).join("")}</ul>` : ""}
@@ -59,22 +115,70 @@
     </article>`;
   }
 
-  // ---- 섹터
-  function sector(s, S) {
+  // ---- 섹터 기사
+  function sector(s, S, fig) {
     const st = (S?.sectors || []).find(x => x.etf === s.etf);
     const em = s.etf_moves;
-    return `<article class="ppsec">
-      <div class="ppco-h"><b>${esc(s.name)}</b><span class="tiny">${esc(s.etf)} · 내 종목 ${s.holdings.map(esc).join(" · ")}</span>
-        ${em ? `<span class="tiny">ETF 5거래일 <b class="${ud(em.d5)}">${sgn(em.d5, "%", 1)}</b> (S&amp;P 500 ${sgn(em.spy5, "%", 1)})</span>` : ""}</div>
-      ${st?.title ? `<h5>${esc(st.title)}</h5>` : ""}${st?.body ? `<div class="ppbody">${paras(st.body)}</div>` : ""}
+    return `<article class="ppart">
+      <div class="ppkick"><b>${esc(s.name)}</b><span>${esc(s.etf)} · 내 종목 ${s.holdings.map(esc).join(" · ")}</span>
+        ${em ? `<span>ETF 5거래일 <b class="${ud(em.d5)}">${sgn(em.d5, "%", 1)}</b> (S&amp;P 500 ${sgn(em.spy5, "%", 1)})</span>` : ""}</div>
+      ${st?.title ? `<h4>${esc(st.title)}</h4>` : ""}${fig ? figure(fig.f, fig.caption, "inart") : ""}${st?.body ? `<div class="ppbody">${paras(st.body)}</div>` : ""}
       <ul class="ppnarr">${s.narratives.map(n => `<li><span class="nrbadge ${CLS[n.stance] || "m"}">${esc(n.stance)}</span> <b>${esc(n.name)}</b> <span class="tiny">${esc(n.trend)} · 열기 ${n.heat}</span>
         <div>${esc(n.today || "")}</div>
         ${(n.sources || []).length ? `<div class="tiny">근거 ${n.sources.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.title)}">${esc(x.publisher || x.kind || "자료")}</a>`).join(" · ")}</div>` : ""}</li>`).join("")}</ul>
     </article>`;
   }
 
+  // ---- 사전 정리본으로 만든 면: 밤사이 뉴욕 · 말말말 · 아침 방송가
+  function wallstreet(D, S, fig) {
+    const b = D.briefing?.us_wrap, w = b?.body;
+    if (!w && !S?.wallstreet) return "";
+    return `<article class="ppart"><div class="ppkick"><b>밤사이 뉴욕</b><span>${esc(md(D.ref_us))} 미국 장 마감</span></div>
+      <h4>${esc(S?.wallstreet?.title || w?.headline || "뉴욕 증시 마감")}</h4>${fig ? figure(fig.f, fig.caption, "inart") : ""}
+      <div class="ppbody">${paras(S?.wallstreet?.body || w?.summary)}</div>
+      ${(w?.drivers || []).length ? `<ul class="ppmini">${w.drivers.map(d => `<li><b>${esc(d.what)}</b> ${esc(d.why || "")} <span class="tiny">${srcLinks(d.n, b.sources)}</span></li>`).join("")}</ul>` : ""}
+      ${(w?.movers || []).length ? `<p class="tiny ppmovers">${w.movers.map(m => `<b>${esc(m.name)}</b>${m.move ? ` ${esc(m.move)}` : ""}${m.why ? ` — ${esc(m.why)}` : ""}`).join(" · ")}</p>` : ""}
+      ${b?.model ? `<p class="ppby">정리 ${esc(b.model)} · 기사 ${(b.sources || []).length}건</p>` : ""}</article>`;
+  }
+  function voices(D) {
+    const b = D.briefing?.experts, e = b?.body;
+    if (!e || !(e.voices || []).length) return "";
+    return `<section class="ppbox"><h3 class="pph">말말말 <small>밤사이 미국 전문가</small></h3>
+      <ul class="ppvoices">${e.voices.map(v => `<li><div class="who"><b>${esc(v.who || v.org)}</b>${v.who && v.org ? ` <span>${esc(v.org)}</span>` : ""}
+        <i class="stance ${STANCE[v.stance] ?? ""}">${esc(v.stance)}</i></div>
+        <blockquote>${esc(v.said)}</blockquote><div class="tiny">${v.topic ? `${esc(v.topic)} · ` : ""}${srcLinks(v.n, b.sources)}</div></li>`).join("")}</ul>
+      ${e.summary ? `<p class="ppnote">${esc(e.summary)}</p>` : ""}
+      <p class="ppby">기사 제목·요약에서 뽑은 요지입니다(직접 인용 아님) · 정리 ${esc(b.model || "")}</p></section>`;
+  }
+  function broadcast(D, S, fig) {
+    const b = D.briefing?.kr_morning, k = b?.body;
+    if (!k && !S?.broadcast) return "";
+    return `<article class="ppart"><div class="ppkick"><b>아침 방송가</b><span>오늘 아침까지 한국 방송·유튜브·매체</span></div>
+      <h4>${esc(S?.broadcast?.title || k?.headline || "아침 방송이 짚은 것")}</h4>${fig ? figure(fig.f, fig.caption, "inart") : ""}
+      <div class="ppbody">${paras(S?.broadcast?.body || k?.summary)}</div>
+      ${(k?.points || []).length ? `<ul class="ppmini">${k.points.map(p => `<li><b>${esc(p.who)}</b> ${esc(p.what)} <span class="tiny">${srcLinks(p.n, b.sources)}</span></li>`).join("")}</ul>` : ""}
+      ${(k?.kr_watch || []).length ? `<ul class="ppwatch">${k.kr_watch.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+      ${k?.split ? `<p class="ppnote">엇갈리는 곳 — ${esc(k.split)}</p>` : ""}
+      ${b?.model ? `<p class="ppby">정리 ${esc(b.model)} · 자료 ${(b.sources || []).length}건 (영상 ${(b.sources || []).filter(s => s.kind === "영상").length})</p>` : ""}</article>`;
+  }
+  function preStatus(D, isToday) {
+    const kinds = res?.pre?.kinds || {}, bf = D.briefing;
+    if (!bf) return "";
+    const miss = Object.keys(kinds).filter(k => !bf[k]?.body);
+    if (!miss.length) return "";
+    return `<p class="ppnote">사전 정리본이 빠진 갈래 — ${miss.map(k => `${esc(kinds[k].label)}${bf[k]?.error ? ` (${esc(bf[k].error.slice(0, 80))})` : ""}`).join(" · ")}${isToday ? " · 위의 [사전 정리 다시]로 다시 시킬 수 있습니다." : ""}</p>`;
+  }
+
+  // ---- 시세표 (맨 아래, 신문 주식 시세면처럼)
+  function quoteTable(D) {
+    const rows = (D.holdings || []).map(h => { const s = (h.sessions || []).at(-1); return s ? `<tr><td>${esc(h.name)}</td><td>${esc(h.symbol)}</td><td class="n">${num(s.close)}</td>
+      <td class="n ${ud(s.move)}">${sgn(s.move)}</td><td class="n ${ud(s.excess)}">${s.excess == null ? "–" : sgn(s.excess, "%p")}</td>
+      <td class="n ${ud(h.pl_rate)}">${h.pl_rate == null ? "–" : sgn(h.pl_rate)}</td><td class="n">${h.weight == null ? "–" : `${h.weight.toFixed(1)}%`}</td><td>${md(s.date)}</td></tr>` : ""; }).join("");
+    return rows ? `<div class="tscroll"><table class="ppquotes" data-nofold><thead><tr><th>종목</th><th>코드</th><th class="n">종가</th><th class="n">하루</th><th class="n">지수 대비</th><th class="n">매수가 대비</th><th class="n">비중</th><th>거래일</th></tr></thead><tbody>${rows}</tbody></table></div>` : "";
+  }
+
   function draw() {
-    const P = res?.paper, st = res?.state || {};
+    const P = res?.paper, st = res?.state || {}, pre = res?.pre?.state || {};
     const days = res?.days || [];
     const i = P ? days.indexOf(P.day) : -1;
     $("pp-prev").disabled = !(i >= 0 && i < days.length - 1);
@@ -82,51 +186,78 @@
     $("pp-day").innerHTML = days.map(d => `<option value="${d}"${P && d === P.day ? " selected" : ""}>${d}</option>`).join("") || `<option value="">아직 없음</option>`;
     const isToday = P && P.day === res.today;
     $("pp-run").textContent = !days.includes(res?.today) ? "오늘 호 지금 만들기" : "지금까지의 정보로 오늘 호 다시 만들기";
-    $("pp-run").disabled = !!st.running;
-    $("pp-info").textContent = st.running ? `만드는 중 — ${st.progress || ""}` : `매일 아침 ${res?.hour ?? 9}시에 한 호`;
+    $("pp-run").disabled = !!st.running || !!pre.running;
+    $("pp-pre").disabled = !!st.running || !!pre.running;
+    $("pp-info").textContent = pre.running ? `사전 정리 중 — ${pre.progress || ""}` : st.running ? `만드는 중 — ${st.progress || ""}` : `매일 아침 ${res?.hour ?? 9}시에 한 호`;
     if (!P) {
       $("pp-paper").innerHTML = `<div class="panel empty"><b>아직 낸 신문이 없습니다</b>매일 아침 ${res?.hour ?? 9}시에 그때까지 모은 정보로 한 호를 냅니다. 지금 바로 보려면 위의 [오늘 호 지금 만들기]를 누르세요 (1~2분).</div>`;
       return;
     }
     const D = P.data, S = P.story, C = D.counts || {};
     const stocks = (D.holdings || []).filter(h => !h.etf), etfs = (D.holdings || []).filter(h => h.etf);
-    const lead = S?.lead
-      ? `<h3>${esc(S.headline || "오늘의 머리기사")}</h3>${S.one_line ? `<p class="ppone">${esc(S.one_line)}</p>` : ""}<div class="pplead">${paras(S.lead)}</div>`
-      : `<h3>${esc(md(D.since))} ~ ${esc(md(D.cutoff))} 사이 — 새 호재 ${C.good ?? 0} · 새 악재 ${C.bad ?? 0} · 핵심 ${C.key ?? 0}</h3>
-         <p class="ppone">기사는 아직 쓰지 못했습니다(무료 LLM 이 막힘). 아래는 모은 재료 그대로입니다 — 45분 뒤부터 자동으로 다시 씁니다.</p>`;
+    // 그림 자리: 기사를 쓴 모델이 고른 자리 → 남은 자리는 정해 둔 순서로
+    const figs = D.figures || [], byId = Object.fromEntries(figs.map(f => [f.id, f])), at = {}, used = new Set();
+    for (const g of S?.figures || []) if (byId[g.id] && !at[g.place] && !used.has(g.id)) { at[g.place] = { f: byId[g.id], caption: g.caption }; used.add(g.id); }
+    const take = (place, pick) => { if (at[place]) return; const f = figs.find(x => !used.has(x.id) && pick(x)); if (f) { at[place] = { f, caption: "" }; used.add(f.id); } };
+    take("lead", f => f.kind !== "own"); take("lead", f => f.id === "own:index");
+    take("macro", f => f.kind === "macro"); take("wallstreet", f => f.id === "own:index");
+    take("companies", f => f.id === "own:moves"); take("sectors", f => f.id === "own:sectors");
+    take("macro", f => f.kind !== "own");
+    const rest = figs.filter(f => !used.has(f.id));
     const M = D.macro || {};
+    const lead = S?.lead
+      ? `<h2 class="pphead">${esc(S.headline || "오늘의 머리기사")}</h2>${S.one_line ? `<p class="ppdeck">${esc(S.one_line)}</p>` : ""}
+         <div class="pplead">${at.lead ? figure(at.lead.f, at.lead.caption, "lead") : ""}<div class="ppcols drop">${paras(S.lead)}</div></div>
+         <p class="ppby">orchestra 편집부${P.model ? ` · 기사 ${esc(P.model)}` : ""} · ${esc(hm(P.cutoff))} 마감</p>`
+      : `<h2 class="pphead">${esc(md(D.since))} ~ ${esc(md(D.cutoff))} 사이 — 새 호재 ${C.good ?? 0} · 새 악재 ${C.bad ?? 0} · 핵심 ${C.key ?? 0}</h2>
+         <p class="ppdeck">기사는 아직 쓰지 못했습니다(무료 LLM 이 막힘). 아래는 모은 재료와 사전 정리본 그대로입니다 — 45분 뒤부터 자동으로 다시 씁니다.</p>
+         ${at.lead ? figure(at.lead.f, at.lead.caption, "lead") : ""}`;
+    const ws = wallstreet(D, S, at.wallstreet), bc = broadcast(D, S, at.broadcast), vo = voices(D);
     $("pp-paper").innerHTML = `<div class="panel paper">
       <header class="ppmast">
         <div class="ppmeta"><span>제 ${P.edition} 호</span><span>${esc(longDay(P.day))}</span><span>${esc(hm(P.cutoff))} 마감</span></div>
-        <h2>오케스트라 조간</h2>
+        <div class="ppname"><div class="ppear left"><span class="k">오늘 한 줄</span><span>${esc(S?.one_line || `새 호재 ${C.good ?? 0} · 새 악재 ${C.bad ?? 0} · 핵심 ${C.key ?? 0}`)}</span></div>
+          <h1>오케스트라 조간</h1>${accountBox(D)}</div>
         <div class="ppmeta sub"><span>${esc(hm(D.since))} 뒤부터 ${esc(hm(P.cutoff))} 까지 모인 소식</span>
-          <span>새 호재 ${C.good ?? 0} · 새 악재 ${C.bad ?? 0} · 재탕으로 뺀 것 ${C.repeat ?? 0} · 내러티브 기록 ${C.narratives ?? 0} · 거시 자료 ${C.macro_items ?? 0} · 영상 ${C.videos ?? 0}</span></div>
+          <span>호재 ${C.good ?? 0} · 악재 ${C.bad ?? 0} · 재탕으로 뺀 것 ${C.repeat ?? 0} · 내러티브 ${C.narratives ?? 0} · 사전 정리본 ${C.briefings ?? 0}/3 · 전문가 발언 ${C.voices ?? 0} · 영상 ${C.videos ?? 0} · 장표 사진 ${C.pictures ?? 0}</span></div>
       </header>
       ${board(D)}
-      <section class="pptop">${lead}</section>
-      ${P.error && isToday ? `<p class="error">${esc(P.error)}</p>` : ""}
-      <div class="ppgrid">
-        <section class="ppmain">
-          <h4 class="pph">기업 — 내 종목</h4>
-          ${stocks.map(h => company(h, S)).join("")}
-          ${etfs.length ? `<div class="ppetfs">${etfs.map(h => company(h, S)).join("")}</div>` : ""}
-        </section>
-        <aside class="ppside">
-          ${(S?.watch || []).length ? `<h4 class="pph">오늘 볼 것</h4><ul class="ppwatch">${S.watch.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
-          <h4 class="pph">거시경제</h4>
-          ${S?.macro ? `${S.macro.title ? `<h5>${esc(S.macro.title)}</h5>` : ""}<div class="ppbody">${paras(S.macro.body)}</div>` : ""}
-          ${(M.briefs || []).length ? `<ul class="ppmini">${M.briefs.map(b => `<li><b>${esc(b.theme)}</b> <span class="tiny">${md(b.week)} 주 정리${b.new ? " · 새로 씀" : ""}</span><div>${esc(b.headline)}</div></li>`).join("")}</ul>` : ""}
-          ${(M.items || []).length ? `<h5 class="ppsub">새로 들어온 자료</h5><ul class="ppmini">${M.items.map(x => `<li><span class="badge">${esc(x.kind)}</span> <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a> <span class="tiny">${esc(x.source)} · ${esc(x.theme)}</span><div class="tiny">${esc(x.points)}</div></li>`).join("")}</ul>` : ""}
-          ${!S?.macro && !(M.briefs || []).length && !(M.items || []).length ? `<p class="tiny">이 사이 새 거시 자료는 없습니다 — 위 시세판의 금리·환율·유가만 참고.</p>` : ""}
-          ${(D.calendar || []).length ? `<h4 class="pph">일정</h4><ul class="ppmini">${D.calendar.map(c => `<li><b>${md(c.date)}</b> ${esc(c.what)}</li>`).join("")}</ul>` : ""}
-          ${(D.views || []).length ? `<h4 class="pph">새 애널리스트 견해</h4><ul class="ppmini">${D.views.map(v => `<li><b>${esc(v.target)}</b> <span class="tiny">${esc([v.house, v.stance, v.as_of].filter(Boolean).join(" · "))}</span><div>${esc(v.summary)}</div>${v.url ? `<a class="tiny" href="${esc(v.url)}" target="_blank" rel="noopener">원문 ↗</a>` : ""}</li>`).join("")}</ul>` : ""}
-          ${(D.videos || []).length ? `<h4 class="pph">새로 정리된 영상</h4><ul class="ppmini">${D.videos.map(v => `<li><a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.title)}</a> <span class="tiny">${esc(v.channel || "")}</span><div class="tiny">${esc(v.one_line)}</div></li>`).join("")}</ul>` : ""}
+      <div class="ppfront">
+        <section class="pptop">${lead}</section>
+        <aside class="pprail">
+          ${(S?.watch || []).length ? `<section class="ppbox"><h3 class="pph">오늘 볼 것</h3><ul class="ppwatch">${S.watch.map(w => `<li>${esc(w)}</li>`).join("")}</ul></section>` : ""}
+          ${(D.calendar || []).length ? `<section class="ppbox"><h3 class="pph">일정</h3><ul class="ppmini">${D.calendar.map(c => `<li><b>${md(c.date)}</b> ${esc(c.what)}</li>`).join("")}</ul></section>` : ""}
         </aside>
       </div>
-      <h4 class="pph">섹터 — 지금 도는 이야기</h4>
-      ${(D.narratives || []).length ? `<div class="ppsecs">${D.narratives.map(s => sector(s, S)).join("")}</div>` : `<p class="tiny">이 사이 새로 적힌 내러티브 기록이 없습니다 — ⑤ 섹터 내러티브에서 지금까지의 흐름을 볼 수 있습니다.</p>`}
-      <footer class="ppfoot tiny">${esc(res.not_advice)}${P.model ? ` · 기사 쓴 모델 ${esc(P.model)}` : ""} · 만든 때 ${esc(hm(P.updated_at))}
-        ${!S && isToday ? "" : ""}</footer>
+      ${P.error && isToday ? `<p class="error">${esc(P.error)}</p>` : ""}
+      ${ws || bc || vo ? `<h3 class="ppsect"><span>밤사이 · 아침</span></h3><div class="pptri">${ws}${vo}${bc}</div>` : ""}
+      ${preStatus(D, isToday)}
+      <h3 class="ppsect"><span>기업</span></h3>
+      ${at.companies ? figure(at.companies.f, at.companies.caption, "wide") : ""}
+      <div class="ppgrid2">${stocks.map(h => company(h, S, at[`company:${h.symbol}`])).join("")}</div>
+      ${etfs.length ? `<div class="ppetfs">${etfs.map(h => company(h, S)).join("")}</div>` : ""}
+      <h3 class="ppsect"><span>산업</span></h3>
+      ${at.sectors ? figure(at.sectors.f, at.sectors.caption, "wide") : ""}
+      ${(D.narratives || []).length ? `<div class="ppgrid2">${D.narratives.map(s => sector(s, S, at[`sector:${s.etf}`])).join("")}</div>` : `<p class="tiny">이 사이 새로 적힌 내러티브 기록이 없습니다 — ⑤ 섹터 내러티브에서 지금까지의 흐름을 볼 수 있습니다.</p>`}
+      <h3 class="ppsect"><span>경제</span></h3>
+      <div class="ppfront">
+        <section class="ppart">
+          ${S?.macro ? `${S.macro.title ? `<h4>${esc(S.macro.title)}</h4>` : ""}${at.macro ? figure(at.macro.f, at.macro.caption, "inart") : ""}<div class="ppbody ppcols">${paras(S.macro.body)}</div>` : (at.macro ? figure(at.macro.f, at.macro.caption, "inart") : "")}
+          ${!S?.macro && !(M.briefs || []).length && !(M.items || []).length ? `<p class="tiny">이 사이 새 거시 자료는 없습니다 — 위 시세판의 금리·환율·유가만 참고.</p>` : ""}
+          ${(M.items || []).length ? `<h5 class="ppsub">새로 들어온 자료</h5><ul class="ppmini">${M.items.map(x => `<li><span class="badge">${esc(x.kind)}</span> <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a> <span class="tiny">${esc(x.source)} · ${esc(x.theme)}</span><div class="tiny">${esc(x.points)}</div></li>`).join("")}</ul>` : ""}
+        </section>
+        <aside class="pprail">
+          ${(M.briefs || []).length ? `<section class="ppbox"><h3 class="pph">분야별 주간 정리</h3><ul class="ppmini">${M.briefs.map(b => `<li><b>${esc(b.theme)}</b> <span class="tiny">${md(b.week)} 주${b.new ? " · 새로 씀" : ""}</span><div>${esc(b.headline)}</div></li>`).join("")}</ul></section>` : ""}
+          ${(D.views || []).length ? `<section class="ppbox"><h3 class="pph">새 애널리스트 견해</h3><ul class="ppmini">${D.views.map(v => `<li><b>${esc(v.target)}</b> <span class="tiny">${esc([v.house, v.stance, v.as_of].filter(Boolean).join(" · "))}</span><div>${esc(v.summary)}</div>${v.url ? `<a class="tiny" href="${esc(v.url)}" target="_blank" rel="noopener">출처</a>` : ""}</li>`).join("")}</ul></section>` : ""}
+          ${(D.videos || []).length ? `<section class="ppbox"><h3 class="pph">새로 정리된 영상</h3><ul class="ppmini">${D.videos.map(v => `<li><a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.title)}</a> <span class="tiny">${esc(v.channel || "")}</span><div class="tiny">${esc(v.one_line)}</div></li>`).join("")}</ul></section>` : ""}
+        </aside>
+      </div>
+      ${rest.length ? `<h3 class="ppsect"><span>오늘의 장표</span></h3><div class="ppgallery">${rest.map(f => figure(f, "", "")).join("")}</div>` : ""}
+      <h3 class="ppsect"><span>시세표 — 내 종목 지난 거래일 종가</span></h3>
+      ${quoteTable(D)}
+      <footer class="ppfoot tiny">${esc(res.not_advice)} 사진은 금융·통계 장표만 싣습니다(사람이 나온 화면은 싣지 않음 — 유튜브 화면 장표는 실기 전에 한 장씩 검사).
+        시세판과 내 계좌는 끝난 지난 거래일 종가 기준이며, 계좌 비율은 마지막으로 읽은 보유 수량에 종가를 곱해 낸 값입니다.
+        ${P.model ? ` · 기사 쓴 모델 ${esc(P.model)}` : ""} · 만든 때 ${esc(hm(P.updated_at))}${(D.errors || []).length ? ` · 못 받은 것: ${esc(D.errors.join(" / "))}` : ""}</footer>
     </div>`;
   }
 
@@ -137,7 +268,7 @@
     day = res.paper?.day || "";
     draw();
     clearTimeout(poll);
-    if (res.state?.running) poll = setTimeout(() => load(day === res.today ? "" : day), 4000);
+    if (res.state?.running || res.pre?.state?.running) poll = setTimeout(() => load(day === res.today ? "" : day), 4000);
   }
 
   function init() {
@@ -149,10 +280,11 @@
             <button type="button" class="mini" id="pp-prev" title="지난 호">◀ 지난 호</button>
             <select id="pp-day" aria-label="날짜"></select>
             <button type="button" class="mini" id="pp-next" title="다음 호">다음 호 ▶</button>
+            <button type="button" class="mini" id="pp-pre" title="밤사이 미국 시장 · 미국 전문가 코멘트 · 한국 아침 방송·매체를 지금 다시 정리 (갈래마다 다른 무료 LLM)">사전 정리 다시</button>
             <button type="button" class="mini" id="pp-run">오늘 호 지금 만들기</button>
           </span></div>
-        <p class="tiny" style="margin:4px 0 0">지난 호를 낸 뒤부터 아침 9시까지 orchestra 가 모은 것 — <b>기업</b>(③ 호재·악재와 핵심) · <b>섹터</b>(⑤ 내러티브) · <b>거시경제</b>(⑥ 주간 정리·자료, 시세판) · 새 영상 요약과 애널리스트 견해 — 을 한 장으로 엮습니다.
-          숫자와 목록은 모은 그대로이고, 기사 글은 무료 LLM 이 그 재료만 보고 씁니다.</p>
+        <p class="tiny" style="margin:4px 0 0">아침 흐름 — 7시 호재·악재 → 8시 섹터 내러티브 → <b>8:15·8:40 사전 정리</b>(밤사이 미국 시장 · 미국 전문가 코멘트 · 한국 아침 방송·매체를 갈래마다 다른 무료 LLM 이) → <b>9시 신문</b>.
+          시세판과 내 계좌는 끝난 지난 거래일 종가 기준이고, 숫자와 목록은 모은 그대로, 기사 글은 무료 LLM 이 그 재료만 보고 씁니다.</p>
         <div id="pp-err" class="error"></div>
       </div>
       <div id="pp-paper"></div>`;
@@ -163,6 +295,11 @@
       $("pp-run").disabled = true;
       const has = (res?.days || []).includes(res?.today);
       try { await api(`/paper/run?force=${has ? "true" : "false"}`, { method: "POST" }); } catch (e) { $("pp-err").textContent = e.message; }
+      setTimeout(() => load(""), 800);
+    });
+    $("pp-pre").addEventListener("click", async () => {
+      $("pp-pre").disabled = true;
+      try { await api("/briefing/run?force=true", { method: "POST" }); } catch (e) { $("pp-err").textContent = e.message; }
       setTimeout(() => load(""), 800);
     });
   }

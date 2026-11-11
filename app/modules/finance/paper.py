@@ -26,7 +26,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from app.core.db import get_conn
-from app.modules.finance import narrative, news
+from app.modules.finance import briefing, closes, narrative, news
 from app.modules.finance import portfolio as P
 from app.modules.finance.collect import FinanceError
 
@@ -51,6 +51,13 @@ CREATE TABLE IF NOT EXISTS fin_paper (
     tries      INTEGER NOT NULL DEFAULT 0, -- 기사 쓰기 시도 횟수
     made_at    TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS fin_paper_pics (   -- v45: 신문에 실을 그림 검사 (금융·통계 장표만, 사람이 나온 화면은 안 됨) — 한 번 본 그림은 다시 묻지 않는다
+    src        TEXT NOT NULL,              -- yt(유튜브 장표 yt_charts.id) · macro(공식 기관 그림 macro_items.id)
+    ref        INTEGER NOT NULL,
+    ok         INTEGER NOT NULL,           -- 1 = 실어도 됨
+    why        TEXT, model TEXT, checked_at TEXT NOT NULL,
+    PRIMARY KEY (src, ref)
 );
 """
 
@@ -84,41 +91,32 @@ _kst, _now, _clean, _j = news._kst, news._now, news._clean, narrative._j
 # ---------------------------------------------------------------- 재료 모으기 (LLM 없이)
 
 def _board() -> dict:
-    from app.modules.finance import markets, store
-    out = {"indices": [], "markets": []}
+    """v45: 모두 끝난 지난 거래일 종가 (closes.board — 미국 것은 지난 미국 장, 한국 것은 지난 한국 장)."""
     try:
-        for i in store.index_quotes(spark_days=1)["indices"]:
-            if i.get("close") is not None:
-                out["indices"].append({"name": i["name"], "close": i["close"], "change_pct": i.get("change_pct"), "date": i.get("date"),
-                                       "month_pct": i.get("month_pct"), "ytd_pct": i.get("ytd_pct"), "estimated": bool(i.get("estimated"))})
-    except Exception as e:   # noqa: BLE001 — 시세판 한 칸이 비어도 신문은 낸다
-        out["error"] = f"지수: {type(e).__name__} {e}"[:160]
-    try:
-        by = {m["id"]: m for m in markets.overview(n=2)["items"]}
-        for mid in MARKET_IDS:
-            m = by.get(mid)
-            if m and m.get("close") is not None:
-                out["markets"].append({"id": mid, "name": m["name"], "group": m["group"], "unit": m.get("unit"), "rate": bool(m.get("rate")),
-                                       "close": m["close"], "change": m.get("change"), "change_pct": m.get("change_pct"), "date": m.get("date")})
-    except Exception as e:   # noqa: BLE001
-        out["error"] = (out.get("error", "") + f" 시장 지표: {type(e).__name__} {e}")[:300]
-    return out
+        return closes.board()
+    except Exception as e:   # noqa: BLE001 — 시세판이 비어도 신문은 낸다
+        return {"indices": [], "markets": [], "late": [], "errors": [f"시세판: {type(e).__name__} {e}"[:200]], "ref_us": None, "ref_kr": None}
 
 
 def _companies(since: str, cutoff: str) -> tuple[list[dict], dict]:
-    snap = P.latest_snapshot() or {}
-    by_sym = {str(it.get("symbol") or "").upper(): it for it in snap.get("items") or []}
-    summ = snap.get("summary") or {}
-    port = {"day_rate": summ.get("day_rate"), "pl_rate": summ.get("pl_rate"), "taken_at": snap.get("taken_at"), "n": summ.get("n")}
     today = cutoff[:10]
-    out = []
-    for h in news.holdings():
-        it = by_sym.get(h["symbol"]) or {}
-        row = {"symbol": h["symbol"], "name": h["name"], "market": h["market"], "etf": h["etf"], "day_rate": it.get("day_rate"), "weight": it.get("weight")}
+    hs = news.holdings()
+    sessions = {}
+    for h in hs:   # v45: 지난 거래일 종가가 들어와 있게 일봉을 먼저 받는다 (막히면 있는 것으로)
         try:
-            sess = news._sessions(h["symbol"], h["market"], 5, fetch=False)
+            sessions[h["symbol"]] = news._sessions(h["symbol"], h["market"], 5, fetch=True)
         except Exception:   # noqa: BLE001
-            sess = []
+            try:
+                sessions[h["symbol"]] = news._sessions(h["symbol"], h["market"], 5, fetch=False)
+            except Exception:   # noqa: BLE001
+                sessions[h["symbol"]] = []
+    port, per = closes.account(sessions)   # 내 계좌 — 지난 거래일 종가 기준 (금액·수량 없이 비율만)
+    out = []
+    for h in hs:
+        pc = per.get(h["symbol"]) or {}
+        row = {"symbol": h["symbol"], "name": h["name"], "market": h["market"], "etf": h["etf"], "day_rate": pc.get("move"), "weight": pc.get("weight"),
+               "pl_rate": pc.get("pl_rate")}
+        sess = sessions.get(h["symbol"]) or []
         row["sessions"] = [{"date": s["date"], "close": s["close"], "move": s["move"], "excess": s["excess"], "big": s["big"]} for s in sess]
         if h["etf"]:
             out.append(row)
@@ -181,20 +179,143 @@ def _extras(since: str, cutoff: str) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- 그림 (v45 — 금융·통계 장표만)
+
+PIC_TYPES_NO = ("슬라이드 글", "기타", "지도", "")   # 글만 있는 화면·지도는 싣지 않는다
+PIC_MAX = 4                 # 한 호에 싣는 바깥 그림(유튜브 장표·기관 그림) 수
+PIC_CHECK_MAX = 8           # 한 번에 새로 검사하는 그림 수
+PIC_PROMPT = ("이 그림을 신문에 실어도 되는지 판정하세요. 실을 수 있는 것은 '금융·경제 데이터 장표'뿐입니다 — 그래프(선·막대·산점도), 통계 표, 수치 도표.\n"
+              "- is_chart: 화면의 대부분이 그래프·표·통계 수치인가 (true/false). 글만 있는 슬라이드, 로고, 방송 화면, 풍경·제품 사진은 false.\n"
+              "- person: 사람이 보이는가 (true/false) — 얼굴·상반신·진행자·출연자, 구석의 작은 화면 속 사람, 인물 사진·일러스트 모두 true.\n"
+              "- why: 한 문장.\n"
+              'JSON 으로만: {"is_chart": true, "person": false, "why": ""}')
+
+
+def _pic_ok(src: str, ref: int, path) -> Optional[bool]:
+    """그림 한 장 검사 (Gemini 가 그림을 봄, 결과는 fin_paper_pics 에 남겨 다시 묻지 않음). 검사를 못 했으면 None — 그 그림은 싣지 않는다."""
+    old = _q("SELECT ok FROM fin_paper_pics WHERE src = ? AND ref = ?", (src, ref))
+    if old:
+        return bool(old[0]["ok"])
+    try:
+        from app.modules.youtube import charts as YC, store as YS
+        raw, use = YS.gemini([{"inline_data": {"mime_type": "image/jpeg", "data": YC._b64(path, 960)}}, {"text": PIC_PROMPT}],
+                             low_res=False, max_tokens=600, timeout=120)
+    except Exception:   # noqa: BLE001 — 한도·오류 → 이번 호에는 싣지 않음, 다음에 다시 검사
+        return None
+    if not isinstance(raw, dict) or "is_chart" not in raw:
+        return None
+    ok = bool(raw.get("is_chart")) and not bool(raw.get("person"))
+    c = _conn()
+    try:
+        with c:
+            c.execute("INSERT OR REPLACE INTO fin_paper_pics (src, ref, ok, why, model, checked_at) VALUES (?,?,?,?,?,?)",
+                      (src, ref, int(ok), _clean(str(raw.get("why") or ""), 200), (use or {}).get("model"), _now()))
+    finally:
+        c.close()
+    return ok
+
+
+def _own_figures(data: dict) -> list[dict]:
+    """orchestra 가 가진 숫자로 직접 그리는 장표 (화면이 SVG 로 그림 — 늘 실을 수 있음)."""
+    figs = []
+    mv = [{"label": h["name"], "value": s["move"], "date": s["date"]} for h in data["holdings"] for s in [(h.get("sessions") or [None])[-1]] if s]
+    if mv:
+        d = max(x["date"] for x in mv)
+        figs.append({"id": "own:moves", "kind": "own", "type": "bars", "title": f"내 종목 {d[5:].replace('-', '/')} 종가 등락률", "unit": "%",
+                     "series": [{"label": x["label"], "value": x["value"]} for x in mv if x["date"] == d],
+                     "what": "보유 종목의 지난 거래일 하루 등락률", "source": "orchestra · 토스증권 일봉"})
+    try:
+        from app.modules.finance import store
+        lines = []
+        for i in store.index_quotes(spark_days=60)["indices"]:
+            sp = [v for v in (i.get("spark") or []) if v]
+            if len(sp) >= 20 and i["name"] in ("S&P 500", "나스닥 종합"):
+                lines.append({"label": i["name"], "values": [round(v / sp[0] * 100, 2) for v in sp], "last": i.get("date")})
+        if lines:
+            figs.append({"id": "own:index", "kind": "own", "type": "lines", "title": "S&P 500 · 나스닥 최근 60거래일 (첫날 = 100)", "unit": "",
+                         "series": lines, "what": "두 지수의 최근 60거래일 흐름을 첫날 100 으로 맞춰 견줌", "source": "orchestra · FRED"})
+    except Exception:   # noqa: BLE001
+        pass
+    sec = [{"label": s["name"], "value": s["etf_moves"]["d20"], "base": s["etf_moves"].get("spy20")} for s in data.get("narratives") or []
+           if (s.get("etf_moves") or {}).get("d20") is not None]
+    if sec:
+        figs.append({"id": "own:sectors", "kind": "own", "type": "bars", "title": "내 종목 섹터 ETF 20거래일 수익률", "unit": "%",
+                     "series": [{"label": x["label"], "value": x["value"]} for x in sec] + ([{"label": "S&P 500", "value": sec[0]["base"], "ref": True}] if sec[0]["base"] is not None else []),
+                     "what": "보유 종목이 속한 섹터 ETF 의 최근 20거래일 수익률과 S&P 500", "source": "orchestra · 토스증권 일봉"})
+    return figs
+
+
+def figures(data: dict, since: str, cutoff: str) -> list[dict]:
+    """이번 호에 실을 수 있는 그림. 직접 그리는 장표 + (검사를 통과한) 유튜브 화면 장표·공식 기관 그림. 사람이 나온 화면·글만 있는 화면은 싣지 않는다."""
+    figs = _own_figures(data)
+    mine = {h["symbol"] for h in data["holdings"]}
+    ext, checked = [], 0
+    if _has("yt_charts"):
+        from app.modules.youtube import charts as YC
+        recent = (datetime.strptime(cutoff, "%Y-%m-%d %H:%M:%S") - timedelta(days=3)).strftime("%Y-%m-%d %H:%M:%S")
+        rows = _q("SELECT c.id, c.chart_type, c.title, c.what, c.reading, c.t, c.tickers, c.as_of, c.source, c.theme, c.done_at, n.channel, n.url, n.title_ko, n.title AS vtitle "
+                  "FROM yt_charts c JOIN yt_notes n ON n.id = c.note_id WHERE c.state = '완료' AND c.image IS NOT NULL AND c.done_at > ? AND c.done_at <= ? "
+                  "ORDER BY c.done_at DESC LIMIT 30", (min(since, recent), cutoff))
+        rows = [r for r in rows if (r["chart_type"] or "").strip() not in PIC_TYPES_NO]
+        rows.sort(key=lambda r: (not (set(_j(r["tickers"], [])) & mine), r["done_at"] <= since, ), )   # 내 종목이 나온 것 · 이번 호 사이에 들어온 것 먼저
+        for r in rows:
+            if len(ext) >= PIC_MAX:
+                break
+            known = _q("SELECT ok FROM fin_paper_pics WHERE src = 'yt' AND ref = ?", (r["id"],))
+            if not known and checked >= PIC_CHECK_MAX:
+                continue
+            try:
+                ok = _pic_ok("yt", r["id"], YC.image_path(r["id"]))
+            except Exception:   # noqa: BLE001 — 파일이 없음 등
+                ok = None
+            checked += 0 if known else 1
+            if ok:
+                ext.append({"id": f"yt:{r['id']}", "kind": "yt", "img": f"/api/youtube/charts/{r['id']}/image", "title": r["title"], "chart_type": r["chart_type"],
+                            "what": _clean(r["what"] or "", 300), "reading": _clean(r["reading"] or "", 500), "as_of": r["as_of"], "theme": r["theme"],
+                            "tickers": _j(r["tickers"], []), "source": f"{r['channel'] or '유튜브'} 영상 화면" + (f" (원자료 {r['source']})" if r.get("source") else ""),
+                            "url": f"{r['url']}{'&' if '?' in (r['url'] or '') else '?'}t={r['t']}s"})
+    if _has("macro_items") and len(ext) < PIC_MAX:
+        from app.modules.finance import macro_brief
+        for r in _q("SELECT id, theme, source, title, url, points, published FROM macro_items WHERE image IS NOT NULL AND created_at > ? AND created_at <= ? ORDER BY id DESC LIMIT 6",
+                    ((datetime.strptime(cutoff, "%Y-%m-%d %H:%M:%S") - timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S"), cutoff)):
+            if len(ext) >= PIC_MAX:
+                break
+            try:
+                ok = _pic_ok("macro", r["id"], macro_brief.image_path(r["id"]))
+            except Exception:   # noqa: BLE001
+                ok = None
+            if ok:
+                ext.append({"id": f"macro:{r['id']}", "kind": "macro", "img": f"/api/finance/macro-brief/items/{r['id']}/image", "title": r["title"], "theme": r["theme"],
+                            "what": _clean(r["points"] or "", 300), "reading": "", "as_of": r["published"], "source": r["source"], "url": r["url"]})
+    return figs + ext
+
+
 def gather(since: str, cutoff: str) -> dict:
     comps, port = _companies(since, cutoff)
     board = _board()
     data = {"day": cutoff[:10], "cutoff": cutoff, "since": since, **board, "portfolio": port, "holdings": comps,
             "narratives": narrative.recent(since), "macro": _macro(since, cutoff), **_extras(since, cutoff)}
+    try:   # v45: 아침 사전 정리본 (밤사이 미국 시장 · 미국 전문가 코멘트 · 한국 아침 방송·매체 — 다른 LLM 들이 미리 정리)
+        data["briefing"] = briefing.today(cutoff[:10])
+    except Exception:   # noqa: BLE001
+        data["briefing"] = {}
+    try:
+        data["figures"] = figures(data, since, cutoff)
+    except Exception as e:   # noqa: BLE001 — 그림이 없어도 신문은 낸다
+        data["figures"] = []
+        data.setdefault("errors", []).append(f"그림: {type(e).__name__} {e}"[:200])
     cal = [{"date": h["earnings"]["date"], "what": f"{h['name']} 실적 발표 ({h['earnings'].get('label') or ''} {h['earnings'].get('time') or ''})".replace("( )", "").strip()}
            for h in comps if h.get("earnings") and h["earnings"]["date"] <= (_kst() + timedelta(days=14)).strftime("%Y-%m-%d")]
     cal += [{"date": w["when"], "what": f"{w['what']}" + (f" — {w['why']}" if w.get("why") else "")} for w in data["macro"]["watch"]]
     data["calendar"] = sorted(cal, key=lambda x: x["date"])
+    bf = data["briefing"]
     data["counts"] = {"good": sum(h.get("n_good", 0) for h in comps), "bad": sum(h.get("n_bad", 0) for h in comps),
                       "repeat": sum(h.get("n_repeat", 0) for h in comps), "unsorted": sum(h.get("n_unsorted", 0) for h in comps),
                       "key": sum(len(h.get("key_good") or []) + len(h.get("key_bad") or []) for h in comps),
                       "narratives": sum(len(s["narratives"]) for s in data["narratives"]),
-                      "macro_items": len(data["macro"]["items"]), "videos": len(data["videos"]), "views": len(data["views"])}
+                      "macro_items": len(data["macro"]["items"]), "videos": len(data["videos"]), "views": len(data["views"]),
+                      "briefings": sum(1 for v in bf.values() if v.get("body")), "voices": len(((bf.get("experts") or {}).get("body") or {}).get("voices") or []),
+                      "pictures": sum(1 for f in data["figures"] if f["kind"] != "own")}
     return data
 
 
@@ -206,14 +327,36 @@ def _pc(v, unit="%") -> str:
 
 def _brief(data: dict) -> str:
     """재료를 LLM 이 읽기 좋게 줄글로."""
-    L = [f"[시세판 — 마감 {data['cutoff'][:16]}]"]
-    L += [f"- {i['name']} {i['close']:,.2f} ({_pc(i['change_pct'])}, {i['date']} 종가" + (", 추정" if i.get("estimated") else "") + f") · 1개월 {_pc(i.get('month_pct'))}"
-          for i in data["indices"]]
+    L = [f"[시세판 — 모두 끝난 지난 거래일 종가. 미국 것 기준일 {data.get('ref_us') or '?'} · 한국 것 기준일 {data.get('ref_kr') or '?'}]"]
+    L += [f"- {i['name']} {i['close']:,.2f} ({_pc(i['change_pct'])}, {i['date']} 종가" + (", 추정" if i.get("estimated") else "") + (", 기준일보다 오래된 값" if i.get("late") else "")
+          + f") · 1개월 {_pc(i.get('month_pct'))}" for i in data["indices"]]
     for m in data["markets"]:
         ch = f"{m['change']:+.3f}%p" if m["rate"] and m.get("change") is not None else _pc(m.get("change_pct"))
-        L.append(f"- {m['name']} {m['close']:,.2f}{'%' if m['rate'] else ''} ({ch}, {m['date']})")
-    if data["portfolio"].get("day_rate") is not None:
-        L.append(f"- 내 계좌 하루 등락률 {_pc(data['portfolio']['day_rate'])} (기록 {str(data['portfolio'].get('taken_at') or '')[:16]})")
+        L.append(f"- {m['name']} {m['close']:,.2f}{'%' if m.get('unit') == '%' else ''} ({ch}, {m['date']} 종가" + (", 기준일보다 오래된 값" if m.get("late") else "") + ")")
+    pf = data["portfolio"]
+    if pf.get("day_rate") is not None:
+        L.append(f"- 내 계좌 ({pf.get('date')} 종가 기준): 하루 {_pc(pf['day_rate'])}" + (f" · 매수가 대비 {_pc(pf.get('pl_rate'))} (통화 기준, 환율 변동 제외)" if pf.get("pl_rate") is not None else ""))
+    bf = data.get("briefing") or {}
+    w = (bf.get("us_wrap") or {}).get("body")
+    if w:
+        L.append("\n[밤사이 미국 시장 — 사전 정리본 (마감 기사들을 다른 LLM 이 미리 정리한 것)]")
+        L.append(f"{w.get('headline') or ''} — {w.get('summary') or ''}")
+        L += [f"- 시장을 움직였다고 꼽힌 것: {d['what']} — {d.get('why') or ''}" for d in w.get("drivers") or []]
+        L += [f"- 눈에 띈 종목·업종: {m['name']} {m.get('move') or ''} — {m.get('why') or ''}" for m in w.get("movers") or []]
+    e = (bf.get("experts") or {}).get("body")
+    if e:
+        L.append("\n[미국 전문가 코멘트 — 사전 정리본 (발언 기사들을 다른 LLM 이 미리 정리한 것, 모두 '주장')]")
+        L += [f"- {' · '.join(x for x in (v.get('who'), v.get('org')) if x)} [{v.get('stance')}] ({v.get('topic') or ''}): {v['said']}" for v in e.get("voices") or []]
+        if e.get("summary"):
+            L.append(f"- 종합: {e['summary']}")
+    k = (bf.get("kr_morning") or {}).get("body")
+    if k:
+        L.append("\n[한국 아침 방송·매체 — 사전 정리본 (오늘 아침까지의 유튜브 요약·시황 기사를 다른 LLM 이 미리 정리한 것, 모두 '주장')]")
+        L.append(f"{k.get('headline') or ''} — {k.get('summary') or ''}")
+        L += [f"- {p.get('who') or ''}: {p['what']}" for p in k.get("points") or []]
+        L += [f"- 오늘 한국장에서 볼 것: {x}" for x in k.get("kr_watch") or []]
+        if k.get("split"):
+            L.append(f"- 엇갈리는 곳: {k['split']}")
     L.append("\n[보유 종목 — 지난 호 뒤 새로 들어온 것]")
     for h in data["holdings"]:
         s = (h.get("sessions") or [None])[-1]
@@ -253,6 +396,10 @@ def _brief(data: dict) -> str:
     if data["calendar"]:
         L.append("\n[일정]")
         L += [f"- {c['date']}: {c['what']}" for c in data["calendar"]]
+    if data.get("figures"):
+        L.append("\n[실을 수 있는 그림 — 모두 금융·통계 장표]")
+        L += [f"- id {g['id']}: {g['title']} — {g.get('what') or ''}" + (f" / 읽는 법: {g['reading'][:200]}" if g.get("reading") else "")
+              + (f" / 출처 {g.get('source')}" if g.get("source") else "") + (f" / 기준 {g['as_of']}" if g.get("as_of") else "") for g in data["figures"]]
     return "\n".join(L)
 
 
@@ -267,7 +414,8 @@ def _prompt(data: dict) -> str:
         "- 재료에 없는 사실·숫자를 지어내지 마세요. 숫자는 재료에 있는 그대로. 기사·영상·애널리스트의 말은 '주장'으로(…라고 전했다, …라는 평가), 주가·지표 숫자는 사실로.\n"
         "- '사라·팔라·매수 추천·비중을 늘려라' 같은 말은 쓰지 않습니다. 대신 '다음에 확인할 것'을 적습니다.\n"
         "- 새 소식이 없는 종목은 지난 거래일 주가만 한 문장으로. 억지로 길게 쓰지 마세요.\n"
-        "- 시세판 숫자 옆의 날짜를 보세요. 며칠 지난 값(마감일보다 2거래일 넘게 오래된 것)은 쓰지 않거나 '○일 기준'이라고 밝히세요. 주간 정리는 그 주를 밝히세요.\n"
+        "- 시세판과 내 계좌 숫자는 모두 '끝난 지난 거래일의 종가'입니다(미국 것은 지난 미국 장, 한국 것은 지난 한국 장). '기준일보다 오래된 값'이라고 적힌 것은 쓰지 않거나 날짜를 밝히세요. 주간 정리는 그 주를 밝히세요.\n"
+        "- '사전 정리본'(밤사이 미국 시장 · 미국 전문가 코멘트 · 한국 아침 방송·매체)은 다른 모델이 미리 정리해 둔 재료입니다. 머리기사와 각 기사에 녹여 쓰되, 전문가·방송의 말은 누가 말했는지 밝혀 '주장'으로 옮기세요.\n"
         "쓸 것:\n"
         "- headline: 1면 머리기사 제목 (30자 안팎, 오늘 가장 중요한 한 가지 — 내 종목·섹터·거시 중에서)\n"
         "- lead: 1면 머리기사 본문 5~7문장. 오늘 재료 전체를 꿰는 큰 그림 — 시장이 어땠고, 내 종목에 무슨 일이 있었고, 어떤 이야기(내러티브)가 돌고, 거시 환경은 어떤지.\n"
@@ -275,10 +423,15 @@ def _prompt(data: dict) -> str:
         f"- companies: 보유 종목마다 하나씩({', '.join(h['symbol'] for h in stocks)}) — symbol, title(20자 안팎), body(2~4문장: 지난 거래일 주가 → 핵심 호재·악재와 새 소식 → 확인할 것)\n"
         "- sectors: 재료에 내러티브 기록이 있는 섹터마다 하나씩 — etf, title, body(2~4문장: 어떤 이야기가 도는지, 방향이 좋아졌는지 나빠졌는지, 내 종목과 어떻게 닿는지). 기록이 없으면 빈 목록\n"
         "- macro: title, body(4~6문장: 지수·금리·환율·유가 숫자 → 주간 정리·새 자료가 말하는 것 → 내 종목에 닿는 길). 재료가 시세판뿐이면 숫자 중심으로 짧게\n"
-        "- watch: 오늘·이번 주에 확인할 것 2~5개 (각 한 문장, 날짜가 있으면 날짜부터)\n\n"
+        "- wallstreet: 밤사이 뉴욕 증시 기사 — title, body(3~5문장: 지수가 어떻게 끝났나 → 시장이 꼽는 이유 → 전문가들 말이 모이는 곳·갈리는 곳). 사전 정리본이 없으면 null\n"
+        "- broadcast: 아침 방송·매체가 짚은 것 — title, body(3~5문장: 한국 방송·매체들이 함께 짚은 것 → 출연자·매체마다 다른 해석 → 오늘 한국장에서 볼 것). 사전 정리본이 없으면 null\n"
+        "- watch: 오늘·이번 주에 확인할 것 2~5개 (각 한 문장, 날짜가 있으면 날짜부터)\n"
+        "- figures: '실을 수 있는 그림' 가운데 기사와 맞는 것을 골라 어디에 실을지 0~5개 — id(목록의 id 그대로), place(lead | wallstreet | macro | broadcast | company:종목코드 | sector:ETF코드 중 하나, 한 자리에 하나), "
+        "caption(그림이 무엇을 보여 주고 왜 이 기사 옆에 있는지 한두 문장 — 그림 설명에 있는 것만). 맞는 그림이 없으면 빈 목록\n\n"
         "===== 재료 =====\n" + _brief(data) + "\n===== 끝 =====\n\n"
         'JSON 으로만 답하세요: {"headline": "...", "lead": "...", "one_line": "...", "companies": [{"symbol": "MSFT", "title": "...", "body": "..."}], '
-        '"sectors": [{"etf": "XLK", "title": "...", "body": "..."}], "macro": {"title": "...", "body": "..."}, "watch": ["..."]}'
+        '"sectors": [{"etf": "XLK", "title": "...", "body": "..."}], "macro": {"title": "...", "body": "..."}, "wallstreet": {"title": "...", "body": "..."}, '
+        '"broadcast": {"title": "...", "body": "..."}, "watch": ["..."], "figures": [{"id": "own:index", "place": "lead", "caption": "..."}]}'
     )
 
 
@@ -294,7 +447,7 @@ def write_story(data: dict) -> tuple[Optional[dict], Optional[str], Optional[str
     """→ (기사, 모델, 오류)."""
     from app.modules.youtube import textllm
     try:
-        body, use = textllm.text_llm(_prompt(data), max_tokens=7000, use_gemini=True)
+        body, use = textllm.text_llm(_prompt(data), max_tokens=9000, use_gemini=True)
     except Exception as e:   # noqa: BLE001 — 모두 막힘 → 재료만으로 낸다
         return None, None, f"기사를 쓰지 못했습니다(무료 LLM 이 막힘) — 재료만 실었습니다. {str(e)[:200]}"
     if not isinstance(body, dict) or not _txt(body.get("lead"), 2000):
@@ -313,6 +466,19 @@ def write_story(data: dict) -> tuple[Optional[dict], Optional[str], Optional[str
     if isinstance(m, dict) and _txt(m.get("body"), 1800):
         story["macro"] = {"title": _txt(m.get("title"), 60), "body": _txt(m.get("body"), 1800)}
     story["watch"] = [w for w in (_txt(w, 240) for w in (body.get("watch") or [])[:6]) if w]
+    for key in ("wallstreet", "broadcast"):   # v45: 사전 정리본으로 쓰는 기사
+        m = body.get(key)
+        story[key] = {"title": _txt(m.get("title"), 60), "body": _txt(m.get("body"), 1500)} if isinstance(m, dict) and _txt(m.get("body"), 1500) else None
+    ids = {g["id"] for g in data.get("figures") or []}
+    places = {"lead", "wallstreet", "macro", "broadcast"} | {f"company:{x}" for x in syms} | {f"sector:{x}" for x in etfs}
+    story["figures"], used_id, used_place = [], set(), set()
+    for g in body.get("figures") or []:   # 그림 자리 — 목록에 있는 id · 정해진 자리만, 한 자리에 하나
+        if not isinstance(g, dict):
+            continue
+        gid, place = str(g.get("id") or "").strip(), str(g.get("place") or "").strip()
+        if gid in ids and place in places and gid not in used_id and place not in used_place:
+            used_id.add(gid); used_place.add(place)
+            story["figures"].append({"id": gid, "place": place, "caption": _txt(g.get("caption"), 300)})
     return story, (use or {}).get("model"), None
 
 
@@ -381,9 +547,9 @@ def due() -> bool:
     row = _q("SELECT story, tries, updated_at FROM fin_paper WHERE day = ?", (now.strftime("%Y-%m-%d"),))
     if not row:
         # 호재·악재 정리(7시)·내러티브 살피기(8시)가 돌고 있거나 밀려 있으면 끝나기를 기다린다 (WAIT_MIN 분까지)
-        busy = news.STATE["running"] or narrative.STATE["running"]
-        try:
-            busy = busy or news.due() or narrative.due()
+        busy = news.STATE["running"] or narrative.STATE["running"] or briefing.STATE["running"]
+        try:   # v45: 아침 사전 정리(밤사이 미국 시장 · 전문가 코멘트 · 한국 아침 방송)가 끝나야 그 정리본을 실을 수 있다
+            busy = busy or news.due() or narrative.due() or briefing.waiting()
         except Exception:   # noqa: BLE001
             pass
         if busy:
@@ -393,7 +559,7 @@ def due() -> bool:
         _wait_since = None
         return True
     r = row[0]
-    if r["story"] or r["tries"] >= STORY_TRIES or news.STATE["running"] or narrative.STATE["running"]:
+    if r["story"] or r["tries"] >= STORY_TRIES or news.STATE["running"] or narrative.STATE["running"] or briefing.STATE["running"]:
         return False
     try:   # 기사를 못 썼으면 45분 뒤부터 다시 (재료는 그대로)
         return (now - datetime.strptime(r["updated_at"], "%Y-%m-%d %H:%M:%S")).total_seconds() > STORY_RETRY_MIN * 60
@@ -421,7 +587,8 @@ def waiting() -> bool:
 def view(day: Optional[str] = None) -> dict:
     days = [r["day"] for r in _q("SELECT day FROM fin_paper ORDER BY day DESC LIMIT 120")]
     row = _q("SELECT * FROM fin_paper WHERE day = ?", (day,)) if day else _q("SELECT * FROM fin_paper ORDER BY day DESC LIMIT 1")
-    out = {"days": days, "state": dict(STATE), "hour": PAPER_HOUR, "not_advice": NOT_ADVICE, "today": _kst().strftime("%Y-%m-%d"), "paper": None}
+    out = {"days": days, "state": dict(STATE), "hour": PAPER_HOUR, "not_advice": NOT_ADVICE, "today": _kst().strftime("%Y-%m-%d"), "paper": None,
+           "pre": {"state": dict(briefing.STATE), "kinds": {k: {"label": v["label"], "at": f"{v['at'][0]:02d}:{v['at'][1]:02d}", "prefer": v["prefer"]} for k, v in briefing.KINDS.items()}}}
     if row:
         r = row[0]
         out["paper"] = {"day": r["day"], "cutoff": r["cutoff"], "since": r["since"], "data": _j(r["data"], {}), "story": _j(r["story"], None),

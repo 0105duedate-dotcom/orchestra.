@@ -13,7 +13,7 @@ import threading
 from datetime import datetime
 from typing import Optional
 
-from app.modules.finance import collect, corr_daily, markets, narrative, news, optimizer, paper, portfolio, store
+from app.modules.finance import briefing, collect, corr_daily, markets, narrative, news, optimizer, paper, portfolio, store
 
 state = {"enabled": False, "running": None, "last_result": None, "last_error": None}
 _lock = threading.Lock()
@@ -134,6 +134,11 @@ def _loop() -> None:
                 narrative.run_background()
         except Exception as e:
             state["last_error"] = f"내러티브: {type(e).__name__}: {e}"
+        try:   # v45: 아침 사전 정리 — 8:15 밤사이 미국 시장·전문가 코멘트, 8:40 한국 아침 방송·매체 (갈래마다 다른 무료 LLM, 신문보다 먼저)
+            if briefing.due():
+                briefing.run_background()
+        except Exception as e:
+            state["last_error"] = f"아침 사전 정리: {type(e).__name__}: {e}"
         try:   # v44: 아침 신문 — 9시 (위 둘이 돌고 있으면 끝나기를 45분까지 기다림)
             if paper.due():
                 paper.run_background()
@@ -145,8 +150,11 @@ def _loop() -> None:
 def _wait() -> float:
     """다음 확인까지 쉬는 초. 보통 30분. 아침 신문 9시에는 정각에 맞춰 깨고, 앞의 모으기가 돌고 있어 차례를 기다릴 때는 2분마다 본다."""
     try:
-        if news.STATE["running"] or narrative.STATE["running"] or paper.waiting():
+        if news.STATE["running"] or narrative.STATE["running"] or briefing.STATE["running"] or paper.waiting():
             return 120
+        h = news._kst().hour
+        if 7 <= h < 10:   # v45: 아침 흐름(7시 호재·악재 → 8시 내러티브 → 8:15·8:40 사전 정리 → 9시 신문) 동안은 5분마다 본다
+            return max(30, min(300, paper.seconds_to_next()))
         return max(30, min(30 * 60, paper.seconds_to_next()))
     except Exception:   # noqa: BLE001
         return 30 * 60
