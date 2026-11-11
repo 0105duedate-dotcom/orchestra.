@@ -11,7 +11,7 @@ import threading
 from datetime import datetime
 from typing import Optional
 
-from app.modules.finance import collect, corr_daily, markets, optimizer, portfolio, store
+from app.modules.finance import collect, corr_daily, markets, news, optimizer, portfolio, store
 
 state = {"enabled": False, "running": None, "last_result": None, "last_error": None}
 _lock = threading.Lock()
@@ -122,6 +122,11 @@ def _loop() -> None:
                 run("corrdaily")
         except Exception as e:
             state["last_error"] = f"상관 기록: {type(e).__name__}: {e}"
+        try:   # v43: 보유 종목 호재·악재 정리 — 아침 7시·저녁 7시 뒤 한 번씩, 자기 잠금으로 따로 돈다
+            if news.due():
+                news.run_background()
+        except Exception as e:
+            state["last_error"] = f"호재·악재: {type(e).__name__}: {e}"
         _stop.wait(30 * 60)
 
 

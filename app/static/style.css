@@ -1467,3 +1467,47 @@ button.ytchip.chdz { cursor: pointer; border: 1px solid var(--pine); }
 .gpop .gpsec p { margin: 4px 0 0; }
 .gpop .gpnav { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px; }
 .gpop:focus { outline: none; }
+
+/* v43 ⑤ 심층 분석 — 다른 기업과의 관계 (그림 없이 역할별 목록) */
+.relgrp { margin-top: 10px; }
+.relgrp-h { border-bottom: 1px solid var(--line); padding-bottom: 3px; margin-bottom: 2px; }
+.relf { margin: 8px 0; }
+.relf .decide { margin-top: 6px; }
+.decide .btns button[data-rd=채택]:not(:disabled) { border-color: var(--pine); color: var(--pine); }
+.decide .btns button[data-rd=기각]:not(:disabled) { border-color: var(--clay); color: var(--clay); }
+.dzreladd { margin-top: 10px; }
+.dzreladd form { margin: 6px 0; gap: 6px; flex-wrap: wrap; }
+
+/* v43 ④ 보유 종목 호재 · 악재 (한국식: 호재 빨강 계열 · 악재 파랑 계열) */
+.nwweek { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.nwchip { position: relative; border: 1px solid var(--line); background: var(--card); border-radius: 3px; padding: 4px 9px 6px; font-size: 12px; cursor: pointer; color: var(--ink); overflow: hidden; }
+.nwchip.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.nwchip .g, .nwcnt.g { color: var(--clay); } .nwchip .b, .nwcnt.b { color: var(--indigo); }
+.nwchip .lean { position: absolute; left: 0; bottom: 0; height: 3px; width: var(--w); background: var(--line); }
+.nwchip .lean.g { background: var(--clay); } .nwchip .lean.b { background: var(--indigo); }
+.nwcnt { font-size: 12px; font-weight: 600; }
+.nwday .row .ptitle { margin-right: 8px; }
+.nwsym { border-top: 1px solid var(--line); padding: 10px 0 6px; }
+.nwsym:first-of-type { border-top: none; }
+.nwsym-h { gap: 8px; align-items: baseline; }
+.nwhead { margin: 6px 0 4px; line-height: 1.6; }
+.nwcols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 4px; }
+.nwcol { min-width: 0; }
+.nwcol-h { font-size: 12px; font-weight: 700; padding-bottom: 2px; border-bottom: 2px solid var(--line); }
+.nwcol.good .nwcol-h { color: var(--clay); border-color: var(--clay); }
+.nwcol.bad .nwcol-h { color: var(--indigo); border-color: var(--indigo); }
+.nwcol ul, .nwneu ul { list-style: none; margin: 4px 0; padding: 0; }
+.nwitem { padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.nwitem:last-child { border-bottom: none; }
+.nwt { line-height: 1.45; }
+.nwt a { color: var(--ink); text-decoration: none; } .nwt a:hover { text-decoration: underline; }
+.nwt .badge { margin-left: 4px; }
+.nwdots { font-size: 9px; letter-spacing: 1px; margin-right: 5px; vertical-align: 1px; }
+.nwdots span { opacity: .22; }
+.nwitem.good .nwdots { color: var(--clay); } .nwitem.bad .nwdots { color: var(--indigo); }
+.nwwhy { font-size: 12.5px; color: var(--muted); margin-top: 2px; line-height: 1.5; }
+.nwmeta { margin-top: 2px; overflow-wrap: anywhere; }
+.nwneu { margin-top: 4px; }
+.linkish { background: none; border: none; padding: 0; font: inherit; font-weight: 700; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.linkish:hover { text-decoration-color: var(--ink); }
+@media (max-width: 720px) { .nwcols { grid-template-columns: 1fr; } }

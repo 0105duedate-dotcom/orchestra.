@@ -1,4 +1,4 @@
-// 금융 탭 ⑤ 기업 심층 분석 (v16): 목록 → 한 회사(판 고르기) → 한눈에 요약·달라진 것 → 숫자(재무 흐름) → 밸류에이션 → 관계 → 9칸.
+// 금융 탭 ⑤ 기업 심층 분석 (v16): 목록 → 한 회사(판 고르기) → 한눈에 요약·달라진 것 → 숫자(재무 흐름) → 밸류에이션 → 다른 기업과의 관계(v43: 그림 없이 역할별 목록 + 후보 채택·기각) → 10칸.
 // 회사 등록과 글은 Claude 가 채팅 요청으로 쓴다. 여기서는 읽기 + 자동 갱신 멈춤·동종 회사·지우기만.
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -7,10 +7,9 @@
   const B = (v) => v == null ? "–" : (v / 1e9).toLocaleString(undefined, { maximumFractionDigits: Math.abs(v) >= 1e10 ? 1 : 2 });
   const P = (v, sign = false) => v == null ? "–" : `${sign && v > 0 ? "+" : ""}${(+v).toFixed(1)}%`;
   const X = (v, nd = 1) => v == null ? "–" : `${(+v).toFixed(nd)}배`;
-  const ROLE_COLOR = { "고객": "--pine", "공급사": "--indigo", "경쟁사": "--clay", "제휴": "--gold", "합작": "--gold", "투자한 곳": "--muted", "투자자": "--muted" };
   const ROLE_CLASS = { "고객": "r-cust", "공급사": "r-supp", "경쟁사": "r-comp", "제휴": "r-part", "합작": "r-part", "투자한 곳": "r-inv", "투자자": "r-inv" };
 
-  let cur = null, curN = null, inited = false, cyz = null, delArm = null;
+  let cur = null, curN = null, inited = false, delArm = null;
   const charts = {};
 
   async function api(path, opts = {}) {
@@ -131,7 +130,7 @@
       const x = v.sections[s.key];
       const tag = !x ? "없음" : x.carried ? "그대로" : "새로";
       return `<button type="button" data-go="${s.key}" class="${!x ? "none" : x.carried ? "carried" : ""}" title="${tag === "그대로" ? "지난 판 그대로" : tag === "새로" ? "이번 판에 새로 씀" : "아직 안 씀"}">${i + 1}. ${esc(s.title)}</button>`;
-    }).join("") + `<button type="button" data-go="gurus">구루의 눈</button>`;
+    }).join("") + `<button type="button" data-go="relations-list">관계 목록</button><button type="button" data-go="gurus">구루의 눈</button>`;
     if (v.facts?.financials) { drawNumbers(v.facts.financials); drawValuation(v.facts.valuation); }
     drawSections(v, d.section_order);
     drawGurus(d.ticker, v.state === "완성" ? v.n : null);
@@ -269,66 +268,105 @@
     });
   }
 
-  // ---- 관계: 이 회사 중심 (범위 밖 회사 포함)
+  // ---- 다른 기업과의 관계 (v43: ④ 관계 그래프 화면을 없애고 관계만 여기로 — 그림 없이 역할별 목록 + 후보 채택·기각)
+  const REL_GROUPS = [
+    ["mixed", "여러 겹 — 한 회사가 두 역할 (예: 고객이면서 경쟁사)"],
+    ["공급사", "공급사 — 이 회사가 사 오는 곳"], ["고객", "고객 — 이 회사가 파는 곳"], ["경쟁사", "경쟁사 — 같은 시장에서 부딪히는 곳"],
+    ["제휴", "제휴 · 합작 — 손잡은 곳"], ["투자", "투자 — 주식을 사고판 관계"],
+  ];
+  const groupOf = (l) => {
+    if (l.mixed && new Set(l.roles || []).size > 1) return "mixed";
+    const r = (l.roles || [])[0] || "";
+    return r === "합작" ? "제휴" : r.startsWith("투자") ? "투자" : r;
+  };
+  let relT = null;
+
   async function drawRelations(t) {
+    relT = t;
     let g;
-    try { g = await api(`/graph?center=${encodeURIComponent(t)}&hops=1&scope=all&candidates=true`); }
+    const cand = $("dz-relcand")?.checked !== false;
+    try { g = await api(`/graph?center=${encodeURIComponent(t)}&hops=1&scope=all&candidates=${cand}`); }
     catch (e) { $("dz-rel").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
     const links = (g.links || []).filter(l => l.other);
-    const out = g.nodes.filter(n => n.in_scope === false && n.id !== t).length;
-    $("dz-relinfo").textContent = links.length ? `${links.length}곳${out ? ` (범위 밖 ${out}곳)` : ""}` : "";
     const inScope = Object.fromEntries(g.nodes.map(n => [n.id, n.in_scope]));
-    $("dz-rel").innerHTML = links.length ? links.map(l => `
+    const waiting = links.reduce((n, l) => n + l.facets.filter(f => f.status === "후보").length, 0);
+    const out = links.filter(l => inScope[l.other] === false).length;
+    $("dz-relinfo").textContent = links.length ? `${links.length}곳${out ? ` (범위 밖 ${out}곳)` : ""}${waiting ? ` · 결정 기다리는 후보 ${waiting}개` : ""}` : "";
+    if (!links.length) {
+      $("dz-rel").innerHTML = `<p class="tiny">아직 이 회사의 관계가 없습니다. 심층 분석을 쓰며 Claude 가 찾은 관계를 후보로 올리거나, 아래 ‘관계 직접 넣기’로 넣을 수 있습니다.</p>`;
+      return;
+    }
+    const decisions = window.finUI?.meta()?.edge_decisions || ["채택", "기각"];
+    const facet = (f) => `
+      <li class="relf" data-id="${f.id}">
+        <span class="badge k-${esc(f.kind)}">${esc(f.kind === "파트너" ? "제휴" : f.kind)}</span> <b>${esc(f.sentence)}</b>
+        <span class="badge ${f.confidence === "공시" ? "ok" : ""}">${esc(f.confidence)}</span>
+        ${f.status === "후보" ? `<span class="badge s-후보">후보</span>` : f.status === "채택" ? `<span class="badge ok">채택</span>` : `<span class="badge">${esc(f.status)}</span>`}
+        ${f.why ? `<div class="why">왜? ${esc(f.why)}</div>` : `<div class="why none">왜? — 아직 설명이 없습니다</div>`}
+        ${f.note ? `<div class="tiny gtext">근거: ${esc(f.note)}</div>` : ""}
+        <div class="tiny">${esc([f.section, f.as_of].filter(Boolean).join(" · "))}
+          ${f.source_url ? ` <a href="${esc(f.source_url)}" target="_blank" rel="noopener">근거 문서 ↗</a>` : ""}</div>
+        ${f.status === "후보" ? `
+        <details class="tiny eedit"><summary>무엇을·왜 고치기</summary>
+          <div class="row"><input type="text" class="ei-item" value="${esc(f.item || "")}" placeholder="무엇을" style="flex:1;min-width:180px">
+          <input type="text" class="ei-why" value="${esc(f.why || "")}" placeholder="왜 이 관계인가" style="flex:2;min-width:200px">
+          <button type="button" class="mini" data-rsave="${f.id}">저장</button></div></details>
+        <div class="decide">
+          <textarea placeholder="판단 근거 (필수) — 예: 10-K 고객 집중도 문단에서 확인"></textarea>
+          <div class="btns">${decisions.map(d => `<button type="button" data-rd="${esc(d)}" disabled>${esc(d)}</button>`).join("")}<span class="error"></span></div>
+        </div>` : ""}
+      </li>`;
+    const card = (l) => `
       <details class="relx${l.mixed ? " mixed" : ""}" data-o="${esc(l.other)}">
         <summary><span class="relx-t">${esc(l.other_name)}</span><span class="tiny">${esc(l.other)}</span>
           ${(l.roles || []).map(r => `<span class="badge ${ROLE_CLASS[r] ?? ""}">${esc(r)}</span>`).join("")}
           ${inScope[l.other] === false ? `<span class="badge">범위 밖</span>` : ""}
-          ${l.status === "후보" ? `<span class="badge s-후보">후보</span>` : ""}
+          ${l.facets.some(f => f.status === "후보") ? `<span class="badge s-후보">후보</span>` : ""}
           <span class="relx-s">${esc(l.summary ?? "")}</span></summary>
         <div class="relx-b">
           ${l.summary ? `<p class="relx-sum">${esc(l.summary)}</p>` : ""}
-          <ul>${l.facets.map(f => `<li>${esc(f.sentence)} <span class="badge ${f.confidence === "공시" ? "ok" : ""}">${esc(f.confidence)}</span>
-            ${f.why ? `<br><span class="tiny">왜? ${esc(f.why)}</span>` : ""}
-            ${f.source_url ? ` <a class="tiny" href="${esc(f.source_url)}" target="_blank" rel="noopener">근거</a>` : ""}</li>`).join("")}</ul>
+          <ul>${l.facets.map(facet).join("")}</ul>
         </div>
-      </details>`).join("")
-      : `<p class="tiny">아직 이 회사의 관계가 없습니다. 심층 분석을 쓰며 Claude 가 찾은 관계를 후보로 올립니다.</p>`;
-    drawMiniGraph(t, g, links);
+      </details>`;
+    const groups = {};
+    for (const l of links) (groups[groupOf(l)] ||= []).push(l);
+    const known = new Set(REL_GROUPS.map(x => x[0]));
+    const rest = Object.keys(groups).filter(k => !known.has(k));
+    $("dz-rel").innerHTML = [...REL_GROUPS, ...rest.map(k => [k, k || "그 밖의 관계"])]
+      .filter(([k]) => groups[k]?.length)
+      .map(([k, title]) => `<div class="relgrp"><div class="relgrp-h"><b>${esc(title)}</b> <span class="tiny">${groups[k].length}곳</span></div>
+        <div class="foldlist">${groups[k].map(card).join("")}</div></div>`).join("");
   }
 
-  async function drawMiniGraph(t, g, links) {
-    const box = $("dz-graph");
-    box.hidden = !links.length;
-    if (!links.length) return;
-    try { await window.finUI?.loadScript("cytoscape"); } catch (e) { box.hidden = true; return; }
-    if (!window.cytoscape) { box.hidden = true; return; }
-    if (cyz) cyz.destroy();
-    const inScope = Object.fromEntries(g.nodes.map(n => [n.id, n.in_scope]));
-    const nodes = [{ data: { id: t, label: g.nodes.find(n => n.id === t)?.name ?? t, center: 1, lvl: 2 } }]
-      .concat(links.map(l => ({ data: { id: l.other, label: l.other_name, role: (l.roles || [])[0] ?? "", out: inScope[l.other] === false ? 1 : 0, lvl: 1 } })));
-    const edges = links.map(l => ({ data: { id: l.key, source: t, target: l.other, role: (l.roles || [])[0] ?? "", mixed: l.mixed ? 1 : 0,
-                                            label: (l.roles || []).join("·"), conf: l.confidence } }));
-    cyz = cytoscape({
-      container: box, elements: [...nodes, ...edges],
-      style: [
-        { selector: "node", style: { label: "data(label)", "font-size": 11, color: css("--ink"), "text-valign": "bottom", "text-margin-y": 4,
-                                     width: 16, height: 16, "background-color": css("--muted") } },
-        { selector: "node[center = 1]", style: { width: 30, height: 30, "background-color": css("--ink"), "border-width": 3, "border-color": css("--gold"), "font-weight": 700 } },
-        { selector: "node[out = 1]", style: { "background-opacity": 0.35, "border-width": 1.5, "border-style": "dashed", "border-color": css("--muted") } },
-        ...Object.entries(ROLE_COLOR).map(([r, c]) => ({ selector: `node[role = "${r}"]`, style: { "background-color": css(c) } })),
-        { selector: "edge", style: { width: 2, "curve-style": "straight", "line-color": css("--line") } },
-        ...Object.entries(ROLE_COLOR).map(([r, c]) => ({ selector: `edge[role = "${r}"]`, style: { "line-color": css(c) } })),
-        { selector: "edge[mixed = 1]", style: { width: 3.5, "line-color": css("--ink") } },
-        { selector: 'edge[conf = "추정"]', style: { "line-style": "dashed" } },
-      ],
-      layout: { name: "concentric", concentric: n => n.data("lvl"), levelWidth: () => 1, minNodeSpacing: 30, padding: 24, animate: false },
-    });
-    cyz.on("tap", "node", (e) => {
-      const o = e.target.id();
-      if (o === t) return;
-      const det = $("dz-rel").querySelector(`details[data-o="${CSS.escape(o)}"]`);
-      if (det) { det.open = true; det.classList.add("hl"); det.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => det.classList.remove("hl"), 1600); }
-    });
+  async function relAction(e) {
+    const sv = e.target.closest("[data-rsave]");
+    const dc = e.target.closest("[data-rd]");
+    if (!sv && !(dc && !dc.disabled)) return;
+    const li = e.target.closest(".relf"), id = li.dataset.id;
+    const err = li.querySelector(".decide .error");
+    try {
+      if (sv) await api(`/edges/${id}`, { method: "PATCH", body: { item: li.querySelector(".ei-item").value, why: li.querySelector(".ei-why").value || null } });
+      else {
+        await api(`/edges/${id}/decision`, { method: "POST", body: { decision: dc.dataset.rd, basis: li.querySelector("textarea").value } });
+        document.dispatchEvent(new Event("notes-changed"));
+      }
+      const open = [...$("dz-rel").querySelectorAll("details.relx[open]")].map(d => d.dataset.o);
+      await drawRelations(relT);
+      for (const o of open) { const d = $("dz-rel").querySelector(`details[data-o="${CSS.escape(o)}"]`); if (d) d.open = true; }
+    } catch (x) { if (err) err.textContent = x.message; else $("dz-err").textContent = x.message; }
+  }
+
+  async function relAdd(e) {
+    e.preventDefault();
+    $("dzr-err").textContent = "";
+    const other = $("dzr-other").value.trim().toUpperCase(), me = relT;
+    const outDir = $("dzr-dir").value === "out";
+    try {
+      await api("/edges", { method: "POST", body: { src: outDir ? me : other, dst: outDir ? other : me, kind: $("dzr-kind").value,
+        item: $("dzr-item").value, why: $("dzr-why").value || null, confidence: $("dzr-conf").value, source_url: $("dzr-url").value || null } });
+      $("dz-relform").reset();
+      drawRelations(me);
+    } catch (x) { $("dzr-err").textContent = x.message; }
   }
 
   // ---- 9칸
@@ -488,7 +526,17 @@
     });
     $("dz-open").addEventListener("click", () => $("dz-sections").querySelectorAll("details.dzsec:not(.none)").forEach(d => { d.open = true; }));
     $("dz-close").addEventListener("click", () => $("dz-sections").querySelectorAll("details.dzsec").forEach(d => { d.open = false; }));
-    $("dz-tograph").addEventListener("click", () => window.finUI?.showGraph(cur));
+    // v43 관계 목록: 후보 채택·기각 · 설명 고치기 · 직접 넣기
+    $("dz-rel").addEventListener("input", (e) => {
+      if (e.target.tagName !== "TEXTAREA") return;
+      for (const b of e.target.closest(".relf").querySelectorAll("button[data-rd]")) b.disabled = !e.target.value.trim();
+    });
+    $("dz-rel").addEventListener("click", relAction);
+    $("dz-relcand").addEventListener("change", () => { if (relT) drawRelations(relT); });
+    $("dz-relopen").addEventListener("click", () => $("dz-rel").querySelectorAll("details.relx").forEach(d => { d.open = true; }));
+    $("dz-relclose").addEventListener("click", () => $("dz-rel").querySelectorAll("details.relx").forEach(d => { d.open = false; }));
+    $("dzr-kind").innerHTML = (window.finUI?.meta()?.edge_kinds || ["공급", "경쟁", "파트너", "합작", "투자"]).map(k => `<option value="${esc(k)}">${esc(k === "파트너" ? "제휴" : k)}</option>`).join("");
+    $("dz-relform").addEventListener("submit", relAdd);
   }
 
   // v35: 다른 화면(유튜브 장표 카드)에서 그 회사 심층 분석 열기

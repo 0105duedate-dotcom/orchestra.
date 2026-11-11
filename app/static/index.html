@@ -151,12 +151,12 @@
     <nav class="rside" id="f-views" role="tablist" aria-orientation="vertical" aria-label="금융 화면">
       <span class="rside-g">내 돈</span>
       <button type="button" data-view="portfolio" aria-selected="true">① 내 포트폴리오 · 바구니</button>
+      <button type="button" data-view="news" aria-selected="false">④ 보유 종목 호재 · 악재</button>
       <span class="rside-g">시장 · 산업</span>
       <button type="button" data-view="sector" aria-selected="false">② 섹터 상대강도</button>
       <button type="button" data-view="macro" aria-selected="false">⑧ 거시경제 · 주간 정리 · 장표</button>
       <span class="rside-g">기업</span>
       <button type="button" data-view="company" aria-selected="false">③ 분기 실적 궤적</button>
-      <button type="button" data-view="graph" aria-selected="false">④ 기업 관계</button>
       <button type="button" data-view="dossier" aria-selected="false">⑤ 기업 심층 분석</button>
       <span class="rside-g">기록</span>
       <button type="button" data-view="judgment" aria-selected="false">⑥ 판단 사슬</button>
@@ -421,93 +421,23 @@
       </div>
     </div>
 
-    <div id="fv-graph" class="fview" hidden>
-      <div class="panel" data-fold="focus-graph">
-        <div class="row">
-          <b class="ptitle">기업 관계 — 고른 회사만 펼쳐 보기</b><span class="tiny" id="fg-info"></span>
+    <div id="fv-news" class="fview" hidden>
+      <div class="panel">
+        <div class="row"><b class="ptitle">보유 종목 호재 · 악재 — 매일 새로 들어온 소식</b><span class="tiny" id="nw-info"></span>
           <span style="margin-left:auto" class="row">
-            <label class="field" title="끄면 병철이 채택했거나 공시 문서가 근거인 관계만"><input type="checkbox" id="fg-weak"> 약한 관계(후보·추정)도</label>
-            <label class="field">회사마다 <select id="fg-per"><option>6</option><option>8</option><option selected>12</option><option>20</option></select>곳까지</label>
-            <button type="button" class="mini" id="fg-clear">비우기</button>
-          </span>
-        </div>
-        <p class="tiny" style="margin:4px 0 8px">왼쪽 회사를 <b>오른쪽 큰 칸으로 끌어 놓으면</b> 그 회사와 얽힌 관계가 펼쳐집니다(누르기만 해도 됨). 기본은 <b>유의미한 관계만</b> — 병철이 채택했거나 공시(10-K 등)가 근거인 것.
-          <b>공급사는 왼쪽, 고객은 오른쪽</b>(물건이 왼쪽 → 가운데 → 오른쪽으로 흐름), <b>경쟁사는 아래</b>, <b>제휴·투자는 위</b>. 두 곳 이상 끌어 놓으면 서로 얽힌 회사가 가운데로 모입니다.
-          펼쳐진 회사를 누르면 그 회사도 펼치고, 선을 누르면 왜 그런 관계인지 나옵니다.</p>
-        <div class="fgwrap">
-          <div class="fgpool" id="fg-poolbox" aria-label="회사 모음">
-            <input type="search" id="fg-q" placeholder="회사 찾기 (이름·티커)">
-            <div id="fg-pool"></div>
-          </div>
-          <div class="fgstage" id="fg-stage" aria-label="관계 도식 — 회사를 여기로 끌어 놓으세요">
-            <div id="fg-centers" class="fgcenters"></div>
-            <div class="fggraphwrap"><div id="fg-graph" class="fggraph"></div><div id="fg-pop" class="epop" hidden></div>
-              <div id="fg-empty" class="fgempty"><b>여기로 회사를 끌어 놓으세요</b><span>왼쪽 목록에서 하나를 끌어 오면 그 회사의 공급사·고객·경쟁사·제휴가 펼쳐집니다</span></div></div>
-          </div>
-        </div>
-        <div id="fg-roles" class="fgroles"></div>
-        <p class="tiny legend">선 색: <span class="k-공급">공급</span> <span class="k-경쟁">경쟁</span> <span class="k-파트너">제휴</span> <span class="k-투자">투자</span> · 여러 겹이면 <b>굵은 검은 선</b> ·
-          화살표 = 물건이 흐르는 쪽 · ◆ = 지분 투자 · 실선 = 공시 · 점선 = 추정 · 흐린 선 = 아직 후보 · 회사 테두리 색 = 가운데 회사에게 무엇인가(공급사·고객·경쟁사·제휴)</p>
+            <label class="field">보기 <select id="nw-tone"><option value="all">호재·악재·중립</option><option value="gb" selected>호재·악재만</option><option value="good">호재만</option><option value="bad">악재만</option></select></label>
+            <label class="field">강도 <select id="nw-min"><option value="1" selected>모두</option><option value="2">중간 이상</option><option value="3">강한 것만</option></select></label>
+            <label class="field">기간 <select id="nw-days"><option value="3">3일</option><option value="7">7일</option><option value="14" selected>14일</option><option value="30">30일</option></select></label>
+            <button type="button" class="mini" id="nw-run">지금 모으기</button>
+          </span></div>
+        <p class="tiny" style="margin:4px 0 0">내 계좌 종목(ETF 는 뺌)마다 <b>SEC 공시</b>(회사가 낸 서류) · <b>Yahoo Finance</b> · <b>Google 뉴스</b>(영어·한국어)에서 지난 정리 뒤 새로 나온 소식을 모아,
+          무료 LLM 이 기사마다 <b>호재 · 악재 · 중립</b>과 강도(●●● 강함 ~ ● 약함), 왜 그렇게 읽히는지 한 문장으로 나눕니다. 아침 7시 · 저녁 7시 뒤 자동으로 한 번씩.
+          같은 사건을 다룬 기사는 하나로 묶습니다. 회사 이름을 누르면 ⑤ 심층 분석(관계 포함)으로 갑니다.</p>
+        <p class="tiny" id="nw-note" style="margin:4px 0 0"></p>
+        <div id="nw-week" class="nwweek"></div>
+        <div id="nw-err" class="error"></div>
       </div>
-      <details class="panel" id="e-fullwrap">
-        <summary class="row"><b class="ptitle">전체 관계도</b><span class="tiny">뒤에 접어 둠 — S&amp;P 500·나스닥 100 전체를 한꺼번에 (빽빽함)</span></summary>
-        <div class="row" style="margin-top:8px">
-          <label class="field">중심 <select id="e-center"><option value="">전체</option></select></label>
-          <label class="field">거리 <select id="e-hops"><option value="1">1단계</option><option value="2">2단계</option></select></label>
-          <label class="field">범위 <select id="e-scope"><option value="in">S&amp;P 500·나스닥 100 끼리</option><option value="all">범위 밖 회사도 (TSMC·삼성전자 등)</option></select></label>
-          <label class="field">섹터 <select id="e-sector"><option value="">모든 섹터</option></select></label>
-          <span id="e-kinds" class="filters"></span>
-          <label class="field"><input type="checkbox" id="e-cand" checked> 후보도 보기</label>
-        </div>
-        <p class="tiny" id="e-scopeinfo" style="margin:6px 0 0"></p>
-        <div class="graphwrap"><div id="e-graph" class="graphbox"></div><div id="e-pop" class="epop" hidden></div></div>
-        <p class="tiny" id="e-edgeinfo" style="min-height:1.2em"></p>
-        <p class="tiny legend">두 회사 사이 선은 하나 — 공급·경쟁·제휴가 겹치면 <b>굵은 검은 선</b>(예: 엔비디아–메타 '공급+경쟁'). <b>선을 누르면 왜 그런 관계인지</b> 카드로 나옵니다 ·
-          화살표는 물건이 흐르는 쪽(마이크론 → 엔비디아 = HBM 을 공급) · ◆ = 지분 투자 · 화살표 없는 선 = 경쟁·제휴 ·
-          색: <span class="k-공급">공급</span> <span class="k-경쟁">경쟁</span> <span class="k-파트너">제휴</span> <span class="k-투자">투자</span> ·
-          실선 = 공시 문서 · 점선 = 추정(기사·통화) · 흐린 선 = 아직 후보</p>
-      </details>
-      <div class="panel" data-fold="edge-review">
-        <div class="row"><b class="ptitle">확인할 관계 검토 — 두 회사마다 7칸</b><span class="tiny" id="e-rev-info"></span></div>
-        <p class="tiny" style="margin:4px 0 8px">Claude 가 두 회사 사이에 있을 수 있는 관계 <b>7칸</b>(공급 양쪽 방향 · 경쟁 · 제휴 · 합작 · 투자 양쪽 방향)을 모두 판단하고,
-          관계 전체를 입체적으로 본 종합 판단과 이유를 올립니다. 칸마다 <b>채택</b>(Claude 판단이 맞음) · <b>기각</b>(틀림) · <b>수정</b>(고쳐서 받아들임)을 고르거나,
-          한 번에 <b>Claude 판단대로 모두 확정</b>. 확정하면 관계도에 바로 반영되고, 근거는 판단 장부에 쌓입니다(⑥ 판단 사슬).</p>
-        <div id="e-review"></div>
-      </div>
-      <details class="panel" id="e-cands-wrap">
-        <summary class="row"><b class="ptitle">예전 방식 개별 후보</b><span class="tiny" id="e-count"></span>
-          <span class="tiny">— 관계 탐구가 두 회사씩 7칸 검토로 바꿔 올립니다. 급하면 여기서 한 줄씩 결정해도 됩니다.</span></summary>
-        <div id="e-cands"></div>
-      </details>
-      <div class="panel" data-fold="edge-research">
-        <div class="row"><b class="ptitle">관계 탐구 기록</b><span class="tiny" id="e-research-info"></span></div>
-        <p class="tiny" style="margin:4px 0 6px">Claude 가 <b>매일 아침</b> S&amp;P 500·나스닥 100 회사를 같은 업종끼리 묶어 8곳 안팎씩 공시(10-K 고객·공급·경쟁 문단)·Bigdata.com 기사·웹 검색으로 조사하고, 범위 안 회사끼리의 관계를 후보로 올립니다. 아래는 진행률, 무엇을 조사했는지, 다음에 볼 차례.</p>
-        <div id="e-coverage" class="covbar"></div>
-        <div id="e-next" class="tiny"></div>
-        <div id="e-research"></div>
-      </div>
-      <details class="panel" id="e-add">
-        <summary class="tiny">관계 직접 올리기 (후보로 시작) — 공급은 A 가 B 에 판다, 경쟁·제휴는 방향 없음</summary>
-        <form id="e-form" class="row">
-          <input type="text" id="ef-src" placeholder="A 티커 (파는 쪽)" required style="width:120px">
-          <select id="ef-kind"></select>
-          <input type="text" id="ef-dst" placeholder="B 티커 (사는 쪽)" required style="width:120px">
-          <input type="text" id="ef-item" placeholder="무엇을 (예: HBM 메모리 / AI 가속기)" required style="flex:1;min-width:180px">
-          <input type="text" id="ef-why" placeholder="왜? (예: 자체 칩으로 GPU 구매를 줄이는 중)" style="flex:1;min-width:200px">
-          <select id="ef-conf"><option>추정</option><option>공시</option></select>
-          <input type="url" id="ef-url" placeholder="근거 링크 (공시면 필수)" style="flex:1;min-width:180px">
-          <input type="text" id="ef-section" placeholder="공시 위치 (10-K Item 1)" style="width:170px">
-          <input type="text" id="ef-note" placeholder="메모" style="flex:1;min-width:140px">
-          <button type="submit" class="send">후보로 올리기</button><span id="ef-err" class="error"></span>
-        </form>
-      </details>
-      <div class="panel" data-fold="edge-explain">
-        <div class="row"><b class="ptitle" id="e-x-title">관계 설명 — 왜 공급하고, 왜 경쟁하나</b><span class="tiny" id="e-x-info"></span>
-          <span style="margin-left:auto" class="xtools"><label class="field"><input type="checkbox" id="e-x-mixed"> 여러 겹인 관계만</label>
-            <button type="button" class="mini" id="e-x-open">모두 펼치기</button><button type="button" class="mini" id="e-x-close">모두 접기</button></span></div>
-        <p class="tiny" style="margin:4px 0 6px">두 회사씩 한 줄로 묶었습니다. 줄을 누르면 펼쳐져 관계마다 <b>왜</b>와 근거가 나옵니다. 같은 두 회사가 <b>고객이면서 경쟁사</b>인 경우가 많아서, 여러 겹인 관계를 맨 위에 둡니다. 위 큰 칸에 회사를 끌어 놓으면 그 회사(들)와 얽힌 곳만 보입니다.</p>
-        <div id="e-x" class="foldlist"></div>
-      </div>
+      <div id="nw-days-box"></div>
     </div>
 
     <div id="fv-judgment" class="fview" hidden></div>
@@ -561,15 +491,26 @@
             <button type="submit" class="mini">바꾸기</button><span class="tiny">다음 판부터 이 회사들과 견줍니다 (최대 6곳, 미국 공시 기업).</span>
           </form>
         </div>
-        <div class="panel" data-fold="dz-relations">
-          <div class="row"><b class="ptitle">관계 — 이 회사를 중심으로</b><span class="tiny" id="dz-relinfo"></span>
-            <button type="button" class="mini" id="dz-tograph" style="margin-left:auto">④ 관계 그래프에서 보기</button></div>
-          <p class="tiny" style="margin:4px 0 0">심층 분석 중인 회사는 <b>범위 밖 회사</b>(TSMC·삼성전자·SK하이닉스 등)와의 관계도 올립니다. 이 관계는 여기와 ④에서 ‘범위 밖 회사도’를 골랐을 때만 보이고, 전체 관계도는 그대로입니다.</p>
-          <div id="dz-graph" class="graphbox dzgraph"></div>
-          <p class="tiny dzlegend"><span class="lg" style="--c:var(--pine)"></span>고객 <span class="lg" style="--c:var(--indigo)"></span>공급사
-            <span class="lg" style="--c:var(--clay)"></span>경쟁사 <span class="lg" style="--c:var(--gold)"></span>제휴·합작
-            <span class="lg" style="--c:var(--ink)"></span>여러 겹(굵은 선) · 점선 = 추정 · 흐린 점선 원 = 범위 밖 회사 · 원을 누르면 아래 설명이 펼쳐집니다</p>
-          <div id="dz-rel" class="foldlist"></div>
+        <div class="panel" data-fold="dz-relations" id="dz-s-relations-list">
+          <div class="row"><b class="ptitle">다른 기업과의 관계 — 공급사 · 고객 · 경쟁사 · 제휴</b><span class="tiny" id="dz-relinfo"></span>
+            <span style="margin-left:auto" class="row"><label class="field"><input type="checkbox" id="dz-relcand" checked> 후보도</label>
+            <button type="button" class="mini" id="dz-relopen">모두 펼치기</button><button type="button" class="mini" id="dz-relclose">모두 접기</button></span></div>
+          <p class="tiny" style="margin:4px 0 0">이 회사에서 본 상대 회사의 역할별로 묶었습니다. 화살표 = 물건·돈이 흐르는 쪽(공급: 파는 쪽 → 사는 쪽). 같은 두 회사가 <b>고객이면서 경쟁사</b>처럼 여러 겹이면 맨 위 ‘여러 겹’에 둡니다.
+            줄을 누르면 관계마다 <b>왜</b>와 근거가 나오고, <b>후보</b>는 여기서 근거를 적고 채택·기각합니다. 범위 밖 회사(TSMC·삼성전자 등)와의 관계도 함께 보입니다.</p>
+          <div id="dz-rel"></div>
+          <details class="tiny dzreladd"><summary>관계 직접 넣기</summary>
+            <form class="row" id="dz-relform">
+              <select id="dzr-dir"><option value="out">이 회사 →</option><option value="in">→ 이 회사</option></select>
+              <input type="text" id="dzr-other" placeholder="상대 티커 (예: TSM)" required style="width:130px">
+              <select id="dzr-kind"></select>
+              <input type="text" id="dzr-item" placeholder="무엇을 (예: HBM 메모리)" required style="width:180px">
+              <input type="text" id="dzr-why" placeholder="왜 이 관계인가 (한두 문장)" style="flex:1;min-width:200px">
+              <select id="dzr-conf"><option>추정</option><option>공시</option></select>
+              <input type="url" id="dzr-url" placeholder="근거 주소 (공시면 필수)" style="width:200px">
+              <button type="submit" class="mini">넣기</button><span class="error" id="dzr-err"></span>
+            </form>
+            <p class="tiny">공급·투자는 방향이 있습니다 — ‘이 회사 →’ = 이 회사가 상대에게 판다(투자는 이 회사가 상대 주식을 산다). 경쟁·제휴·합작은 방향 없음. 넣은 관계도 후보로 들어가 아래에서 채택합니다.</p>
+          </details>
         </div>
         <div class="panel" data-fold="dz-ytcharts">
           <div class="row"><b class="ptitle">유튜브 장표 — 이 회사 · 같은 섹터</b><span class="tiny" data-dzchinfo></span></div>
@@ -855,7 +796,7 @@
 <script src="/static/fin_corrdaily.js"></script>
 <script src="/static/fin_perf.js"></script>
 <script src="/static/fin_markets.js"></script>
-<script src="/static/fin_graph.js"></script>
+<script src="/static/fin_news.js"></script>
 <script src="/static/chat.js"></script>
 <script src="/static/dashboard.js"></script>
 </body>

@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.core import memory
-from app.modules.finance import analysis, collect, corr_daily, dossier, gurus, macro_brief, markets, optimizer, perf, portfolio, scheduler, store
+from app.modules.finance import analysis, collect, corr_daily, dossier, gurus, macro_brief, markets, news, optimizer, perf, portfolio, scheduler, store
 
 router = APIRouter(prefix="/api/finance", tags=["금융"])
 
@@ -401,6 +401,19 @@ def corr_daily_run():
     """지금 기록 (뒤에서). 처음이면 지난 60거래일을 거슬러 계산."""
     _guard(corr_daily.run_background)
     return corr_daily.overview()
+
+
+@router.get("/news")
+def news_view(days: int = Query(14, ge=1, le=120)):
+    """v43 보유 종목 호재·악재 하루 정리 (④ 화면). 날짜마다 종목별 호재·악재·중립 + 한 줄 요약, 최근 7일 집계."""
+    return _guard(news.overview, days)
+
+
+@router.post("/news/run", status_code=202)
+def news_run():
+    """지금 모으기 (뒤에서): SEC 공시 · Yahoo · Google 뉴스 → 무료 LLM 으로 호재·악재 나누기."""
+    _guard(news.run_background)
+    return {"state": news.STATE}
 
 
 @router.get("/macro-brief")

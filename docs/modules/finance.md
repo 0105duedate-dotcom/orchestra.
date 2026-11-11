@@ -280,3 +280,20 @@
     토스 체결 짝짓기 = 앞 기록 ~ 이번 기록 사이에 체결된 것(종목·매수/매도별 합침). 거래일 기준으로 짝지으면 주간거래·장전 체결(한국 낮)이 하루 어긋나서 바꿈.
     첫 계산(2026-11-04, 토스 체결 31건 · 기준 뒤 16건 모두 체결가): 10/14→11/02 시간가중 −11.43%(달러) · SPY −2.27% · QQQ −6.57% · 그대로 뒀다면 −12.40%
       · 실현 −$326.88(−438,613원, 큰 것 GOOGL 10/29 장전 288.35 매도 −$230.74) · 손익 −$994.40 = 실현 + 평가 변화 −$661.80 − 살 때 수수료 $5.72 (검산 일치).
+  - ④ 보유 종목 호재 · 악재 v43(병철 요청 2026-11-11 '내가 보유한 종목들에 대해서 매일 추가된 호재 및 악재를 정리해주는 시스템', news.py · 화면 static/fin_news.js · 표 fin_news·fin_news_days(모듈이 CREATE IF NOT EXISTS)):
+    대상 = news.holdings(): 최근 계좌 기록(수량 > 0) + 직접 적은 보유, ETF 는 뺌(KNOWN_ETF · 이름 ETF/KODEX… · config finance.json "news_skip").
+    모으기(키 없음, 노트북 서버가 직접 — 클라우드·노트북 리눅스 셸에선 막힘): 미국 = SEC submissions(8-K 항목 번호 → SEC_8K_ITEMS 한국어, 10-Q·10-K·S-3·424B·13D/G, 9.01 은 뺌, 링크 = 서류 본문)
+      · Yahoo RSS(feeds.finance.yahoo.com/rss/2.0/headline?s=) · Google 뉴스 RSS 영어('"영어 이름" stock when:2d', 이름 = fin_universe·fin_companies 에서 Inc. 등 뗌) · 한국어('"토스 이름" (주가 OR 실적 OR 주식) when:2d').
+      국내 종목 = Google 한국어만. 출처마다 최신 15개, 브라우저 UA. 제목 앞 60자(영숫자·한글)로 겹침 제거, UNIQUE(symbol, url).
+    하루 = 처음 본 한국 날짜(day) — '그날 새로 들어온 소식'. 기사 시각은 published(한국 시각). 처음은 3일, 그 뒤엔 지난 정리 6시간 전부터.
+    나누기: youtube.textllm.text_llm(무료 LLM 통로, 종목마다 한 번, 미분류 최근 3일 30개까지) → 기사마다 tone 호재/악재/중립/무관 · strength 1~3 · topic(TOPICS 12) · title_ko · why · same_as(같은 사건 묶음),
+      + headline(그날 이미 정리한 소식 포함 한두 문장 → fin_news_days). 모두 막히면 '미분류'로 두고 다음 정리 때 다시. 사라·팔라 문구는 버림. 원문은 옮기지 않음(제목·짧은 요약만).
+    언제: scheduler 루프가 news.due()(RUN_HOURS 7·19시, fin_settings news_at.slot) 면 news.run_background() — 자기 잠금, 다른 받기와 따로. 화면 [지금 모으기] POST /news/run.
+    API GET /news?days(news.overview: 날짜 × 종목 good·bad·neutral·unsorted·other(무관 수)·headline, 같은 사건은 대표 아래 also, week = 최근 7일 호재·악재 수와 강도 합).
+    화면: 금융 왼쪽 '내 돈' 아래 ④(옛 ④ 관계 그래프 자리). 최근 7일 칩(누르면 그 종목만) · 날짜마다 종목 카드(한 줄 요약 · 호재|악재 두 칸 · 중립/미분류 접기), 보기·강도·기간은 localStorage news:prefs.
+      심층 분석이 있는 회사 이름 → window.finDossier.open. 계좌 종목이 드러나므로 MCP 도구는 만들지 않음. 120일 넘은 줄 지움.
+  - 관계 그래프 화면 없앰 v43(병철 2026-11-11 '기업관계는 구조도는 제거하고, 그 관계만 기업분석 안에 삽입'): ④ 기업 관계(fv-graph · fin_graph.js · finance.js 의 그래프·관계 설명·후보·탐구 기록 화면) 지움 —
+    지운 화면은 커밋 3c6401b 의 index.html·finance.js·fin_graph.js 에 있음. 표 fin_edges·fin_pairs, /graph·/edges·/relations-explain API, MCP 관계 도구, 정기 '기업 관계 탐구'는 그대로.
+    ⑤ 심층 분석의 관계 칸 = 그림 없이 역할별 목록(fin_dossier.js drawRelations: 여러 겹 → 공급사 → 고객 → 경쟁사 → 제휴·합작 → 투자, /graph?center&scope=all), 줄마다 왜·근거,
+    후보는 그 자리에서 무엇을·왜 고치기(PATCH /edges/{id}) · 근거 적고 채택/기각(POST /edges/{id}/decision — store.decide_edge, byeong 결정 note) · '후보도' 끄기 · 관계 직접 넣기(POST /edges, 후보로).
+    칸 바로 가기에 '관계 목록'. 심층 분석이 없는 회사의 관계는 화면에서 볼 곳이 없음(MCP company_relations 로는 봄).

@@ -1,5 +1,5 @@
-// 금융 탭 (6단계): ② 섹터 상대강도 ③ 분기 실적 궤적 ④ 기업 관계 그래프 (① 내 포트폴리오·상관과 맨 위 지수 캔들은 fin_portfolio.js, ⑤ 심층 분석은 fin_dossier.js).
-// 차트는 Chart.js, 그래프는 cytoscape.js (둘 다 CDN, 금융 탭을 처음 열 때만 불러옴).
+// 금융 탭 (6단계): ② 섹터 상대강도 ③ 분기 실적 궤적 (① 내 포트폴리오는 fin_portfolio.js, ④ 보유 종목 호재·악재는 fin_news.js, ⑤ 심층 분석(+기업 관계, v43 — 관계 그래프 화면은 없앰)은 fin_dossier.js).
+// 차트는 Chart.js (CDN, 금융 탭을 처음 열 때만 불러옴).
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
@@ -7,12 +7,9 @@
     Chart: "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js",
     cytoscape: "https://cdn.jsdelivr.net/npm/cytoscape@3.30.2/dist/cytoscape.min.js",
   };
-  const KIND_COLOR = { "공급": "--indigo", "경쟁": "--clay", "파트너": "--gold", "합작": "--muted", "투자": "--pine" };
-  const ROLE_CLASS = { "고객": "r-cust", "공급사": "r-supp", "경쟁사": "r-comp", "제휴": "r-part", "합작": "r-part", "투자한 곳": "r-inv", "투자자": "r-inv" };
 
   let meta = null, started = false, view = "portfolio", poll = null;
   const charts = {};
-  let cy = null;
 
   // ---------------------------------------------------------------- 공통
   function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
@@ -401,262 +398,6 @@
     } catch (e) { $("co-err").textContent = e.message; }
   }
 
-  // ---------------------------------------------------------------- ④ 관계 그래프
-  function kindsSelected() {
-    return [...document.querySelectorAll("#e-kinds button[aria-pressed=true]")].map(b => b.dataset.k);
-  }
-
-  async function loadGraph() {
-    const q = new URLSearchParams({ hops: $("e-hops").value, candidates: $("e-cand").checked, scope: $("e-scope").value });
-    if ($("e-center").value) q.set("center", $("e-center").value);
-    if ($("e-sector").value) q.set("sector", $("e-sector").value);
-    const ks = kindsSelected();
-    if (ks.length && ks.length < meta.edge_kinds.length) q.set("kinds", ks.join(","));
-    if (!sectorsLoaded) {   // 섹터 목록 (범위 목록을 받은 뒤에만 생김)
-      try {
-        const sd = await api("/edge-sectors");
-        $("e-sector").innerHTML = `<option value="">모든 섹터</option>` + sd.sectors.map(x => `<option>${esc(x)}</option>`).join("");
-        sectorsLoaded = sd.sectors.length > 0;
-      } catch (e) { /* 섹터 없이 */ }
-    }
-    const [g, all] = await Promise.all([api(`/graph?${q}`), api("/edges")]);
-    const sc = g.scope || {};
-    $("e-scopeinfo").textContent = !sc.universe
-      ? "범위 목록(S&P 500·나스닥 100)을 아직 못 받아 모든 관계를 보여 줍니다 — 다음 자동 받기(하루 한 번) 때 생깁니다."
-      : `범위: ${sc.mode === "in" ? "S&P 500·나스닥 100 회사끼리" : "범위 밖 회사 포함"} (범위 안 ${sc.universe}곳)`
-        + (sc.hidden_out_of_scope ? ` · 범위 밖 회사가 낀 관계 ${sc.hidden_out_of_scope}개는 숨김` : "")
-        + (sc.sector ? ` · 섹터: ${sc.sector} (한쪽이라도 이 섹터인 관계)` : "")
-        + (sc.trimmed ? ` · 회사가 많아 관계가 많은 ${sc.trimmed.shown}곳만 그림 (전체 ${sc.trimmed.total}곳) — 섹터나 중심을 고르면 더 자세히` : "");
-    // 중심 선택지: 관계에 나오는 모든 회사 + 받은 회사 (이름으로 보여 줌)
-    const cos = await api("/companies");
-    const nm = {};
-    for (const e of all) { nm[e.src] = e.src_name; nm[e.dst] = e.dst_name; }
-    for (const c of cos) nm[c.ticker] = nm[c.ticker] || c.name || c.ticker;
-    const ids = Object.keys(nm).sort((a, b) => (nm[a] || a).localeCompare(nm[b] || b, "ko"));
-    const cur = $("e-center").value;
-    $("e-center").innerHTML = `<option value="">전체</option>` + ids.map(t => `<option value="${esc(t)}">${esc(nm[t] && nm[t] !== t ? `${nm[t]} (${t})` : t)}</option>`).join("");
-    $("e-center").value = ids.includes(cur) ? cur : "";
-    lastLinks = g.links || [];
-    if ($("e-fullwrap").open) drawGraph(g);   // v22: 전체 관계도는 접어 둔 칸을 열었을 때만 그림 (평소엔 위 '고른 회사만' 도식)
-    drawCandidates(all.filter(e => e.status === "후보"), all);
-    window.judgmentUI?.mount($("e-review"), "금융", { compact: true, types: ["관계"],
-      onCount: (n) => { $("e-rev-info").textContent = n ? `${n}쌍이 확인을 기다림` : ""; } });
-    loadResearch();
-    loadExplain();
-  }
-
-  // ---- 관계 설명 (맨 아래): 두 회사씩 묶어 왜 공급하고 왜 경쟁·제휴하는지. 접기·펴기
-  let lastLinks = [], sectorsLoaded = false;
-  const confBadge = (c) => `<span class="badge ${c === "공시" ? "ok" : ""}">${esc(c)}</span>`;
-  const kindBadge = (k) => `<span class="badge k-${esc(k)}">${esc(k === "파트너" ? "제휴" : k)}</span>`;
-  const pairTitle = (p) => p.other
-    ? `${esc(p.other_name)}${p.other_name !== p.other ? ` <span class="tiny">${esc(p.other)}</span>` : ""}`
-    : `${esc(p.a_name)} <span class="tiny">↔</span> ${esc(p.b_name)}`;
-  const facetHtml = (f, full) => `
-      <li>${kindBadge(f.kind)} <b>${esc(f.sentence)}</b> ${confBadge(f.confidence)}${f.status === "후보" ? `<span class="badge">후보</span>` : f.status === "채택" ? `<span class="badge ok">채택</span>` : ""}
-        ${f.why ? `<div class="why">왜? ${esc(f.why)}</div>` : `<div class="why none">왜? — 아직 설명이 없습니다 (정기 탐구가 채움)</div>`}
-        ${full ? `${f.note ? `<div class="tiny gtext">근거: ${esc(f.note)}</div>` : ""}
-        <div class="tiny">${esc([f.section, f.as_of].filter(Boolean).join(" · "))}
-          ${f.source_url ? ` <a href="${esc(f.source_url)}" target="_blank" rel="noopener">근거 문서 ↗</a>` : ""}</div>` : ""}</li>`;
-
-  async function loadExplain() {
-    // v22: 위 집중 도식에 끌어 놓은 회사들(fin_graph.js)을 따른다. 아무것도 없으면 전체 관계도의 중심
-    const fc = window.finGraph?.centers() || [];
-    const center = fc.length ? fc.join(",") : $("e-center").value;
-    const q = new URLSearchParams({ only_mixed: $("e-x-mixed").checked, scope: fc.length ? "all" : $("e-scope").value });
-    if (center) q.set("center", center);
-    if (!fc.length && $("e-sector").value) q.set("sector", $("e-sector").value);
-    let d;
-    try { d = await api(`/relations-explain?${q}`); } catch (e) { $("e-x").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
-    const cname = fc.length ? fc.map(t => window.finGraph.nameOf(t)).join(" · ") : center ? ($("e-center").selectedOptions[0]?.textContent || center) : "";
-    $("e-x-title").textContent = center ? `관계 설명 — ${cname} 와 얽힌 회사들` : "관계 설명 — 왜 공급하고, 왜 경쟁하나";
-    $("e-x-info").textContent = `${d.total}쌍 · 여러 겹 ${d.mixed}쌍` + (d.missing_why ? ` · '왜'가 빈 관계 ${d.missing_why}개` : "");
-    $("e-x").innerHTML = d.pairs.length ? d.pairs.map(p => `
-      <details class="relx${p.mixed ? " mixed" : ""}" data-key="${esc(p.key)}">
-        <summary><span class="relx-t">${pairTitle(p)}</span>
-          ${(p.roles || p.kinds).map(r => p.roles ? `<span class="badge ${ROLE_CLASS[r] || ""}">${esc(r)}</span>` : kindBadge(r)).join("")}
-          ${p.mixed ? `<span class="tiny mixtag">여러 겹</span>` : ""}
-          <span class="tiny relx-s">${esc(p.summary)}</span></summary>
-        <div class="relx-b">
-          <p class="relx-sum">${esc(p.summary)}${p.summary_by ? "" : ` <span class="tiny">(관계마다의 '왜'를 이어 붙인 요약)</span>`}</p>
-          <ul>${p.facets.map(f => facetHtml(f, true)).join("")}</ul>
-        </div>
-      </details>`).join("") : `<p class="tiny">${$("e-x-mixed").checked ? "여러 겹인 관계가 아직 없습니다." : "아직 관계가 없습니다."}</p>`;
-  }
-
-  function openExplain(key) {
-    const el = $("e-x").querySelector(`details[data-key="${CSS.escape(key)}"]`);
-    if (!el) return;
-    const panel = el.closest(".panel");
-    if (panel?.classList.contains("folded")) panel.querySelector(".foldbtn")?.click();
-    el.classList.remove("rowfold");
-    el.open = true;
-    el.classList.add("hl");
-    setTimeout(() => el.classList.remove("hl"), 2400);
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
-  }
-
-  function showPop(p, pos) {
-    const pop = $("e-pop");
-    pop.innerHTML = `
-      <div class="row"><b>${esc(p.a_name)} ↔ ${esc(p.b_name)}</b>${p.kinds.map(kindBadge).join("")}
-        <button type="button" class="mini" data-close style="margin-left:auto">✕</button></div>
-      <p class="relx-sum">${esc(p.summary)}</p>
-      <ul>${p.facets.map(f => facetHtml(f, false)).join("")}</ul>
-      <a class="tiny click" data-goto="${esc(p.key)}">근거와 자세한 설명 — 맨 아래 '관계 설명' ↓</a>`;
-    pop.hidden = false;
-    const box = $("e-graph");
-    // 좁은 화면: 그래프 바로 아래에 펼침. 넓은 화면: 누른 자리 옆에 띄우되 그래프 칸 안에 들어오게.
-    const narrow = box.clientWidth < 560;
-    pop.classList.toggle("below", narrow);
-    if (narrow) { pop.style.cssText = ""; pop.scrollIntoView({ behavior: "smooth", block: "nearest" }); return; }
-    const w = Math.min(380, box.clientWidth - 16), top0 = box.offsetTop;
-    pop.style.width = w + "px";
-    pop.style.maxHeight = (box.clientHeight - 16) + "px";
-    pop.style.left = Math.max(8, Math.min(pos.x + 12, box.clientWidth - w - 8)) + "px";
-    const h = pop.offsetHeight;
-    pop.style.top = top0 + Math.max(8, Math.min(pos.y + 12, box.clientHeight - h - 8)) + "px";
-  }
-
-  // ---- 관계 탐구 기록 (Claude 가 정기적으로 조사) + 다음 차례
-  async function loadResearch() {
-    let d;
-    try { d = await api("/edge-research?limit=40"); } catch (e) { $("e-research-info").textContent = e.message; return; }
-    const p = d.plan;
-    $("e-research-info").textContent = `조사 ${d.log.length}번 · 관계 ${p.edges_total}개 (후보 ${p.candidates_waiting})`
-      + (p.missing_item?.length ? ` · '무엇을'이 빈 관계 ${p.missing_item.length}개` : "");
-    const cv = p.coverage;
-    $("e-coverage").innerHTML = cv && cv.total ? `
-      <div class="row"><b>범위 안 조사 ${cv.researched} / ${cv.total}곳</b>
-        <span class="covtrack"><span style="width:${(100 * cv.researched / cv.total).toFixed(1)}%"></span></span>
-        <span class="tiny">하루 8곳 안팎이면 한 바퀴 약 ${Math.ceil((cv.total - cv.researched) / 8)}일 남음</span></div>
-      <div class="tiny">${cv.by_sector.map(g => `${esc(g.sector)} ${g.researched}/${g.total}`).join(" · ")}</div>` : "";
-    $("e-next").innerHTML = (p.cluster ? `이번 업종 묶음: <b>${esc(p.cluster.sector || "")}</b> — ${p.cluster.sub_industries.map(esc).join(", ")}<br>` : "")
-      + (p.next.length ? `다음 차례: ${p.next.map(n => `<b>${esc(n.name || n.ticker)}</b>${n.last_researched ? "" : " (처음)"}`).join(" · ")}` : "");
-    $("e-research").innerHTML = d.log.length ? d.log.map(r => `
-      <div class="vrow"><div class="row"><b>${esc(r.ticker)}</b><span class="badge">${r.found}개 올림</span>
-        <span class="tiny">${esc(r.created_at.slice(0, 16))} · ${esc(whoLabel(r.created_by))}</span></div>
-        <p>${esc(r.summary)}</p>${r.sources ? `<p class="tiny">본 곳 — ${esc(r.sources)}</p>` : ""}</div>`).join("")
-      : `<p class="tiny">아직 조사 기록이 없습니다. 정기 작업이 돌면 여기에 쌓입니다.</p>`;
-  }
-
-  const linkLabel = (p) => {
-    if (p.mixed) return p.kinds.map(k => k === "파트너" ? "제휴" : k).join("+");
-    const f = p.facets[0], it = (f.item || "").split(/[(·,—]/)[0].trim();
-    const w = it.length > 14 ? it.slice(0, 13) + "…" : it;
-    return f.kind === "공급" ? (w || "공급") : `${f.kind === "파트너" ? "제휴" : f.kind}${w ? " · " + w : ""}`;
-  };
-
-  function drawGraph(g) {
-    const box = $("e-graph");
-    $("e-pop").hidden = true;
-    if (!window.cytoscape) { box.innerHTML = `<p class="tiny">그래프 도구를 불러오지 못했습니다.</p>`; return; }
-    const links = g.links || [];
-    if (!links.length) {
-      if (cy) { cy.destroy(); cy = null; }
-      box.innerHTML = `<div class="panel empty"><b>아직 관계가 없습니다</b>Claude 가 공시에서 찾아 후보로 올리거나, 아래에서 직접 올리면 여기에 그려집니다.</div>`;
-      return;
-    }
-    box.innerHTML = "";
-    if (cy) cy.destroy();
-    const focused = g.nodes.some(n => n.center);
-    cy = cytoscape({
-      container: box,
-      elements: [
-        ...g.nodes.map(n => ({ data: { id: n.id, label: n.name && n.name !== n.id ? n.name : n.id, center: n.center ? 1 : 0, watched: n.watched ? 1 : 0 } })),
-        ...links.map((p, i) => ({ data: {
-          id: "p" + i, idx: i, source: p.flow === "ba" ? p.b : p.a, target: p.flow === "ba" ? p.a : p.b,
-          label: linkLabel(p), kind: p.mixed ? "mixed" : p.kinds[0], dir: p.flow ? 1 : 0, both: p.flow === "both" ? 1 : 0,
-          conf: p.confidence, status: p.status } })),
-      ],
-      style: [
-        { selector: "node", style: { label: "data(label)", "font-size": 11, color: css("--ink"), "text-valign": "bottom", "text-margin-y": 4,
-                                     "background-color": css("--muted"), width: 18, height: 18 } },
-        { selector: "node[watched = 1]", style: { "background-color": css("--pine") } },
-        { selector: "node[center = 1]", style: { width: 28, height: 28, "border-width": 3, "border-color": css("--gold") } },
-        { selector: "edge", style: { width: 2, "curve-style": "bezier", "target-arrow-shape": "none",
-                                     label: focused ? "data(label)" : "", "font-size": 9, color: css("--muted"),
-                                     "text-background-color": css("--card"), "text-background-opacity": 1, "text-background-padding": 2,
-                                     "text-rotation": "autorotate" } },
-        { selector: "edge[dir = 1]", style: { "target-arrow-shape": "triangle", "arrow-scale": 1.1 } },
-        { selector: "edge[both = 1]", style: { "source-arrow-shape": "triangle" } },
-        ...Object.entries(KIND_COLOR).map(([k, v]) => ({ selector: `edge[kind = "${k}"]`, style: { "line-color": css(v), "target-arrow-color": css(v), "source-arrow-color": css(v) } })),
-        { selector: 'edge[kind = "투자"]', style: { "target-arrow-shape": "diamond" } },
-        { selector: 'edge[kind = "mixed"]', style: { width: 3.5, "line-color": css("--ink"), "target-arrow-color": css("--ink"), "source-arrow-color": css("--ink"),
-                                                    color: css("--ink"), "font-weight": 600 } },
-        { selector: 'edge[conf = "추정"]', style: { "line-style": "dashed" } },
-        { selector: 'edge[status = "후보"]', style: { opacity: 0.6 } },
-        { selector: "edge.hover", style: { label: "data(label)", opacity: 1, width: 4 } },
-      ],
-      layout: { name: focused ? "concentric" : "cose", animate: false, padding: 30,
-                concentric: (n) => n.data("center") ? 2 : 1, levelWidth: () => 1, minNodeSpacing: 46 },
-      wheelSensitivity: 0.3, maxZoom: 1.4,
-    });
-    cy.on("tap", "node", (ev) => { $("e-center").value = ev.target.id(); loadGraph(); });
-    cy.on("mouseover", "edge", (ev) => {
-      ev.target.addClass("hover");
-      const p = lastLinks[ev.target.data("idx")];
-      $("e-edgeinfo").textContent = p ? `${p.a_name} ↔ ${p.b_name} · ${p.kinds.join("+")} — 눌러서 이유 보기` : "";
-    });
-    cy.on("mouseout", "edge", (ev) => ev.target.removeClass("hover"));
-    cy.on("tap", "edge", (ev) => { const p = lastLinks[ev.target.data("idx")]; if (p) showPop(p, ev.renderedPosition); });
-    cy.on("tap", (ev) => { if (ev.target === cy) $("e-pop").hidden = true; });
-  }
-
-  function drawCandidates(cands) {
-    $("e-count").textContent = `${cands.length}건`;
-    $("e-cands").innerHTML = cands.length ? cands.map(e => `
-      <div class="ecand" data-id="${e.id}">
-        <div class="row">
-          <b>${esc(e.sentence)}</b>
-          <span class="badge k-${esc(e.kind)}">${esc(e.kind)}</span>
-          <span class="badge ${e.confidence === "공시" ? "ok" : ""}">${esc(e.confidence)}</span>
-          <span class="tiny">#${e.id} · ${esc(whoLabel(e.created_by))} · ${esc(e.created_at?.slice(0, 16))}</span>
-        </div>
-        ${e.section || e.as_of ? `<div class="tiny">${esc([e.section, e.as_of].filter(Boolean).join(" · "))}</div>` : ""}
-        ${e.source_url ? `<div class="tiny"><a href="${esc(e.source_url)}" target="_blank" rel="noopener">${esc(e.source_url)}</a></div>` : ""}
-        ${e.why ? `<div class="why">왜? ${esc(e.why)}</div>` : ""}
-        ${e.note ? `<p class="gtext">근거: ${esc(e.note)}</p>` : ""}
-        <details class="tiny eedit"><summary>무엇을·왜 고치기</summary>
-          <div class="row"><input type="text" class="ei-item" value="${esc(e.item || "")}" placeholder="무엇을 (예: HBM 메모리)" style="flex:1;min-width:200px"></div>
-          <div class="row"><input type="text" class="ei-why" value="${esc(e.why || "")}" placeholder="왜 이 관계인가 (쉬운 말 한두 문장)" style="flex:1;min-width:200px">
-          <button type="button" class="mini" data-save="${e.id}">저장</button><span class="error"></span></div></details>
-        <div class="decide">
-          <textarea placeholder="판단 근거 (필수)"></textarea>
-          <div class="btns">${meta.edge_decisions.map(d => `<button type="button" data-d="${d}" disabled>${d}</button>`).join("")}<span class="error"></span></div>
-        </div>
-      </div>`).join("") : `<p class="tiny">결정할 후보가 없습니다.</p>`;
-  }
-
-  async function saveEdgeItem(btn) {
-    const box = btn.closest(".ecand"), err = btn.parentElement.querySelector(".error");
-    try {
-      await api(`/edges/${btn.dataset.save}`, { method: "PATCH", body: { item: box.querySelector(".ei-item").value, why: box.querySelector(".ei-why").value || null } });
-      loadGraph();
-    } catch (e) { err.textContent = e.message; }
-  }
-
-  async function decideEdge(btn) {
-    const box = btn.closest(".ecand"), err = box.querySelector(".decide .error");
-    try {
-      await api(`/edges/${box.dataset.id}/decision`, { method: "POST", body: { decision: btn.dataset.d, basis: box.querySelector("textarea").value } });
-      document.dispatchEvent(new Event("notes-changed"));
-      loadGraph();
-    } catch (e) { err.textContent = e.message; }
-  }
-
-  async function addEdge(ev) {
-    ev.preventDefault();
-    $("ef-err").textContent = "";
-    try {
-      await api("/edges", { method: "POST", body: {
-        src: $("ef-src").value, dst: $("ef-dst").value, kind: $("ef-kind").value, item: $("ef-item").value, why: $("ef-why").value || null, confidence: $("ef-conf").value,
-        source_url: $("ef-url").value || null, section: $("ef-section").value || null, note: $("ef-note").value || null } });
-      $("e-form").reset();
-      loadGraph();
-    } catch (e) { $("ef-err").textContent = e.message; }
-  }
-
   // ---------------------------------------------------------------- 화면 전환
   async function refreshView(all = false) {
     try {
@@ -665,7 +406,7 @@
       }
       if (view === "sector") await loadSector();
       if (view === "company") await initCompany();
-      if (view === "graph") { await loadScript("cytoscape").catch(() => {}); document.dispatchEvent(new CustomEvent("fingraph")); await loadGraph(); }   // fin_graph.js (v22)
+      if (view === "news") document.dispatchEvent(new CustomEvent("finnews"));   // fin_news.js (v43) 보유 종목 호재·악재
       if (view === "dossier") document.dispatchEvent(new CustomEvent("findossier"));   // fin_dossier.js
       if (view === "judgment") window.judgmentUI?.mount($("fv-judgment"), "금융");   // judgment.js (v18)
       if (view === "youtube") window.ytUI?.mount($("f-youtube"), "금융");   // youtube.js (v29)
@@ -685,8 +426,6 @@
     meta = await api("/meta");
     $("g-metric").innerHTML += Object.entries(meta.metrics).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
     $("co-new-sector").innerHTML += Object.entries(meta.sectors).map(([k, v]) => `<option value="${k}">${esc(v)} ${k}</option>`).join("");
-    $("ef-kind").innerHTML = meta.edge_kinds.map(k => `<option>${esc(k)}</option>`).join("");
-    $("e-kinds").innerHTML = meta.edge_kinds.map(k => `<button type="button" data-k="${esc(k)}" aria-pressed="true">${esc(k)}</button>`).join("");
 
     $("f-refresh").addEventListener("click", refreshAll);
     $("f-views").addEventListener("click", (e) => { const b = e.target.closest("button[data-view]"); if (b) setView(b.dataset.view); });
@@ -707,28 +446,6 @@
       const b = e.target.closest("[data-gdel]");
       if (b) { await api(`/guidance/${b.dataset.gdel}`, { method: "DELETE" }); loadCompany(); }
     });
-    for (const id of ["e-center", "e-hops", "e-cand", "e-scope", "e-sector"]) $(id).addEventListener("change", loadGraph);
-    $("e-fullwrap").addEventListener("toggle", () => { if ($("e-fullwrap").open) loadGraph(); else if (cy) { cy.destroy(); cy = null; } });
-    $("e-kinds").addEventListener("click", (e) => {
-      const b = e.target.closest("button"); if (!b) return;
-      b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"); loadGraph();
-    });
-    $("e-cands").addEventListener("input", (e) => {
-      if (e.target.tagName !== "TEXTAREA") return;
-      for (const b of e.target.closest(".ecand").querySelectorAll("button[data-d]")) b.disabled = !e.target.value.trim();
-    });
-    $("e-cands").addEventListener("click", (e) => {
-      const b = e.target.closest("button[data-d]"); if (b && !b.disabled) decideEdge(b);
-      const sv = e.target.closest("button[data-save]"); if (sv) saveEdgeItem(sv);
-    });
-    $("e-pop").addEventListener("click", (e) => {
-      if (e.target.closest("[data-close]")) { $("e-pop").hidden = true; return; }
-      const g = e.target.closest("[data-goto]"); if (g) { $("e-pop").hidden = true; openExplain(g.dataset.goto); }
-    });
-    $("e-x-mixed").addEventListener("change", loadExplain);
-    $("e-x-open").addEventListener("click", () => $("e-x").querySelectorAll("details.relx").forEach(d => { d.open = true; }));
-    $("e-x-close").addEventListener("click", () => $("e-x").querySelectorAll("details.relx").forEach(d => { d.open = false; }));
-    $("e-form").addEventListener("submit", addEdge);
     for (const key of ["sector", "company"]) {
       $(`vw-${key}`).addEventListener("click", async (e) => {
         const b = e.target.closest("[data-vdel]");
@@ -749,25 +466,16 @@
     refreshView();
   }
 
-  // fin_dossier.js 가 쓰는 것: 화면 전환, 관계 그래프를 특정 회사 중심으로 열기
+  // fin_dossier.js · fin_news.js 가 쓰는 것: 화면 전환, 차트, meta(관계 종류 등)
   window.finUI = {
     setView: (v) => setView(v),
     loadScript: (n) => loadScript(n),
     api: (p, o) => api(p, o),
     css: (n) => css(n),
     chart: (k, id, cfg) => chart(k, id, cfg),
-    showGraph: (center) => {   // v22: 위 집중 도식에 그 회사 하나만 펼침
-      window.finGraph?.set([center]);
-      setView("graph");
-      setTimeout(() => $("fg-stage").scrollIntoView({ behavior: "smooth", block: "center" }), 300);
-    },
-    // fin_graph.js(집중 도식, v22)가 같은 모양·색·카드를 쓰도록
-    rel: { KIND_COLOR, ROLE_CLASS, facetHtml: (f, full) => facetHtml(f, full), kindBadge: (k) => kindBadge(k), linkLabel: (p) => linkLabel(p),
-           openExplain: (k) => openExplain(k), loadExplain: () => loadExplain() },
+    meta: () => meta,
   };
 
-  // 관계 검토를 확정하면 그래프·후보 목록도 새로
-  document.addEventListener("judgment-changed", (e) => { if (e.detail === "금융" && view === "graph") loadGraph(); });
 
   document.addEventListener("tabshown", (e) => {
     if (e.detail !== "finance") return;
