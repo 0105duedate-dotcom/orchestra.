@@ -195,7 +195,8 @@ def _questions(c: dict) -> tuple[dict, dict[str, str]]:
     for k, d in digest.AREA_JEV.items():
         q[f"area_{k}"] = jev.noul(f"Would answering well need this part of the user's stored data — {d}?",
                                   "Yes — this stored data is relevant to the request.", "No — not relevant.")
-    q["fresh"] = jev.noul("Does a correct answer depend on recent or current information that an AI model cannot know from its training — "
+    q["fresh"] = jev.noul("Judge only the `request` field, not the earlier conversation (a thank-you, greeting or short reaction needs no lookup). "
+                          "Does a correct answer to it depend on recent or current information that an AI model cannot know from its training — "
                           "news, a recent event, product launch or earnings release, today's or recent prices and market moves, "
                           "or words like 'latest', 'now', 'current', 'this week'?",
                           "Yes — it must be checked on the web or in up-to-date data before answering.",
