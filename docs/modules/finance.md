@@ -317,6 +317,9 @@
     칸 더함(ALTER, 기존 줄 보존 — news._conn 의 NEW_COLS): fin_news.repeat_of · tday · move · excess · key · key_why · key_by · key_at. news_at 에 key(고른 수·방법)·done[].old(재탕 수).
     API GET /news 에 key(key_view: 종목마다 최근 7거래일 등락 sessions + 주가를 올린 호재 good · 내린 악재 bad) · key_note, days[].symbols[].repeats.
     화면 ③ 맨 위 '핵심 호재 · 악재' 칸(등락 띠 — 굵은 칸이 크게 움직인 날 · 두 칸 목록 · 거래일 등락과 왜 · 고른 방법). 스타일 fin_daily.css.
+    v44.1(2026-11-11 점검): ① paper._conn·narrative._conn 이 news._conn 을 먼저 불러 fin_news 새 칸을 더함(서버를 켠 뒤 ③ 을 안 열면 신문이 'no such column: key_why' 로 멈췄음).
+      ② 이름만 같은 다른 회사(META ← '메타랩스')가 핵심 호재로 뽑힌 것을 확인 — _key_prompt 에 '이름만 비슷한 다른 회사는 고르지 말 것', 화면 핵심 줄마다 [이 회사 소식 아님]
+      (POST /news/{id}/irrelevant → news.mark_irrelevant: 그 소식과 same_as 묶음을 tone '무관' · key 0 · key_by '직접'). 이미 쓰인 그날 한 줄 요약(fin_news_days)은 그대로 남음.
   - 섹터 내러티브 v44(병철 2026-11-11 '현재 시장에서 도는 내러티브를 여러 기사들이나 보고서를 보고서 지속적으로 업데이트하는 프로그램 … 내가 보유하고 있는 종목이 포함된 섹터에 대해서'): narrative.py
     내러티브 = 시장이 어떤 섹터를 사고파는 이유로 되풀이하는 이야기(단발 소식 아님). 방향 stance 우호/비우호/혼조 · 흐름 trend 강해짐/유지/약해짐/뒤집힘/새로 등장 · 열기 heat 1~3.
     섹터: my_sectors — 계좌 종목(ETF 뺌)의 GICS 섹터(fin_universe.sector → SECTORS 의 ETF 코드, 없으면 fin_companies.sector, config finance.json "narrative_sectors": {"종목": "XLK"} 가 먼저). 모르면 unknown 으로 화면에 적음.
