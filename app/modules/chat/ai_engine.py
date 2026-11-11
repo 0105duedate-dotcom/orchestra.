@@ -220,7 +220,7 @@ def _short(v: Any) -> Any:
 
 # ---------------------------------------------------------------- 시작 · 멈춤
 
-def start(tid: int, key: str, turn_id: int, handoff: Optional[dict] = None) -> int:
+def start(tid: int, key: str, turn_id: int, handoff: Optional[dict] = None, extra: Optional[str] = None) -> int:
     """병철 말(turn_id)은 이미 저장돼 있어야 함. 모델 하나의 답을 따로 스레드에서 시작 → run_id.
     handoff(v28) = 앞 모델이 답하다 막혔을 때 넘겨받는 기억 (handoff_text 참고)."""
     m = M.get_model(key)
@@ -228,7 +228,7 @@ def start(tid: int, key: str, turn_id: int, handoff: Optional[dict] = None) -> i
     run_id = store.start_run(tid, prov, key, turn_id)
     with _LOCK:
         _RUNS[run_id] = {"stopping": False, "tid": tid, "key": key}
-    th = threading.Thread(target=_run_thread, args=(run_id, tid, m, turn_id, handoff), daemon=True, name=f"ai-run-{run_id}")
+    th = threading.Thread(target=_run_thread, args=(run_id, tid, m, turn_id, handoff, extra), daemon=True, name=f"ai-run-{run_id}")
     th.start()
     return run_id
 
@@ -245,9 +245,9 @@ def running() -> list[int]:
     return sorted(_RUNS)
 
 
-def _run_thread(run_id: int, tid: int, m: dict, turn_id: int, handoff: Optional[dict] = None) -> None:
+def _run_thread(run_id: int, tid: int, m: dict, turn_id: int, handoff: Optional[dict] = None, extra: Optional[str] = None) -> None:
     try:
-        _run(run_id, tid, m, turn_id, handoff)
+        _run(run_id, tid, m, turn_id, handoff, extra)
     except BaseException as e:   # noqa: BLE001 — 무엇이든 화면에 남긴다
         store.add_message(tid, "error", f"{m['label']}: 예상하지 못한 오류 — {type(e).__name__}: {str(e)[:400]}", run_id, meta={"model": m["key"]})
         store.finish_run(run_id, "실패", error=(traceback.format_exc()[-1500:]))
@@ -336,7 +336,7 @@ def _estimate(m: dict, tin: int, tout: int) -> float:
     return (tin * float(pi or 0) + tout * float(po or 0)) / 1_000_000
 
 
-def _run(run_id: int, tid: int, m: dict, turn_id: int, handoff: Optional[dict] = None) -> None:
+def _run(run_id: int, tid: int, m: dict, turn_id: int, handoff: Optional[dict] = None, extra: Optional[str] = None) -> None:
     key, who, label = m["key"], m["who"], m["label"]
     prov, mid = M.split_key(key)
     info = _RUNS.setdefault(run_id, {"stopping": False, "tid": tid, "key": key})
@@ -361,7 +361,8 @@ def _run(run_id: int, tid: int, m: dict, turn_id: int, handoff: Optional[dict] =
         return
 
     db = _turn_db(tid, turn_id)   # v22: Jev 가 정한 'orchestra 자료를 볼까' (병철이 직접 고른 모델이면 None = 늘 봄)
-    if db is not None and not db.get("need"):
+    # v46.1: 최신 정보 때문에만 자료가 필요한 말(분야 압축본 없음)은 검색 담당이 모은 자료(extra)로 가볍게 답한다
+    if db is not None and (not db.get("need") or (db.get("web") and not db.get("areas"))):
         messages: list[dict] = [{"role": "system", "content": light_prompt(tid, m)}] + history(tid, key, turn_id)
         tool_specs = None
     else:
@@ -369,6 +370,11 @@ def _run(run_id: int, tid: int, m: dict, turn_id: int, handoff: Optional[dict] =
         sp = system_prompt(tid, m) + "\n" + digest.build((db or {}).get("areas") or None)
         messages = [{"role": "system", "content": sp}] + history(tid, key, turn_id)
         tool_specs = T.openai_tools()
+    if extra:     # v46.1 검색 담당이 방금 웹에서 확인한 자료를 이번 질문 뒤에 붙임
+        if messages[-1]["role"] == "user":
+            messages[-1] = {**messages[-1], "content": messages[-1]["content"] + "\n\n" + extra}
+        else:
+            messages.append({"role": "user", "content": extra})
     if handoff:   # v28 앞 모델이 하던 일을 이번 질문 뒤에 붙여 이어받음
         if handoff.get("reason") == P.CONTEXT_OUT:   # 대화가 길어서 막힌 경우: 앞 대화는 줄이고 이번 질문 + 넘긴 기억만
             messages = [messages[0]] + messages[-1:]

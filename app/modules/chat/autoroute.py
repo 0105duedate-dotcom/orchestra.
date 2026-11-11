@@ -58,9 +58,11 @@ DEFAULT = {
     "effort_cap": "high",   # 2026-10-14: 자동 고르기가 넘지 않을 노력 정도 (max 는 병철이 모델을 콕 집을 때만)
     "area_min": 0.5,        # 분야(기억·금융·레퍼런스·문제·판단)마다 이 이상이면 그 분야 압축본을 붙임
     # v46 (병철 '모델을 제대로 고르지 못한다' 2026-11-12)
-    "fresh_min": 0.5,       # 최신 정보(뉴스·최근 사건·지금 시세)가 필요할 확률이 이 이상이면 웹 검색이 되는 Claude + '먼저 검색' 표시
-    "follow_min": 0.6,      # 앞 부탁을 잇는 말('다시 시도해봐'·'진행해'·'3')일 확률이 이 이상이면 앞 수준·자료 범위를 이어받음
-    "follow_hours": 24,     # 이어받기는 앞 말이 이 시간 안일 때만
+    "fresh_min": 0.5,       # 최신 정보(뉴스·최근 사건·지금 시세)가 필요할 확률이 이 이상이면 웹 검색을 먼저 함
+    "follow_min": 0.6,      # 앞 부탁을 잇는 말('다시 시도해봐'·'진행해'·'3')일 확률이 이 이상이면 앞 부탁과 묶어 Jev 에게 다시 매기게 함
+    "follow_hours": 24,     # 묶어 다시 매기기는 앞 말이 이 시간 안일 때만
+    "split_search": True,   # 최신 정보가 필요하면 검색 담당(search_target)이 먼저 찾고, 설명은 수준에 맞는 모델이 함
+    "search_target": "claude:haiku",   # 검색 담당 — 웹 검색 도구가 있는 구독 Claude 여야 함
     "sticky_margin": 0.3,   # 한 칸 아래로 내려가는 점수가 경계에서 이만큼 안쪽이면 앞 모델 유지(모델이 바뀌면 세션·캐시를 새로 시작)
     "sticky_minutes": 30,   # 모델 유지는 앞 말이 이 분 안일 때만
 }
@@ -324,6 +326,24 @@ def decide(tid: int, text: str) -> dict:
         return {"key": M.CLAUDE_KEY, "claude_model": t.get("model") or "", "effort": None, "fallback": True, "cost_usd": 0.0, "requested": None,
                 "label": f"Claude {CLAUDE_KO.get(t.get('model') or '', '기본')}", "why": f"Jev 를 부르지 못해 Claude 기본으로 ({e})"[:300]}
     A = res["answers"]
+    cost = float(res.get("cost_usd") or 0)
+    # v46.1 (병철 '이어받더라도 단순히 같은 모델로 하면 안 되지'): 잇는 말이면 앞 모델을 베끼지 않고,
+    # 앞 부탁 + 이번 말을 한 덩어리로 Jev 에게 다시 물어 '지금 실제로 해야 할 일'의 수준·노력·자료·최신 정보를 새로 매긴다.
+    follow_p = jev.p_yes(A.get("follow")) or 0.0
+    followed = bool(prev) and prev["age_min"] <= float(c.get("follow_hours", 24)) * 60 and \
+        (follow_p >= float(c.get("follow_min", 0.6)) or (len(text.strip()) <= 8 and follow_p >= 0.3))
+    if followed:
+        joined = ("(The new message continues an earlier task. Judge the task that must actually be carried out now: "
+                  "if it only says 'try again' or 'go ahead', that is the earlier task itself; if it picks an option or asks for "
+                  "one smaller step, judge only that step.)\n"
+                  f"Earlier request: {prev['text'][:3000]}\nNew message: {text[:3000]}")
+        try:
+            res2 = jev.decide({"request": joined, "recent_conversation": state["recent_conversation"]},
+                              {k: v for k, v in q.items() if k != "follow"}, model=c.get("jev_model"))
+            A = {**res2["answers"], "follow": A.get("follow")}
+            cost += float(res2.get("cost_usd") or 0)
+        except (jev.JevError, P.ProviderError):
+            followed = False    # 다시 묻지 못하면 이번 말만 본 답을 그대로 씀
     lv_s, ef_s = jev.level(A.get("level")), jev.level(A.get("effort"))
     code_p = jev.p_yes(A.get("code")) or 0.0
     tools_p = jev.p_yes(A.get("tools")) or 0.0
@@ -333,32 +353,22 @@ def decide(tid: int, text: str) -> dict:
     # v46: 대화의 흐름 — ① 앞 부탁을 잇는 말이면 그 말만 보고 매기지 않고 앞 수준·노력·자료 범위를 이어받는다
     #                    ② 점수가 경계 바로 아래라 한 칸 내려갈 뿐이면 앞 모델을 그대로 둔다 (모델이 바뀌면 세션을 새로 시작해 앞 대화가 요약으로 줄어듦)
     fresh_p = jev.p_yes(A.get("fresh")) or 0.0
-    follow_p = jev.p_yes(A.get("follow")) or 0.0
-    pr = (prev or {}).get("route") or {}
-    prdb = pr.get("db") or {}
-    followed = False
-    if prev:
-        pidx = min(pr["level_index"], len(levels) - 1)
+    if followed:
+        why = [f"앞 부탁과 묶어 다시 매김 → 수준 {levels[idx]['name']}" + (f"({lv_s:.1f})" if lv_s is not None else "")]
+    elif prev:
+        pidx = min(prev["route"]["level_index"], len(levels) - 1)
         age = prev["age_min"]
-        if (follow_p >= float(c.get("follow_min", 0.6)) or (len(text.strip()) <= 8 and follow_p >= 0.3)) \
-                and age <= float(c.get("follow_hours", 24)) * 60:
-            followed = True
-            if pidx > idx:
-                idx = pidx
-            why = [f"앞 부탁을 잇는 말 → 수준 {levels[idx]['name']} 그대로"]
-            if pr.get("effort") in [e["name"] for e in efforts]:
-                eidx = max(eidx, [e["name"] for e in efforts].index(pr["effort"]))
-        elif pidx == idx + 1 and age <= float(c.get("sticky_minutes", 30)) and lv_s is not None:
+        if pidx == idx + 1 and age <= float(c.get("sticky_minutes", 30)) and lv_s is not None:
             edge = levels[idx].get("below")
             edge = float(edge) if edge is not None else pidx - 0.5
             if lv_s >= edge - float(c.get("sticky_margin", 0.3)):
                 idx = pidx
                 why = [f"수준 {levels[idx]['name']}({lv_s:.1f}, 경계 근처라 앞 모델 유지)"]
-    web = fresh_p >= float(c.get("fresh_min", 0.5)) or (followed and bool(prdb.get("web")))
+    web = fresh_p >= float(c.get("fresh_min", 0.5))
     effort = efforts[eidx]["name"]
     out.update(follow=round(follow_p, 2), followed=followed)
     out.update(level=round(lv_s, 2) if lv_s is not None else None, level_index=idx, level_label=levels[idx]["name"], levels_n=len(levels),
-               effort_score=round(ef_s, 2) if ef_s is not None else None, code=round(code_p, 2), tools=round(tools_p, 2), cost_usd=res["cost_usd"])
+               effort_score=round(ef_s, 2) if ef_s is not None else None, code=round(code_p, 2), tools=round(tools_p, 2), cost_usd=cost)
 
     # 글 안의 특별 요청 ("Opus 로 답해줘")
     target = None
@@ -377,10 +387,14 @@ def decide(tid: int, text: str) -> dict:
             j = next((i for i, lv in enumerate(levels) if lv["target"] == cm), None)
             target = levels[j]["target"] if j is not None and j > idx else cm
             why.append("코드를 고쳐야 해 Claude")
-        # v46: 무료 모델은 웹 검색 도구가 없다 — 최신 정보가 필요하면 검색이 되는 Claude 의 가장 낮은 칸으로
-        if web and kind_of(target) != "claude" and "claude" in c["allow"]:
-            target = next((lv["target"] for lv in levels if kind_of(lv["target"]) == "claude"), "claude:haiku")
-            why.append("최신 정보는 웹 검색이 되는 Claude 로")
+    # v46.1 (병철 '검색이 가능한 모델과 설명하는 모델을 분리'): 최신 정보가 필요하면 검색 담당(웹 검색이 되는 구독 Claude, 기본 Haiku)이
+    # 먼저 사실만 모으고, 설명은 수준에 맞게 고른 모델(무료 모델 포함)이 그 자료로 한다. 코드를 고치는 일은 나누지 않는다.
+    search = None
+    st = str(c.get("search_target") or "claude:haiku")
+    if web and c.get("split_search", True) and "claude" in c["allow"] and kind_of(st) == "claude" and code_p < 0.6:
+        from app.modules.chat.engine import MODELS as _CM
+        if claude_sub(st) in _CM:
+            search = {"model": claude_sub(st), "label": target_label(st)}
     # 쓸 수 없으면(무료 모델 없음·허용 밖) 위 칸으로 올라가 보고, 위에 없으면 아래 칸으로
     tried = [target]
     got = _resolve(target, c)
@@ -406,12 +420,8 @@ def decide(tid: int, text: str) -> dict:
     from app.modules.chat import digest
     area_p = {k: round(jev.p_yes(A.get(f"area_{k}")) or 0.0, 2) for k in digest.AREAS}
     need_db = tools_p >= float(c.get("db_min", 0.5)) or any(p >= 0.8 for p in area_p.values()) or code_p >= 0.6
-    if followed and prdb.get("need") and prdb.get("areas"):   # 잇는 말은 앞 말의 자료 범위도 이어받음
-        need_db = True
     need = need_db or web      # v46: 최신 정보가 필요하면 '도구 없이 바로 답'으로 보내지 않는다(웹 검색을 해야 함)
     areas = [k for k, p in sorted(area_p.items(), key=lambda kv: -kv[1]) if p >= float(c.get("area_min", 0.5))] if need else []
-    if followed and prdb.get("need"):
-        areas += [a for a in (prdb.get("areas") or []) if a in digest.AREAS and a not in areas]
     if need_db and not areas:
         areas = [max(area_p, key=area_p.get)] if area_p else []
     out["db"] = {"need": need, "p": round(tools_p, 2), "areas": areas, "area_p": area_p, "web": web, "fresh": round(fresh_p, 2)}
@@ -427,6 +437,9 @@ def decide(tid: int, text: str) -> dict:
     if not out.get("requested") and effort in order and cap in order and order.index(effort) > order.index(cap):
         why.append(f"노력 {EFFORT_KO.get(effort, effort)}→{EFFORT_KO.get(cap, cap)}(자동 상한)")
         effort = cap
+    if search:
+        out["search"] = search
+        why.append(f"검색 {search['label']} → 설명 {label}")
     if key == M.CLAUDE_KEY:
         out.update(key=key, claude_model=sub, effort=effort, effort_label=EFFORT_KO.get(effort, effort),
                    label=f"{label} · 노력 {EFFORT_KO.get(effort, effort)}",

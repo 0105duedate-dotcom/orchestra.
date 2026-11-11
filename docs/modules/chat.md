@@ -106,11 +106,23 @@
   friendly_error: 전용 열쇠가 있으면 '열쇠 만료 → claude_token.bat 다시', 없으면 claude_token.bat 권함(+원래 오류 문구). status 에 own_token.
 - v46(2026-11-12 병철 'Jev 가 모델을 제대로 고르지 못한다'): 기록(병철 말 meta.route 34건)을 보니 Jev 점수 자체보다 점수를 쓰는 규칙에 구멍이 셋.
   ① 최신 정보: tools 질문이 '저장된 자료'만 물어, 최근 사건·시세 질문(#444 앤트로픽 오피스 → MS 해자)이 '안 봄(바로 답)'으로 가 Claude 가 검색 없이 기억으로 답함.
-     → Jev 질문 fresh(noul) 추가. fresh ≥ fresh_min(0.5) 이면 route.db.web=True·need=True, dispatch.db_preamble 이 'WebSearch 로 먼저 확인' 한 줄을 붙임
-       (분야 압축본이 없으면 그 줄만). 무료 모델은 검색 도구가 없으므로 칸이 free 여도 Claude 의 가장 낮은 칸으로.
+     → Jev 질문 fresh(noul). fresh ≥ fresh_min(0.5) 이면 route.db.web=True·need=True.
   ② 잇는 말: '다시 시도해봐'·'진행해'·'3' 을 그 말만 보고 매겨 같은 일인데 Opus → Haiku 로 내려감(#413 → #426).
-     → Jev 질문 follow(noul) + state.previous_request. follow ≥ follow_min(0.6)(8자 이하면 0.3) 이고 앞 말이 follow_hours(24) 안이면
-       autoroute._prev 의 앞 결정에서 수준(더 높은 쪽)·노력·자료 범위(areas·web)를 이어받음. route.followed.
-  ③ 모델 흔들림: 반올림 경계(1.5·2.5) 근처에서 말마다 모델이 바뀌고, 바뀔 때마다 engine.maybe_new_session 이 세션을 새로 시작(앞 대화가 요약으로 줄고 캐시도 버림).
-     → 한 칸 내려가는 점수가 경계에서 sticky_margin(0.3) 안쪽이고 앞 말이 sticky_minutes(30) 안이면 앞 칸 유지. 올라가는 쪽은 막지 않음.
-  문턱은 config router 에 같은 이름으로 적으면 바뀜(기본은 autoroute.DEFAULT). 화면 이유 줄에 '웹 검색(최신 정보)'·'앞 부탁을 잇는 말'·'경계 근처라 앞 모델 유지'.
+     → Jev 질문 follow(noul) + state.previous_request(autoroute._prev).
+  ③ 모델 흔들림: 반올림 경계(1.5·2.5) 근처에서 말마다 모델이 바뀌고, 바뀔 때마다 engine.maybe_new_session 이 세션을 새로 시작.
+     → 한 칸 내려가는 점수가 경계에서 sticky_margin(0.3) 안쪽이고 앞 말이 sticky_minutes(30) 안이면 앞 칸 유지. 올라가는 쪽은 막지 않음. 잇는 말에는 쓰지 않음.
+  문턱은 config router 에 같은 이름으로 적으면 바뀜(기본은 autoroute.DEFAULT).
+- v46.1(2026-11-12 병철 '이어받더라도 단순히 같은 모델로 하면 안 되지 · 검색이 필요하면 검색 모델과 설명 모델을 분리'):
+  ② 다시: 잇는 말(follow ≥ follow_min 0.6, 8자 이하면 0.3, 앞 말이 follow_hours 24 안)이면 앞 모델을 베끼지 않고 Jev 를 한 번 더 부름 —
+     request = '앞 부탁 + 이번 말'(지금 실제로 할 일을 매기라는 머리말) 로 수준·노력·자료·fresh 를 전부 새로 받음. route.followed, 이유 줄 '앞 부탁과 묶어 다시 매김'.
+     두 번째 Jev 를 못 부르면 이번 말만 본 답 그대로.
+  검색 담당 / 설명 모델 나누기: web 이고 router.split_search(기본 True)·코드 수정 아님(code < 0.6)이면 route.search = {model, label}(router.search_target, 기본 claude:haiku).
+     칸(target)은 수준대로 둠 — 기초 칸이면 무료 모델이 설명(v46 의 '무료 → Claude 로 올리기'는 없앰).
+     dispatch.send → start_search: engine.start_claude(stage='search', then=…) — 대화 세션과 따로 도는 한 번짜리(resume 없음·thread.session_id 안 건드림),
+       지시문 engine.search_system(사실·날짜·출처만, 해석 금지), 도구는 WebSearch·WebFetch 만(_pol 이 나머지 거절, SDK tools·allowed_tools), CLAUDE.md·MCP 안 읽음, 노력 low, max_turns 15.
+       chat_runs.result.stage='search' (engine.is_search_run — session_stats·_last_claude_turn 에서 뺌).
+     끝나면 engine._then → dispatch.after_search: search_block(검색 정리 ≤ 8,000자 + '이 자료로 답하라')을 병철 말 뒤에 붙여
+       route.key 가 Claude 면 start_claude(분야 압축본이 있으면 앞에), 다른 모델이면 ai_engine.start(extra=…)(분야 압축본이 없으면 light_prompt·도구 없음).
+       검색 실행은 설명 모델을 시작한 뒤에 끝냄(화면이 중간에 '끝'으로 보지 않게). 자료를 못 가져오면 예전처럼 Claude 가 db_preamble 의 'WebSearch 먼저' 표시와 함께 직접.
+     막혀서 바꿔 물을 때(start_failover)도 search_block 을 같이 넘김. 병철이 [멈춤]을 누르면 설명으로 넘어가지 않음.
+     화면: 한 차례에 실행이 둘(검색 정리 칸 · 설명 칸)로 나란히 보이고, 시작할 때 system 줄 '검색과 설명을 나눕니다'.
