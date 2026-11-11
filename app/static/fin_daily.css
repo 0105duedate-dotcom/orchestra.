@@ -100,3 +100,8 @@
   .ppgrid { grid-template-columns: 1fr; }
   .ppside { border-left: none; padding-left: 0; }
 }
+
+/* 핵심 호재·악재의 [이 회사 소식 아님] — 글줄 속 작은 단추 */
+.linkbtn { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; opacity: .75; }
+.linkbtn:hover { opacity: 1; }
+.linkbtn:disabled { opacity: .4; cursor: default; }

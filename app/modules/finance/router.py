@@ -417,6 +417,12 @@ def news_run():
     return {"state": news.STATE}
 
 
+@router.post("/news/{nid}/irrelevant")
+def news_irrelevant(nid: int):
+    """화면의 [이 회사 소식 아님] — 이름만 같은 다른 회사 소식을 '무관'으로 돌리고 핵심 호재·악재에서 뺀다."""
+    return _guard(news.mark_irrelevant, nid)
+
+
 # ---- ⑤ 섹터 내러티브 v44 (narrative.py) — 내 종목이 속한 섹터에 지금 도는 이야기를 날마다 이어서
 @router.get("/narratives")
 def narratives_view(days: int = Query(30, ge=7, le=400)):

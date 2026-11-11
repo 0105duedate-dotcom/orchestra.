@@ -82,7 +82,8 @@
         ${x.topic ? `<span class="badge">${esc(x.topic)}</span>` : ""}</div>
       <div class="kmvline"><b class="${x.move > 0 ? "g" : "b"}">${md(x.tday)} 거래일 ${x.move > 0 ? "▲" : "▼"}${Math.abs(x.move ?? 0).toFixed(2)}%</b>${x.excess != null ? ` <span class="tiny">지수 대비 ${sgn(x.excess)}%p</span>` : ""}</div>
       ${x.key_why || x.why ? `<div class="nwwhy">${esc(x.key_why || x.why)}</div>` : ""}
-      <div class="tiny nwmeta">${esc([x.publisher && x.source !== "sec" ? x.publisher : SRC[x.source], x.published].filter(Boolean).join(" · "))} · ${esc(by)}</div>
+      <div class="tiny nwmeta">${esc([x.publisher && x.source !== "sec" ? x.publisher : SRC[x.source], x.published].filter(Boolean).join(" · "))} · ${esc(by)}
+        · <button type="button" class="linkbtn" data-irr="${x.id}" title="이름만 같은 다른 회사 소식이면 눌러서 빼기">이 회사 소식 아님</button></div>
     </li>`;
   }
   function drawKey() {
@@ -164,6 +165,12 @@
     $("nw-week").addEventListener("click", (e) => {
       const b = e.target.closest("[data-sym]"); if (!b) return;
       symFilter = symFilter === b.dataset.sym ? "" : b.dataset.sym; savePrefs(); draw();
+    });
+    $("nw-key").addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-irr]"); if (!b) return;
+      b.disabled = true;
+      try { await api(`/news/${b.dataset.irr}/irrelevant`, { method: "POST" }); } catch (err) { $("nw-err").textContent = err.message; }
+      load();
     });
     $("nw-days-box").addEventListener("click", (e) => {
       const b = e.target.closest("[data-dz]"); if (b) window.finDossier?.open(b.dataset.dz);
