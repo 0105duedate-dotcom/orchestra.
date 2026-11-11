@@ -288,7 +288,7 @@
     하루 = 처음 본 한국 날짜(day) — '그날 새로 들어온 소식'. 기사 시각은 published(한국 시각). 처음은 3일, 그 뒤엔 지난 정리 6시간 전부터.
     나누기: youtube.textllm.text_llm(무료 LLM 통로, 종목마다 한 번, 미분류 최근 3일 30개까지) → 기사마다 tone 호재/악재/중립/무관 · strength 1~3 · topic(TOPICS 12) · title_ko · why · same_as(같은 사건 묶음),
       + headline(그날 이미 정리한 소식 포함 한두 문장 → fin_news_days). 모두 막히면 '미분류'로 두고 다음 정리 때 다시. 사라·팔라 문구는 버림. 원문은 옮기지 않음(제목·짧은 요약만).
-    언제: scheduler 루프가 news.due()(RUN_HOURS 7·19시, fin_settings news_at.slot) 면 news.run_background() — 자기 잠금, 다른 받기와 따로. 화면 [지금 모으기] POST /news/run.
+    언제: scheduler 루프가 news.due()(RUN_HOURS 7·19시, fin_settings news_at.slot) 면 news.run_background() — 미분류가 남으면(무료 LLM 한도) 1시간 뒤 다시, 정리 때마다 6번까지(news_at.pending·retries). 종목마다 30개씩 3번까지 묻는다 — 자기 잠금, 다른 받기와 따로. 화면 [지금 모으기] POST /news/run.
     API GET /news?days(news.overview: 날짜 × 종목 good·bad·neutral·unsorted·other(무관 수)·headline, 같은 사건은 대표 아래 also, week = 최근 7일 호재·악재 수와 강도 합).
     화면: 금융 왼쪽 '내 돈' 아래 ④(옛 ④ 관계 그래프 자리). 최근 7일 칩(누르면 그 종목만) · 날짜마다 종목 카드(한 줄 요약 · 호재|악재 두 칸 · 중립/미분류 접기), 보기·강도·기간은 localStorage news:prefs.
       심층 분석이 있는 회사 이름 → window.finDossier.open. 계좌 종목이 드러나므로 MCP 도구는 만들지 않음. 120일 넘은 줄 지움.

@@ -36,6 +36,8 @@ from app.modules.finance.collect import FinanceError
 RUN_HOURS = (7, 19)        # 아침(미국 장 마감 뒤) · 저녁(국내 장 마감 · 미국 장 전 뉴스)
 FIRST_DAYS = 3             # 처음(또는 오래 꺼져 있던 뒤) 거슬러 모으는 날 수
 RETRY_DAYS = 3             # '미분류'를 다시 물어보는 기간
+RETRY_MIN = 60             # 미분류가 남으면 이만큼 뒤 다시
+RETRY_MAX = 6              # 한 정리 때(아침·저녁)마다 다시 묻는 횟수
 KEEP_DAYS = 120
 PER_FEED = 15              # 출처마다 최신 몇 개까지
 MAX_ASK = 30               # 한 번에 LLM 에 묻는 기사 수 (회사마다)
@@ -450,10 +452,16 @@ def run(force: bool = False) -> dict:
             errors += errs
             added = _save_new(h["symbol"], day, items)
             STATE["progress"] = f"{k}/{len(hs)} {h['name']} 나누는 중"
-            cl = classify(h, day)
+            cl, asked, got = {}, 0, 0
+            for _ in range(3):   # 한 번에 MAX_ASK 개씩, 많으면 3번까지
+                cl = classify(h, day)
+                asked += cl.get("asked", 0)
+                got += cl.get("classified", 0)
+                if cl.get("error") or cl.get("asked", 0) < MAX_ASK or not cl.get("classified"):
+                    break
             if cl.get("error"):
                 errors.append(cl["error"])
-            done.append({"symbol": h["symbol"], "found": len(items), "added": added, **{k2: v for k2, v in cl.items() if k2 != "error"}})
+            done.append({"symbol": h["symbol"], "found": len(items), "added": added, "asked": asked, "classified": got, "model": cl.get("model")})
         c = _conn()
         try:
             with c:
@@ -461,8 +469,10 @@ def run(force: bool = False) -> dict:
                 c.execute("DELETE FROM fin_news_days WHERE day < date('now', ?)", (f"-{KEEP_DAYS} days",))
         finally:
             c.close()
+        pend = _q("SELECT COUNT(*) n FROM fin_news WHERE tone = '미분류' AND day >= ?",
+                  ((now - timedelta(days=RETRY_DAYS)).strftime("%Y-%m-%d"),))[0]["n"]
         res = {"at": _now(), "day": day, "since": since, "done": done, "skipped_etf": skipped, "errors": errors[:30],
-               "slot": _slot(now)}
+               "slot": _slot(now), "pending": pend, "retries": (last.get("retries", 0) + 1) if last.get("slot") == _slot(now) else 0}
         P._set_setting("news_at", res)
         return res
     except Exception as e:
@@ -498,7 +508,15 @@ def due() -> bool:
     if STATE["running"]:
         return False
     last = P._setting("news_at") or {}
-    return (last.get("slot") or "") < (_slot(_kst()) or "")
+    now = _kst()
+    if (last.get("slot") or "") < (_slot(now) or ""):
+        return True
+    # 무료 LLM 이 막혀 '미분류'가 남았으면 1시간 뒤 다시 (한 정리 때마다 6번까지)
+    try:
+        ago = (now - datetime.strptime(last.get("at", ""), "%Y-%m-%d %H:%M:%S")).total_seconds()
+    except ValueError:
+        return False
+    return bool(last.get("pending")) and ago > RETRY_MIN * 60 and last.get("retries", 0) < RETRY_MAX
 
 
 # ---------------------------------------------------------------- 읽기 (화면)
