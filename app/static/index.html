@@ -9,6 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Nanum+Myeongjo:wght@400;700&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/fin_markets.css">
+<link rel="stylesheet" href="/static/fin_daily.css">
 <link rel="stylesheet" href="/static/ref_cardnews.css">
 </head>
 <body>
@@ -149,21 +150,28 @@
 
     <div class="rlayout">
     <nav class="rside" id="f-views" role="tablist" aria-orientation="vertical" aria-label="금융 화면">
+      <!-- 번호는 위에서 아래로 차례대로 (v44, 병철 2026-11-11). 화면을 더하거나 옮기면 번호도 함께 고친다 — docs/modules/finance.md '화면 번호' -->
+      <span class="rside-g">오늘</span>
+      <button type="button" data-view="paper" aria-selected="false">① 아침 신문</button>
       <span class="rside-g">내 돈</span>
-      <button type="button" data-view="portfolio" aria-selected="true">① 내 포트폴리오 · 바구니</button>
-      <button type="button" data-view="news" aria-selected="false">④ 보유 종목 호재 · 악재</button>
+      <button type="button" data-view="portfolio" aria-selected="true">② 내 포트폴리오 · 바구니</button>
+      <button type="button" data-view="news" aria-selected="false">③ 보유 종목 호재 · 악재</button>
       <span class="rside-g">시장 · 산업</span>
-      <button type="button" data-view="sector" aria-selected="false">② 섹터 상대강도</button>
-      <button type="button" data-view="macro" aria-selected="false">⑧ 거시경제 · 주간 정리 · 장표</button>
+      <button type="button" data-view="sector" aria-selected="false">④ 섹터 상대강도</button>
+      <button type="button" data-view="narrative" aria-selected="false">⑤ 섹터 내러티브</button>
+      <button type="button" data-view="macro" aria-selected="false">⑥ 거시경제 · 주간 정리 · 장표</button>
       <span class="rside-g">기업</span>
-      <button type="button" data-view="company" aria-selected="false">③ 분기 실적 궤적</button>
-      <button type="button" data-view="dossier" aria-selected="false">⑤ 기업 심층 분석</button>
+      <button type="button" data-view="company" aria-selected="false">⑦ 분기 실적 궤적</button>
+      <button type="button" data-view="dossier" aria-selected="false">⑧ 기업 심층 분석</button>
       <span class="rside-g">기록</span>
-      <button type="button" data-view="judgment" aria-selected="false">⑥ 판단 사슬</button>
+      <button type="button" data-view="judgment" aria-selected="false">⑨ 판단 사슬</button>
       <span class="rside-g">자료</span>
-      <button type="button" data-view="youtube" aria-selected="false">⑦ 유튜브 요약</button>
+      <button type="button" data-view="youtube" aria-selected="false">⑩ 유튜브 요약</button>
     </nav>
     <div class="rmain">
+
+    <div id="fv-paper" class="fview" hidden></div>
+    <div id="fv-narrative" class="fview" hidden></div>
 
     <div id="fv-portfolio" class="fview">
       <div class="panel" data-fold="pf-account">
@@ -432,10 +440,15 @@
           </span></div>
         <p class="tiny" style="margin:4px 0 0">내 계좌 종목(ETF 는 뺌)마다 <b>SEC 공시</b>(회사가 낸 서류) · <b>Yahoo Finance</b> · <b>Google 뉴스</b>(영어·한국어)에서 지난 정리 뒤 새로 나온 소식을 모아,
           무료 LLM 이 기사마다 <b>호재 · 악재 · 중립</b>과 강도(●●● 강함 ~ ● 약함), 왜 그렇게 읽히는지 한 문장으로 나눕니다. 아침 7시 · 저녁 7시 뒤 자동으로 한 번씩.
-          같은 사건을 다룬 기사는 하나로 묶습니다. 회사 이름을 누르면 ⑤ 심층 분석(관계 포함)으로 갑니다.</p>
+          같은 사건을 다룬 기사는 하나로 묶고, <b>이미 과거에 나온 내용을 다시 전하는 기사는 빼고</b> 개수만 적습니다(최근 30일과 견줌). 회사 이름을 누르면 ⑧ 심층 분석(관계 포함)으로 갑니다.</p>
         <p class="tiny" id="nw-note" style="margin:4px 0 0"></p>
         <div id="nw-week" class="nwweek"></div>
         <div id="nw-err" class="error"></div>
+      </div>
+      <div class="panel" data-fold="news-key">
+        <div class="row"><b class="ptitle">핵심 호재 · 악재 — 주가를 올린 호재, 내린 악재</b><span class="tiny" id="nw-key-info"></span></div>
+        <p class="tiny" id="nw-key-note" style="margin:4px 0 0"></p>
+        <div id="nw-key"></div>
       </div>
       <div id="nw-days-box"></div>
     </div>
@@ -797,6 +810,8 @@
 <script src="/static/fin_perf.js"></script>
 <script src="/static/fin_markets.js"></script>
 <script src="/static/fin_news.js"></script>
+<script src="/static/fin_narrative.js"></script>
+<script src="/static/fin_paper.js"></script>
 <script src="/static/chat.js"></script>
 <script src="/static/dashboard.js"></script>
 </body>

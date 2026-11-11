@@ -1,4 +1,4 @@
-"""금융 ① 내 포트폴리오 · 상관 + 맨 위 지수 캔들 (v20, 병철 요청 2026-10-10).
+"""금융 ② 내 포트폴리오 · 상관 + 맨 위 지수 캔들 (v20, 병철 요청 2026-10-10).
 
 세 가지를 한다 — 계산은 표준 라이브러리만 (노트북에 numpy 가 없어도 돈다).
 1. 캔들과 이동평균: 일봉(fin_ohlc)을 주봉·월봉으로 묶고, 종가의 5·10·20·60·120·200 봉 단순 이동평균을 붙인다.
@@ -557,7 +557,7 @@ def history(days: int = 400) -> list[dict]:
 
 
 def portfolio(refresh: str = "auto") -> dict:
-    """화면 ① 의 계좌 칸. refresh = auto(30분 넘었으면 새로) | now | no."""
+    """화면 ②(내 포트폴리오)의 계좌 칸. refresh = auto(30분 넘었으면 새로) | now | no."""
     meta = _setting("portfolio_at") or {}
     toss = collect.toss_ready()
     manual = _setting("portfolio_manual") or []

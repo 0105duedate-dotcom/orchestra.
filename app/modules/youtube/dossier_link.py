@@ -4,7 +4,7 @@
 전에는 심층 분석에 영상 화면의 '장표'(charts.for_dossier)만 들어갔다. 이제 영상 자체 — 요약·주장·숫자·금융 렌즈(투자 논리 사슬·
 회사별 역할·확인할 지표) — 를 회사별로 모아 넘긴다. 영상 요약은 yt_notes 에 그대로 남고, 여기서는 읽기만 한다.
 쓰는 곳: finance.dossier.facts()['youtube_videos'](Claude 가 '유튜브 영상의 논리와 투자 연결' 칸을 쓸 때) · dossier.plan(새 영상이 나온 회사 → trigger '영상')
-        · 화면 ⑤ 심층 분석 '유튜브 영상 — 이 회사' 칸 (GET /api/youtube/dossier-videos/{ticker}).
+        · 화면 ⑧ 심층 분석 '유튜브 영상 — 이 회사' 칸 (GET /api/youtube/dossier-videos/{ticker}).
 어떤 영상이 '이 회사 영상'인가: Gemini 요약의 tickers 에 있거나, 금융 렌즈의 companies 에 그 티커가 있음.
 """
 from __future__ import annotations

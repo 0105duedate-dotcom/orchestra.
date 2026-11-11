@@ -613,7 +613,7 @@ table.rtable td .up { color: var(--pine); font-weight: 600; } table.rtable td .d
   .drmine { min-height: 420px; }
 }
 
-/* ---- 금융 ⑤ 기업 심층 분석 (v16) */
+/* ---- 금융 ⑧ 기업 심층 분석 (v16) */
 .dzlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 .dzcard { display: flex; flex-direction: column; gap: 6px; text-align: left; background: var(--card); border: 1px solid var(--line);
           border-radius: 3px; padding: 10px 12px; cursor: pointer; color: var(--ink); font: inherit; }
@@ -854,7 +854,7 @@ pre.add { background: color-mix(in srgb, var(--pine) 12%, transparent); border: 
   .jdslots td.wrap { min-width: 180px; }
 }
 
-/* ── 금융 ① 내 포트폴리오 · 상관 + 지수 캔들 (v20) ── */
+/* ── 금융 ② 내 포트폴리오 · 상관 + 지수 캔들 (v20) ── */
 :root { --up: #c0392b; --down: #2d5da1; --corrhi: #b5523f; --corrlo: #3b6fb0;
         --ma5: #c9a227; --ma10: #2e8b57; --ma20: #8e44ad; --ma60: #3b5b8c; --ma120: #d35400; --ma200: #1e2724; }
 @media (prefers-color-scheme: dark) {
@@ -1081,7 +1081,7 @@ nav a.memtab { margin-left: auto; }
   .rside button[aria-selected=true] { border-bottom-color: var(--pine); background: none; }
 }
 
-/* ---- ① 바구니 실험실 (v25, 병철 요청 2026-10-11): 왼쪽 종목 목록 → 바구니 비중 막대 → 가격 vs S&P 500 */
+/* ---- ② 바구니 실험실 (v25, 병철 요청 2026-10-11): 왼쪽 종목 목록 → 바구니 비중 막대 → 가격 vs S&P 500 */
 .blab { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 14px; align-items: start; margin-top: 8px; }
 .bpool { position: sticky; top: calc(var(--header-h) + 10px); max-height: calc(100vh - var(--header-h) - 24px); overflow-y: auto;
          border: 1px dashed var(--line); border-radius: 4px; padding: 8px; background: var(--paper); min-width: 0; }
@@ -1176,7 +1176,7 @@ nav a.memtab { margin-left: auto; }
 .imcard .btns button:disabled { opacity: .5; }
 @media (max-width: 600px) { .imgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
 
-/* 유튜브 요약 (v29) — 금융 ⑦ · 레퍼런스 · 문제 정의 · 보험 · 대시보드 */
+/* 유튜브 요약 (v29) — 금융 ⑩ · 레퍼런스 · 문제 정의 · 보험 · 대시보드 */
 .yt { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .ytadd { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .ytadd .yturl { flex: 2 1 260px; min-width: 0; }
@@ -1468,7 +1468,7 @@ button.ytchip.chdz { cursor: pointer; border: 1px solid var(--pine); }
 .gpop .gpnav { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px; }
 .gpop:focus { outline: none; }
 
-/* v43 ⑤ 심층 분석 — 다른 기업과의 관계 (그림 없이 역할별 목록) */
+/* v43 ⑧ 심층 분석 — 다른 기업과의 관계 (그림 없이 역할별 목록) */
 .relgrp { margin-top: 10px; }
 .relgrp-h { border-bottom: 1px solid var(--line); padding-bottom: 3px; margin-bottom: 2px; }
 .relf { margin: 8px 0; }
@@ -1478,7 +1478,7 @@ button.ytchip.chdz { cursor: pointer; border: 1px solid var(--pine); }
 .dzreladd { margin-top: 10px; }
 .dzreladd form { margin: 6px 0; gap: 6px; flex-wrap: wrap; }
 
-/* v43 ④ 보유 종목 호재 · 악재 (한국식: 호재 빨강 계열 · 악재 파랑 계열) */
+/* v43 ③ 보유 종목 호재 · 악재 (한국식: 호재 빨강 계열 · 악재 파랑 계열) */
 .nwweek { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 .nwchip { position: relative; border: 1px solid var(--line); background: var(--card); border-radius: 3px; padding: 4px 9px 6px; font-size: 12px; cursor: pointer; color: var(--ink); overflow: hidden; }
 .nwchip.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }

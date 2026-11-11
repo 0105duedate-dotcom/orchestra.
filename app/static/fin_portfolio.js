@@ -1,4 +1,4 @@
-// 금융 탭 맨 위 '지수 캔들'과 ① 내 포트폴리오 · 상관 (v20, 병철 요청 2026-10-10).
+// 금융 탭 맨 위 '지수 캔들'과 ② 내 포트폴리오 · 상관 (v20, 병철 요청 2026-10-10).
 // - 캔들: Chart.js 막대 두 겹(가는 막대 = 고가~저가 꼬리, 굵은 막대 = 시가~종가 몸통) + 이동평균 선 6개 + 거래량. 플러그인 없이 Chart.js 만.
 // - 히트맵: 넓이 = 평가금액(원화 환산), 색 = 수익률 — FINVIZ 색(오름 초록·내림 빨강, 0 은 짙은 회색, v22 병철 요청). 직사각형 나누기(squarified treemap)는 직접 계산.
 // - 바구니 실험실(v25 → v27 → v33 세부 그룹): 왼쪽 목록에서 끌어 바구니에 넣고 빼고 바꾸기 → 계좌 총액 안에서 주식 수 → 가격 그래프 vs S&P 500 · 3~24개월 상회/하회 · 상관 표.
@@ -221,7 +221,7 @@
     reload: () => { top?.reload(); },
   };
 
-  // ================================================================ ① 내 계좌
+  // ================================================================ ② 내 계좌
   let pf = null, metric = store.get("pf:metric", "pl_rate"), pfBox = null;
   // v36 원화 기준 · 달러 기준 (병철 2026-10-21): 원화 = 살 때 환율로 매입·지금 환율로 평가(주가 + 환율 효과), 달러 = 주가만
   let basis = store.get("pf:basis", "KRW");
@@ -380,7 +380,7 @@
     loadPool();
   }
 
-  // ================================================================ ① 바구니 실험실 (v25 상관 실험실 + 비중 + S&P 500 대비 → v27 계좌 총액 · 주식 수, 병철 요청 2026-10-11)
+  // ================================================================ ② 바구니 실험실 (v25 상관 실험실 + 비중 + S&P 500 대비 → v27 계좌 총액 · 주식 수, 병철 요청 2026-10-11)
   // 계좌 총액을 적고, 그 돈 안에서 종목마다 '주식 수'를 올리고 내린다 → 줄마다 주식 수 · 금액 · 비율(총액 대비), 남은 현금.
   // 가격 그래프 · 기간별(3·6·9·12·24개월) 상회/하회 · 위험 기여는 서버에 다시 묻지 않고 바로 바뀐다(가격은 /basket/prices 로 한 번 받아 둠).
   // 상관 표는 바구니·기간·보는 방식이 바뀔 때만 /corr.
@@ -605,7 +605,7 @@
     } else {
       const bySec = {};
       for (const x of P.sp500 ?? []) (bySec[x.sec] ??= []).push(x);
-      body = grp("held", "★ 내 계좌", P.held) + grp("tracked", "관심 기업 (③)", P.tracked) + grp("extra", "직접 넣은 종목", P.extra, true)
+      body = grp("held", "★ 내 계좌", P.held) + grp("tracked", "관심 기업 (⑦)", P.tracked) + grp("extra", "직접 넣은 종목", P.extra, true)
         + (P.baskets.length ? `<details class="pgrp" data-g="baskets" ${lab.open.baskets ?? true ? "open" : ""}><summary class="tiny">저장한 바구니 <span>${P.baskets.length}</span></summary><div class="plist">${P.baskets.map((b, i) => `<span class="bchip" data-bload="${i}" title="${esc(b.symbols.join(", "))} — 누르면 불러오기">${esc(b.name)} <span class="tiny">${b.symbols.length}${b.shares ? ` · ${b.total ? fmtMoney(b.total, b.cur || "KRW") : "주식 수"}` : b.weights ? " · 비중" : ""}</span><button type="button" class="cx" data-bdel="${i}" title="지우기">×</button></span>`).join("")}</div></details>` : "")
         + (Object.keys(bySec).length ? `<div class="tiny pgh">S&amp;P 500 — 섹터별 ${(P.sp500 ?? []).length}종목</div>` + Object.keys(bySec).sort().map(k => grp(`sp:${k}`, esc(k), bySec[k].sort((a, b) => a.n.localeCompare(b.n)))).join("") : "");
     }

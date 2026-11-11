@@ -1,4 +1,4 @@
-// 금융 ⑧ 거시경제 — 분야별 주간 정리 (v38, 병철 요청 2026-10-21 '각 거시분야에 맞는 장표들을 모아서 요약 및 정리').
+// 금융 ⑥ 거시경제 — 분야별 주간 정리 (v38, 병철 요청 2026-10-21 '각 거시분야에 맞는 장표들을 모아서 요약 및 정리').
 // 분야 칸 안: 이번 주 정리(Claude 정기 작업, 지난 주 판 고르기) → orchestra 지표 지금 값 → 공식 자료 → 리포트 → (yt_charts.js 가 붙이는) 유튜브 장표.
 (() => {
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };

@@ -297,3 +297,49 @@
     ⑤ 심층 분석의 관계 칸 = 그림 없이 역할별 목록(fin_dossier.js drawRelations: 여러 겹 → 공급사 → 고객 → 경쟁사 → 제휴·합작 → 투자, /graph?center&scope=all), 줄마다 왜·근거,
     후보는 그 자리에서 무엇을·왜 고치기(PATCH /edges/{id}) · 근거 적고 채택/기각(POST /edges/{id}/decision — store.decide_edge, byeong 결정 note) · '후보도' 끄기 · 관계 직접 넣기(POST /edges, 후보로).
     칸 바로 가기에 '관계 목록'. 심층 분석이 없는 회사의 관계는 화면에서 볼 곳이 없음(MCP company_relations 로는 봄).
+  - 화면 번호 다시 매김 v44(병철 2026-11-11 '금융 탭의 좌측 메뉴 위부터 아래까지 숫자 순서 수정해'): 왼쪽 메뉴의 위→아래 순서가 곧 번호.
+    오늘 ① 아침 신문(paper) · 내 돈 ② 내 포트폴리오·바구니(portfolio) ③ 보유 종목 호재·악재(news) · 시장·산업 ④ 섹터 상대강도(sector) ⑤ 섹터 내러티브(narrative) ⑥ 거시경제(macro)
+    · 기업 ⑦ 분기 실적 궤적(company) ⑧ 기업 심층 분석(dossier) · 기록 ⑨ 판단 사슬(judgment) · 자료 ⑩ 유튜브 요약(youtube). 처음 열리는 화면은 그대로 ② 내 포트폴리오.
+    옛 번호 → 새 번호: ①포트폴리오→② · ②섹터→④ · ③실적→⑦ · ④호재·악재→③ · ⑤심층→⑧ · ⑥판단→⑨ · ⑦유튜브→⑩ · ⑧거시→⑥.
+    **이 문서의 v43 까지 글에 나오는 번호는 옛 번호**(위 표로 읽는다). 코드 주석·화면 글·MCP 도구 설명의 '지금 화면' 번호는 새 번호로 고쳤고,
+    없어진 화면의 이름표(옛 ④ 기업 관계 그래프, 옛 ⑦ 포트폴리오 구성기)는 그대로 둠. 화면을 더하거나 옮기면 index.html #f-views 와 이 표를 함께 고친다.
+  - 호재·악재 v44(병철 2026-11-11 '이미 과거에 제기된 내용이면 모으지 말고, 주가 상승에 기여했다고 평가되는 호재와 하락에 기여했다고 평가되는 악재를 핵심 호재 악재로 정리'): news.py
+    재탕 거르기(두 겹): ① _save_new — 제목(_title_key 60자)이 그 종목의 최근 45일(TITLE_DAYS) 소식과 같으면 LLM 에 묻지 않고 tone '재탕' + repeat_of(SEC 공시는 제목이 틀에 박혀 있어 뺌).
+      ② classify — 프롬프트에 '이미 정리한 과거 소식'(_past: 최근 30일 PAST_DAYS · 대표 기사 40개 PAST_MAX, P번호)을 주고 기사마다 old=P번호(같은 사실·주장을 다시 전함) → '재탕' + repeat_of.
+      같은 주제라도 새 숫자·새 결정·새 사건이면 새 소식(old 0). 대표가 재탕이면 그 아래 same_as 묶음도 재탕. 무관은 그대로 무관.
+      화면·집계·한 줄 요약에서 빠지고, 종목 카드에 '재탕이라 뺌 N' + 펼치면 무엇을 뺐고 먼저 나온 소식이 무엇인지(잘못 뺐는지 확인용).
+    핵심 호재·악재(attribute — run 끝에 한 번, 모든 종목을 LLM 한 번에): _sessions(종목 일봉 fin_ohlc · 기준 지수 SPY/국내 069500, 끝난 장만)에서 '크게 움직인 날'
+      (등락 ±1.5% MOVE_MIN 이면서 지수보다 같은 방향 0.7%p EXCESS_MIN 이상, 또는 등락 ±1% 이면서 지수보다 1.5%p 이상)을 찾고, _match 로 소식을 거래일과 짝지음
+      (소식 뒤 처음 끝난 정규장 — perf.close_kst. 갈래 '주가 움직임' 기사는 직전에 끝난 장도, 20시간 안). 오른 날엔 호재·내린 날엔 악재 후보(최근 10일, 대표 기사, 거래일마다 12개까지)를
+      _key_prompt 로 물어 '그 움직임에 기여했다고 평가할 수 있는 것'(거래일마다 3개까지 KEY_PER_SESSION)만 key=1 · key_why · key_by(모델) · tday · move · excess · key_at.
+      LLM 이 막히면 규칙(강도 2 이상 2개)으로 임시 key_by='규칙' — 3시간 뒤부터 다음 정리 때 다시 묻는다. 크게 움직인 날과 안 맞은 소식은 key=0 으로 결론, 다음 장이 안 끝난 소식은 다음에.
+      새로 따질 소식이 없으면 LLM 을 안 부름. '기여했다고 평가'는 시각이 맞고 기사들이 이유로 꼽는다는 뜻이지 인과 증명이 아님(KEY_NOTE 를 화면에 적음).
+    칸 더함(ALTER, 기존 줄 보존 — news._conn 의 NEW_COLS): fin_news.repeat_of · tday · move · excess · key · key_why · key_by · key_at. news_at 에 key(고른 수·방법)·done[].old(재탕 수).
+    API GET /news 에 key(key_view: 종목마다 최근 7거래일 등락 sessions + 주가를 올린 호재 good · 내린 악재 bad) · key_note, days[].symbols[].repeats.
+    화면 ③ 맨 위 '핵심 호재 · 악재' 칸(등락 띠 — 굵은 칸이 크게 움직인 날 · 두 칸 목록 · 거래일 등락과 왜 · 고른 방법). 스타일 fin_daily.css.
+  - 섹터 내러티브 v44(병철 2026-11-11 '현재 시장에서 도는 내러티브를 여러 기사들이나 보고서를 보고서 지속적으로 업데이트하는 프로그램 … 내가 보유하고 있는 종목이 포함된 섹터에 대해서'): narrative.py
+    내러티브 = 시장이 어떤 섹터를 사고파는 이유로 되풀이하는 이야기(단발 소식 아님). 방향 stance 우호/비우호/혼조 · 흐름 trend 강해짐/유지/약해짐/뒤집힘/새로 등장 · 열기 heat 1~3.
+    섹터: my_sectors — 계좌 종목(ETF 뺌)의 GICS 섹터(fin_universe.sector → SECTORS 의 ETF 코드, 없으면 fin_companies.sector, config finance.json "narrative_sectors": {"종목": "XLK"} 가 먼저). 모르면 unknown 으로 화면에 적음.
+    자료(gather, 섹터마다 45개까지): Google 뉴스 RSS(SECTORS 의 en·kr 검색어 + 세부 업종 SUB_QUERIES + config "narrative_queries": {"XLK": {"en": [], "kr": []}}, 검색어마다 10개, when:2d, 제목만)
+      + 보유 종목 소식(fin_news 강도 2 이상 호재·악재) + 애널리스트 견해(fin_views 그 사이 것) + 유튜브 장표(yt_charts 의 sectors·tickers 가 닿는 것, 영상 속 주장으로 표시).
+    update_sector: 섹터마다 LLM 한 번(textllm). 추적 중인 내러티브(최근 60일 · 최근 기록 3개)와 다른 섹터의 내러티브 이름을 함께 줘서 같은 이야기를 새로 만들지 않게(한 내러티브가 여러 섹터에 걸칠 수 있음 — 기록은 섹터마다).
+      답: id(기존 번호 또는 0) · name · summary · stance · trend · heat · today(그날 어떻게 움직였나) · evidence(자료 번호) · tickers. 근거 없는 것·사라팔라 문구는 버림, 근거 1개면 heat 1, 새 것은 이름·설명 필수.
+      같은 날 다시 살피면 그날 기록에 잇고(today 덧붙임 · 근거 합침 · heat 큰 쪽).
+    표 fin_narratives(id · name · summary · sectors JSON · tickers JSON · first_day · last_day) · fin_narr_log(narrative_id × sector × day: stance · trend · heat · today · sources JSON · model). 400일. 14일 조용하면 화면에서 '식음'.
+    언제: scheduler — narrative.due()(RUN_HOURS 8·20시, fin_settings narr_at.slot, 호재·악재 정리가 도는 동안은 기다림, LLM 이 막힌 섹터가 있으면 1시간 뒤 4번까지). 섹터 ETF 일봉도 이때 받음(ensure_ohlc).
+    API GET /narratives?days(섹터마다 narratives: latest · history · strip 14일 띠 · cooled · other_sectors, etf_moves = ETF 5·20거래일 vs SPY, queries) · POST /narratives/run.
+    화면 ⑤(fin_narrative.js): 섹터 패널 → 내러티브 카드(이름 · 방향 배지 · 흐름 · 열기 · 14일 띠 · 설명 · 오늘 기록 · 근거 링크 · 지난 기록 펼치기), 식은 이야기는 접어 둠. MCP 도구 없음(계좌 종목이 드러남).
+  - 아침 신문 v44(병철 2026-11-11 '매일 추합된 정보들 — 기업·섹터·거시경제 — 을 신문처럼 쭉 읽기 편하게 매일 아침 9시에 그 이전까지의 정보 종합해서'): paper.py
+    한 호 = 재료(data, LLM 없이 조회) + 기사(story, 무료 LLM 한 번). 범위 = 지난 호 마감(since, 없으면 24시간 전 · 4일 넘게 비었으면 4일 전) ~ 이번 마감(cutoff = 만든 시각, 보통 09:00).
+    재료 gather: 시세판(store.index_quotes 지수 + markets.overview 의 MARKET_IDS + 계좌 하루 등락률 — 금액·수량은 넣지 않음) · 보유 종목마다(최근 5거래일 등락 · fin_news_days 한 줄 ·
+      핵심 호재·악재(key_at 이 범위 안) · 새 호재·악재 강한 것 4개씩과 개수 · 재탕·미분류 수 · 다음 실적 발표) · narrative.recent(범위 안에 적히거나 고쳐진 기록) ·
+      거시(macro_briefs 분야별 최신 한 줄 45일 안 · macro_items 새 자료 · watch 중 10일 안 날짜) · 금융 유튜브 요약(yt_notes) · 새 견해(fin_views) · 일정(실적 발표 14일 안 + watch) · counts.
+    기사 write_story: _brief 로 재료를 줄글로 → headline · lead(1면 5~7문장) · one_line · companies[{symbol,title,body}] · sectors[{etf,title,body}] · macro{title,body} · watch[].
+      쓰는 법 = 낯선 말은 풀고 '무슨 일 → 왜 중요한가 → 큰 그림' 순서, 재료 밖 사실·숫자 금지, 오래된 시세는 날짜를 밝힘, 사라·팔라 문구가 든 글은 버림(_ADVICE).
+      LLM 이 막히면 story 없이 내고(화면이 재료를 같은 틀에 앉힘) 45분 뒤부터 기사만 다시(STORY_TRIES 4번, 재료는 그대로).
+    언제: scheduler._wait 가 9시 정각(09:00:20)에 맞춰 깨움 → paper.due(): 9시가 지났고 오늘 호가 없으면 — 단, 호재·악재 정리·내러티브 살피기가 돌고 있거나 밀려 있으면 45분까지 기다림(그동안 2분마다 확인).
+      노트북이 9시에 꺼져 있었으면 켜진 뒤(모으기 → 신문) 낸다 — 마감은 실제 만든 시각. 아침 흐름: 7시 호재·악재 → 8시 내러티브 → 9시 신문.
+    표 fin_paper(day PK · cutoff · since · data · story · model · error · tries · made_at · updated_at), 400일.
+    API GET /paper?day(비우면 최근 호: paper{data, story, edition 호수} + days 목록) · POST /paper/run?force(오늘 호가 있으면 기사만 다시, force=true 면 지금까지의 정보로 재료부터).
+    화면 ①(fin_paper.js · fin_daily.css): 제호 '오케스트라 조간' · 시세판 · 1면 머리기사(두 단) · 왼쪽 기업 기사(등락 · 기사 · 핵심 · 새 소식 펼치기) / 오른쪽 오늘 볼 것 · 거시경제 · 일정 · 견해 · 영상 · 아래 섹터 이야기.
+      지난 호 ◀ ▶ · 날짜 고르기 · [오늘 호 지금 만들기 / 다시 만들기]. MCP 도구 없음(계좌 종목이 담김).

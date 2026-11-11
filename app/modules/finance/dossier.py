@@ -751,13 +751,13 @@ def announce_finished(t: str, n: int, summary: str) -> list[int]:
                          (x, b["created_at"]))
                 (done if fin else left).append((x, fin[0] if fin else None))
             chat.add_message(b["thread_id"], "cowork",
-                             f"**{name}({t}) 심층 분석 {n}판이 완성됐습니다** — 금융 탭 ⑤ 기업 심층 분석 → {t} 에서 전체 칸을 보세요.\n\n"
+                             f"**{name}({t}) 심층 분석 {n}판이 완성됐습니다** — 금융 탭 ⑧ 기업 심층 분석 → {t} 에서 전체 칸을 보세요.\n\n"
                              f"**한눈에 요약**\n{summary}"
                              + (f"\n\n_아직 쓰는 중: {', '.join(x for x, _ in left)} — 끝나는 대로 여기에 바로 알립니다._" if left else ""),
                              meta={"mailbox": b["id"], "dossier": t, "progress": True})
             if not left:
                 body = "(자동) 부탁하신 심층 분석이 모두 완성됐습니다.\n\n" + "\n".join(
-                    f"- **{store.company_names([x]).get(x) or x}({x}) {f['n']}판** — 금융 탭 ⑤ → {x}" for x, f in done)
+                    f"- **{store.company_names([x]).get(x) or x}({x}) {f['n']}판** — 금융 탭 ⑧ → {x}" for x, f in done)
                 chat.answer_mailbox(b["id"], body, [])
             told.append(b["id"])
         return told

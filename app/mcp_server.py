@@ -1566,7 +1566,7 @@ def save_guru_review(
     sources: Annotated[Optional[list[DossierSource]], Field(description="쓴 자료 (13F·서한·통화·기사)")] = None,
 ) -> dict:
     """구루 평가를 저장한다 (회사 × 구루 × 가장 최근 완성 판 — 같은 판에 다시 쓰면 바뀜). 원칙이 하나라도 빠지거나, 시나리오가 2개 미만이거나,
-    사라·팔라·미루는 말이 있으면 거절. 금융 탭 ⑤ 심층 분석 화면 '구루의 눈'에 붙는다."""
+    사라·팔라·미루는 말이 있으면 거절. 금융 탭 ⑧ 심층 분석 화면 '구루의 눈'에 붙는다."""
     return _fin(fin_gurus.save_review, ticker, guru, headline, actual, holding, [c.model_dump() for c in checklist], body,
                 [x.model_dump() for x in scenarios], [x.model_dump() for x in sources or []], authors.current())
 
@@ -1908,7 +1908,7 @@ def add_macro_item(
     numbers: Annotated[Optional[list[dict]], Field(description="[{what, value, when}] 자료의 핵심 숫자")] = None,
     image_url: Annotated[Optional[str], Field(description="공식 기관 장표 그림 주소(https, png·jpg·svg) — 서버가 받아 둠. 리포트 그림은 넣지 않는다(저작물)")] = None,
 ) -> dict:
-    """거시 분야 자료 하나 넣기 (같은 분야·같은 주소면 고침). ⑧ 거시경제 화면의 그 분야 칸에 '공식 자료'·'리포트'로 보인다."""
+    """거시 분야 자료 하나 넣기 (같은 분야·같은 주소면 고침). ⑥ 거시경제 화면의 그 분야 칸에 '공식 자료'·'리포트'로 보인다."""
     from app.modules.finance import macro_brief as mb
     return _fin(mb.add_item, theme, kind, source, title, url, points, published, numbers, image_url, authors.current())
 

@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.core import memory
-from app.modules.finance import analysis, collect, corr_daily, dossier, gurus, macro_brief, markets, news, optimizer, perf, portfolio, scheduler, store
+from app.modules.finance import analysis, collect, corr_daily, dossier, gurus, macro_brief, markets, narrative, news, optimizer, paper, perf, portfolio, scheduler, store
 
 router = APIRouter(prefix="/api/finance", tags=["금융"])
 
@@ -299,7 +299,7 @@ def dossier_delete(ticker: str):
     return Response(status_code=204)
 
 
-# ---- ① 내 포트폴리오 · 상관 + 지수 캔들 (v20, portfolio.py)
+# ---- ② 내 포트폴리오 · 상관 + 지수 캔들 (v20, portfolio.py)
 
 @router.get("/index-candles")
 def index_candles(n: int = Query(40, ge=5, le=120)):
@@ -341,7 +341,7 @@ def portfolio_buyfx(b: BuyFxIn):
     return _guard(portfolio.set_buy_fx, b.rate)
 
 
-# ---- ① 기간 성과 v42 (perf.py) — 기준일 계좌에서 바꾼 것 · 실현손익 · 지수 비교
+# ---- ② 기간 성과 v42 (perf.py) — 기준일 계좌에서 바꾼 것 · 실현손익 · 지수 비교
 @router.get("/portfolio/perf")
 def portfolio_perf(base: str = Query(perf.BASE_DEFAULT, pattern=r"^\d{4}-\d{2}-\d{2}$"), refresh_orders: bool = False):
     """기준일(한국 날짜) 계좌 기록부터 지금까지: 매매·실현손익·시간가중수익률 vs SPY·QQQ."""
@@ -405,7 +405,8 @@ def corr_daily_run():
 
 @router.get("/news")
 def news_view(days: int = Query(14, ge=1, le=120)):
-    """v43 보유 종목 호재·악재 하루 정리 (④ 화면). 날짜마다 종목별 호재·악재·중립 + 한 줄 요약, 최근 7일 집계."""
+    """v43 보유 종목 호재·악재 하루 정리 (③ 화면). 날짜마다 종목별 호재·악재·중립 + 한 줄 요약, 최근 7일 집계.
+    v44: 재탕(이미 나온 내용)은 목록에서 빼고 repeats 로만, key = 주가를 올린 호재 · 내린 악재(핵심)."""
     return _guard(news.overview, days)
 
 
@@ -416,9 +417,37 @@ def news_run():
     return {"state": news.STATE}
 
 
+# ---- ⑤ 섹터 내러티브 v44 (narrative.py) — 내 종목이 속한 섹터에 지금 도는 이야기를 날마다 이어서
+@router.get("/narratives")
+def narratives_view(days: int = Query(30, ge=7, le=400)):
+    """섹터마다 추적 중인 내러티브: 무엇인가 · 최근 방향(우호/비우호/혼조)·흐름·열기 · 날짜별 기록 · 근거 기사."""
+    return _guard(narrative.overview, days)
+
+
+@router.post("/narratives/run", status_code=202)
+def narratives_run():
+    """지금 살피기 (뒤에서): Google 뉴스 + 보유 종목 소식 + 애널리스트 견해 + 유튜브 장표 → 무료 LLM 이 섹터마다 내러티브를 이어 적음."""
+    _guard(narrative.run_background)
+    return {"state": narrative.STATE}
+
+
+# ---- ① 아침 신문 v44 (paper.py) — 매일 9시, 그때까지 모은 기업·섹터·거시 정보를 한 장으로
+@router.get("/paper")
+def paper_view(day: str = Query("", pattern=r"^(\d{4}-\d{2}-\d{2})?$")):
+    """그날 호(비우면 가장 최근 호): 재료(data) + LLM 이 쓴 기사(story) + 지난 호 날짜 목록."""
+    return _guard(paper.view, day or None)
+
+
+@router.post("/paper/run", status_code=202)
+def paper_run(force: bool = False):
+    """지금 만들기 (뒤에서). 오늘 호가 이미 있으면 기사만 다시 쓰고, force=true 면 지금까지의 정보로 재료부터 새로."""
+    _guard(paper.run_background, force)
+    return {"state": paper.STATE}
+
+
 @router.get("/macro-brief")
 def macro_brief_view(theme: str = "", days: int = Query(45, ge=7, le=400)):
-    """v38 거시 분야별 주간 정리 · 공식 자료 · 리포트 · 지표 값 (⑧ 화면)."""
+    """v38 거시 분야별 주간 정리 · 공식 자료 · 리포트 · 지표 값 (⑥ 화면)."""
     return _guard(macro_brief.overview, theme or None, days)
 
 

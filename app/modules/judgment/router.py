@@ -1,4 +1,4 @@
-"""판단 사슬 API (v18). 화면: static/judgment.js (금융 ⑥ · 레퍼런스 '판단 사슬' · 문제 정의 위쪽 · ④ 확인할 관계 검토)."""
+"""판단 사슬 API (v18). 화면: static/judgment.js (금융 ⑨ · 레퍼런스 '판단 사슬' · 문제 정의 위쪽 · ④ 확인할 관계 검토)."""
 from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query

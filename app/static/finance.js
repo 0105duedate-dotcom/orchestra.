@@ -1,4 +1,6 @@
-// 금융 탭 (6단계): ② 섹터 상대강도 ③ 분기 실적 궤적 (① 내 포트폴리오는 fin_portfolio.js, ④ 보유 종목 호재·악재는 fin_news.js, ⑤ 심층 분석(+기업 관계, v43 — 관계 그래프 화면은 없앰)은 fin_dossier.js).
+// 금융 탭 (6단계): ④ 섹터 상대강도 ⑦ 분기 실적 궤적 (① 아침 신문은 fin_paper.js, ② 내 포트폴리오는 fin_portfolio.js, ③ 보유 종목 호재·악재는 fin_news.js,
+// ⑤ 섹터 내러티브는 fin_narrative.js, ⑧ 심층 분석(+기업 관계, v43 — 관계 그래프 화면은 없앰)은 fin_dossier.js).
+// 화면 번호는 왼쪽 메뉴의 위→아래 순서 (v44, 2026-11-11 다시 매김 — 옛 번호 ①포트폴리오 ②섹터 ③실적 ④호재·악재 ⑤심층 ⑥판단 ⑦유튜브 ⑧거시).
 // 차트는 Chart.js (CDN, 금융 탭을 처음 열 때만 불러옴).
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -155,10 +157,10 @@
     loadStatus();
   }
 
-  // ① 거시 선행·후행 화면은 2026-10-10 병철 요청으로 뺐다 (서버 API /macro/* 와 MCP macro_lead_lag 는 그대로).
-  // ① 자리는 '내 포트폴리오 · 상관' (fin_portfolio.js).
+  // 거시 선행·후행 화면은 2026-10-10 병철 요청으로 뺐다 (서버 API /macro/* 와 MCP macro_lead_lag 는 그대로).
+  // 그 자리는 '내 포트폴리오 · 상관' (fin_portfolio.js, 지금 번호 ②).
 
-  // ---------------------------------------------------------------- ② 섹터
+  // ---------------------------------------------------------------- ④ 섹터
   async function loadSector() {
     loadViews("sector", "섹터");
     let s;
@@ -193,7 +195,7 @@
           <td class="num ${x.rel_return > 0 ? "up" : x.rel_return < 0 ? "down" : ""}">${x.rel_return == null ? "–" : (x.rel_return > 0 ? "+" : "") + x.rel_return}</td>
           <td class="num">${x.innovation ?? "–"}</td>
           ${Object.keys(L).map(k => `<td class="num">${x.parts[k] ?? "–"}</td>`).join("")}
-          <td class="tiny">${x.companies.join(", ") || "없음 — ③에서 기업을 추가하면 계산됨"}</td></tr>`).join("") + "</tbody>";
+          <td class="tiny">${x.companies.join(", ") || "없음 — ⑦에서 기업을 추가하면 계산됨"}</td></tr>`).join("") + "</tbody>";
     if (noY.length) $("s-info").textContent += ` · 관심 기업이 없어 점으로 못 찍은 섹터 ${noY.length}개(표 참고)`;
     $("s-weights").innerHTML = Object.keys(L).map(k =>
       `<label class="field">${esc(L[k])} <input type="number" step="0.05" min="0" max="1" data-w="${k}" value="${s.weights[k]}" style="width:70px"></label>`).join("");
@@ -212,7 +214,7 @@
     } catch (e) { $("s-err").textContent = e.message; }
   }
 
-  // ---------------------------------------------------------------- ③ 기업
+  // ---------------------------------------------------------------- ⑦ 기업
   async function initCompany() {
     const list = await api("/companies");
     const cur = $("co-ticker").value;
@@ -404,6 +406,8 @@
       if (view === "portfolio") {
         document.dispatchEvent(new CustomEvent("finportfolio", { detail: { all } }));   // fin_portfolio.js (v20) — 바구니 실험실(v25)
       }
+      if (view === "paper") document.dispatchEvent(new CustomEvent("finpaper"));   // fin_paper.js (v44) 아침 신문
+      if (view === "narrative") document.dispatchEvent(new CustomEvent("finnarrative"));   // fin_narrative.js (v44) 섹터 내러티브
       if (view === "sector") await loadSector();
       if (view === "company") await initCompany();
       if (view === "news") document.dispatchEvent(new CustomEvent("finnews"));   // fin_news.js (v43) 보유 종목 호재·악재

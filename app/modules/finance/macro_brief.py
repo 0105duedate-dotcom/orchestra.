@@ -267,7 +267,7 @@ def save_brief(theme: str, headline: str, body: str, signals: Optional[list] = N
     try:
         from app.core import memory
         memory.add_note(who=by if by in ("claude", "byeong") or by.startswith("ai:") else "claude", kind="수집", stage="금융",
-                        body=f"[거시 주간 정리 · {theme} · {wk}] {headline.strip()[:200]}", basis=f"금융 ⑧ 거시경제 — 자료 {len(item_ids)}건 · 유튜브 장표 {len(chart_ids)}개")
+                        body=f"[거시 주간 정리 · {theme} · {wk}] {headline.strip()[:200]}", basis=f"금융 ⑥ 거시경제 — 자료 {len(item_ids)}건 · 유튜브 장표 {len(chart_ids)}개")
     except Exception:   # noqa: BLE001
         pass
     return get_brief(theme, wk)
@@ -301,7 +301,7 @@ def get_brief(theme: str, week: Optional[str] = None) -> Optional[dict]:
 
 
 def overview(theme: Optional[str] = None, days: int = 45) -> dict:
-    """화면 ⑧: 분야마다 최신 정리 · 지난 판 목록 · 최근 자료 · 지표 값."""
+    """화면 ⑥(거시경제): 분야마다 최신 정리 · 지난 판 목록 · 최근 자료 · 지표 값."""
     since = (_kst_now() - timedelta(days=days)).strftime("%Y-%m-%d")
     out = []
     for t in ([_theme(theme)] if theme else THEMES):

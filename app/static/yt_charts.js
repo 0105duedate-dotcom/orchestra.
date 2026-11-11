@@ -2,7 +2,7 @@
 // 거시 변수면 거시경제로, 개별 종목·섹터면 그 섹터 안 기업 심층분석에 덧붙이는 식으로').
 // 한 장표 카드 = 그림(누르면 크게) · 영상·시각 링크 · 보이는 것 / 영상에서 한 말 / 투자로 잇기(뜻·논리 사슬·유리·불리·확인할 것·반대 논리)
 //                · 이은 거시 지표의 영상 날 값 → 지금 값 · 이어진 심층 분석 회사.
-// 쓰는 곳: youtube.js 영상 카드(mountNote) · 금융 ⑧ 거시경제(mountMacro) · ⑤ 심층 분석(mountDossier).
+// 쓰는 곳: youtube.js 영상 카드(mountNote) · 금융 ⑥ 거시경제(mountMacro) · ⑧ 심층 분석(mountDossier).
 (() => {
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
   const BASE = "/api/youtube";
@@ -154,7 +154,7 @@
     await reload();
   }
 
-  // ---- 금융 ⑧ 거시경제 · 유튜브 장표
+  // ---- 금융 ⑥ 거시경제 · 유튜브 장표
   let macroState = { tab: "거시", theme: "", q: "" };
   try { Object.assign(macroState, JSON.parse(localStorage.getItem("ytcharts:macro") || "{}")); } catch (e) { /* 없어도 됨 */ }
   async function mountMacro(root) {
@@ -169,7 +169,7 @@
             <label class="field">주제 <select data-mtheme><option value="">모두</option></select></label>
             <input type="search" data-mq placeholder="찾기 (장표 제목·해석·영상 제목)" style="width:220px">
             <span class="tiny" data-minfo style="margin-left:auto"></span></div>
-          <p class="tiny">섹터·종목 장표는 같은 회사·같은 GICS 섹터의 <b>⑤ 기업 심층 분석</b> 화면 아래 '유튜브 장표' 칸에도 붙습니다. 영상 속 주장이므로 숫자는 원자료로 확인하세요. 장표는 영상 제작자의 저작물 — 개인 공부용으로만.</p>
+          <p class="tiny">섹터·종목 장표는 같은 회사·같은 GICS 섹터의 <b>⑧ 기업 심층 분석</b> 화면 아래 '유튜브 장표' 칸에도 붙습니다. 영상 속 주장이므로 숫자는 원자료로 확인하세요. 장표는 영상 제작자의 저작물 — 개인 공부용으로만.</p>
         </div><div data-mlist></div>`;
       const q = (s) => root.querySelector(s);
       q("[data-mtab]").addEventListener("click", (e) => { const b = e.target.closest("[data-t]"); if (b) { macroState.tab = b.dataset.t; macroState.theme = ""; save(); root._load(); } });
@@ -213,7 +213,7 @@
       const mOf = (k) => M?.themes?.find(t => t.theme === k);
       if (!items.length && !(M && !macroState.q)) {
         const why = macroState.q ? `'${macroState.q}'에 맞는` : macroState.theme ? `주제 '${macroState.theme}'의` : "";
-        paint(q("[data-mlist]"), `<div class="panel"><p class="tiny">아직 ${esc(why)} ${esc(macroState.tab)} 장표가 없습니다. 금융 영상을 요약하면 화면의 장표를 저절로 읽고, ⑦ 유튜브 요약의 영상 카드에서 '이 시각 장표 읽기'로 직접 넣을 수도 있습니다.</p></div>`);
+        paint(q("[data-mlist]"), `<div class="panel"><p class="tiny">아직 ${esc(why)} ${esc(macroState.tab)} 장표가 없습니다. 금융 영상을 요약하면 화면의 장표를 저절로 읽고, ⑩ 유튜브 요약의 영상 카드에서 '이 시각 장표 읽기'로 직접 넣을 수도 있습니다.</p></div>`);
         return;
       }
       // 거시 = 주제별, 섹터 = 섹터별, 종목 = 티커별로 묶음
@@ -244,7 +244,7 @@
     await load();
   }
 
-  // ---- ⑤ 심층 분석 회사 아래
+  // ---- ⑧ 심층 분석 회사 아래
   async function mountDossier(el, ticker) {
     if (!el) return;
     const reload = async () => {

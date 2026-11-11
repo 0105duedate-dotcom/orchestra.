@@ -1,4 +1,4 @@
-// 금융 ① 매일 상관 기록 (v35, 병철 요청 2026-10-19 '종목 간 상관계수 업데이트를 매일').
+// 금융 ② 매일 상관 기록 (v35, 병철 요청 2026-10-19 '종목 간 상관계수 업데이트를 매일').
 // GET /api/finance/corr/daily?set&period&adjust → 평균 상관 흐름 그래프 · 가장 많이 바뀐 짝(1주·1달) · 종목별 평균 상관 변화.
 // <details id="c-daily"> 를 처음 열 때 불러옴. localStorage corr:daily = {set, period, adjust}.
 (() => {

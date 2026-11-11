@@ -11,7 +11,7 @@
     칸을 나눠 쓰게 함. 범위(scope) 거시·섹터·종목·기타, 주제(theme), 거시 변수 → orchestra 가 가진 지표 id(M:시장 지표 · S:FRED 월별),
     GICS 섹터(한국어), 티커. 사라·팔라는 말은 쓰지 않음 — '이 장표가 맞다면 무엇을 뜻하나'.
  4. 잇기 (읽을 때 계산 — 심층 분석 회사가 늘면 저절로 이어짐):
-    거시 → 금융 '⑧ 거시경제 · 유튜브 장표' 화면(주제별), 같은 지표의 orchestra 최신 값과 영상 날 값(그 뒤 얼마나 움직였나)을 나란히.
+    거시 → 금융 '⑥ 거시경제 · 유튜브 장표' 화면(주제별), 같은 지표의 orchestra 최신 값과 영상 날 값(그 뒤 얼마나 움직였나)을 나란히.
     섹터·종목 → 그 티커의 심층 분석(직접), 또는 같은 GICS 섹터의 심층 분석 회사(같은 섹터) — ⑤ 화면 '유튜브 장표' 칸과 dossier_facts(MCP).
  장표는 남의 저작물이다 — 개인 공부용으로 이 노트북에만 두고, 화면에 출처(영상·시각) 링크를 늘 붙인다.
 """
@@ -582,7 +582,7 @@ def listing(scope: Optional[str] = None, ticker: Optional[str] = None, sector: O
 
 
 def for_dossier(ticker: str, limit: int = 30) -> dict:
-    """⑤ 심층 분석 칸: 이 회사가 나오는 장표(직접) + 같은 섹터 장표. 거시 장표 중 이 회사에 닿는다고 Gemini 가 이은 것도 직접에."""
+    """⑧ 심층 분석 칸: 이 회사가 나오는 장표(직접) + 같은 섹터 장표. 거시 장표 중 이 회사에 닿는다고 Gemini 가 이은 것도 직접에."""
     from app.modules.finance.store import norm_ticker
     tk = norm_ticker(ticker)
     dz = _dossier_map()

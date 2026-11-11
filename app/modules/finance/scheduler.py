@@ -4,6 +4,8 @@
 (노트북이 새벽에 꺼져 있었으면 켜진 뒤 첫 확인 때). 미국 주요 지수 종가는 3시간마다 따로 확인한다
 (미국 장이 끝나고 FRED·토스에 종가가 올라오는 시각이 날마다 조금씩 달라서) — 이때 지수 캔들(ETF 일봉)과
 내 계좌(토스증권 보유 종목)도 함께 새로 받는다(v20). 끄기: .env ORCHESTRA_FIN_AUTO=0
+v44 아침 흐름: 7시 뒤 호재·악재 정리(news) → 8시 뒤 섹터 내러티브 살피기(narrative) → 9시 아침 신문(paper).
+  셋은 같은 무료 LLM 을 쓰므로 겹치지 않게 차례로 돌고(narrative.due·paper.due 가 앞의 것이 도는 동안 기다림), 9시에는 정각에 맞춰 깬다(_wait).
 화면의 [새로 받기]도 같은 run() 을 뒤에서 돌린다 (한 번에 하나만).
 """
 import os
@@ -11,7 +13,7 @@ import threading
 from datetime import datetime
 from typing import Optional
 
-from app.modules.finance import collect, corr_daily, markets, news, optimizer, portfolio, store
+from app.modules.finance import collect, corr_daily, markets, narrative, news, optimizer, paper, portfolio, store
 
 state = {"enabled": False, "running": None, "last_result": None, "last_error": None}
 _lock = threading.Lock()
@@ -127,7 +129,27 @@ def _loop() -> None:
                 news.run_background()
         except Exception as e:
             state["last_error"] = f"호재·악재: {type(e).__name__}: {e}"
-        _stop.wait(30 * 60)
+        try:   # v44: 섹터 내러티브 — 아침 8시·저녁 8시 뒤 한 번씩 (호재·악재 정리가 도는 동안은 기다림)
+            if narrative.due():
+                narrative.run_background()
+        except Exception as e:
+            state["last_error"] = f"내러티브: {type(e).__name__}: {e}"
+        try:   # v44: 아침 신문 — 9시 (위 둘이 돌고 있으면 끝나기를 45분까지 기다림)
+            if paper.due():
+                paper.run_background()
+        except Exception as e:
+            state["last_error"] = f"아침 신문: {type(e).__name__}: {e}"
+        _stop.wait(_wait())
+
+
+def _wait() -> float:
+    """다음 확인까지 쉬는 초. 보통 30분. 아침 신문 9시에는 정각에 맞춰 깨고, 앞의 모으기가 돌고 있어 차례를 기다릴 때는 2분마다 본다."""
+    try:
+        if news.STATE["running"] or narrative.STATE["running"] or paper.waiting():
+            return 120
+        return max(30, min(30 * 60, paper.seconds_to_next()))
+    except Exception:   # noqa: BLE001
+        return 30 * 60
 
 
 def start() -> None:

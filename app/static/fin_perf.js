@@ -1,4 +1,4 @@
-// 금융 ① 기간 성과 (v42, 병철 요청 2026-11-04 '10.15 매입금액 기준으로 포트폴리오를 어떻게 수정했는지, 실현손익, 내 기간 수익률 vs 지수').
+// 금융 ② 기간 성과 (v42, 병철 요청 2026-11-04 '10.15 매입금액 기준으로 포트폴리오를 어떻게 수정했는지, 실현손익, 내 기간 수익률 vs 지수').
 // GET /api/finance/portfolio/perf?base=YYYY-MM-DD → 요약 카드 · 처음=100 그래프(내 계좌 시간가중 · 그대로 뒀다면 · SPY · QQQ) · 종목 변화 표 · 매매 목록.
 // <details id="pf-perf"> 를 열 때 불러옴. localStorage pf:perf = {base, open}. 추정 체결가는 칸에 직접 적으면 PUT /portfolio/perf/price.
 (() => {

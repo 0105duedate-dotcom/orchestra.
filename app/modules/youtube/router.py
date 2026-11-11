@@ -57,7 +57,7 @@ def put_budget(body: BudgetIn):
 
 @router.get("/dossier-videos/{ticker}")
 def dossier_videos(ticker: str, limit: int = Query(15, ge=1, le=40)):
-    """v41 ⑤ 심층 분석: 이 회사가 나온 영상의 요약·주장·금융 렌즈."""
+    """v41 ⑧ 심층 분석: 이 회사가 나온 영상의 요약·주장·금융 렌즈."""
     from app.modules.youtube import dossier_link
     return {"ticker": ticker.upper(), "items": dossier_link.videos(ticker, limit)}
 
