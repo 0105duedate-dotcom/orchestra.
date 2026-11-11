@@ -183,8 +183,13 @@ def db_preamble(db: dict) -> str:
     if not db.get("need"):
         return ("(orchestra: Jev 가 이번 말은 orchestra 자료 없이 답할 수 있다고 봤다 — 도구를 부르지 말고 바로 답해도 된다. "
                 "자료가 꼭 필요해 보이면 그때만 찾아본다.)\n\n")
+    # v46: 최신 정보가 필요한 말 — 기억(학습 시점)만으로 답하지 않게
+    head = ("(orchestra: Jev 가 이번 말은 최신 정보(뉴스·최근 사건·지금 시세)가 필요하다고 봤다 — 기억만으로 단정하지 말고 "
+            "WebSearch 로 먼저 확인한 뒤, 확인한 날짜와 출처를 밝혀 답한다.)\n\n") if db.get("web") else ""
+    if db.get("web") and not db.get("areas"):
+        return head
     from app.modules.chat import digest
-    return digest.build(db.get("areas") or None) + "\n\n---\n"
+    return head + digest.build(db.get("areas") or None) + "\n\n---\n"
 
 
 def start_failover(tid: int, turn_id: int, nxt: dict, handoff: Optional[dict] = None) -> int:

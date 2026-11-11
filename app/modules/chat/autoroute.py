@@ -57,6 +57,12 @@ DEFAULT = {
     "db_min": 0.5,          # v22: Jev 가 'orchestra 자료가 필요하다'고 볼 확률이 이 이상이면 도구 + 압축본, 아니면 도구 없이 바로 답
     "effort_cap": "high",   # 2026-10-14: 자동 고르기가 넘지 않을 노력 정도 (max 는 병철이 모델을 콕 집을 때만)
     "area_min": 0.5,        # 분야(기억·금융·레퍼런스·문제·판단)마다 이 이상이면 그 분야 압축본을 붙임
+    # v46 (병철 '모델을 제대로 고르지 못한다' 2026-11-12)
+    "fresh_min": 0.5,       # 최신 정보(뉴스·최근 사건·지금 시세)가 필요할 확률이 이 이상이면 웹 검색이 되는 Claude + '먼저 검색' 표시
+    "follow_min": 0.6,      # 앞 부탁을 잇는 말('다시 시도해봐'·'진행해'·'3')일 확률이 이 이상이면 앞 수준·자료 범위를 이어받음
+    "follow_hours": 24,     # 이어받기는 앞 말이 이 시간 안일 때만
+    "sticky_margin": 0.3,   # 한 칸 아래로 내려가는 점수가 경계에서 이만큼 안쪽이면 앞 모델 유지(모델이 바뀌면 세션·캐시를 새로 시작)
+    "sticky_minutes": 30,   # 모델 유지는 앞 말이 이 분 안일 때만
 }
 _OLD_TARGET = {"free": "free", "haiku": "claude:haiku", "sonnet": "claude:sonnet", "opus": "claude:opus"}
 
@@ -187,6 +193,15 @@ def _questions(c: dict) -> tuple[dict, dict[str, str]]:
     for k, d in digest.AREA_JEV.items():
         q[f"area_{k}"] = jev.noul(f"Would answering well need this part of the user's stored data — {d}?",
                                   "Yes — this stored data is relevant to the request.", "No — not relevant.")
+    q["fresh"] = jev.noul("Does a correct answer depend on recent or current information that an AI model cannot know from its training — "
+                          "news, a recent event, product launch or earnings release, today's or recent prices and market moves, "
+                          "or words like 'latest', 'now', 'current', 'this week'?",
+                          "Yes — it must be checked on the web or in up-to-date data before answering.",
+                          "No — timeless knowledge, reasoning or writing is enough.")
+    q["follow"] = jev.noul("Is the request only a short continuation of the previous turn — e.g. 'try again', 'go ahead', 'continue', "
+                           "a bare choice like '3' or 'yes' — so that the real task is the one in previous_request / recent_conversation?",
+                           "Yes — it continues or repeats the previous task.",
+                           "No — it is a new, self-contained request.")
     opts: dict[str, str] = {}
     if c.get("honor_requests", True):
         opts = _ask_options(c)
@@ -268,6 +283,23 @@ def _resolve(target: str, c: dict) -> Optional[tuple[str, Optional[str], str]]:
     return key, None, lab
 
 
+def _prev(tid: int) -> Optional[dict]:
+    """이 대화의 바로 앞 병철 말이 자동 고르기였으면 그 결정(meta.route)과 몇 분 전인지. 아니면 None (v46)."""
+    from datetime import datetime
+    for m in reversed(store.messages(tid, 0, limit=5000)):
+        if m["role"] != "user":
+            continue
+        r = (m.get("meta") or {}).get("route") or {}
+        if not r or r.get("fallback") or not isinstance(r.get("level_index"), int):
+            return None
+        try:
+            age = (datetime.now() - datetime.strptime(str(m["created_at"])[:19], "%Y-%m-%d %H:%M:%S")).total_seconds() / 60
+        except (TypeError, ValueError, KeyError):
+            return None
+        return {"route": r, "age_min": age, "text": m["body"] or ""}
+    return None
+
+
 def _context(tid: int) -> str:
     rows = store.recent_messages(tid, 4)
     return "\n".join(f"{r['role']}: {r['body'][:400]}" for r in rows)[-1500:]
@@ -281,8 +313,12 @@ def decide(tid: int, text: str) -> dict:
     levels, efforts = c["levels"], c["efforts"]
     out: dict[str, Any] = {"fallback": False, "cost_usd": 0.0, "requested": None}
     q, opts = _questions(c)
+    prev = _prev(tid)
+    state = {"request": text[:6000], "recent_conversation": _context(tid)}
+    if prev:
+        state["previous_request"] = prev["text"][:1500]
     try:
-        res = jev.decide({"request": text[:6000], "recent_conversation": _context(tid)}, q, model=c.get("jev_model"))
+        res = jev.decide(state, q, model=c.get("jev_model"))
     except (jev.JevError, P.ProviderError) as e:
         t = store.get_thread(tid)
         return {"key": M.CLAUDE_KEY, "claude_model": t.get("model") or "", "effort": None, "fallback": True, "cost_usd": 0.0, "requested": None,
@@ -293,8 +329,34 @@ def decide(tid: int, text: str) -> dict:
     tools_p = jev.p_yes(A.get("tools")) or 0.0
     idx = _index(lv_s, len(levels), [lv.get("below") for lv in levels])
     eidx = _index(ef_s, len(efforts))
-    effort = efforts[eidx]["name"]
     why = [f"수준 {levels[idx]['name']}" + (f"({lv_s:.1f})" if lv_s is not None else "")]
+    # v46: 대화의 흐름 — ① 앞 부탁을 잇는 말이면 그 말만 보고 매기지 않고 앞 수준·노력·자료 범위를 이어받는다
+    #                    ② 점수가 경계 바로 아래라 한 칸 내려갈 뿐이면 앞 모델을 그대로 둔다 (모델이 바뀌면 세션을 새로 시작해 앞 대화가 요약으로 줄어듦)
+    fresh_p = jev.p_yes(A.get("fresh")) or 0.0
+    follow_p = jev.p_yes(A.get("follow")) or 0.0
+    pr = (prev or {}).get("route") or {}
+    prdb = pr.get("db") or {}
+    followed = False
+    if prev:
+        pidx = min(pr["level_index"], len(levels) - 1)
+        age = prev["age_min"]
+        if (follow_p >= float(c.get("follow_min", 0.6)) or (len(text.strip()) <= 8 and follow_p >= 0.3)) \
+                and age <= float(c.get("follow_hours", 24)) * 60:
+            followed = True
+            if pidx > idx:
+                idx = pidx
+            why = [f"앞 부탁을 잇는 말 → 수준 {levels[idx]['name']} 그대로"]
+            if pr.get("effort") in [e["name"] for e in efforts]:
+                eidx = max(eidx, [e["name"] for e in efforts].index(pr["effort"]))
+        elif pidx == idx + 1 and age <= float(c.get("sticky_minutes", 30)) and lv_s is not None:
+            edge = levels[idx].get("below")
+            edge = float(edge) if edge is not None else pidx - 0.5
+            if lv_s >= edge - float(c.get("sticky_margin", 0.3)):
+                idx = pidx
+                why = [f"수준 {levels[idx]['name']}({lv_s:.1f}, 경계 근처라 앞 모델 유지)"]
+    web = fresh_p >= float(c.get("fresh_min", 0.5)) or (followed and bool(prdb.get("web")))
+    effort = efforts[eidx]["name"]
+    out.update(follow=round(follow_p, 2), followed=followed)
     out.update(level=round(lv_s, 2) if lv_s is not None else None, level_index=idx, level_label=levels[idx]["name"], levels_n=len(levels),
                effort_score=round(ef_s, 2) if ef_s is not None else None, code=round(code_p, 2), tools=round(tools_p, 2), cost_usd=res["cost_usd"])
 
@@ -315,6 +377,10 @@ def decide(tid: int, text: str) -> dict:
             j = next((i for i, lv in enumerate(levels) if lv["target"] == cm), None)
             target = levels[j]["target"] if j is not None and j > idx else cm
             why.append("코드를 고쳐야 해 Claude")
+        # v46: 무료 모델은 웹 검색 도구가 없다 — 최신 정보가 필요하면 검색이 되는 Claude 의 가장 낮은 칸으로
+        if web and kind_of(target) != "claude" and "claude" in c["allow"]:
+            target = next((lv["target"] for lv in levels if kind_of(lv["target"]) == "claude"), "claude:haiku")
+            why.append("최신 정보는 웹 검색이 되는 Claude 로")
     # 쓸 수 없으면(무료 모델 없음·허용 밖) 위 칸으로 올라가 보고, 위에 없으면 아래 칸으로
     tried = [target]
     got = _resolve(target, c)
@@ -339,12 +405,21 @@ def decide(tid: int, text: str) -> dict:
     # v22: orchestra 자료를 볼까 — tools 확률(전체) + 분야별 확률. 필요 없으면 도구 없이 가볍게 답
     from app.modules.chat import digest
     area_p = {k: round(jev.p_yes(A.get(f"area_{k}")) or 0.0, 2) for k in digest.AREAS}
-    need = tools_p >= float(c.get("db_min", 0.5)) or any(p >= 0.8 for p in area_p.values()) or code_p >= 0.6
+    need_db = tools_p >= float(c.get("db_min", 0.5)) or any(p >= 0.8 for p in area_p.values()) or code_p >= 0.6
+    if followed and prdb.get("need") and prdb.get("areas"):   # 잇는 말은 앞 말의 자료 범위도 이어받음
+        need_db = True
+    need = need_db or web      # v46: 최신 정보가 필요하면 '도구 없이 바로 답'으로 보내지 않는다(웹 검색을 해야 함)
     areas = [k for k, p in sorted(area_p.items(), key=lambda kv: -kv[1]) if p >= float(c.get("area_min", 0.5))] if need else []
-    if need and not areas:
+    if followed and prdb.get("need"):
+        areas += [a for a in (prdb.get("areas") or []) if a in digest.AREAS and a not in areas]
+    if need_db and not areas:
         areas = [max(area_p, key=area_p.get)] if area_p else []
-    out["db"] = {"need": need, "p": round(tools_p, 2), "areas": areas, "area_p": area_p}
-    why.append("자료: " + ("·".join(digest.AREAS[a] for a in areas) + " 압축본 + 도구" if need else "안 봄(바로 답)"))
+    out["db"] = {"need": need, "p": round(tools_p, 2), "areas": areas, "area_p": area_p, "web": web, "fresh": round(fresh_p, 2)}
+    if not need:
+        why.append("자료: 안 봄(바로 답)")
+    else:
+        why.append("자료: " + " + ".join(([("·".join(digest.AREAS[a] for a in areas) + " 압축본 + 도구")] if areas else [])
+                                       + (["웹 검색(최신 정보)"] if web else [])))
     # 토큰 절약(2026-10-14): 자동으로는 노력을 effort_cap(기본 high)보다 높이지 않는다 — 'max' 는 생각 토큰이 몇 배.
     # 병철이 모델을 콕 집어 부탁한 경우(requested)는 Jev 가 고른 그대로.
     cap = c.get("effort_cap") or "high"

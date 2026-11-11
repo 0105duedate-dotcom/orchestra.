@@ -104,3 +104,13 @@
   → tools\claude_token.bat(claude setup-token, 1년 열쇠) + tools\save_claude_token.py(.env CLAUDE_CODE_OAUTH_TOKEN 에 넣음, 화면에 안 보임).
   engine.oauth_token() 이 .env 를 매번 읽어 _env 에 CLAUDE_CODE_OAUTH_TOKEN 으로 넘김(서버 다시 켤 필요 없음). 없으면 예전처럼 공유 로그인.
   friendly_error: 전용 열쇠가 있으면 '열쇠 만료 → claude_token.bat 다시', 없으면 claude_token.bat 권함(+원래 오류 문구). status 에 own_token.
+- v46(2026-11-12 병철 'Jev 가 모델을 제대로 고르지 못한다'): 기록(병철 말 meta.route 34건)을 보니 Jev 점수 자체보다 점수를 쓰는 규칙에 구멍이 셋.
+  ① 최신 정보: tools 질문이 '저장된 자료'만 물어, 최근 사건·시세 질문(#444 앤트로픽 오피스 → MS 해자)이 '안 봄(바로 답)'으로 가 Claude 가 검색 없이 기억으로 답함.
+     → Jev 질문 fresh(noul) 추가. fresh ≥ fresh_min(0.5) 이면 route.db.web=True·need=True, dispatch.db_preamble 이 'WebSearch 로 먼저 확인' 한 줄을 붙임
+       (분야 압축본이 없으면 그 줄만). 무료 모델은 검색 도구가 없으므로 칸이 free 여도 Claude 의 가장 낮은 칸으로.
+  ② 잇는 말: '다시 시도해봐'·'진행해'·'3' 을 그 말만 보고 매겨 같은 일인데 Opus → Haiku 로 내려감(#413 → #426).
+     → Jev 질문 follow(noul) + state.previous_request. follow ≥ follow_min(0.6)(8자 이하면 0.3) 이고 앞 말이 follow_hours(24) 안이면
+       autoroute._prev 의 앞 결정에서 수준(더 높은 쪽)·노력·자료 범위(areas·web)를 이어받음. route.followed.
+  ③ 모델 흔들림: 반올림 경계(1.5·2.5) 근처에서 말마다 모델이 바뀌고, 바뀔 때마다 engine.maybe_new_session 이 세션을 새로 시작(앞 대화가 요약으로 줄고 캐시도 버림).
+     → 한 칸 내려가는 점수가 경계에서 sticky_margin(0.3) 안쪽이고 앞 말이 sticky_minutes(30) 안이면 앞 칸 유지. 올라가는 쪽은 막지 않음.
+  문턱은 config router 에 같은 이름으로 적으면 바뀜(기본은 autoroute.DEFAULT). 화면 이유 줄에 '웹 검색(최신 정보)'·'앞 부탁을 잇는 말'·'경계 근처라 앞 모델 유지'.
