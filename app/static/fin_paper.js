@@ -31,10 +31,11 @@
 
   // ---- 직접 그리는 장표 (SVG) — orchestra 가 가진 숫자만
   function svgBars(f) {
-    const S = f.series || [], W = 520, rowH = 26, L = 150, R = 64, H = S.length * rowH + 14;
+    const S = f.series || [], W = 520, rowH = 26, L = 150, H = S.length * rowH + 14;
     const max = Math.max(0.5, ...S.map(s => Math.abs(s.value ?? 0)));
-    const neg = S.some(s => s.value < 0), pos = S.some(s => s.value > 0);
-    const x0 = L + (neg ? (pos ? (W - L - R) / 2 : (W - L - R)) : 0), span = (neg && pos ? (W - L - R) / 2 : (W - L - R));
+    const neg = S.some(s => s.value < 0), pos = S.some(s => s.value > 0), VAL = 62;   // 막대 끝에 값을 적을 자리(VAL)를 양쪽에 남김
+    const left = L + (neg ? VAL : 0), right = W - (pos ? VAL : 8);
+    const span = (right - left) / (neg && pos ? 2 : 1), x0 = neg ? left + span : left;
     return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(f.title)}" class="ppsvg">
       <line x1="${x0}" y1="4" x2="${x0}" y2="${H - 6}" class="axis"/>
       ${S.map((s, i) => { const w = Math.abs(s.value ?? 0) / max * span, y = 8 + i * rowH, up = s.value >= 0;
@@ -44,16 +45,18 @@
     </svg>`;
   }
   function svgLines(f) {
-    const S = f.series || [], W = 520, H = 220, P = { l: 38, r: 74, t: 10, b: 20 };
+    const S = f.series || [], W = 560, H = 230, P = { l: 38, r: 128, t: 10, b: 20 };
     const all = S.flatMap(s => s.values), lo = Math.min(...all), hi = Math.max(...all), pad = (hi - lo) * 0.08 || 1;
     const n = Math.max(...S.map(s => s.values.length));
     const X = (i) => P.l + i / (n - 1) * (W - P.l - P.r), Y = (v) => P.t + (hi + pad - v) / (hi - lo + 2 * pad) * (H - P.t - P.b);
     const ticks = [lo, (lo + hi) / 2, hi];
+    const ly = S.map(s => Y(s.values.at(-1)) + 4);   // 끝값 이름표 — 서로 겹치면 위아래로 벌림
+    if (ly.length === 2 && Math.abs(ly[0] - ly[1]) < 14) { const mid = (ly[0] + ly[1]) / 2, up = ly[0] <= ly[1] ? 0 : 1; ly[up] = mid - 7; ly[1 - up] = mid + 7; }
     return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(f.title)}" class="ppsvg">
       ${ticks.map(t => `<line x1="${P.l}" x2="${W - P.r}" y1="${Y(t)}" y2="${Y(t)}" class="grid"/><text x="${P.l - 5}" y="${Y(t) + 4}" text-anchor="end" class="tick">${t.toFixed(0)}</text>`).join("")}
       ${lo < 100 && hi > 100 ? `<line x1="${P.l}" x2="${W - P.r}" y1="${Y(100)}" y2="${Y(100)}" class="axis"/>` : ""}
       ${S.map((s, k) => `<polyline points="${s.values.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(" ")}" class="ln ln${k}"/>
-        <text x="${W - P.r + 5}" y="${Y(s.values.at(-1)) + 4 + (k ? 0 : 0)}" class="lab ln${k}t">${esc(s.label)} ${s.values.at(-1).toFixed(1)}</text>`).join("")}
+        <text x="${W - P.r + 6}" y="${ly[k]}" class="lab ln${k}t">${esc(s.label)} ${s.values.at(-1).toFixed(1)}</text>`).join("")}
       <text x="${P.l}" y="${H - 4}" class="tick">60거래일 전</text><text x="${W - P.r}" y="${H - 4}" text-anchor="end" class="tick">${esc(md(S[0]?.last) || "최근")}</text>
     </svg>`;
   }
@@ -207,20 +210,20 @@
     const M = D.macro || {};
     const lead = S?.lead
       ? `<h2 class="pphead">${esc(S.headline || "오늘의 머리기사")}</h2>${S.one_line ? `<p class="ppdeck">${esc(S.one_line)}</p>` : ""}
-         <div class="pplead">${at.lead ? figure(at.lead.f, at.lead.caption, "lead") : ""}<div class="ppcols drop">${paras(S.lead)}</div></div>
+         <div class="pplead">${at.lead ? figure(at.lead.f, at.lead.caption, "lead") : ""}<div class="${at.lead ? "ppwrap" : "ppcols"} drop">${paras(S.lead)}</div></div>
          <p class="ppby">orchestra 편집부${P.model ? ` · 기사 ${esc(P.model)}` : ""} · ${esc(hm(P.cutoff))} 마감</p>`
       : `<h2 class="pphead">${esc(md(D.since))} ~ ${esc(md(D.cutoff))} 사이 — 새 호재 ${C.good ?? 0} · 새 악재 ${C.bad ?? 0} · 핵심 ${C.key ?? 0}</h2>
          <p class="ppdeck">기사는 아직 쓰지 못했습니다(무료 LLM 이 막힘). 아래는 모은 재료와 사전 정리본 그대로입니다 — 45분 뒤부터 자동으로 다시 씁니다.</p>
          ${at.lead ? figure(at.lead.f, at.lead.caption, "lead") : ""}`;
     const ws = wallstreet(D, S, at.wallstreet), bc = broadcast(D, S, at.broadcast), vo = voices(D);
     $("pp-paper").innerHTML = `<div class="panel paper">
-      <header class="ppmast">
+      <div class="ppmast">
         <div class="ppmeta"><span>제 ${P.edition} 호</span><span>${esc(longDay(P.day))}</span><span>${esc(hm(P.cutoff))} 마감</span></div>
         <div class="ppname"><div class="ppear left"><span class="k">오늘 한 줄</span><span>${esc(S?.one_line || `새 호재 ${C.good ?? 0} · 새 악재 ${C.bad ?? 0} · 핵심 ${C.key ?? 0}`)}</span></div>
           <h1>오케스트라 조간</h1>${accountBox(D)}</div>
         <div class="ppmeta sub"><span>${esc(hm(D.since))} 뒤부터 ${esc(hm(P.cutoff))} 까지 모인 소식</span>
           <span>호재 ${C.good ?? 0} · 악재 ${C.bad ?? 0} · 재탕으로 뺀 것 ${C.repeat ?? 0} · 내러티브 ${C.narratives ?? 0} · 사전 정리본 ${C.briefings ?? 0}/3 · 전문가 발언 ${C.voices ?? 0} · 영상 ${C.videos ?? 0} · 장표 사진 ${C.pictures ?? 0}</span></div>
-      </header>
+      </div>
       ${board(D)}
       <div class="ppfront">
         <section class="pptop">${lead}</section>
@@ -230,7 +233,7 @@
         </aside>
       </div>
       ${P.error && isToday ? `<p class="error">${esc(P.error)}</p>` : ""}
-      ${ws || bc || vo ? `<h3 class="ppsect"><span>밤사이 · 아침</span></h3><div class="pptri">${ws}${vo}${bc}</div>` : ""}
+      ${ws || bc || vo ? `<h3 class="ppsect"><span>밤사이 · 아침</span></h3><div class="ppgrid2 pppair">${ws}${bc}</div>${vo}` : ""}
       ${preStatus(D, isToday)}
       <h3 class="ppsect"><span>기업</span></h3>
       ${at.companies ? figure(at.companies.f, at.companies.caption, "wide") : ""}

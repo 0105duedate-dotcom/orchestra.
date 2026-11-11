@@ -76,12 +76,13 @@
 .ppcols { columns: 2 260px; column-gap: 26px; column-rule: 1px solid var(--line); }
 .pplead p, .ppbody p { font-family: var(--serif); font-size: 15.5px; line-height: 1.9; margin: 0 0 9px; text-align: justify; word-break: keep-all; }
 .ppbody p { font-size: 14px; line-height: 1.82; }
-.ppcols.drop p:first-child::first-letter { font-size: 3.1em; float: left; line-height: .92; padding: 5px 7px 0 0; font-weight: 800; }
+.drop p:first-child::first-letter { font-size: 3.1em; float: left; line-height: .92; padding: 5px 7px 0 0; font-weight: 800; }
 .ppby { font-size: 10.5px; color: var(--muted); margin: 8px 0 0; letter-spacing: .03em; }
 /* 사진 (장표) */
 .ppfig { margin: 0 0 12px; break-inside: avoid; }
 .ppfig img { display: block; width: 100%; height: auto; border: 1px solid var(--line); background: var(--sunk); }
-.ppfig.lead { margin-bottom: 14px; }
+.ppfig.lead { float: right; width: 56%; margin: 4px 0 10px 24px; }
+.pplead::after { content: ""; display: block; clear: both; }
 .ppfig.inart { margin: 4px 0 10px; }
 .ppfig.wide { max-width: 640px; margin: 0 auto 14px; }
 .ppfig.own { border: 1px solid var(--line); padding: 8px 10px 6px; background: color-mix(in srgb, var(--card) 70%, transparent); }
@@ -117,8 +118,7 @@
 .ppgrid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 52px; position: relative; }
 .ppgrid2 > .ppart { border-bottom: 1px solid var(--line); margin-bottom: 14px; position: relative; }
 .ppgrid2 > .ppart:nth-child(odd)::after { content: ""; position: absolute; top: 0; bottom: 12px; right: -26px; border-right: 1px solid var(--line); }
-.pptri { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1.25fr); gap: 0 26px; }
-.pptri > * + * { border-left: 1px solid var(--line); padding-left: 26px; }
+.pppair > .ppart { border-bottom: none; }
 .ppetfs .ppart { padding-bottom: 2px; } .ppetfs .ppkick { border-bottom: none; }
 .ppkey, .ppmore ul, .ppmini, .ppnarr, .ppwatch, .ppvoices { list-style: none; margin: 6px 0 0; padding: 0; }
 .ppkey li { padding: 6px 0 6px 10px; border-left: 3px solid var(--line); margin-bottom: 6px; font-size: 13px; line-height: 1.55; }
@@ -134,11 +134,13 @@
 .ppwatch li::before { content: "□"; position: absolute; left: 0; color: var(--muted); font-size: 11px; top: 7px; }
 .ppnarr li { padding: 7px 0; border-top: 1px dashed var(--line); font-size: 12.5px; line-height: 1.6; }
 /* 말말말 */
-.ppvoices li { padding: 8px 0 9px; border-bottom: 1px dashed var(--line); }
+.ppvoices { columns: 3 230px; column-gap: 26px; column-rule: 1px solid var(--line); }
+.ppvoices li { padding: 8px 0 9px; border-bottom: 1px dashed var(--line); break-inside: avoid; }
 .ppvoices li:last-child { border-bottom: none; }
 .ppvoices .who { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; font-size: 12.5px; }
+.ppvoices .who b { white-space: nowrap; }
 .ppvoices .who span { color: var(--muted); font-size: 11px; }
-.ppvoices .stance { margin-left: auto; font-style: normal; font-size: 10.5px; font-weight: 700; border: 1px solid currentColor; padding: 0 6px; border-radius: 2px; color: var(--muted); }
+.ppvoices .stance { margin-left: auto; white-space: nowrap; font-style: normal; font-size: 10.5px; font-weight: 700; border: 1px solid currentColor; padding: 0 6px; border-radius: 2px; color: var(--muted); }
 .ppvoices .stance.g { color: var(--clay); } .ppvoices .stance.b { color: var(--indigo); } .ppvoices .stance.m { color: var(--gold); }
 .ppvoices blockquote { margin: 4px 0 3px; padding: 0 0 0 12px; border-left: 2px solid var(--ink); font-family: var(--serif); font-size: 13.5px; line-height: 1.7; word-break: keep-all; }
 /* 시세표 */
@@ -147,13 +149,11 @@
 .ppquotes td { padding: 4px 8px; border-bottom: 1px dotted var(--line); white-space: nowrap; }
 .ppquotes .n { text-align: right; }
 .ppfoot { margin-top: 16px; padding-top: 10px; border-top: 4px double var(--ink); line-height: 1.6; }
-@media (max-width: 1000px) {
-  .pptri { grid-template-columns: 1fr; } .pptri > * + * { border-left: none; padding-left: 0; border-top: 1px solid var(--line); padding-top: 12px; }
-}
 @media (max-width: 900px) {
   .paper { padding: 14px 14px 12px; }
   .ppname { grid-template-columns: 1fr; } .ppname h1 { font-size: 32px; order: -1; } .ppear, .ppear.left { justify-self: stretch; max-width: none; }
   .pphead { font-size: 25px; }
+  .ppfig.lead { float: none; width: auto; margin: 0 0 12px; }
   .ppfront, .ppgrid2 { grid-template-columns: 1fr; }
   .ppgrid2 > .ppart:nth-child(odd)::after { display: none; }
   .pprail { border-left: none; padding-left: 0; }

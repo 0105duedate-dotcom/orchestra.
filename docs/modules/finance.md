@@ -303,6 +303,31 @@
     옛 번호 → 새 번호: ①포트폴리오→② · ②섹터→④ · ③실적→⑦ · ④호재·악재→③ · ⑤심층→⑧ · ⑥판단→⑨ · ⑦유튜브→⑩ · ⑧거시→⑥.
     **이 문서의 v43 까지 글에 나오는 번호는 옛 번호**(위 표로 읽는다). 코드 주석·화면 글·MCP 도구 설명의 '지금 화면' 번호는 새 번호로 고쳤고,
     없어진 화면의 이름표(옛 ④ 기업 관계 그래프, 옛 ⑦ 포트폴리오 구성기)는 그대로 둠. 화면을 더하거나 옮기면 index.html #f-views 와 이 표를 함께 고친다.
+  - 조간 신문 v45(병철 2026-11-11 '① 내 계좌는 거래일 종가 기준 ② 상단 지표는 전부 지난 거래일 종가 ③ 실제 신문과 유사하게, 사진도 — 금융데이터·통계 장표만, 인물만 나온 것은 금지
+    ④ 9시에 내는 이유 = 그 전에 한국 방송·유튜브의 미국 시장 정리·전문가 초빙 방송과 밤사이 미국 전문가 코멘트를 확인하려는 것 — 신문 전에 유튜브·매체 정리본을 다른 LLM 들이 미리 처리'):
+    종가판 closes.py: 기준일 ref_us(끝난 지난 미국 정규장 — SPY 일봉 · perf.close_kst) · ref_kr(끝난 지난 한국 장 15:30). board() = 미국 지수(store.index_quotes, ETF 로 이은 추정은 '추정' 표시)
+      · 코스피·코스닥·원/달러(토스 일봉, 장중 봉 뺌) · 미국채 2년·10년·금리차(미 재무부 일별 수익률 곡선 CSV — FRED 는 하루 늦음) · VIX ^VIX · 필라델피아 반도체 ^SOX · 달러 인덱스 DX-Y.NYB
+      · WTI CL=F · 브렌트 BZ=F · 금 GC=F (Yahoo 일봉 chart API — 선물은 '(선물)'이라고 이름에 적음, 달러는 FRED 넓은 범위 지수가 아니라 ICE 달러 인덱스). 재무부·Yahoo 가 막히면 markets 의 FRED·토스 값으로 대신하고
+      날짜가 기준일보다 오래면 late=True(화면 † 와 '○일 종가', LLM 재료에 '기준일보다 오래된 값'). account(sessions) = 계좌 기록의 수량 × 종목 일봉 지난 거래일 종가 →
+      하루 등락률 Σ수량×(종가−전 종가)/Σ수량×전 종가 · 매수가 대비 Σ수량×종가/Σ수량×평균 매수가−1(통화 기준, 환율 변동 제외) · 종목별 종가·등락·매수가 대비·비중. 금액·수량은 내보내지 않음.
+      수량은 계좌를 마지막으로 읽은 때 것(장 마감 뒤 매매가 있으면 어긋남). paper._companies 가 일봉을 먼저 받고(fetch=True) 이 값을 씀 — 예전 호(basis 없음)는 화면이 '기록 시각'으로 보여 줌.
+    아침 사전 정리 briefing.py · 표 fin_briefing(day × kind): us_wrap 밤사이 미국 시장(뉴욕 증시 마감 기사 + 종가판 숫자 → headline·summary·drivers·movers, 먼저 쓸 통로 gemma)
+      · experts 미국 전문가 코멘트(전략가·애널리스트·연준 인사 발언 기사 → voices[who·org·said·stance 낙관/신중/비관/중립·topic·n]·summary, mistral)
+      · kr_morning 한국 아침 방송·매체(어제 15시 뒤 끝난 금융 유튜브 요약 yt_notes + 한국 아침 시황 기사 → headline·summary·points[who·what·n]·kr_watch·split, openrouter).
+      자료 = Google 뉴스 RSS(QUERIES, when:1d, 제목·요약만, 미국 것은 지난 미국 장 마감 3시간 전 뒤 것) 40건까지. textllm.text_llm(prefer=…) — 그 통로가 쉬면 나머지 순서로(누가 썼는지 model 칸).
+      검사 _shape: 근거 번호 n 이 있어야 하고, 발언·points 는 who/org 의 낱말이 그 자료 글(제목·요약·채널·출연자)에 실제로 있어야 함(_named — 지어낸 발언 버림), 사라·팔라 문구 버림.
+      언제: us_wrap·experts 8:15, kr_morning 8:40(오늘 4시 뒤 들어온 금융 영상이 아직 요약 중이면 9:10 까지 기다림). 호재·악재·내러티브가 도는 동안은 기다림. 못 쓴 갈래 10분 뒤 다시(4번).
+      paper.due 는 briefing.waiting() 이면 기다림(WAIT_MIN 45분까지). scheduler 는 7~10시에 5분마다 확인. 유튜브: channels.due 가 5~9시에 금융·자동 채널을 20분마다 확인(MORNING).
+      API GET /briefing?day · POST /briefing/run?force. 화면 [사전 정리 다시].
+    신문 재료에 briefing(정리본) · figures(그림) 추가. 기사 story 에 wallstreet{title,body} · broadcast{title,body} · figures[{id, place, caption}] 추가(place = lead·wallstreet·macro·broadcast·company:종목·sector:ETF, 목록에 있는 id 만).
+    그림 figures(): ① own — orchestra 숫자로 직접 그리는 장표(own:moves 내 종목 지난 거래일 등락 막대 · own:index S&P 500·나스닥 60거래일 선 · own:sectors 섹터 ETF 20거래일 막대, 화면이 SVG 로 그림)
+      ② yt — yt_charts '완료' 중 chart_type 이 슬라이드 글·기타·지도가 아닌 것(최근 3일, 내 종목이 나온 것 먼저) ③ macro — macro_items 의 공식 기관 그림(최근 7일).
+      ②③은 싣기 전에 _pic_ok 가 Gemini 로 한 장씩 봄(is_chart 이고 person 이 아니어야 — 구석의 작은 화면 속 사람도 탈락). 결과는 fin_paper_pics(src, ref, ok, why)에 남겨 다시 묻지 않음.
+      검사를 못 하면(한도) 그 그림은 그 호에 싣지 않음. 한 호에 바깥 그림 4장까지(PIC_MAX), 새 검사 8장까지.
+    화면 fin_paper.js · fin_daily.css(신문 판형): 제호(양쪽 귀 = 오늘 한 줄 · 내 계좌 종가 기준) → 시세판(지난 거래일 종가, † = 늦은 값) → 1면 머리기사(큰 제목 · 부제 · 사진 · 첫 글자 크게) + 옆단(오늘 볼 것 · 일정)
+      → 면 '밤사이·아침'(밤사이 뉴욕 | 아침 방송가, 아래 말말말 3단) → '기업'(등락 그래픽 + 2단 기사) → '산업' → '경제' → '오늘의 장표'(남은 그림) → 시세표(종가·하루·지수 대비·매수가 대비·비중).
+      index.html 의 fin_daily.css · fin_paper.js · fin_news.js 주소에 ?v= 를 붙임(브라우저가 옛 파일을 쥐고 있어서 — 화면 파일을 고치면 이 값을 바꾼다). 신문 머리를 <header> 로 쓰면 style.css 의 header{sticky} 에 걸림 → div.
+    점검(2026-11-11 저녁, 직접 돌림): 종가판 16칸 모두 기준일(미국 11/10 · 한국 11/11) · 사전 정리 3갈래가 서로 다른 모델(gemma · groq gpt-oss · gemini)로 끝남 · 유튜브 장표 2장은 사람이 보여 탈락(싣지 않음).
   - 호재·악재 v44(병철 2026-11-11 '이미 과거에 제기된 내용이면 모으지 말고, 주가 상승에 기여했다고 평가되는 호재와 하락에 기여했다고 평가되는 악재를 핵심 호재 악재로 정리'): news.py
     재탕 거르기(두 겹): ① _save_new — 제목(_title_key 60자)이 그 종목의 최근 45일(TITLE_DAYS) 소식과 같으면 LLM 에 묻지 않고 tone '재탕' + repeat_of(SEC 공시는 제목이 틀에 박혀 있어 뺌).
       ② classify — 프롬프트에 '이미 정리한 과거 소식'(_past: 최근 30일 PAST_DAYS · 대표 기사 40개 PAST_MAX, P번호)을 주고 기사마다 old=P번호(같은 사실·주장을 다시 전함) → '재탕' + repeat_of.
