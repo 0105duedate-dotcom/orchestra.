@@ -60,6 +60,7 @@ _wait_since: Optional[datetime] = None
 
 
 def _conn():
+    news._conn().close()   # fin_news 의 v44 칸(key·key_why 등)이 먼저 있어야 한다 — 서버를 켠 뒤 호재·악재를 아직 안 열었어도
     c = get_conn()
     c.executescript(SCHEMA)
     return c
