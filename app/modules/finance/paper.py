@@ -439,9 +439,10 @@ def _brief(data: dict) -> str:
 
 
 PARTS = {   # v46.2: 한 번에 다 쓰게 하면 글이 짧아져서(머리기사 700자) 면마다 따로 쓴다 — 면마다 먼저 쓸 무료 LLM 도 다르게
-    "front": {"label": "1면 · 밤사이 뉴욕 · 시장 지도", "prefer": "gemma", "keys": ("headline", "lead", "one_line", "wallstreet", "market_map", "watch", "figures"), "max_tokens": 9000},
-    "biz": {"label": "기업면", "prefer": "mistral", "keys": ("companies",), "max_tokens": 9000},
-    "econ": {"label": "산업 · 경제 · 방송가", "prefer": "openrouter", "keys": ("sectors", "macro", "broadcast"), "max_tokens": 9000},
+    "front": {"label": "1면 · 밤사이 뉴욕 · 시장 지도", "prefer": "gemma", "keys": ("headline", "lead", "one_line", "wallstreet", "market_map", "watch", "figures"), "max_tokens": 9000,
+              "alt": "openrouter", "min_chars": 3200},   # min_chars = 이 면 글자 수가 이보다 적으면 다른 통로에 한 번 더 (gemma 는 '10~14문장'을 줘도 700자로 줄여 씀 — 2026-11-12)
+    "biz": {"label": "기업면", "prefer": "mistral", "keys": ("companies",), "max_tokens": 9000, "alt": "gemma", "min_chars": 2400},
+    "econ": {"label": "산업 · 경제 · 방송가", "prefer": "openrouter", "keys": ("sectors", "macro", "broadcast"), "max_tokens": 9000, "alt": "gemini", "min_chars": 2600},
 }
 
 
@@ -536,6 +537,20 @@ def _txt(v, n: int) -> str:
     return "" if _ADVICE.search(s) else s
 
 
+def _weight(raw: dict, keys) -> int:
+    """그 면에 쓴 글자 수 (본문만)."""
+    n = 0
+    for k in keys:
+        v = raw.get(k)
+        if isinstance(v, str):
+            n += len(v)
+        elif isinstance(v, dict):
+            n += len(str(v.get("body") or ""))
+        elif isinstance(v, list):
+            n += sum(len(str(x.get("body") or "")) if isinstance(x, dict) else 0 for x in v)
+    return n
+
+
 def write_story(data: dict, prev: Optional[dict] = None, prev_model: Optional[str] = None) -> tuple[Optional[dict], Optional[str], Optional[str]]:
     """→ (기사, 모델, 오류). v46.2: 면마다 따로(PARTS) — 1면을 못 쓰면 기사 없음, 다른 면을 못 쓰면 그 면만 재료로 나간다.
     prev = 같은 재료로 먼저 쓴 기사(못 쓴 면이 있던 것) — 이미 쓴 면은 그대로 두고 못 쓴 면만 다시 쓴다."""
@@ -546,18 +561,23 @@ def write_story(data: dict, prev: Optional[dict] = None, prev_model: Optional[st
             body.update({k: prev.get(k) for k in cfg["keys"]})   # 이미 쓴 면
             continue
         STATE["progress"] = f"기사 쓰는 중 — {cfg['label']} (무료 LLM)"
-        got, last = None, None
-        for prefer in (cfg["prefer"], None):   # 먼저 맡긴 통로가 빈 답이면 한 번 더 (순서대로)
+        got, last, got_model = None, None, None
+        for prefer in (cfg["prefer"], cfg.get("alt")):   # 먼저 맡긴 통로의 글이 비었거나 너무 짧으면 다른 통로에 한 번 더 — 더 긴 쪽을 싣는다
             try:
                 raw, use = textllm.text_llm(_prompt(data, part), max_tokens=cfg["max_tokens"], use_gemini=True, prefer=prefer)
-                if isinstance(raw, dict) and any(raw.get(k) for k in cfg["keys"]):
-                    got = raw
-                    models.append((use or {}).get("model") or "?")
-                    break
-                last = "빈 답"
-            except Exception as e:   # noqa: BLE001
+            except Exception as e:   # noqa: BLE001 — 모두 막힘: 바로 다시 불러도 같음
                 last = str(e)[:200]
-                break   # 모두 막힘 — 바로 다시 불러도 같음
+                break
+            if isinstance(raw, dict) and any(raw.get(k) for k in cfg["keys"]):
+                if got is None or _weight(raw, cfg["keys"]) > _weight(got, cfg["keys"]):
+                    got, got_model = raw, (use or {}).get("model") or "?"
+                if _weight(got, cfg["keys"]) >= cfg["min_chars"]:
+                    break
+                last = "글이 짧음"
+            else:
+                last = "빈 답"
+        if got is not None:
+            models.append(got_model)
         if got is None:
             if part == "front":
                 return None, None, f"기사를 쓰지 못했습니다(무료 LLM 이 막힘) — 재료만 실었습니다. {last or ''}"
