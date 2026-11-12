@@ -57,13 +57,19 @@ QUOTE_CHANNELS = [{"name": "CNBC Television", "id": "UCrp_UI8XtuYfpiqluWLD7Lw"},
                   {"name": "Yahoo Finance", "id": "UCEAZeUIeJs0IjQiqTCdVSIg"}]   # config finance.json "quote_channels": [{"name", "id"}] 로 바꿀 수 있음
 QUOTE_HINT = re.compile(r"\b(says?|said|warns?|sees?|expects?|calls?|predicts?|thinks?|believes?|tells?|argues?|strategist|analyst|economist|investor|CEO|CIO|"
                         r"Fed|Powell|Dimon|Buffett|interview|outlook|forecast|on why|on the)\b|[\"“‘:]", re.I)
-MARKET_HINT = re.compile(r"stock|market|S&P|Nasdaq|Dow|Wall Street|rally|sell-?off|bubble|AI|rate|inflation|Fed|econom|earnings|recession|bond|yield|tariff|invest", re.I)
-QUOTE_ARTICLES = 14
-QUOTE_VIDEOS = 8
-QUOTE_DOC_CHARS = 6500
+MARKET_HINT = re.compile(r"\b(stocks?|shares|markets?|S&P|Nasdaq|Dow|Wall Street|rally|sell-?off|bubble|rates?|inflation|Fed|econom\w*|earnings|recession|bonds?|yields?|"
+                         r"tariffs?|invest\w*|Nvidia|chips?|Treasury|CPI|jobs|GDP|oil|dollar)\b|\bAI\b", re.I)
+SKIP_HINT = re.compile(r"credit-?card|retire|mortgage|Social Security|my (husband|wife|mother|father|son|daughter)|\bI (paid|am|have|was)\b|I’m|newsletter|how to|best .* to buy|"
+                       r"horoscope|recipe|travel|flying", re.I)   # 생활·개인 재무 상담 글은 뺌
+QUOTE_ARTICLES = 12
+QUOTE_VIDEOS = 6
+QUOTE_DOC_CHARS = 4200         # 문서 하나 = LLM 한 번. 프롬프트가 5,800자 안쪽이어야 groq 도 받을 수 있다(textllm.YT_MAX_CHARS) — 통로가 많을수록 덜 막힘
+CHUNK_CHARS = 4000             # 사건: 자료 목록을 이 글자 수씩 잘라 묻는다 (같은 이유)
+BUDGET_MIN = {"events": 14, "quotes": 20}   # 갈래마다 다시 묻기를 허락하는 시간(분) — 넘으면 한 번씩만 묻고 넘어감
+RETRY_WAIT_S = 40
 QUOTE_PER_DOC = 4
 QUOTE_MAX_CHARS = 300          # 한 대목 300자까지 (원문을 통째로 옮기지 않는다)
-ROTATE = ["gemma", "mistral", "openrouter", "gemini"]   # 문서 묶음마다 먼저 쓸 통로를 돌려 가며
+ROTATE = ["groq", "gemma", "mistral", "openrouter", "gemini"]   # 문서 묶음마다 먼저 쓸 통로를 돌려 가며
 QUERIES = {
     "us_wrap": [("en", '"stock market today"'), ("en", '"Wall Street" stocks close'), ("en", "S&P 500 Nasdaq Dow closes"),
                 ("ko", "뉴욕증시 마감"), ("ko", "뉴욕증시")],
@@ -267,6 +273,43 @@ def _shape(kind: str, body: dict, items: list[dict]) -> Optional[dict]:
 
 # ---------------------------------------------------------------- v46 밤사이 사건 (묶음마다 다른 LLM)
 
+def _ask(prompt: str, prefer: str, max_tokens: int, deadline: datetime, label: str):
+    """무료 LLM 한 번 — 모두 막혔으면 RETRY_WAIT_S 초 쉬고 다시(2번까지, deadline 을 넘기면 다시 안 함). → (답 dict, use) 또는 예외."""
+    import time
+    from app.modules.youtube import textllm
+    last = None
+    for attempt in range(3):
+        try:
+            raw, use = textllm.text_llm(prompt, max_tokens=max_tokens, use_gemini=True, prefer=prefer)
+            if isinstance(raw, dict):
+                return raw, use
+            last = FinanceError("JSON 이 아닌 답")
+        except Exception as e:   # noqa: BLE001
+            last = e
+        if attempt == 2 or _kst() >= deadline:
+            break
+        STATE["progress"] = f"{label} — 무료 LLM 이 모두 쉬는 중이라 {RETRY_WAIT_S}초 뒤 다시"
+        time.sleep(RETRY_WAIT_S)
+    raise last
+
+
+def _chunks(items: list[dict]) -> list[list[tuple[int, dict]]]:
+    """자료를 번호(1부터)와 함께 CHUNK_CHARS 글자씩."""
+    out, cur, size = [], [], 0
+    for i, x in enumerate(items, 1):
+        n = len(x["title"]) + len(x.get("snippet") or "") + 40
+        if cur and size + n > CHUNK_CHARS:
+            out.append(cur); cur, size = [], 0
+        cur.append((i, x)); size += n
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _listing_numbered(pairs: list[tuple[int, dict]]) -> str:
+    return "\n".join(f"{i}. [{x.get('publisher') or '기사'} · {x.get('published') or ''}] {x['title']}" + (f" — {x['snippet'][:160]}" if x.get("snippet") else "") for i, x in pairs)
+
+
 def _group_feeds(g: dict, since: str, extra: list[dict]) -> list[dict]:
     got, seen = [], set()
     for lang, q in g["q"]:
@@ -307,15 +350,15 @@ def _direct_feeds(since: str) -> list[dict]:
     return out
 
 
-def _events_prompt(g: dict, items: list[dict], day: str) -> str:
+def _events_prompt(g: dict, pairs: list[tuple[int, dict]], day: str) -> str:
     return (f"오늘은 {day} (한국 시각 아침)입니다. 당신은 아침 신문 편집부의 '밤사이 사건' 담당입니다. 맡은 분야: {g['label']}.\n" + COMMON +
             "할 일: 아래 자료에서 '미국 주식 시장에 영향을 줄 만한 사건'을 빠짐없이 뽑습니다 — 발표된 지표, 연준·정부의 결정과 발언, 정책·규제·소송, 전쟁·제재, "
             "기업 실적·가이던스·인수합병·큰 계약·제품, 시간외 급등락, 원자재·금리·환율의 큰 움직임. 같은 사건을 다룬 기사는 하나로 묶습니다(n 에 번호를 모두).\n"
-            f"- events: 중요한 것부터 최대 {EVENT_PER_GROUP}개 [{{what: 무슨 일이 있었나 — 사실 한 문장(숫자·이름은 자료에 적힌 대로), "
+            f"- events: 중요한 것부터 최대 {EVENT_PER_GROUP // 2}개 [{{what: 무슨 일이 있었나 — 사실 한 문장(숫자·이름은 자료에 적힌 대로), "
             f"cat: {' | '.join(EVENT_CATS)} 중 하나, why: 왜 주식 시장에 영향인지 쉬운 한 문장, "
             "dir: 호재 | 악재 | 엇갈림 | 불확실 (미국 주식 전반 또는 관련 종목 기준), who: 영향을 받는 업종·종목(자료에 나온 것만, 없으면 빈 목록), n: [자료 번호]}]\n"
             "  ※ 의견·전망 글, 종목 추천 글, 사건이 아닌 해설은 넣지 않습니다. 광고성 글도 뺍니다.\n\n"
-            f"===== 자료 =====\n{_listing(items)}\n===== 끝 =====\n\n"
+            f"===== 자료 =====\n{_listing_numbered(pairs)}\n===== 끝 =====\n\n"
             'JSON 으로만: {"events": [{"what": "", "cat": "경제지표", "why": "", "dir": "악재", "who": [""], "n": [1]}]}')
 
 
@@ -324,6 +367,7 @@ def make_events(day: str, since: str) -> tuple[Optional[dict], list[dict], Optio
     from app.modules.youtube import textllm
     direct = _direct_feeds(since)
     sources, events, groups, errors = [], [], [], []
+    deadline = _kst() + timedelta(minutes=BUDGET_MIN["events"])
     for gi, g in enumerate(EVENT_GROUPS):
         STATE["progress"] = f"밤사이 사건 {gi + 1}/{len(EVENT_GROUPS)} — {g['label']}"
         items = _group_feeds(g, since, direct if g["key"] == "corp" else [])
@@ -333,27 +377,35 @@ def make_events(day: str, since: str) -> tuple[Optional[dict], list[dict], Optio
         base = len(sources)
         sources += [{"n": base + i, "title": x["title"], "url": x["url"], "publisher": x.get("publisher"), "published": x.get("published"), "kind": x["kind"]}
                     for i, x in enumerate(items, 1)]
-        try:
-            raw, use = textllm.text_llm(_events_prompt(g, items, day), max_tokens=6000, use_gemini=True, prefer=g["prefer"])
-        except Exception as e:   # noqa: BLE001
-            errors.append(f"{g['label']}: {str(e)[:120]}")
-            groups.append({"key": g["key"], "label": g["label"], "items": len(items), "events": 0, "model": None, "error": str(e)[:160]})
-            continue
-        n_ok = 0
-        for ev in (raw.get("events") if isinstance(raw, dict) else None) or []:
-            if not isinstance(ev, dict):
+        n_ok, used, errs = 0, set(), []
+        chunks = _chunks(items)
+        for ci, pairs in enumerate(chunks):
+            label = f"밤사이 사건 {gi + 1}/{len(EVENT_GROUPS)} — {g['label']} ({ci + 1}/{len(chunks)})"
+            STATE["progress"] = label
+            try:
+                raw, use = _ask(_events_prompt(g, pairs, day), ROTATE[(ROTATE.index(g["prefer"]) + ci) % len(ROTATE)] if g["prefer"] in ROTATE else g["prefer"], 3500, deadline, label)
+            except Exception as e:   # noqa: BLE001
+                errs.append(str(e)[:100])
                 continue
-            ns = _ns(ev.get("n"), len(items))
-            what = _txt(ev.get("what"), 300)
-            if not ns or not what:
-                continue
-            cat, d = str(ev.get("cat") or "").strip(), str(ev.get("dir") or "").strip()
-            when = max((items[i - 1].get("published") or "") for i in ns)
-            events.append({"what": what, "cat": cat if cat in EVENT_CATS else "기타", "why": _txt(ev.get("why"), 300), "dir": d if d in ("호재", "악재", "엇갈림", "불확실") else "불확실",
-                           "who": [w for w in (_txt(w, 40) for w in (ev.get("who") or [])[:6] if isinstance(w, str)) if w], "when": when, "group": g["key"],
-                           "n": [base + i for i in ns]})
-            n_ok += 1
-        groups.append({"key": g["key"], "label": g["label"], "items": len(items), "events": n_ok, "model": (use or {}).get("model"), "error": None})
+            used.add((use or {}).get("model"))
+            valid = {i for i, _x in pairs}
+            for ev in raw.get("events") or []:
+                if not isinstance(ev, dict):
+                    continue
+                ns = [i for i in _ns(ev.get("n"), len(items)) if i in valid]
+                what = _txt(ev.get("what"), 300)
+                if not ns or not what:
+                    continue
+                cat, d = str(ev.get("cat") or "").strip(), str(ev.get("dir") or "").strip()
+                when = max((items[i - 1].get("published") or "") for i in ns)
+                events.append({"what": what, "cat": cat if cat in EVENT_CATS else "기타", "why": _txt(ev.get("why"), 300), "dir": d if d in ("호재", "악재", "엇갈림", "불확실") else "불확실",
+                               "who": [w for w in (_txt(w, 40) for w in (ev.get("who") or [])[:6] if isinstance(w, str)) if w], "when": when, "group": g["key"],
+                               "n": [base + i for i in ns]})
+                n_ok += 1
+        if errs:
+            errors.append(f"{g['label']}: {len(errs)}/{len(chunks)} 묶음 못 씀 ({errs[0]})")
+        groups.append({"key": g["key"], "label": g["label"], "items": len(items), "events": n_ok, "model": " · ".join(sorted(m for m in used if m)) or None,
+                       "error": (f"{len(errs)}/{len(chunks)} 묶음 못 씀" if errs else None)})
     # 묶음 사이에 겹친 사건(같은 기사 번호는 없으니 글이 거의 같은 것)을 하나로
     uniq, seen = [], []
     for ev in events:
@@ -365,7 +417,7 @@ def make_events(day: str, since: str) -> tuple[Optional[dict], list[dict], Optio
     uniq.sort(key=lambda e: e["when"], reverse=True)
     if not uniq:
         return None, sources, None, "사건을 뽑지 못했습니다" + (f" — {' / '.join(errors)[:200]}" if errors else "")
-    models = " · ".join(sorted({g["model"] for g in groups if g.get("model")}))
+    models = " · ".join(sorted({m for g in groups if g.get("model") for m in g["model"].split(" · ")}))
     return {"events": uniq, "groups": groups}, sources, models, (" / ".join(errors)[:300] or None)
 
 
@@ -409,7 +461,7 @@ def _quote_docs(since: str) -> tuple[list[dict], list[str]]:
     from app.modules.reference import reading
     from app.modules.youtube import textllm
     notes, docs = [], []
-    arts = [x for x in _direct_feeds(since) if MARKET_HINT.search(x["title"] + " " + (x.get("snippet") or "")) or x["publisher"] == "연준 연설"]
+    arts = [x for x in _direct_feeds(since) if x["publisher"] == "연준 연설" or (MARKET_HINT.search(x["title"]) and not SKIP_HINT.search(x["title"]))]
     arts.sort(key=lambda x: x.get("published") or "", reverse=True)
     arts.sort(key=lambda x: (x["publisher"] != "연준 연설", not QUOTE_HINT.search(x["title"])))   # 안정 정렬 — 같은 순위 안에서는 새 글부터
     for x in arts[:QUOTE_ARTICLES + 6]:
@@ -428,7 +480,7 @@ def _quote_docs(since: str) -> tuple[list[dict], list[str]]:
             vids += _video_feed(ch, since)
         except Exception as e:   # noqa: BLE001
             notes.append(f"{ch.get('name')}: {str(e)[:60]}")
-    vids = [v for v in vids if MARKET_HINT.search(v["title"])]
+    vids = [v for v in vids if MARKET_HINT.search(v["title"]) and not SKIP_HINT.search(v["title"])]
     vids.sort(key=lambda v: v["published"], reverse=True)
     vids.sort(key=lambda v: not QUOTE_HINT.search(v["title"]))
     for v in vids[:QUOTE_VIDEOS + 6]:
@@ -477,17 +529,13 @@ def make_quotes(day: str, since: str) -> tuple[Optional[dict], list[dict], Optio
     if not docs:
         return None, sources, None, "읽을 수 있는 기사 본문·자막이 없었습니다" + (f" ({'; '.join(notes)[:200]})" if notes else "")
     quotes, models, errors, dropped = [], set(), [], 0
-    batches, cur, size = [], [], 0
-    for d in docs:   # 한 번에 문서 2~3편(글자 수 13,000 안쪽)
-        if cur and (size + len(d["text"]) > 13000 or len(cur) >= 3):
-            batches.append(cur); cur, size = [], 0
-        cur.append(d); size += len(d["text"])
-    if cur:
-        batches.append(cur)
+    batches = [[d] for d in docs]   # 문서 하나씩 (프롬프트를 짧게 — 어느 통로든 받을 수 있게)
+    deadline = _kst() + timedelta(minutes=BUDGET_MIN["quotes"])
     for bi, batch in enumerate(batches):
-        STATE["progress"] = f"발언 그대로 {bi + 1}/{len(batches)} — {batch[0]['publisher']}"
+        label = f"발언 그대로 {bi + 1}/{len(batches)} — {batch[0]['publisher']}"
+        STATE["progress"] = label
         try:
-            raw, use = textllm.text_llm(_quotes_prompt(batch, day), max_tokens=5000, use_gemini=True, prefer=ROTATE[bi % len(ROTATE)])
+            raw, use = _ask(_quotes_prompt(batch, day), ROTATE[bi % len(ROTATE)], 2500, deadline, label)
         except Exception as e:   # noqa: BLE001
             errors.append(str(e)[:100])
             continue
@@ -512,6 +560,8 @@ def make_quotes(day: str, since: str) -> tuple[Optional[dict], list[dict], Optio
                            "topic": _clean(str(q.get("topic") or ""), 60), "n": docs.index(d) + 1, "kind": d["kind"], "auto_subs": bool(d.get("generated"))})
     if not quotes:
         return None, sources, " · ".join(sorted(m for m in models if m)) or None, "그대로 가져올 발언을 찾지 못했습니다" + (f" — {' / '.join(errors)[:200]}" if errors else "")
+    if errors:
+        errors = [f"{len(errors)}/{len(batches)} 문서는 LLM 이 막혀 못 읽음 ({errors[0]})"]
     return ({"quotes": quotes, "docs": len(docs), "articles": sum(d["kind"] == "기사" for d in docs), "videos": sum(d["kind"] == "영상" for d in docs),
              "dropped": dropped, "notes": notes[:8]}, sources, " · ".join(sorted(m for m in models if m)), (" / ".join(errors)[:300] or None))
 
