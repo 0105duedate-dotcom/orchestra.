@@ -28,6 +28,7 @@ WEIGHT_DAYS = 3
 SECTOR_KO = {"Information Technology": "기술", "Communication Services": "통신서비스", "Consumer Discretionary": "경기소비재", "Consumer Staples": "필수소비재",
              "Energy": "에너지", "Financials": "금융", "Health Care": "헬스케어", "Industrials": "산업재", "Materials": "소재", "Real Estate": "부동산",
              "Utilities": "유틸리티"}
+SAME_CO = {"GOOG": "GOOGL", "GOOGL": "GOOG", "FOX": "FOXA", "FOXA": "FOX", "NWS": "NWSA", "NWSA": "NWS"}
 _NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 
 
@@ -143,7 +144,8 @@ def build(now: Optional[datetime] = None) -> dict:
     has_w = sum(1 for t in perf if w.get(t)) >= len(perf) * 0.8
     groups: dict[str, list] = {}
     for t, p in perf.items():
-        sec = wsec.get(t) or (uni.get(t) or {}).get("sector") or "기타"
+        a = SAME_CO.get(t)   # 같은 회사의 다른 주식 종류(GOOG ↔ GOOGL)는 그 섹터를 따름
+        sec = wsec.get(t) or (uni.get(t) or {}).get("sector") or (a and (wsec.get(a) or (uni.get(a) or {}).get("sector"))) or "기타"
         groups.setdefault(sec, []).append({"t": t, "n": (uni.get(t) or {}).get("name") or t, "p": round(p, 2), "w": round(w.get(t, 0.0), 4) if has_w else 1.0})
     sectors = []
     tot_w = sum(x["w"] for g in groups.values() for x in g) or 1.0

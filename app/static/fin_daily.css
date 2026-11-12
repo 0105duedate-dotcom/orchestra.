@@ -188,3 +188,4 @@
 .linkbtn:disabled { opacity: .4; cursor: default; }
 
 .ppev .conflict { display: block; color: var(--gold); }
+.ppvoices .who span { flex: 1 0 100%; order: 3; }   /* 직함·소속은 이름 아랫줄에 (좁은 단에서 한 낱말씩 꺾이던 것) */
