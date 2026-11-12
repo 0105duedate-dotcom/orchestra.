@@ -26,11 +26,44 @@ from app.core.db import get_conn
 from app.modules.finance import narrative, news
 from app.modules.finance.collect import FinanceError
 
-KINDS = {
-    "us_wrap": {"label": "밤사이 미국 시장", "prefer": "gemma", "at": (8, 15)},
-    "experts": {"label": "미국 전문가 코멘트", "prefer": "mistral", "at": (8, 15)},
+KINDS = {   # v46: experts(제목에서 뽑은 요지) → quotes(본문·자막에서 그대로 가져온 말) · events(밤사이 사건 전부) 추가. 시작을 7:45 로 당김(LLM 을 여러 번 부름)
+    "us_wrap": {"label": "밤사이 미국 시장", "prefer": "gemma", "at": (7, 45)},
+    "events": {"label": "밤사이 사건", "prefer": "mistral", "at": (7, 45)},
+    "quotes": {"label": "발언 그대로", "prefer": "gemma", "at": (7, 50)},
     "kr_morning": {"label": "한국 아침 방송 · 매체", "prefer": "openrouter", "at": (8, 40)},
 }
+# ---- v46 밤사이 사건: 묶음마다 다른 LLM 이 자료(기사 제목·요약)에서 '주식 시장에 영향을 줄 만한 사건'을 빠짐없이 뽑는다
+EVENT_GROUPS = [
+    {"key": "macro", "label": "경제지표 · 연준 · 금리 · 환율 · 원자재", "prefer": "gemma",
+     "q": [("en", "CPI OR PPI OR \"jobs report\" OR \"jobless claims\" OR \"retail sales\" OR GDP"), ("en", "Federal Reserve OR Fed officials rates"),
+           ("en", "Treasury yields bond market"), ("en", "oil prices OR OPEC"), ("en", "dollar OR yen OR yuan currency markets"),
+           ("ko", "미국 경제지표 발표"), ("ko", "연준 금리"), ("ko", "국제유가 OR 달러 환율")]},
+    {"key": "policy", "label": "정책 · 정치 · 지정학 · 규제", "prefer": "mistral",
+     "q": [("en", "White House OR Congress markets stocks"), ("en", "tariffs OR \"trade deal\" OR \"export controls\""), ("en", "antitrust OR regulation OR lawsuit big tech"),
+           ("en", "sanctions OR war OR geopolitical markets"), ("en", "government shutdown OR budget OR tax bill"), ("ko", "미국 관세 OR 무역 협상"), ("ko", "백악관 OR 의회 증시 영향")]},
+    {"key": "corp", "label": "기업 실적 · 가이던스 · 인수합병 · 제품 · 시간외 급등락", "prefer": "openrouter",
+     "q": [("en", "earnings \"after the bell\" OR \"after hours\""), ("en", "shares surge OR jump OR plunge OR tumble after"), ("en", "raises guidance OR cuts guidance OR outlook"),
+           ("en", "acquisition OR merger OR buyout announced"), ("en", "upgrade OR downgrade analyst stock"), ("en", "AI chips OR data center deal announced"),
+           ("ko", "실적 발표 시간외 주가"), ("ko", "미국 주식 급등 OR 급락")]},
+]
+EVENT_CATS = ("경제지표", "연준·금리", "환율·원자재", "정책·정치", "지정학", "규제·소송", "실적·가이던스", "인수합병·계약", "제품·기술", "수급·시장", "기타")
+EVENT_PER_GROUP = 14
+# ---- v46 발언 그대로: 기사 본문과 인터뷰 영상 자막에서 '그 사람이 한 말'을 원문 그대로
+ARTICLE_FEEDS = [("CNBC", "https://www.cnbc.com/id/100003114/device/rss/rss.html"), ("CNBC Markets", "https://www.cnbc.com/id/15839069/device/rss/rss.html"),
+                 ("CNBC Economy", "https://www.cnbc.com/id/20910258/device/rss/rss.html"), ("CNBC Finance", "https://www.cnbc.com/id/10000664/device/rss/rss.html"),
+                 ("Yahoo Finance", "https://finance.yahoo.com/news/rssindex"), ("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_topstories"),
+                 ("연준 연설", "https://www.federalreserve.gov/feeds/speeches.xml")]
+QUOTE_CHANNELS = [{"name": "CNBC Television", "id": "UCrp_UI8XtuYfpiqluWLD7Lw"}, {"name": "Bloomberg Television", "id": "UCIALMKvObZNtJ6AmdCLP7Lg"},
+                  {"name": "Yahoo Finance", "id": "UCEAZeUIeJs0IjQiqTCdVSIg"}]   # config finance.json "quote_channels": [{"name", "id"}] 로 바꿀 수 있음
+QUOTE_HINT = re.compile(r"\b(says?|said|warns?|sees?|expects?|calls?|predicts?|thinks?|believes?|tells?|argues?|strategist|analyst|economist|investor|CEO|CIO|"
+                        r"Fed|Powell|Dimon|Buffett|interview|outlook|forecast|on why|on the)\b|[\"“‘:]", re.I)
+MARKET_HINT = re.compile(r"stock|market|S&P|Nasdaq|Dow|Wall Street|rally|sell-?off|bubble|AI|rate|inflation|Fed|econom|earnings|recession|bond|yield|tariff|invest", re.I)
+QUOTE_ARTICLES = 14
+QUOTE_VIDEOS = 8
+QUOTE_DOC_CHARS = 6500
+QUOTE_PER_DOC = 4
+QUOTE_MAX_CHARS = 300          # 한 대목 300자까지 (원문을 통째로 옮기지 않는다)
+ROTATE = ["gemma", "mistral", "openrouter", "gemini"]   # 문서 묶음마다 먼저 쓸 통로를 돌려 가며
 QUERIES = {
     "us_wrap": [("en", '"stock market today"'), ("en", '"Wall Street" stocks close'), ("en", "S&P 500 Nasdaq Dow closes"),
                 ("ko", "뉴욕증시 마감"), ("ko", "뉴욕증시")],
@@ -232,6 +265,257 @@ def _shape(kind: str, body: dict, items: list[dict]) -> Optional[dict]:
     return out if out["summary"] else None
 
 
+# ---------------------------------------------------------------- v46 밤사이 사건 (묶음마다 다른 LLM)
+
+def _group_feeds(g: dict, since: str, extra: list[dict]) -> list[dict]:
+    got, seen = [], set()
+    for lang, q in g["q"]:
+        try:
+            rows = news._rss(news._google(f"{q} when:1d", lang), f"google_{lang}")[:PER_FEED]
+        except Exception:   # noqa: BLE001
+            continue
+        for x in rows:
+            k = news._title_key(x["title"])
+            if len(k) < 10 or k in seen or (x.get("published") and x["published"] < since):
+                continue
+            seen.add(k)
+            got.append({"title": x["title"], "snippet": _clean(x.get("snippet") or "", 200), "url": x["url"], "publisher": x.get("publisher"),
+                        "published": x.get("published"), "kind": "기사"})
+    for x in extra:
+        k = news._title_key(x["title"])
+        if k not in seen:
+            seen.add(k)
+            got.append(x)
+    got.sort(key=lambda x: x.get("published") or "", reverse=True)
+    return got[:MAX_ITEMS + 10]
+
+
+def _direct_feeds(since: str) -> list[dict]:
+    """CNBC·Yahoo·MarketWatch·연준 피드의 새 글 (원문 주소가 바로 있어 본문을 읽을 수 있음)."""
+    out, seen = [], set()
+    for name, url in ARTICLE_FEEDS:
+        try:
+            rows = news._rss(url, "yahoo" if "yahoo" in url else "feed")
+        except Exception:   # noqa: BLE001
+            continue
+        for x in rows[:40]:
+            k = news._title_key(x["title"])
+            if len(k) < 10 or k in seen or (x.get("published") and x["published"] < since):
+                continue
+            seen.add(k)
+            out.append({"title": x["title"], "snippet": _clean(x.get("snippet") or "", 240), "url": x["url"], "publisher": name, "published": x.get("published"), "kind": "기사"})
+    return out
+
+
+def _events_prompt(g: dict, items: list[dict], day: str) -> str:
+    return (f"오늘은 {day} (한국 시각 아침)입니다. 당신은 아침 신문 편집부의 '밤사이 사건' 담당입니다. 맡은 분야: {g['label']}.\n" + COMMON +
+            "할 일: 아래 자료에서 '미국 주식 시장에 영향을 줄 만한 사건'을 빠짐없이 뽑습니다 — 발표된 지표, 연준·정부의 결정과 발언, 정책·규제·소송, 전쟁·제재, "
+            "기업 실적·가이던스·인수합병·큰 계약·제품, 시간외 급등락, 원자재·금리·환율의 큰 움직임. 같은 사건을 다룬 기사는 하나로 묶습니다(n 에 번호를 모두).\n"
+            f"- events: 중요한 것부터 최대 {EVENT_PER_GROUP}개 [{{what: 무슨 일이 있었나 — 사실 한 문장(숫자·이름은 자료에 적힌 대로), "
+            f"cat: {' | '.join(EVENT_CATS)} 중 하나, why: 왜 주식 시장에 영향인지 쉬운 한 문장, "
+            "dir: 호재 | 악재 | 엇갈림 | 불확실 (미국 주식 전반 또는 관련 종목 기준), who: 영향을 받는 업종·종목(자료에 나온 것만, 없으면 빈 목록), n: [자료 번호]}]\n"
+            "  ※ 의견·전망 글, 종목 추천 글, 사건이 아닌 해설은 넣지 않습니다. 광고성 글도 뺍니다.\n\n"
+            f"===== 자료 =====\n{_listing(items)}\n===== 끝 =====\n\n"
+            'JSON 으로만: {"events": [{"what": "", "cat": "경제지표", "why": "", "dir": "악재", "who": [""], "n": [1]}]}')
+
+
+def make_events(day: str, since: str) -> tuple[Optional[dict], list[dict], Optional[str], Optional[str]]:
+    """→ (body {events, groups}, sources, model 요약, 오류). 묶음마다 다른 LLM 을 먼저 써서 따로 뽑고 합친다."""
+    from app.modules.youtube import textllm
+    direct = _direct_feeds(since)
+    sources, events, groups, errors = [], [], [], []
+    for gi, g in enumerate(EVENT_GROUPS):
+        STATE["progress"] = f"밤사이 사건 {gi + 1}/{len(EVENT_GROUPS)} — {g['label']}"
+        items = _group_feeds(g, since, direct if g["key"] == "corp" else [])
+        if len(items) < 3:
+            groups.append({"key": g["key"], "label": g["label"], "items": len(items), "events": 0, "model": None, "error": "자료 부족"})
+            continue
+        base = len(sources)
+        sources += [{"n": base + i, "title": x["title"], "url": x["url"], "publisher": x.get("publisher"), "published": x.get("published"), "kind": x["kind"]}
+                    for i, x in enumerate(items, 1)]
+        try:
+            raw, use = textllm.text_llm(_events_prompt(g, items, day), max_tokens=6000, use_gemini=True, prefer=g["prefer"])
+        except Exception as e:   # noqa: BLE001
+            errors.append(f"{g['label']}: {str(e)[:120]}")
+            groups.append({"key": g["key"], "label": g["label"], "items": len(items), "events": 0, "model": None, "error": str(e)[:160]})
+            continue
+        n_ok = 0
+        for ev in (raw.get("events") if isinstance(raw, dict) else None) or []:
+            if not isinstance(ev, dict):
+                continue
+            ns = _ns(ev.get("n"), len(items))
+            what = _txt(ev.get("what"), 300)
+            if not ns or not what:
+                continue
+            cat, d = str(ev.get("cat") or "").strip(), str(ev.get("dir") or "").strip()
+            when = max((items[i - 1].get("published") or "") for i in ns)
+            events.append({"what": what, "cat": cat if cat in EVENT_CATS else "기타", "why": _txt(ev.get("why"), 300), "dir": d if d in ("호재", "악재", "엇갈림", "불확실") else "불확실",
+                           "who": [w for w in (_txt(w, 40) for w in (ev.get("who") or [])[:6] if isinstance(w, str)) if w], "when": when, "group": g["key"],
+                           "n": [base + i for i in ns]})
+            n_ok += 1
+        groups.append({"key": g["key"], "label": g["label"], "items": len(items), "events": n_ok, "model": (use or {}).get("model"), "error": None})
+    # 묶음 사이에 겹친 사건(같은 기사 번호는 없으니 글이 거의 같은 것)을 하나로
+    uniq, seen = [], []
+    for ev in events:
+        k = set(re.findall(r"[0-9a-z가-힣]{2,}", ev["what"].lower()))
+        if any(len(k & s2) >= 0.7 * min(len(k), len(s2)) and min(len(k), len(s2)) >= 4 for s2 in seen):
+            continue
+        seen.append(k)
+        uniq.append(ev)
+    uniq.sort(key=lambda e: e["when"], reverse=True)
+    if not uniq:
+        return None, sources, None, "사건을 뽑지 못했습니다" + (f" — {' / '.join(errors)[:200]}" if errors else "")
+    models = " · ".join(sorted({g["model"] for g in groups if g.get("model")}))
+    return {"events": uniq, "groups": groups}, sources, models, (" / ".join(errors)[:300] or None)
+
+
+# ---------------------------------------------------------------- v46 발언 그대로 (기사 본문 · 인터뷰 자막에서)
+
+def _flat(s: str) -> str:
+    return re.sub(r"[^0-9a-z]+", "", (s or "").lower())
+
+
+def _channels() -> list[dict]:
+    try:
+        from app.modules.finance import collect
+        cfg = collect.config().get("quote_channels")
+        if isinstance(cfg, list) and cfg:
+            return [c for c in cfg if isinstance(c, dict) and c.get("id")]
+    except Exception:   # noqa: BLE001
+        pass
+    return QUOTE_CHANNELS
+
+
+def _video_feed(ch: dict, since: str) -> list[dict]:
+    import xml.etree.ElementTree as ET
+    from app.modules.finance import collect
+    raw = collect._get(f"https://www.youtube.com/feeds/videos.xml?channel_id={ch['id']}", ua=news.UA_BROWSER, timeout=20)
+    A = "{http://www.w3.org/2005/Atom}"
+    Y = "{http://www.youtube.com/xml/schemas/2015}"
+    out = []
+    for e in ET.fromstring(raw).iter(f"{A}entry"):
+        vid, title, pub = e.findtext(f"{Y}videoId"), (e.findtext(f"{A}title") or "").strip(), (e.findtext(f"{A}published") or "")
+        try:
+            t = (datetime.fromisoformat(pub.replace("Z", "+00:00")).replace(tzinfo=None) + timedelta(hours=9)).strftime("%Y-%m-%d %H:%M")
+        except ValueError:
+            t = ""
+        if vid and title and "#shorts" not in title.lower() and (not t or t >= since):
+            out.append({"title": title, "url": f"https://www.youtube.com/watch?v={vid}", "vid": vid, "publisher": ch.get("name") or "YouTube", "published": t, "kind": "영상"})
+    return out
+
+
+def _quote_docs(since: str) -> tuple[list[dict], list[str]]:
+    """발언을 찾을 문서 — 기사 본문(직접 피드) + 인터뷰 영상 자막. 제목으로 '누가 말했다' 냄새가 나는 것부터."""
+    from app.modules.reference import reading
+    from app.modules.youtube import textllm
+    notes, docs = [], []
+    arts = [x for x in _direct_feeds(since) if MARKET_HINT.search(x["title"] + " " + (x.get("snippet") or "")) or x["publisher"] == "연준 연설"]
+    arts.sort(key=lambda x: x.get("published") or "", reverse=True)
+    arts.sort(key=lambda x: (x["publisher"] != "연준 연설", not QUOTE_HINT.search(x["title"])))   # 안정 정렬 — 같은 순위 안에서는 새 글부터
+    for x in arts[:QUOTE_ARTICLES + 6]:
+        if sum(d["kind"] == "기사" for d in docs) >= QUOTE_ARTICLES:
+            break
+        try:
+            r = reading.fetch_web_text(x["url"], max_chars=QUOTE_DOC_CHARS, timeout=20)
+        except Exception as e:   # noqa: BLE001 — 막힌 사이트는 건너뜀
+            notes.append(f"{x['publisher']}: {str(e)[:60]}")
+            continue
+        if len(r.get("text") or "") >= 600:
+            docs.append({**x, "text": r["text"], "url": r.get("url") or x["url"]})
+    vids = []
+    for ch in _channels():
+        try:
+            vids += _video_feed(ch, since)
+        except Exception as e:   # noqa: BLE001
+            notes.append(f"{ch.get('name')}: {str(e)[:60]}")
+    vids = [v for v in vids if MARKET_HINT.search(v["title"])]
+    vids.sort(key=lambda v: v["published"], reverse=True)
+    vids.sort(key=lambda v: not QUOTE_HINT.search(v["title"]))
+    for v in vids[:QUOTE_VIDEOS + 6]:
+        if sum(d["kind"] == "영상" for d in docs) >= QUOTE_VIDEOS:
+            break
+        try:
+            subs = textllm.fetch_subs(v["vid"])
+        except Exception as e:   # noqa: BLE001 — 자막 없음·막힘
+            notes.append(f"{v['publisher']} 자막: {str(e)[:50]}")
+            continue
+        if (subs.get("lang") or "").split("-")[0] != "en":
+            continue
+        text = " ".join(t for _s, t in subs["items"])
+        if len(text) >= 600:
+            docs.append({**v, "text": text[:QUOTE_DOC_CHARS], "generated": bool(subs.get("generated"))})
+    return docs, notes
+
+
+def _quotes_prompt(batch: list[dict], day: str) -> str:
+    parts = []
+    for i, d in enumerate(batch, 1):
+        parts.append(f"##### 문서 {i} — [{d['kind']} · {d['publisher']} · {d.get('published') or ''}] {d['title']}\n{d['text']}")
+    return (f"오늘은 {day} (한국 시각 아침)입니다. 당신은 아침 신문 편집부의 '말말말' 담당입니다.\n"
+            "할 일: 아래 문서(기사 본문 · 인터뷰 영상 자막)에서, 사람이 미국 주식시장·경기·물가·금리·업종·AI 투자에 대해 '직접 한 말'을 찾아 원문 그대로 가져옵니다.\n"
+            "- quote: 문서에 있는 영어 문장을 한 글자도 바꾸지 말고 그대로 (한 대목 1~2문장, 280자 이내). 기사라면 따옴표 안의 말, 자막이라면 그 사람이 말한 문장. "
+            "요약하거나 다듬거나 이어 붙이지 마세요 — 그대로가 아니면 버려집니다.\n"
+            "- who: 말한 사람 이름(문서에 적힌 표기 그대로). 자막이라 말한 사람이 분명하지 않으면 제목에 나온 출연자만 — 누군지 모르면 그 말은 넣지 않습니다. 진행자·기자의 말은 넣지 않습니다.\n"
+            "- org: 소속(문서에 있으면), role: 직함(문서에 있으면)\n- ko: quote 의 충실한 한국어 번역 (보태거나 빼지 않음)\n"
+            "- context: 어떤 물음·상황에서 한 말인지 한 문장\n- stance: 낙관 | 신중 | 비관 | 중립 (주식시장·경기를 보는 방향)\n- topic: 무엇에 대한 말인지 짧게\n- doc: 문서 번호\n"
+            f"문서마다 시장에 의미 있는 말을 0~{QUOTE_PER_DOC}개. 회사 홍보 문구, 인사말, 시장과 상관없는 말은 넣지 않습니다. '사라·팔라'는 말한 사람의 말이면 그대로 두되 당신이 보태지는 마세요.\n\n"
+            + "\n\n".join(parts) + "\n\n"
+            'JSON 으로만: {"quotes": [{"doc": 1, "who": "", "org": "", "role": "", "quote": "", "ko": "", "context": "", "stance": "신중", "topic": ""}]}')
+
+
+def _verbatim(quote: str, text_flat: str) -> bool:
+    """quote 가 문서에 그대로 있나 (대소문자·띄어쓰기·문장부호 차이는 봐줌). '…' 로 줄인 말은 조각마다 있어야 함."""
+    pieces = [p for p in (_flat(p) for p in re.split(r"\.\.\.|…|\[[^\]]*\]", quote)) if p]
+    return bool(pieces) and all(len(p) >= 15 and p in text_flat for p in pieces)
+
+
+def make_quotes(day: str, since: str) -> tuple[Optional[dict], list[dict], Optional[str], Optional[str]]:
+    from app.modules.youtube import textllm
+    STATE["progress"] = "발언 그대로 — 기사 본문·인터뷰 자막 받는 중"
+    docs, notes = _quote_docs(since)
+    sources = [{"n": i, "title": d["title"], "url": d["url"], "publisher": d.get("publisher"), "published": d.get("published"), "kind": d["kind"]} for i, d in enumerate(docs, 1)]
+    if not docs:
+        return None, sources, None, "읽을 수 있는 기사 본문·자막이 없었습니다" + (f" ({'; '.join(notes)[:200]})" if notes else "")
+    quotes, models, errors, dropped = [], set(), [], 0
+    batches, cur, size = [], [], 0
+    for d in docs:   # 한 번에 문서 2~3편(글자 수 13,000 안쪽)
+        if cur and (size + len(d["text"]) > 13000 or len(cur) >= 3):
+            batches.append(cur); cur, size = [], 0
+        cur.append(d); size += len(d["text"])
+    if cur:
+        batches.append(cur)
+    for bi, batch in enumerate(batches):
+        STATE["progress"] = f"발언 그대로 {bi + 1}/{len(batches)} — {batch[0]['publisher']}"
+        try:
+            raw, use = textllm.text_llm(_quotes_prompt(batch, day), max_tokens=5000, use_gemini=True, prefer=ROTATE[bi % len(ROTATE)])
+        except Exception as e:   # noqa: BLE001
+            errors.append(str(e)[:100])
+            continue
+        models.add((use or {}).get("model"))
+        flats = [_flat(d["text"]) for d in batch]
+        for q in (raw.get("quotes") if isinstance(raw, dict) else None) or []:
+            if not isinstance(q, dict):
+                continue
+            try:
+                di = int(q.get("doc")) - 1
+            except (TypeError, ValueError):
+                di = -1
+            quote, who = re.sub(r"\s+", " ", str(q.get("quote") or "")).strip().strip('"“”'), _clean(str(q.get("who") or ""), 60)
+            d = batch[di] if 0 <= di < len(batch) else None
+            # 그대로인지 · 말한 사람이 문서(제목·본문)에 있는지 검사 — 아니면 버림
+            if not d or not quote or len(quote) > QUOTE_MAX_CHARS or not who or not _verbatim(quote, flats[di]) or not _named(who, {"title": d["title"], "summary": d["text"]}):
+                dropped += 1
+                continue
+            st = str(q.get("stance") or "").strip()
+            quotes.append({"who": who, "org": _clean(str(q.get("org") or ""), 80), "role": _clean(str(q.get("role") or ""), 80), "quote": quote,
+                           "ko": _clean(str(q.get("ko") or ""), 500), "context": _clean(str(q.get("context") or ""), 240), "stance": st if st in STANCES else "중립",
+                           "topic": _clean(str(q.get("topic") or ""), 60), "n": docs.index(d) + 1, "kind": d["kind"], "auto_subs": bool(d.get("generated"))})
+    if not quotes:
+        return None, sources, " · ".join(sorted(m for m in models if m)) or None, "그대로 가져올 발언을 찾지 못했습니다" + (f" — {' / '.join(errors)[:200]}" if errors else "")
+    return ({"quotes": quotes, "docs": len(docs), "articles": sum(d["kind"] == "기사" for d in docs), "videos": sum(d["kind"] == "영상" for d in docs),
+             "dropped": dropped, "notes": notes[:8]}, sources, " · ".join(sorted(m for m in models if m)), (" / ".join(errors)[:300] or None))
+
+
 # ---------------------------------------------------------------- 한 갈래 쓰기
 
 def _since(kind: str, now: datetime) -> str:
@@ -242,7 +526,8 @@ def _since(kind: str, now: datetime) -> str:
         from datetime import date as _d
         ref = closes.refs(now)["us"]
         if ref:
-            return (perf.close_kst(_d.fromisoformat(ref)) - timedelta(hours=3)).strftime("%Y-%m-%d %H:%M")
+            back = 10 if kind in ("events", "quotes") else 3   # 사건·발언은 지난 미국 장이 열리기 전(한국 저녁)부터 밤새 것 모두
+            return (perf.close_kst(_d.fromisoformat(ref)) - timedelta(hours=back)).strftime("%Y-%m-%d %H:%M")
     except Exception:   # noqa: BLE001
         pass
     return (now - timedelta(hours=20)).strftime("%Y-%m-%d %H:%M")
@@ -253,6 +538,12 @@ def make(kind: str) -> dict:
     from app.modules.youtube import textllm
     now = _kst()
     day, since = now.strftime("%Y-%m-%d"), _since(kind, now)
+    if kind in ("events", "quotes"):   # v46: 여러 번 LLM 을 부르는 갈래
+        try:
+            body, srcs, model, err = (make_events if kind == "events" else make_quotes)(day, since)
+        except Exception as e:   # noqa: BLE001
+            body, srcs, model, err = None, [], None, f"{type(e).__name__}: {str(e)[:200]}"
+        return _save(day, kind, body, srcs, model, err)
     items, errors = _feeds(kind, since)
     if kind == "kr_morning":
         items = _videos(since.replace(" ", " ") + ":00") + items
@@ -271,6 +562,10 @@ def make(kind: str) -> dict:
             err = f"무료 LLM 이 막힘 — {str(e)[:200]}"
     srcs = [{"n": i, "title": x["title"], "url": x["url"], "publisher": x.get("publisher"), "published": x.get("published"), "kind": x["kind"]}
             for i, x in enumerate(items, 1)]
+    return _save(day, kind, body, srcs, model, err)
+
+
+def _save(day: str, kind: str, body: Optional[dict], srcs: list[dict], model: Optional[str], err: Optional[str]) -> dict:
     c = _conn()
     try:
         with c:
@@ -284,7 +579,7 @@ def make(kind: str) -> dict:
             c.execute("DELETE FROM fin_briefing WHERE day < date('now', ?)", (f"-{KEEP_DAYS} days",))
     finally:
         c.close()
-    return {"kind": kind, "items": len(items), "ok": body is not None, "model": model, "error": err}
+    return {"kind": kind, "items": len(srcs), "ok": body is not None, "model": model, "error": err}
 
 
 def _todo(now: datetime, force: bool = False) -> list[str]:

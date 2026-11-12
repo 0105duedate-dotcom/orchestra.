@@ -220,3 +220,16 @@ def account(sessions: dict[str, list[dict]]) -> tuple[dict, dict]:
            "day_rate": round((tot_v / tot_p - 1) * 100, 2) if tot_p else None, "pl_rate": round((tot_v / tot_c - 1) * 100, 2) if tot_c else None,
            "taken_at": snap.get("taken_at")}
     return acc, per
+
+
+def yahoo_sessions(sym: str, n: int = 5, now: Optional[datetime] = None) -> list[dict]:
+    """토스 일봉이 지난 거래일 것을 못 받았을 때(가끔 401) Yahoo 일봉으로 대신 — news._sessions 와 같은 모양(지수 대비는 없음)."""
+    from app.modules.finance import perf
+    now = now or news._kst()
+    rows = [(d, c) for d, c in _yahoo(sym) if _finished_us(d, now)]
+    out = []
+    for i in range(1, len(rows)):
+        (d, c), pc = rows[i], rows[i - 1][1]
+        if c and pc:
+            out.append({"date": d, "close_at": perf.close_kst(date.fromisoformat(d)), "close": round(c, 4), "move": round((c / pc - 1) * 100, 2), "excess": None, "big": False, "src": "Yahoo"})
+    return out[-n:]

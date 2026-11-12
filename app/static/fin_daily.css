@@ -143,6 +143,29 @@
 .ppvoices .stance { margin-left: auto; white-space: nowrap; font-style: normal; font-size: 10.5px; font-weight: 700; border: 1px solid currentColor; padding: 0 6px; border-radius: 2px; color: var(--muted); }
 .ppvoices .stance.g { color: var(--clay); } .ppvoices .stance.b { color: var(--indigo); } .ppvoices .stance.m { color: var(--gold); }
 .ppvoices blockquote { margin: 4px 0 3px; padding: 0 0 0 12px; border-left: 2px solid var(--ink); font-family: var(--serif); font-size: 13.5px; line-height: 1.7; word-break: keep-all; }
+/* 시장 지도 (finviz 히트맵) */
+.ppfig.hm { margin-bottom: 10px; }
+.ppfig.hm .ppfig-t { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 13px; }
+.hmsvg { display: block; width: 100%; height: auto; background: #262931; font-family: var(--sans); }
+.hmsvg .hmsec { fill: #262931; } .hmsvg .hmsec-t { fill: #e8eaf0; font-size: 10.5px; font-weight: 700; }
+.hmsvg .hmt { fill: #fff; font-weight: 700; pointer-events: none; } .hmsvg .hmp { fill: #fff; opacity: .9; pointer-events: none; }
+.hmscale { display: flex; justify-content: flex-end; margin-top: 4px; } .hmscale i { font-style: normal; font-size: 10px; color: #fff; padding: 1px 9px; font-variant-numeric: tabular-nums; }
+.hmtable { margin: 4px 0 14px; } .hmtable td { white-space: normal; }
+.ppmapart { border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+/* 밤사이 사건 */
+.ppevents { margin-top: 14px; }
+.ppev { list-style: none; margin: 0; padding: 0; columns: 2 380px; column-gap: 30px; column-rule: 1px solid var(--line); }
+.ppev li { display: grid; grid-template-columns: 76px 1fr auto; gap: 1px 8px; padding: 7px 0 8px; border-bottom: 1px dashed var(--line); break-inside: avoid; align-items: baseline; }
+.ppev .when { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ppev .cat { font-size: 10.5px; font-weight: 700; color: var(--pine); letter-spacing: .03em; }
+.ppev .stance { font-style: normal; font-size: 10.5px; font-weight: 700; border: 1px solid currentColor; padding: 0 6px; border-radius: 2px; color: var(--muted); white-space: nowrap; }
+.ppev .stance.g { color: var(--clay); } .ppev .stance.b { color: var(--indigo); } .ppev .stance.m { color: var(--gold); }
+.ppev .what { grid-column: 1 / -1; font-size: 13px; line-height: 1.6; word-break: keep-all; }
+.ppev .what b { font-family: var(--serif); font-size: 13.5px; } .ppev .why { color: var(--muted); } .ppev .what .tiny { display: block; }
+/* 발언 그대로 */
+.ppvoices.q { columns: 2 380px; }
+.ppvoices.q blockquote { font-family: Georgia, 'Times New Roman', serif; font-size: 13.5px; font-style: italic; }
+.ppvoices .ko { font-family: var(--serif); font-size: 13.5px; line-height: 1.7; margin: 3px 0 3px 14px; word-break: keep-all; }
 /* 시세표 */
 .ppquotes { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 .ppquotes th { text-align: left; font-size: 10.5px; letter-spacing: .05em; color: var(--muted); border-bottom: 1px solid var(--ink); padding: 4px 8px; font-weight: 700; }
