@@ -445,9 +445,9 @@ def briefing_view(day: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$
 
 
 @router.post("/briefing/run", status_code=202)
-def briefing_run(force: bool = Query(True)):
-    """지금 사전 정리 (뒤에서). force = 세 갈래 모두 다시."""
-    _guard(briefing.run_background, force)
+def briefing_run(force: bool = Query(True), kinds: str = Query("", pattern=r"^[a-z_,]*$")):
+    """지금 사전 정리 (뒤에서). force = 모든 갈래 다시. kinds = 'events,quotes' 처럼 주면 그 갈래만."""
+    _guard(briefing.run_background, force, [k for k in kinds.split(",") if k] or None)
     return {"state": briefing.STATE}
 
 

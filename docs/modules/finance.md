@@ -303,6 +303,24 @@
     옛 번호 → 새 번호: ①포트폴리오→② · ②섹터→④ · ③실적→⑦ · ④호재·악재→③ · ⑤심층→⑧ · ⑥판단→⑨ · ⑦유튜브→⑩ · ⑧거시→⑥.
     **이 문서의 v43 까지 글에 나오는 번호는 옛 번호**(위 표로 읽는다). 코드 주석·화면 글·MCP 도구 설명의 '지금 화면' 번호는 새 번호로 고쳤고,
     없어진 화면의 이름표(옛 ④ 기업 관계 그래프, 옛 ⑦ 포트폴리오 구성기)는 그대로 둠. 화면을 더하거나 옮기면 index.html #f-views 와 이 표를 함께 고친다.
+  - 조간 신문 v46(병철 2026-11-12 '기사의 정보가 빈약해 — 섹터 정리는 finviz 종가 히트맵으로, 야간에 있던 주식 시장에 영향을 미칠 만한 사건들 전부, 미국에서 누군가가 시장에 대해 남긴 코멘트를 그대로 · 인터뷰에서 한 말들 전부'):
+    시장 지도 heatmap.py: finviz 지도가 쓰는 종목별 하루 등락률(/api/map_perf.ashx?t=sec) + SPY 보유 비중(SSGA 가 매일 올리는 xlsx, 3일마다 · fin_settings spy_weights) →
+      build() = 섹터마다 perf(비중 평균)·weight·오른 종목 수·끌어올린/끌어내린 종목·tiles. 그림은 finviz 화면을 떠 오지 않고 그 숫자로 다시 그린 지도(fin_paper.js heatmap SVG, 색 = 등락률 · 칸 크기 = 비중),
+      누르면 finviz 원래 지도. 미국 장이 열려 있을 때 만들면 live=True('장중'). 신문 '산업'면 머리 그림 + 섹터 표 + 기사 story.market_map. 비중을 못 받으면 칸 크기를 같게.
+    밤사이 사건 briefing 'events': EVENT_GROUPS 3분야(macro 경제지표·연준·금리·환율·원자재 / policy 정책·정치·지정학·규제 / corp 기업 실적·가이던스·인수합병·제품·시간외) —
+      분야마다 Google 뉴스 RSS 검색어(+ corp 는 CNBC·Yahoo·MarketWatch 직접 피드) 50건까지, 4,000자씩 잘라(CHUNK_CHARS — 프롬프트가 짧아야 groq 도 받음) 묶음마다 먼저 쓸 통로를 돌려(ROTATE) 물음.
+      사건 = {what, cat(EVENT_CATS), why, dir 호재/악재/엇갈림/불확실, who, when(근거 기사 가운데 가장 늦은 시각), n[]}. 근거 번호가 없는 것은 버림.
+      v46.2 편집 데스크 _desk: 분야·묶음이 달라 따로 뽑힌 같은 사건을 LLM 한 번으로 묶고(근거 번호 합침, merged = 묶인 수) 시장에 큰 것부터 세움, 엇갈린 보도는 conflict. 못 묶으면 새 것부터 그대로.
+    발언 그대로 briefing 'quotes'(experts 를 대신함 — experts 는 quotes 가 없을 때만 화면에): 문서 = ARTICLE_FEEDS(CNBC 4갈래 · Yahoo Finance · MarketWatch · 연준 연설) 본문(reading.fetch_web_text)
+      + QUOTE_CHANNELS(CNBC Television · Bloomberg Television · Yahoo Finance, config finance.json "quote_channels") 영상 영어 자막(textllm.fetch_subs). 제목이 시장 글(MARKET_HINT)이고 생활·개인 재무 글(SKIP_HINT)이 아닌 것, '누가 말했다' 냄새(QUOTE_HINT) 먼저.
+      v46.2: 기사는 본문 14,000자에서 따옴표 안의 말(30~300자, 낱말 5개 이상)을 프로그램이 모두 찾고(_candidates — 그대로임이 보장됨) LLM 은 후보마다 누가(who·org·role)·번역(ko)·맥락·stance·topic 만 붙임(기사당 후보 8개, 24편까지).
+      자막·연설문은 따옴표가 없어 LLM 이 고르고 _verbatim(문서에 그대로 있나)으로 검사, 닫는 따옴표 뒤 글은 잘라 냄. 어느 쪽이든 who 가 문서에 있어야 함(_named). 한 대목 300자까지, 같은 말은 한 번.
+      2026-11-12 확인: 영상 자막은 youtube-transcript-api 가 IpBlocked 로 막혀 0편(기사 본문에서만 나옴) — 풀리면 저절로 들어옴.
+    언제: events 7:30 · quotes 7:35(30분까지) · us_wrap 7:45 · kr_morning 8:40. 모든 통로가 쉬면 40초 쉬고 다시(_ask, 갈래마다 BUDGET_MIN 안에서).
+    기사 분량 v46.2: 한 번에 다 쓰게 하니 글이 짧아져(머리기사 700자) 면마다 따로 씀 — paper.PARTS: front(1면·밤사이 뉴욕·시장 지도, gemma) · biz(기업면, mistral) · econ(산업·경제·방송가, openrouter).
+      세 번 모두 같은 재료(_brief)를 받고 자기 면만 씀(지시문에 '문장 수를 꼭 채우라'). 머리기사 10~14문장 · 종목 6~9문장 · 뉴욕 증시·경제 7~10문장 · 시장 지도 6~9문장. front 를 못 쓰면 기사 없음(재료만),
+      다른 면을 못 쓰면 story.missing 에 적고 그 면만 재료로. model 칸에는 쓴 모델을 모두.
+    그 밖: [만들기]를 누르면 아직 안 돌린 사전 정리부터 하고 신문을 씀 · 토스가 지난 거래일 봉을 못 준 종목은 closes.yahoo_sessions 로 메움.
   - 조간 신문 v45(병철 2026-11-11 '① 내 계좌는 거래일 종가 기준 ② 상단 지표는 전부 지난 거래일 종가 ③ 실제 신문과 유사하게, 사진도 — 금융데이터·통계 장표만, 인물만 나온 것은 금지
     ④ 9시에 내는 이유 = 그 전에 한국 방송·유튜브의 미국 시장 정리·전문가 초빙 방송과 밤사이 미국 전문가 코멘트를 확인하려는 것 — 신문 전에 유튜브·매체 정리본을 다른 LLM 들이 미리 처리'):
     종가판 closes.py: 기준일 ref_us(끝난 지난 미국 정규장 — SPY 일봉 · perf.close_kst) · ref_kr(끝난 지난 한국 장 15:30). board() = 미국 지수(store.index_quotes, ETF 로 이은 추정은 '추정' 표시)

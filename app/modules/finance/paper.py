@@ -438,8 +438,32 @@ def _brief(data: dict) -> str:
     return "\n".join(L)
 
 
-def _prompt(data: dict) -> str:
+PARTS = {   # v46.2: 한 번에 다 쓰게 하면 글이 짧아져서(머리기사 700자) 면마다 따로 쓴다 — 면마다 먼저 쓸 무료 LLM 도 다르게
+    "front": {"label": "1면 · 밤사이 뉴욕 · 시장 지도", "prefer": "gemma", "keys": ("headline", "lead", "one_line", "wallstreet", "market_map", "watch", "figures"), "max_tokens": 9000},
+    "biz": {"label": "기업면", "prefer": "mistral", "keys": ("companies",), "max_tokens": 9000},
+    "econ": {"label": "산업 · 경제 · 방송가", "prefer": "openrouter", "keys": ("sectors", "macro", "broadcast"), "max_tokens": 9000},
+}
+
+
+def _prompt(data: dict, part: str = "front") -> str:
     stocks = [h for h in data["holdings"] if not h["etf"]]
+    keys = PARTS[part]["keys"]
+    full = _prompt_all(data, stocks)
+    head, rest = full.split("쓸 것:\n", 1)
+    spec, tail = rest.split("\n\n===== 재료 =====", 1)
+    lines = [ln for ln in spec.split("\n") if any(ln.startswith(f"- {k}:") for k in keys)]
+    skel = {"headline": '"headline": "..."', "lead": '"lead": "..."', "one_line": '"one_line": "..."',
+            "companies": '"companies": [{"symbol": "MSFT", "title": "...", "body": "..."}]', "sectors": '"sectors": [{"etf": "XLK", "title": "...", "body": "..."}]',
+            "macro": '"macro": {"title": "...", "body": "..."}', "wallstreet": '"wallstreet": {"title": "...", "body": "..."}',
+            "market_map": '"market_map": {"title": "...", "body": "..."}', "broadcast": '"broadcast": {"title": "...", "body": "..."}', "watch": '"watch": ["..."]',
+            "figures": '"figures": [{"id": "own:index", "place": "lead", "caption": "..."}]'}
+    material = tail.split("\n===== 끝 =====", 1)[0]
+    return (head + f"이번에는 신문의 '{PARTS[part]['label']}' 만 씁니다 (다른 면은 다른 편집자가 씁니다). 적힌 문장 수를 꼭 채우세요 — 줄여 쓰지 말고, "
+            "재료에 있는 숫자·이름·사건·발언을 하나하나 구체적으로 넣으세요. 문단이 길면 줄바꿈으로 나눕니다.\n쓸 것:\n" + "\n".join(lines)
+            + "\n\n===== 재료 =====" + material + "\n===== 끝 =====\n\nJSON 으로만 답하세요: {" + ", ".join(skel[k] for k in keys) + "}")
+
+
+def _prompt_all(data: dict, stocks: list) -> str:
     return (
         "당신은 개인 투자자 한 사람을 위한 아침 신문의 편집자입니다. 아래 '재료'만으로 오늘 아침 신문 기사를 쓰세요. "
         f"오늘은 {data['day']} 이고, 마감은 {data['cutoff'][11:16]} (한국 시각) — 그때까지 모인 정보입니다.\n"
@@ -456,7 +480,7 @@ def _prompt(data: dict) -> str:
         "- lead: 1면 머리기사 본문 10~14문장, 문단 2~3개(문단 사이는 줄바꿈). 오늘 재료 전체를 꿰는 큰 그림 — ① 밤사이 시장이 어떻게 끝났고 무엇이 움직였나(지수 숫자 · 시장 지도의 섹터 · 밤사이 사건) "
         "② 왜 그랬나(사건과 전문가 발언을 누가 말했는지 밝혀 엮기) ③ 내 종목·섹터에는 어떻게 닿았나 ④ 오늘 이후 무엇이 남았나. 재료에 있는 숫자·이름·발언을 아끼지 말고 구체적으로.\n"
         "- one_line: 바쁜 날 이것만 읽어도 되는 한 문장\n"
-        f"- companies: 보유 종목마다 하나씩({', '.join(h['symbol'] for h in stocks)}) — symbol, title(20자 안팎), body(4~7문장: 지난 거래일 주가와 지수 대비 → 핵심 호재·악재 → 새로 들어온 호재·악재를 하나하나 구체적으로(무슨 일·왜 호재/악재인지) → 밤사이 사건·발언·섹터 흐름 중 이 회사에 닿는 것 → 확인할 것)\n"
+        f"- companies: 보유 종목마다 하나씩({', '.join(h['symbol'] for h in stocks)}) — symbol, title(20자 안팎), body(6~9문장: 지난 거래일 주가와 지수 대비 → 핵심 호재·악재 → 새로 들어온 호재·악재를 하나하나 구체적으로(무슨 일·왜 호재/악재인지) → 밤사이 사건·발언·섹터 흐름 중 이 회사에 닿는 것 → 확인할 것)\n"
         "- sectors: 재료에 내러티브 기록이 있는 섹터마다 하나씩 — etf, title, body(4~6문장: 시장 지도에서 그 섹터가 어땠나(등락률·끌어올린/내린 종목) → 어떤 이야기가 도는지 → 방향이 좋아졌는지 나빠졌는지 → 내 종목과 어떻게 닿는지). 기록이 없으면 빈 목록\n"
         "- macro: title, body(7~10문장: 지수·금리·환율·유가 숫자 → 밤사이 사건 가운데 경제지표·연준·정책·지정학 → 주간 정리·새 자료가 말하는 것 → 내 종목에 닿는 길). 재료가 시세판뿐이면 숫자 중심으로 짧게\n"
         "- wallstreet: 밤사이 뉴욕 증시 기사 — title, body(7~10문장: 지수가 어떻게 끝났나 → 시장이 꼽는 이유 → 밤사이 사건을 중요한 순서로 → '발언 그대로'의 말을 누가 했는지 밝혀 2~4개 옮기기(번역문을 따옴표로) → 말이 모이는 곳·갈리는 곳). 사전 정리본이 없으면 null\n"
@@ -481,14 +505,32 @@ def _txt(v, n: int) -> str:
 
 
 def write_story(data: dict) -> tuple[Optional[dict], Optional[str], Optional[str]]:
-    """→ (기사, 모델, 오류)."""
+    """→ (기사, 모델, 오류). v46.2: 면마다 따로(PARTS) — 1면을 못 쓰면 기사 없음, 다른 면을 못 쓰면 그 면만 재료로 나간다."""
     from app.modules.youtube import textllm
-    try:
-        body, use = textllm.text_llm(_prompt(data), max_tokens=14000, use_gemini=True)
-    except Exception as e:   # noqa: BLE001 — 모두 막힘 → 재료만으로 낸다
-        return None, None, f"기사를 쓰지 못했습니다(무료 LLM 이 막힘) — 재료만 실었습니다. {str(e)[:200]}"
-    if not isinstance(body, dict) or not _txt(body.get("lead"), 2000):
-        return None, (use or {}).get("model"), "LLM 이 빈 답을 줬습니다 — 재료만 실었습니다."
+    body, models, missing = {}, [], []
+    for part, cfg in PARTS.items():
+        STATE["progress"] = f"기사 쓰는 중 — {cfg['label']} (무료 LLM)"
+        got, last = None, None
+        for prefer in (cfg["prefer"], None):   # 먼저 맡긴 통로가 빈 답이면 한 번 더 (순서대로)
+            try:
+                raw, use = textllm.text_llm(_prompt(data, part), max_tokens=cfg["max_tokens"], use_gemini=True, prefer=prefer)
+                if isinstance(raw, dict) and any(raw.get(k) for k in cfg["keys"]):
+                    got = raw
+                    models.append((use or {}).get("model") or "?")
+                    break
+                last = "빈 답"
+            except Exception as e:   # noqa: BLE001
+                last = str(e)[:200]
+                break   # 모두 막힘 — 바로 다시 불러도 같음
+        if got is None:
+            if part == "front":
+                return None, None, f"기사를 쓰지 못했습니다(무료 LLM 이 막힘) — 재료만 실었습니다. {last or ''}"
+            missing.append(cfg["label"])
+            continue
+        body.update({k: got.get(k) for k in cfg["keys"]})
+    use = {"model": " · ".join(dict.fromkeys(models))}
+    if not _txt(body.get("lead"), 2000):
+        return None, use["model"], "LLM 이 빈 답을 줬습니다 — 재료만 실었습니다."
     syms = {h["symbol"] for h in data["holdings"]}
     etfs = {s["etf"] for s in data["narratives"]}
     story = {"headline": _txt(body.get("headline"), 80), "lead": _txt(body.get("lead"), 4000), "one_line": _txt(body.get("one_line"), 300),
@@ -516,7 +558,8 @@ def write_story(data: dict) -> tuple[Optional[dict], Optional[str], Optional[str
         if gid in ids and place in places and gid not in used_id and place not in used_place:
             used_id.add(gid); used_place.add(place)
             story["figures"].append({"id": gid, "place": place, "caption": _txt(g.get("caption"), 300)})
-    return story, (use or {}).get("model"), None
+    story["missing"] = missing
+    return story, (use or {}).get("model"), (f"못 쓴 면: {' · '.join(missing)} (무료 LLM 이 막힘) — 그 면은 재료만 실었습니다. [다시 만들기]로 다시 쓸 수 있습니다." if missing else None)
 
 
 # ---------------------------------------------------------------- 한 호 내기

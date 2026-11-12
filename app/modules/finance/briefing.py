@@ -566,19 +566,35 @@ def _quotes_prompt(batch: list[dict], day: str) -> str:
             'JSON 으로만: {"quotes": [{"doc": 1, "who": "", "org": "", "role": "", "quote": "", "ko": "", "context": "", "stance": "신중", "topic": ""}]}')
 
 
-_QSPAN = re.compile(r"[“\"]([^“”\"]{30,300})[”\"]")
+def _quote_spans(text: str) -> list[tuple[int, int]]:
+    """따옴표 안 구간 (시작, 끝) — 둥근 따옴표 “ ” 는 짝대로, 곧은 따옴표 " 는 나온 순서대로 둘씩(열고 닫고) 짝지음.
+    (정규식으로 아무 따옴표나 짝지으면 '닫는 따옴표 ~ 다음 여는 따옴표' 사이의 기자 글이 인용으로 잡힌다 — 2026-11-12 확인)"""
+    spans, open_curly, open_straight = [], None, None
+    for i, ch in enumerate(text):
+        if ch == "“":
+            open_curly = i
+        elif ch == "”" and open_curly is not None:
+            spans.append((open_curly + 1, i)); open_curly = None
+        elif ch == '"':
+            if open_straight is None:
+                open_straight = i
+            else:
+                spans.append((open_straight + 1, i)); open_straight = None
+        elif ch == "\n" and open_straight is not None and i - open_straight > 600:
+            open_straight = None      # 짝이 안 맞는 따옴표 — 문단을 넘겨 길어지면 버리고 다시
+    return sorted(spans)
 
 
 def _candidates(text: str) -> list[dict]:
     """기사 본문에서 따옴표 안의 말을 모두 찾는다 (프로그램이 — LLM 이 고르다 빠뜨리지 않게). → [{quote, ctx}] 글 순서대로.
-    quote 는 본문 그대로, ctx 는 앞뒤 글(누가 말했는지 알 수 있게). 너무 짧은 말(낱말 5개 미만)·제목 같은 것은 뺀다."""
+    quote 는 본문 그대로, ctx 는 앞뒤 글(누가 말했는지 알 수 있게). 너무 짧은 말(낱말 5개 미만)·너무 긴 것(300자 넘음)은 뺀다."""
     out, seen = [], set()
-    for m in _QSPAN.finditer(text):
-        q = re.sub(r"\s+", " ", m.group(1)).strip().rstrip(",")
-        if len(q.split()) < 5 or q.lower() in seen:
+    for a0, b0 in _quote_spans(text):
+        q = re.sub(r"\s+", " ", text[a0:b0]).strip().rstrip(",")
+        if not (30 <= len(q) <= QUOTE_MAX_CHARS) or len(q.split()) < 5 or q.lower() in seen:
             continue
         seen.add(q.lower())
-        a, b = max(0, m.start() - QUOTE_CTX), min(len(text), m.end() + QUOTE_CTX)
+        a, b = max(0, a0 - 1 - QUOTE_CTX), min(len(text), b0 + 1 + QUOTE_CTX)
         out.append({"quote": q, "ctx": re.sub(r"\s+", " ", text[a:b]).strip()})
     return out
 
@@ -792,13 +808,13 @@ def run(force: bool = False, kinds: Optional[list[str]] = None) -> dict:
         _lock.release()
 
 
-def run_background(force: bool = False) -> None:
+def run_background(force: bool = False, kinds: Optional[list[str]] = None) -> None:
     if STATE["running"]:
         raise FinanceError("아침 사전 정리를 이미 하는 중입니다")
 
     def go():
         try:
-            run(force)
+            run(force, kinds)
         except Exception:   # noqa: BLE001 — STATE 에 남음
             pass
     threading.Thread(target=go, name="fin-briefing", daemon=True).start()
