@@ -144,8 +144,8 @@
 .ppvoices .stance.g { color: var(--clay); } .ppvoices .stance.b { color: var(--indigo); } .ppvoices .stance.m { color: var(--gold); }
 .ppvoices blockquote { margin: 4px 0 3px; padding: 0 0 0 12px; border-left: 2px solid var(--ink); font-family: var(--serif); font-size: 13.5px; line-height: 1.7; word-break: keep-all; }
 /* 시장 지도 (finviz 히트맵) */
-.ppfig.hm { margin-bottom: 10px; }
-.ppfig.hm .ppfig-t { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 13px; }
+.ppfig.ppheat { margin-bottom: 10px; }
+.ppfig.ppheat .ppfig-t { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 13px; }
 .hmsvg { display: block; width: 100%; height: auto; background: #262931; font-family: var(--sans); }
 .hmsvg .hmsec { fill: #262931; } .hmsvg .hmsec-t { fill: #e8eaf0; font-size: 10.5px; font-weight: 700; }
 .hmsvg .hmt { fill: #fff; font-weight: 700; pointer-events: none; } .hmsvg .hmp { fill: #fff; opacity: .9; pointer-events: none; }
@@ -186,3 +186,5 @@
 .linkbtn { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; opacity: .75; }
 .linkbtn:hover { opacity: 1; }
 .linkbtn:disabled { opacity: .4; cursor: default; }
+
+.ppev .conflict { display: block; color: var(--gold); }

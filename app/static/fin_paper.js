@@ -107,7 +107,7 @@
     const scale = [-3, -2, -1, 0, 1, 2, 3].map(p => `<i style="background:${hmColor(p)}">${p > 0 ? "+" : ""}${p}%</i>`).join("");
     const rows = [...hm.sectors].sort((a, b) => b.perf - a.perf).map(s => `<tr><td><b>${esc(s.name)}</b></td><td class="n ${ud(s.perf)}">${sgn(s.perf)}</td><td class="n">${s.weight}%</td><td class="n">${s.up}/${s.n}</td>
       <td>${(s.pull_up || []).map(x => `${esc(x.t)} <span class="g">${sgn(x.p, "%", 1)}</span>`).join(" · ") || "–"}</td><td>${(s.pull_down || []).map(x => `${esc(x.t)} <span class="b">${sgn(x.p, "%", 1)}</span>`).join(" · ") || "–"}</td></tr>`).join("");
-    return `<figure class="ppfig hm"><div class="ppfig-t">S&amp;P 500 시장 지도 — ${hm.live ? `장중 (${esc(hm.made_at)} 한국 시각)` : `${esc(md(hm.as_of))} 종가`} 하루 등락률
+    return `<figure class="ppfig ppheat"><div class="ppfig-t">S&amp;P 500 시장 지도 — ${hm.live ? `장중 (${esc(hm.made_at)} 한국 시각)` : `${esc(md(hm.as_of))} 종가`} 하루 등락률
         <span class="tiny">오른 종목 ${hm.breadth.up} · 내린 종목 ${hm.breadth.down} · 전체 ${hm.total}${hm.avg != null ? ` · 비중 평균 ${sgn(hm.avg)}` : ""}</span></div>
       <a href="${esc(hm.url)}" target="_blank" rel="noopener" title="finviz 에서 원래 지도 열기"><svg viewBox="0 0 ${W} ${H}" class="hmsvg" role="img" aria-label="S&P 500 히트맵">${body}</svg></a>
       <div class="hmscale">${scale}</div>
@@ -121,10 +121,11 @@
   function events(D) {
     const b = D.briefing?.events, ev = b?.body?.events || [];
     if (!ev.length) return "";
-    return `<section class="ppbox ppevents"><h3 class="pph">밤사이 사건 <small>${ev.length}건 — 새 것부터 · 주식 시장에 영향을 줄 만한 것 전부</small></h3>
+    return `<section class="ppbox ppevents"><h3 class="pph">밤사이 사건 <small>${ev.length}건 — ${b.body.desk ? `시장에 큰 것부터 (겹친 보도 ${b.body.desk.merged}건은 하나로 묶음)` : "새 것부터"} · 주식 시장에 영향을 줄 만한 것 전부</small></h3>
       <ol class="ppev">${ev.map(x => `<li><span class="when">${esc((x.when || "").slice(5))}</span><span class="cat">${esc(x.cat)}</span><i class="stance ${DIR[x.dir] ?? ""}">${esc(x.dir)}</i>
         <div class="what"><b>${esc(x.what)}</b>${x.why ? ` <span class="why">${esc(x.why)}</span>` : ""}
-          <span class="tiny">${(x.who || []).length ? `영향 ${x.who.map(esc).join(" · ")} · ` : ""}${srcLinks(x.n, b.sources)}</span></div></li>`).join("")}</ol>
+          <span class="tiny">${(x.who || []).length ? `영향 ${x.who.map(esc).join(" · ")} · ` : ""}${srcLinks(x.n, b.sources)}${x.merged ? ` · 같은 사건 보도 ${x.merged}건을 묶음` : ""}</span>
+          ${x.conflict ? `<span class="tiny conflict">엇갈린 보도 — ${esc(x.conflict)}</span>` : ""}</div></li>`).join("")}</ol>
       <p class="ppby">${(b.body.groups || []).map(g => `${esc(g.label)} — ${g.events}건${g.model ? ` (${esc(g.model)})` : g.error ? " (못 씀)" : ""}`).join(" · ")}</p></section>`;
   }
 
@@ -202,7 +203,7 @@
   function voices(D) {
     const q = D.briefing?.quotes, qs = q?.body?.quotes || [];
     if (qs.length) {
-      return `<section class="ppbox"><h3 class="pph">말말말 <small>밤사이 미국에서 나온 말 그대로 — ${qs.length}건 (기사 ${q.body.articles ?? 0}편 · 인터뷰 영상 ${q.body.videos ?? 0}편에서)</small></h3>
+      return `<section class="ppbox"><h3 class="pph">말말말 <small>밤사이 미국에서 나온 말 그대로 — ${qs.length}건 (기사 ${q.body.articles ?? 0}편 · 인터뷰 영상 ${q.body.videos ?? 0}편에서${q.body.candidates ? ` · 따옴표 안의 말 후보 ${q.body.candidates}개` : ""})</small></h3>
         <ul class="ppvoices q">${qs.map(v => `<li><div class="who"><b>${esc(v.who)}</b>${v.role || v.org ? ` <span>${esc([v.role, v.org].filter(Boolean).join(", "))}</span>` : ""}
           <i class="stance ${STANCE[v.stance] ?? ""}">${esc(v.stance)}</i></div>
           <blockquote lang="en">“${esc(v.quote)}”</blockquote>

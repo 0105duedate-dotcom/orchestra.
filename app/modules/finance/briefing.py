@@ -28,8 +28,8 @@ from app.modules.finance.collect import FinanceError
 
 KINDS = {   # v46: experts(제목에서 뽑은 요지) → quotes(본문·자막에서 그대로 가져온 말) · events(밤사이 사건 전부) 추가. 시작을 7:45 로 당김(LLM 을 여러 번 부름)
     "us_wrap": {"label": "밤사이 미국 시장", "prefer": "gemma", "at": (7, 45)},
-    "events": {"label": "밤사이 사건", "prefer": "mistral", "at": (7, 45)},
-    "quotes": {"label": "발언 그대로", "prefer": "gemma", "at": (7, 50)},
+    "events": {"label": "밤사이 사건", "prefer": "mistral", "at": (7, 30)},
+    "quotes": {"label": "발언 그대로", "prefer": "gemma", "at": (7, 35)},   # v46.2: 문서를 두 배로 읽어 30분 일찍
     "kr_morning": {"label": "한국 아침 방송 · 매체", "prefer": "openrouter", "at": (8, 40)},
 }
 # ---- v46 밤사이 사건: 묶음마다 다른 LLM 이 자료(기사 제목·요약)에서 '주식 시장에 영향을 줄 만한 사건'을 빠짐없이 뽑는다
@@ -61,13 +61,16 @@ MARKET_HINT = re.compile(r"\b(stocks?|shares|markets?|S&P|Nasdaq|Dow|Wall Street
                          r"tariffs?|invest\w*|Nvidia|chips?|Treasury|CPI|jobs|GDP|oil|dollar)\b|\bAI\b", re.I)
 SKIP_HINT = re.compile(r"credit-?card|retire|mortgage|Social Security|my (husband|wife|mother|father|son|daughter)|\bI (paid|am|have|was)\b|I’m|newsletter|how to|best .* to buy|"
                        r"horoscope|recipe|travel|flying", re.I)   # 생활·개인 재무 상담 글은 뺌
-QUOTE_ARTICLES = 12
+QUOTE_ARTICLES = 24            # v46.2: 12 → 24 (본문 전체에서 따옴표 안의 말을 프로그램이 모두 찾고, LLM 은 누가·무슨 뜻인지만)
+QUOTE_FETCH_CHARS = 14000      # 기사 본문을 이만큼 읽어 따옴표 안의 말을 찾는다
+QUOTE_CANDS = 8                # 기사 하나에서 LLM 에 묻는 후보 수
+QUOTE_CTX = 170                # 후보 앞뒤로 보여 주는 글자 수 (누가 말했는지 알 수 있게)
 QUOTE_VIDEOS = 6
 QUOTE_DOC_CHARS = 4200         # 문서 하나 = LLM 한 번. 프롬프트가 5,800자 안쪽이어야 groq 도 받을 수 있다(textllm.YT_MAX_CHARS) — 통로가 많을수록 덜 막힘
 CHUNK_CHARS = 4000             # 사건: 자료 목록을 이 글자 수씩 잘라 묻는다 (같은 이유)
-BUDGET_MIN = {"events": 14, "quotes": 20}   # 갈래마다 다시 묻기를 허락하는 시간(분) — 넘으면 한 번씩만 묻고 넘어감
+BUDGET_MIN = {"events": 14, "quotes": 30}   # 갈래마다 다시 묻기를 허락하는 시간(분) — 넘으면 한 번씩만 묻고 넘어감
 RETRY_WAIT_S = 40
-QUOTE_PER_DOC = 4
+QUOTE_PER_DOC = 4              # 자막·연설문(따옴표가 없는 글)에서 LLM 이 고르는 수
 QUOTE_MAX_CHARS = 300          # 한 대목 300자까지 (원문을 통째로 옮기지 않는다)
 ROTATE = ["groq", "gemma", "mistral", "openrouter", "gemini"]   # 문서 묶음마다 먼저 쓸 통로를 돌려 가며
 QUERIES = {
@@ -362,6 +365,47 @@ def _events_prompt(g: dict, pairs: list[tuple[int, dict]], day: str) -> str:
             'JSON 으로만: {"events": [{"what": "", "cat": "경제지표", "why": "", "dir": "악재", "who": [""], "n": [1]}]}')
 
 
+def _desk(events: list[dict], day: str, deadline: datetime) -> tuple[list[dict], dict]:
+    """같은 사건을 다룬 항목을 하나로 묶고(근거 기사 번호는 합침) 시장에 중요한 순서로 세운다. → (사건들, {merged, model})"""
+    listing = "\n".join(f"{i}. [{e['cat']} · {e['dir']}] {e['what'][:150]}" for i, e in enumerate(events, 1))
+    prompt = (f"오늘은 {day} (한국 시각 아침)입니다. 당신은 아침 신문의 편집 데스크입니다. 아래는 여러 담당이 따로 뽑아 온 '밤사이 사건' 목록이라 같은 사건이 겹쳐 있습니다.\n"
+              "할 일 1 — groups: 같은 사건(같은 발표·같은 회사의 같은 일·같은 지표)을 다룬 번호끼리 묶습니다. 묶음 안에서 가장 정확하고 자세한 것을 맨 앞에. "
+              "서로 다른 사건은 묶지 마세요(같은 회사라도 다른 일이면 따로). 겹치지 않는 사건은 혼자 한 묶음. 모든 번호가 꼭 한 번씩 나와야 합니다.\n"
+              "할 일 2 — 묶음의 순서: 미국 주식 시장 전체에 영향이 큰 사건부터(물가·금리·연준 > 시장을 흔든 대형주 사건 > 정책·지정학 > 개별 기업).\n"
+              "할 일 3 — conflicts: 같은 사건인데 내용이 서로 어긋나는 보도가 있으면 그 번호 쌍과 무엇이 다른지 한 문장 (없으면 빈 목록).\n\n"
+              f"{listing}\n\n"
+              'JSON 으로만: {"groups": [[3, 7], [1], [2, 9, 12]], "conflicts": [{"n": [3, 7], "note": ""}]}')
+    raw, use = _ask(prompt, "gemma", 3000, deadline, "밤사이 사건 — 묶기")
+    n, used, out = len(events), set(), []
+    for g in raw.get("groups") or []:
+        ids = [i for i in (g if isinstance(g, list) else [g]) if isinstance(i, int) and 1 <= i <= n and i not in used]
+        if not ids:
+            continue
+        used.update(ids)
+        head = dict(events[ids[0] - 1])
+        for i in ids[1:]:
+            head["n"] = sorted(set(head["n"]) | set(events[i - 1]["n"]))
+            head["when"] = max(head["when"], events[i - 1]["when"])
+        if len(ids) > 1:
+            head["merged"] = len(ids)
+        out.append(head)
+    out += [events[i - 1] for i in range(1, n + 1) if i not in used]   # 빠뜨린 번호는 뒤에 그대로
+    pos = {}
+    for g in raw.get("groups") or []:
+        for i in (g if isinstance(g, list) else [g]):
+            if isinstance(i, int):
+                pos.setdefault(i, (g[0] if isinstance(g, list) else g))
+    for c in raw.get("conflicts") or []:
+        ids = [i for i in ((c or {}).get("n") or []) if isinstance(i, int) and 1 <= i <= n] if isinstance(c, dict) else []
+        note = _txt((c or {}).get("note"), 240) if isinstance(c, dict) else ""
+        if ids and note:
+            for ev in out:
+                if ev["what"] == events[pos.get(ids[0], ids[0]) - 1]["what"]:
+                    ev["conflict"] = note
+                    break
+    return out, {"merged": n - len(out), "before": n, "model": (use or {}).get("model")}
+
+
 def make_events(day: str, since: str) -> tuple[Optional[dict], list[dict], Optional[str], Optional[str]]:
     """→ (body {events, groups}, sources, model 요약, 오류). 묶음마다 다른 LLM 을 먼저 써서 따로 뽑고 합친다."""
     from app.modules.youtube import textllm
@@ -415,10 +459,17 @@ def make_events(day: str, since: str) -> tuple[Optional[dict], list[dict], Optio
         seen.append(k)
         uniq.append(ev)
     uniq.sort(key=lambda e: e["when"], reverse=True)
+    desk = None
+    if len(uniq) >= 6:   # v46.2 편집 데스크: 묶음(분야·기사 조각)이 달라 따로 뽑힌 '같은 사건'을 하나로 묶고 중요한 순서로
+        STATE["progress"] = "밤사이 사건 — 같은 사건 묶고 중요한 순서로"
+        try:
+            uniq, desk = _desk(uniq, day, deadline)
+        except Exception as e:   # noqa: BLE001 — 못 묶으면 그대로(새 것부터)
+            errors.append(f"사건 묶기: {str(e)[:80]}")
     if not uniq:
         return None, sources, None, "사건을 뽑지 못했습니다" + (f" — {' / '.join(errors)[:200]}" if errors else "")
     models = " · ".join(sorted({m for g in groups if g.get("model") for m in g["model"].split(" · ")}))
-    return {"events": uniq, "groups": groups}, sources, models, (" / ".join(errors)[:300] or None)
+    return {"events": uniq, "groups": groups, "desk": desk}, sources, models, (" / ".join(errors)[:300] or None)
 
 
 # ---------------------------------------------------------------- v46 발언 그대로 (기사 본문 · 인터뷰 자막에서)
@@ -468,7 +519,7 @@ def _quote_docs(since: str) -> tuple[list[dict], list[str]]:
         if sum(d["kind"] == "기사" for d in docs) >= QUOTE_ARTICLES:
             break
         try:
-            r = reading.fetch_web_text(x["url"], max_chars=QUOTE_DOC_CHARS, timeout=20)
+            r = reading.fetch_web_text(x["url"], max_chars=QUOTE_FETCH_CHARS, timeout=20)
         except Exception as e:   # noqa: BLE001 — 막힌 사이트는 건너뜀
             notes.append(f"{x['publisher']}: {str(e)[:60]}")
             continue
@@ -515,6 +566,36 @@ def _quotes_prompt(batch: list[dict], day: str) -> str:
             'JSON 으로만: {"quotes": [{"doc": 1, "who": "", "org": "", "role": "", "quote": "", "ko": "", "context": "", "stance": "신중", "topic": ""}]}')
 
 
+_QSPAN = re.compile(r"[“\"]([^“”\"]{30,300})[”\"]")
+
+
+def _candidates(text: str) -> list[dict]:
+    """기사 본문에서 따옴표 안의 말을 모두 찾는다 (프로그램이 — LLM 이 고르다 빠뜨리지 않게). → [{quote, ctx}] 글 순서대로.
+    quote 는 본문 그대로, ctx 는 앞뒤 글(누가 말했는지 알 수 있게). 너무 짧은 말(낱말 5개 미만)·제목 같은 것은 뺀다."""
+    out, seen = [], set()
+    for m in _QSPAN.finditer(text):
+        q = re.sub(r"\s+", " ", m.group(1)).strip().rstrip(",")
+        if len(q.split()) < 5 or q.lower() in seen:
+            continue
+        seen.add(q.lower())
+        a, b = max(0, m.start() - QUOTE_CTX), min(len(text), m.end() + QUOTE_CTX)
+        out.append({"quote": q, "ctx": re.sub(r"\s+", " ", text[a:b]).strip()})
+    return out
+
+
+def _cands_prompt(d: dict, cands: list[dict], day: str) -> str:
+    listing = "\n".join(f"[{i}] \"{c['quote']}\"\n    앞뒤 글: …{c['ctx']}…" for i, c in enumerate(cands, 1))
+    return (f"오늘은 {day} (한국 시각 아침)입니다. 당신은 아침 신문 편집부의 '말말말' 담당입니다.\n"
+            f"아래는 기사 「{d['title']}」({d['publisher']})에서 프로그램이 찾아낸 '따옴표 안의 말'과 그 앞뒤 글입니다. 말은 원문 그대로이니 고치지 마세요.\n"
+            "할 일: 후보마다, 사람이 미국 주식시장·경기·물가·금리·정책·업종·기업·AI 투자에 대해 직접 한 말이면 아래를 채워 돌려줍니다. 시장과 상관없는 말, 누가 말했는지 앞뒤 글로 알 수 없는 말, "
+            "제목·문서 이름·홍보 문구는 빼세요(그 번호를 돌려주지 않으면 됩니다). 쓸 만한 말은 빠짐없이 돌려주세요.\n"
+            "- c: 후보 번호\n- who: 말한 사람 이름(앞뒤 글에 적힌 표기 그대로 — 성만 있으면 성만)\n- org: 소속(글에 있으면), role: 직함(글에 있으면)\n"
+            "- ko: 그 말의 충실한 한국어 번역 (보태거나 빼지 않음)\n- context: 어떤 자리·상황에서 한 말인지 한 문장 (인터뷰·보고서·연설·실적 발표 등 글에 있는 대로)\n"
+            "- stance: 낙관 | 신중 | 비관 | 중립 (주식시장·경기를 보는 방향)\n- topic: 무엇에 대한 말인지 짧게\n\n"
+            f"{listing}\n\n"
+            'JSON 으로만: {"quotes": [{"c": 1, "who": "", "org": "", "role": "", "ko": "", "context": "", "stance": "신중", "topic": ""}]}')
+
+
 def _verbatim(quote: str, text_flat: str) -> bool:
     """quote 가 문서에 그대로 있나 (대소문자·띄어쓰기·문장부호 차이는 봐줌). '…' 로 줄인 말은 조각마다 있어야 함."""
     pieces = [p for p in (_flat(p) for p in re.split(r"\.\.\.|…|\[[^\]]*\]", quote)) if p]
@@ -529,41 +610,61 @@ def make_quotes(day: str, since: str) -> tuple[Optional[dict], list[dict], Optio
     if not docs:
         return None, sources, None, "읽을 수 있는 기사 본문·자막이 없었습니다" + (f" ({'; '.join(notes)[:200]})" if notes else "")
     quotes, models, errors, dropped = [], set(), [], 0
-    batches = [[d] for d in docs]   # 문서 하나씩 (프롬프트를 짧게 — 어느 통로든 받을 수 있게)
     deadline = _kst() + timedelta(minutes=BUDGET_MIN["quotes"])
-    for bi, batch in enumerate(batches):
-        label = f"발언 그대로 {bi + 1}/{len(batches)} — {batch[0]['publisher']}"
+    n_cands, seen_q = 0, set()
+
+    def add(d: dict, quote: str, q: dict) -> bool:
+        who = _clean(str(q.get("who") or ""), 60)
+        key = _flat(quote)[:80]
+        if not who or key in seen_q or not _named(who, {"title": d["title"], "summary": d["text"]}):
+            return False
+        seen_q.add(key)
+        st = str(q.get("stance") or "").strip()
+        quotes.append({"who": who, "org": _clean(str(q.get("org") or ""), 80), "role": _clean(str(q.get("role") or ""), 80), "quote": quote,
+                       "ko": _clean(str(q.get("ko") or ""), 500), "context": _clean(str(q.get("context") or ""), 240), "stance": st if st in STANCES else "중립",
+                       "topic": _clean(str(q.get("topic") or ""), 60), "n": docs.index(d) + 1, "kind": d["kind"], "auto_subs": bool(d.get("generated"))})
+        return True
+
+    for bi, d in enumerate(docs):
+        label = f"발언 그대로 {bi + 1}/{len(docs)} — {d['publisher']}"
         STATE["progress"] = label
+        # 기사: 따옴표 안의 말을 프로그램이 모두 찾아 두고(그대로임이 보장됨) LLM 은 누가·무슨 뜻인지만. 자막·연설문: 따옴표가 없으니 LLM 이 고르고 그대로인지 검사.
+        cands = _candidates(d["text"])[:QUOTE_CANDS] if d["kind"] == "기사" and d.get("publisher") != "연준 연설" else []
+        n_cands += len(cands)
+        if d["kind"] == "기사" and d.get("publisher") != "연준 연설" and not cands:
+            continue   # 따옴표 안의 말이 없는 기사 — 묻지 않음
+        short = {**d, "text": d["text"][:QUOTE_DOC_CHARS]}
         try:
-            raw, use = _ask(_quotes_prompt(batch, day), ROTATE[bi % len(ROTATE)], 2500, deadline, label)
+            raw, use = _ask(_cands_prompt(d, cands, day) if cands else _quotes_prompt([short], day), ROTATE[bi % len(ROTATE)], 2800, deadline, label)
         except Exception as e:   # noqa: BLE001
             errors.append(str(e)[:100])
             continue
         models.add((use or {}).get("model"))
-        flats = [_flat(d["text"]) for d in batch]
+        flat = _flat(short["text"])
         for q in (raw.get("quotes") if isinstance(raw, dict) else None) or []:
             if not isinstance(q, dict):
                 continue
-            try:
-                di = int(q.get("doc")) - 1
-            except (TypeError, ValueError):
-                di = -1
-            quote, who = re.sub(r"\s+", " ", str(q.get("quote") or "")).strip().strip('"“”'), _clean(str(q.get("who") or ""), 60)
-            d = batch[di] if 0 <= di < len(batch) else None
-            # 그대로인지 · 말한 사람이 문서(제목·본문)에 있는지 검사 — 아니면 버림
-            if not d or not quote or len(quote) > QUOTE_MAX_CHARS or not who or not _verbatim(quote, flats[di]) or not _named(who, {"title": d["title"], "summary": d["text"]}):
-                dropped += 1
+            if cands:
+                try:
+                    c = cands[int(q.get("c")) - 1] if int(q.get("c")) >= 1 else None
+                except (TypeError, ValueError, IndexError):
+                    c = None
+                dropped += 0 if c and add(d, c["quote"], q) else 1
                 continue
-            st = str(q.get("stance") or "").strip()
-            quotes.append({"who": who, "org": _clean(str(q.get("org") or ""), 80), "role": _clean(str(q.get("role") or ""), 80), "quote": quote,
-                           "ko": _clean(str(q.get("ko") or ""), 500), "context": _clean(str(q.get("context") or ""), 240), "stance": st if st in STANCES else "중립",
-                           "topic": _clean(str(q.get("topic") or ""), 60), "n": docs.index(d) + 1, "kind": d["kind"], "auto_subs": bool(d.get("generated"))})
+            quote = re.sub(r"\s+", " ", str(q.get("quote") or "")).strip().strip('"“”')
+            cut = re.search(r"[”\"]", quote)      # 따옴표가 닫힌 뒤의 '…라고 누가 말했다' 는 잘라 냄
+            if cut and cut.start() >= 15:
+                quote = quote[:cut.start()].rstrip(" ,")
+            # 그대로인지 · 말한 사람이 문서(제목·본문)에 있는지 검사 — 아니면 버림
+            if not quote or len(quote) > QUOTE_MAX_CHARS or not _verbatim(quote, flat) or not add(d, quote, q):
+                dropped += 1
+    batches = docs
     if not quotes:
         return None, sources, " · ".join(sorted(m for m in models if m)) or None, "그대로 가져올 발언을 찾지 못했습니다" + (f" — {' / '.join(errors)[:200]}" if errors else "")
     if errors:
         errors = [f"{len(errors)}/{len(batches)} 문서는 LLM 이 막혀 못 읽음 ({errors[0]})"]
     return ({"quotes": quotes, "docs": len(docs), "articles": sum(d["kind"] == "기사" for d in docs), "videos": sum(d["kind"] == "영상" for d in docs),
-             "dropped": dropped, "notes": notes[:8]}, sources, " · ".join(sorted(m for m in models if m)), (" / ".join(errors)[:300] or None))
+             "dropped": dropped, "candidates": n_cands, "notes": notes[:8]}, sources, " · ".join(sorted(m for m in models if m)), (" / ".join(errors)[:300] or None))
 
 
 # ---------------------------------------------------------------- 한 갈래 쓰기
