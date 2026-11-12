@@ -439,8 +439,9 @@ def _brief(data: dict) -> str:
 
 
 PARTS = {   # v46.2: 한 번에 다 쓰게 하면 글이 짧아져서(머리기사 700자) 면마다 따로 쓴다 — 면마다 먼저 쓸 무료 LLM 도 다르게
-    "front": {"label": "1면 · 밤사이 뉴욕 · 시장 지도", "prefer": "gemma", "keys": ("headline", "lead", "one_line", "wallstreet", "market_map", "watch", "figures"), "max_tokens": 9000,
-              "alt": "openrouter", "min_chars": 3200},   # min_chars = 이 면 글자 수가 이보다 적으면 다른 통로에 한 번 더 (gemma 는 '10~14문장'을 줘도 700자로 줄여 씀 — 2026-11-12)
+    "front": {"label": "1면 머리기사", "prefer": "openrouter", "keys": ("headline", "lead", "one_line", "watch", "figures"), "max_tokens": 7000,
+              "alt": "gemma", "min_chars": 1500},   # min_chars = 이 면 글자 수가 이보다 적으면 다른 통로에 한 번 더 (gemma 는 '10~14문장'을 줘도 700~900자로 줄여 씀 — 2026-11-12)
+    "night": {"label": "밤사이 뉴욕 · 시장 지도", "prefer": "gemma", "keys": ("wallstreet", "market_map"), "max_tokens": 7000, "alt": "gemini", "min_chars": 1600},
     "biz": {"label": "기업면", "prefer": "mistral", "keys": ("companies",), "max_tokens": 9000, "alt": "gemma", "min_chars": 2400},
     "econ": {"label": "산업 · 경제 · 방송가", "prefer": "openrouter", "keys": ("sectors", "macro", "broadcast"), "max_tokens": 9000, "alt": "gemini", "min_chars": 2600},
 }
@@ -448,6 +449,7 @@ PARTS = {   # v46.2: 한 번에 다 쓰게 하면 글이 짧아져서(머리기�
 
 # 면마다 재료를 골라 준다(머리말에 든 낱말 → 그 면에 주는 글자 수, 없으면 그 면에는 안 줌). 재료를 통째로 세 번 주면 무료 LLM 의 분당 한도에 걸린다(2026-11-12 — 3만 자 × 3번).
 BRIEF_CAPS = {
+    "night": {"시세판": 2500, "시장 지도": 3500, "밤사이 미국 시장": 2500, "밤사이 사건": 6000, "발언 그대로": 5000, "미국 전문가": 1500},
     "front": {"시세판": 2500, "시장 지도": 2500, "밤사이 미국 시장": 2000, "밤사이 사건": 5000, "발언 그대로": 4500, "미국 전문가": 1500, "한국 아침": 1500, "보유 종목": 3000,
               "섹터 내러티브": 2000, "거시경제": 1500, "유튜브": 800, "일정": 600, "그림": 1500},
     "biz": {"시세판": 1200, "시장 지도": 1500, "밤사이 사건": 3500, "발언 그대로": 2500, "보유 종목": 12000, "견해": 1500, "일정": 600},
