@@ -504,11 +504,15 @@ def _txt(v, n: int) -> str:
     return "" if _ADVICE.search(s) else s
 
 
-def write_story(data: dict) -> tuple[Optional[dict], Optional[str], Optional[str]]:
-    """→ (기사, 모델, 오류). v46.2: 면마다 따로(PARTS) — 1면을 못 쓰면 기사 없음, 다른 면을 못 쓰면 그 면만 재료로 나간다."""
+def write_story(data: dict, prev: Optional[dict] = None, prev_model: Optional[str] = None) -> tuple[Optional[dict], Optional[str], Optional[str]]:
+    """→ (기사, 모델, 오류). v46.2: 면마다 따로(PARTS) — 1면을 못 쓰면 기사 없음, 다른 면을 못 쓰면 그 면만 재료로 나간다.
+    prev = 같은 재료로 먼저 쓴 기사(못 쓴 면이 있던 것) — 이미 쓴 면은 그대로 두고 못 쓴 면만 다시 쓴다."""
     from app.modules.youtube import textllm
-    body, models, missing = {}, [], []
+    body, models, missing = {}, ([prev_model] if prev and prev_model else []), []
     for part, cfg in PARTS.items():
+        if prev and isinstance(prev.get("missing"), list) and cfg["label"] not in prev["missing"]:
+            body.update({k: prev.get(k) for k in cfg["keys"]})   # 이미 쓴 면
+            continue
         STATE["progress"] = f"기사 쓰는 중 — {cfg['label']} (무료 LLM)"
         got, last = None, None
         for prefer in (cfg["prefer"], None):   # 먼저 맡긴 통로가 빈 답이면 한 번 더 (순서대로)
@@ -573,9 +577,13 @@ def build(force: bool = False) -> dict:
         now = _kst()
         day, cutoff = now.strftime("%Y-%m-%d"), now.strftime("%Y-%m-%d %H:%M:%S")
         old = _q("SELECT * FROM fin_paper WHERE day = ?", (day,))
+        prev_story = prev_model = None
         if old and not force:
             data, tries, made = _j(old[0]["data"], {}), old[0]["tries"], old[0]["made_at"]
             cutoff, since = old[0]["cutoff"], old[0]["since"]
+            ps = _j(old[0]["story"], None)
+            if isinstance(ps, dict) and ps.get("missing") and ps.get("for_cutoff") == cutoff:   # 못 쓴 면만 다시
+                prev_story, prev_model = ps, old[0]["model"]
         else:
             try:   # v46: 아직 한 번도 안 돌린 사전 정리 갈래가 있으면(직접 [만들기]를 눌렀거나 노트북을 늦게 켠 날) 그것부터 — force 면 못 쓴 갈래도 다시
                 have = briefing.today(day)
@@ -592,7 +600,9 @@ def build(force: bool = False) -> dict:
             since = max(prev[0]["cutoff"], floor) if prev else (now - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
             data, tries, made = gather(since, cutoff), 0, _now()
         STATE["progress"] = "기사 쓰는 중 (무료 LLM)"
-        story, model, err = write_story(data)
+        story, model, err = write_story(data, prev_story, prev_model)
+        if story:
+            story["for_cutoff"] = cutoff   # 이 기사가 어느 재료로 쓰였나 (재료를 새로 모으면 지난 기사 면을 이어 쓰지 않게)
         c = _conn()
         try:
             with c:
@@ -649,7 +659,8 @@ def due() -> bool:
         _wait_since = None
         return True
     r = row[0]
-    if r["story"] or r["tries"] >= STORY_TRIES or news.STATE["running"] or narrative.STATE["running"] or briefing.STATE["running"]:
+    whole = bool(r["story"]) and not (_j(r["story"], {}) or {}).get("missing")   # v46.2: 못 쓴 면이 남은 기사도 45분 뒤 그 면만 다시
+    if whole or r["tries"] >= STORY_TRIES or news.STATE["running"] or narrative.STATE["running"] or briefing.STATE["running"]:
         return False
     try:   # 기사를 못 썼으면 45분 뒤부터 다시 (재료는 그대로)
         return (now - datetime.strptime(r["updated_at"], "%Y-%m-%d %H:%M:%S")).total_seconds() > STORY_RETRY_MIN * 60
