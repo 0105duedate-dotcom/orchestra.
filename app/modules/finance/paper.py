@@ -370,7 +370,7 @@ def _brief(data: dict) -> str:
                      + f" · 가장 많이 오른: {fmt(sc['top'][:2])} · 가장 많이 내린: {fmt(sc['bottom'][:2])}")
     ev = (bf.get("events") or {}).get("body")
     if ev:
-        L.append("\n[밤사이 사건 — 사전 정리본 (분야마다 다른 LLM 이 기사에서 뽑은 것, 새 것부터)]")
+        L.append("\n[밤사이 사건 — 사전 정리본 (분야마다 다른 LLM 이 기사에서 뽑은 것 — 앞에 있을수록 시장에 큰 사건)]")
         L += [f"- [{x['cat']} · {x['dir']} · {(x.get('when') or '')[5:]}] {x['what']}" + (f" — {x['why']}" if x.get("why") else "") + (f" (영향: {', '.join(x['who'])})" if x.get("who") else "")
               for x in ev.get("events") or []]
     qt = (bf.get("quotes") or {}).get("body")
@@ -445,6 +445,38 @@ PARTS = {   # v46.2: 한 번에 다 쓰게 하면 글이 짧아져서(머리기�
 }
 
 
+# 면마다 재료를 골라 준다(머리말에 든 낱말 → 그 면에 주는 글자 수, 없으면 그 면에는 안 줌). 재료를 통째로 세 번 주면 무료 LLM 의 분당 한도에 걸린다(2026-11-12 — 3만 자 × 3번).
+BRIEF_CAPS = {
+    "front": {"시세판": 2500, "시장 지도": 2500, "밤사이 미국 시장": 2000, "밤사이 사건": 5000, "발언 그대로": 4500, "미국 전문가": 1500, "한국 아침": 1500, "보유 종목": 3000,
+              "섹터 내러티브": 2000, "거시경제": 1500, "유튜브": 800, "일정": 600, "그림": 1500},
+    "biz": {"시세판": 1200, "시장 지도": 1500, "밤사이 사건": 3500, "발언 그대로": 2500, "보유 종목": 12000, "견해": 1500, "일정": 600},
+    "econ": {"시세판": 2500, "시장 지도": 2500, "밤사이 미국 시장": 1200, "밤사이 사건": 4000, "발언 그대로": 2000, "한국 아침": 2500, "섹터 내러티브": 7000, "거시경제": 4000,
+             "견해": 1200, "유튜브": 1200},
+}
+
+
+def _trim(material: str, part: str) -> str:
+    """재료(_brief 글)를 '[머리말]' 구획으로 나눠 그 면에 필요한 구획만, 구획마다 정한 글자 수까지(줄 단위로 자름)."""
+    caps = BRIEF_CAPS.get(part) or {}
+    out = []
+    for sec in re.split(r"\n(?=\[)", material):
+        head = sec.split("\n", 1)[0]
+        cap = next((v for k, v in caps.items() if k in head), None)
+        if cap is None:
+            continue
+        if part == "front" and "보유 종목" in head:   # 1면에는 종목마다 주가·한 줄·핵심만 (낱낱의 새 소식은 기업면에)
+            sec = "\n".join(ln for ln in sec.split("\n") if not ln.startswith("  · "))
+        if len(sec) > cap:
+            kept, size = [], 0
+            for ln in sec.split("\n"):
+                if size + len(ln) + 1 > cap and kept:
+                    break
+                kept.append(ln); size += len(ln) + 1
+            sec = "\n".join(kept) + "\n(… 이 구획은 길어서 여기까지만)"
+        out.append(sec)
+    return "\n".join(out)
+
+
 def _prompt(data: dict, part: str = "front") -> str:
     stocks = [h for h in data["holdings"] if not h["etf"]]
     keys = PARTS[part]["keys"]
@@ -457,7 +489,7 @@ def _prompt(data: dict, part: str = "front") -> str:
             "macro": '"macro": {"title": "...", "body": "..."}', "wallstreet": '"wallstreet": {"title": "...", "body": "..."}',
             "market_map": '"market_map": {"title": "...", "body": "..."}', "broadcast": '"broadcast": {"title": "...", "body": "..."}', "watch": '"watch": ["..."]',
             "figures": '"figures": [{"id": "own:index", "place": "lead", "caption": "..."}]'}
-    material = tail.split("\n===== 끝 =====", 1)[0]
+    material = "\n" + _trim(tail.split("\n===== 끝 =====", 1)[0].lstrip("\n"), part)
     return (head + f"이번에는 신문의 '{PARTS[part]['label']}' 만 씁니다 (다른 면은 다른 편집자가 씁니다). 적힌 문장 수를 꼭 채우세요 — 줄여 쓰지 말고, "
             "재료에 있는 숫자·이름·사건·발언을 하나하나 구체적으로 넣으세요. 문단이 길면 줄바꿈으로 나눕니다.\n쓸 것:\n" + "\n".join(lines)
             + "\n\n===== 재료 =====" + material + "\n===== 끝 =====\n\nJSON 으로만 답하세요: {" + ", ".join(skel[k] for k in keys) + "}")
