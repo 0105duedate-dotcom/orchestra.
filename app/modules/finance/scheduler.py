@@ -13,7 +13,7 @@ import threading
 from datetime import datetime
 from typing import Optional
 
-from app.modules.finance import briefing, collect, corr_daily, markets, narrative, news, optimizer, paper, portfolio, store
+from app.modules.finance import briefing, collect, corr_daily, duel, markets, narrative, news, optimizer, paper, portfolio, store
 
 state = {"enabled": False, "running": None, "last_result": None, "last_error": None}
 _lock = threading.Lock()
@@ -144,6 +144,12 @@ def _loop() -> None:
                 paper.run_background()
         except Exception as e:
             state["last_error"] = f"아침 신문: {type(e).__name__}: {e}"
+        try:   # v47: 리포트 대결 — 저녁 9시 뒤 하루 한 번, 새 리포트가 들어온 보유 종목만 (2개까지)
+            todo = duel.due()
+            if todo:
+                duel.run_background(todo)
+        except Exception as e:
+            state["last_error"] = f"리포트 대결: {type(e).__name__}: {e}"
         _stop.wait(_wait())
 
 
@@ -153,7 +159,7 @@ def _wait() -> float:
         if news.STATE["running"] or narrative.STATE["running"] or briefing.STATE["running"] or paper.waiting():
             return 120
         h = news._kst().hour
-        if 7 <= h < 10:   # v45: 아침 흐름(7시 호재·악재 → 8시 내러티브 → 8:15·8:40 사전 정리 → 9시 신문) 동안은 5분마다 본다
+        if 7 <= h < 11 or (h < 15 and briefing.prio_waiting()):   # v45: 아침 흐름 동안은 5분마다 본다 · v47: 위폴 아침 방송 요약을 기다리는 동안에도(늦으면 추가판)
             return max(30, min(300, paper.seconds_to_next()))
         return max(30, min(30 * 60, paper.seconds_to_next()))
     except Exception:   # noqa: BLE001

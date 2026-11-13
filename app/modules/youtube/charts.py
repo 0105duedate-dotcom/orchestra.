@@ -224,6 +224,8 @@ JSON 하나로만: {{"charts": [{{"t": "mm:ss" 또는 "h:mm:ss" (영상 전체 �
 
 
 def claim_scan() -> Optional[dict]:
+    if S.hold_others():   # v47: 아침 우선 채널 차례·몫을 지키는 동안은 영상을 다시 보는 장표 찾기를 미룸
+        return None
     with _LOCK:
         rows = _q("SELECT s.*, n.area FROM yt_chart_scans s JOIN yt_notes n ON n.id = s.note_id WHERE s.state = '대기' "
                   "AND (s.next_try IS NULL OR s.next_try <= ?) ORDER BY s.at LIMIT 5", (_now(),))

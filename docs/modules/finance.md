@@ -299,10 +299,46 @@
     칸 바로 가기에 '관계 목록'. 심층 분석이 없는 회사의 관계는 화면에서 볼 곳이 없음(MCP company_relations 로는 봄).
   - 화면 번호 다시 매김 v44(병철 2026-11-11 '금융 탭의 좌측 메뉴 위부터 아래까지 숫자 순서 수정해'): 왼쪽 메뉴의 위→아래 순서가 곧 번호.
     오늘 ① 아침 신문(paper) · 내 돈 ② 내 포트폴리오·바구니(portfolio) ③ 보유 종목 호재·악재(news) · 시장·산업 ④ 섹터 상대강도(sector) ⑤ 섹터 내러티브(narrative) ⑥ 거시경제(macro)
-    · 기업 ⑦ 분기 실적 궤적(company) ⑧ 기업 심층 분석(dossier) · 기록 ⑨ 판단 사슬(judgment) · 자료 ⑩ 유튜브 요약(youtube). 처음 열리는 화면은 그대로 ② 내 포트폴리오.
+    · 기업 ⑦ 분기 실적 궤적(company) ⑧ 기업 심층 분석(dossier) ⑨ 리포트 대결(duel, v47) · 기록 ⑩ 판단 사슬(judgment) · 자료 ⑪ 유튜브 요약(youtube) — v47 에서 ⑨ 가 들어와 판단 사슬·유튜브가 하나씩 밀림. 처음 열리는 화면은 그대로 ② 내 포트폴리오.
     옛 번호 → 새 번호: ①포트폴리오→② · ②섹터→④ · ③실적→⑦ · ④호재·악재→③ · ⑤심층→⑧ · ⑥판단→⑨ · ⑦유튜브→⑩ · ⑧거시→⑥.
     **이 문서의 v43 까지 글에 나오는 번호는 옛 번호**(위 표로 읽는다). 코드 주석·화면 글·MCP 도구 설명의 '지금 화면' 번호는 새 번호로 고쳤고,
     없어진 화면의 이름표(옛 ④ 기업 관계 그래프, 옛 ⑦ 포트폴리오 구성기)는 그대로 둠. 화면을 더하거나 옮기면 index.html #f-views 와 이 표를 함께 고친다.
+  - v47(병철 2026-11-13 '모든 호재 악재 혼조를 각 종류마다 모아서 … 말말말은 발췌라 맥락을 이해 못 하겠어 … 히트맵을 우선으로 … 엇갈린 보도는 최신을 게시하되 반대 보도도 누르면 …
+    내러티브가 얼마나 지속되고 있는지, 사라졌다 다시 생긴 것도 … 무료 LLM 을 1 wepoll 2 김단테 3 모건스탠리, 7시 부근 wepoll 생방송이 꼭 당일 조간에 … 매수리포트와 매도리포트의 대결은 신문 말고 따로'):
+    화면 번호: 기업 묶음에 ⑨ 리포트 대결(duel)이 들어와 판단 사슬 ⑨→⑩ · 유튜브 요약 ⑩→⑪ (index.html #f-views).
+    신문 화면(fin_paper.js · fin_daily.css, 주소 ?v=47a):
+      - 종류별로 모아 읽기 trio(): 밤사이 사건 = 호재 | 악재 | 혼조·불확실(dir 엇갈림·불확실) 세 단, 말말말 = 호재로 읽히는 말 → 악재 → 혼조(위아래), 기업면 = '주가를 올린 호재/내린 악재'와 새 소식을 호재·악재 두 단(ppduo),
+        섹터 내러티브 = 우호 → 비우호 → 혼조 묶음. (style.css 의 .who 너비 3px 가 말말말 직함을 한 낱말씩 꺾던 것도 고침)
+      - 히트맵을 시세판 바로 아래 '시장 지도 — 오늘의 분위기'로 올림(지도 읽기 기사 market_map 도 함께). 산업면에는 섹터 ETF 그래프 + 내러티브 수명 + 섹터 기사.
+      - 엇갈린 보도: 사건 머리는 가장 새 보도, 그 아래 <details class="ppalt clash"> 를 누르면 versions(보도 갈래마다 시각·방향·근거 링크, 새 것부터). 엇갈리지 않은 묶음도 '같은 사건을 다룬 다른 보도 N건 보기'.
+      - 아침 방송가: 우선 채널 방송(channels)을 순위 딱지와 함께 먼저, 그 밖의 방송·매체, 오늘 한국장에서 볼 것. 추가판이면 '추가판 HH:MM' 줄, 위폴이 못 들어갔으면 그 사실을 적음.
+    briefing.py:
+      - 발언 그대로에 맥락: 후보마다 앞뒤 글 QUOTE_CTX 170→260자 + 기사 첫머리 QUOTE_LEAD 500자를 주고, about(그 기사가 다루는 일 2문장 — 한 기사에 한 번) · who_is(누구이고 왜 무게가 있나) ·
+        context(어떤 자리·어떤 얘기 끝에) · ko(대명사가 가리키는 것을 [대괄호]로) · point(그 말로 주장하는 바 2문장) · means(시장에는 무슨 뜻) · tone(호재|악재|혼조 — 말한 사람의 낙관·비관 stance 와 따로)을 받음.
+        후보는 기사마다 QUOTE_CANDS 12개를 QUOTE_BATCH 6개씩 나눠 물음(프롬프트가 groq 6,000자 안에 들게). 'the chairman'·'he' 처럼 이름이 아닌 호칭뿐이면 버림(GENERIC_WHO). 화면은 한 사람이 한 기사에서 한 말을 한 카드로.
+        옛 호(맥락 칸 없음)는 그대로 보이고 '사전 정리 다시'를 누르라는 줄이 뜸.
+      - 사건 편집 데스크 _desk: 묶인 보도를 버리지 않고 versions 로 둠. conflicts 가 가리킨 보도가 다른 묶음에 있으면 그 묶음을 통째로 합치고, 가장 새 보도(when)를 머리로(what·why·dir·when·latest_n),
+        conflict = 무엇이 다른지 한 문장(번호 괄호는 지움). desk.conflicts = 엇갈린 사건 수.
+      - 한국 아침 방송 kr_morning: _videos 가 우선 채널(youtube.store.prio_map — 위폴 0 · 김단테 1 · 모건스탠리 2) 영상을 맨 앞에, 요약 1,400자 · 주장 10개 · 방송 순서(sections 14개)까지 줌(★n순위 표시).
+        body 에 channels[{who, prio, rank, title, said(6~9문장, 방송 순서대로), takeaways, n}] · priority(자료에 든 우선 채널 영상) · top_ok(위폴 오늘 아침 방송이 들어갔나).
+      - 위폴 아침 생방송 기다리기: 방송은 한국 7시대에 시작해 9시쯤 끝남(2026-11 영상들의 올린 시각 08:44~08:59 KST = 끝난 시각). youtube.store.morning_pending 이 waiting 이면
+        kr_morning 을 PRIORITY_WAIT_UNTIL(10:15)까지 미룸(prio_waiting · waiting). 그보다 늦게 들어오면 LATE_UNTIL(15시) 전까지 kr_morning 을 다시 씀(top_ok 가 false 이고 요약이 끝났을 때, 5분 간격).
+    paper.py: WAIT_MIN 75→80(10:15 + 여유). 추가판 _late_broadcast: 신문에 실린 kr_morning 에는 top_ok 가 없는데 새 정리본에는 있으면 due() 가 다시 깨워(SUPPLEMENT_UNTIL 15시 전)
+      build() 가 data.briefing.kr_morning 을 바꿔 끼우고 data.supplement{at, what} 을 적은 뒤 '산업 · 경제 · 방송가' 면만 다시 씀(write_story 는 다시 쓰다 실패하면 먼저 쓴 글을 그대로 둠).
+      재료에 narr_life(내러티브 수명) · 내러티브마다 life{status, text}. _brief 에 '[내러티브 수명]' 구획 · 사건의 엇갈린 보도 표시 · 발언의 자리·요지 · 우선 채널 방송(★). 섹터 기사는 수명을 밝히게, 방송가 기사는 우선 채널 순서대로 6~10문장.
+      새 그림 검사(_pic_ok)는 youtube.store.hold_others() 동안 미룸(Gemini 요청을 아낌). scheduler: 7~11시와 위폴을 기다리는 동안(15시 전) 5분마다 확인.
+    narrative.py persistence() — 내러티브 수명(계산만): 기록일 = fin_narr_log 에 한 줄이라도 있는 날. 내러티브마다 first_day · last_day · n_days(언급된 날) · span_logs · streak(마지막 언급에서 거슬러 기록일을 거르지 않고 이어진 날)
+      · runs(끊긴 구간 수) · gap · away · flips(방향이 바뀐 횟수) · strip(최근 30기록일 띠) · status: 다시 등장(기록일 RETURN_GAP 2일 넘게 끊겼다가 최근 RETURN_RECENT 5기록일 안에 돌아옴) | 이어짐 | 새로 등장 | 잠잠 | 식음(14일).
+      life_line() = 한 구절. overview() 에 life 를 실어 ⑤ 섹터 내러티브 맨 위 '이야기의 수명' 패널에도 보임. 기록이 2026-11-11 부터라 며칠 동안은 '다시 등장'이 안 나옴(화면에 밝힘).
+    ⑨ 리포트 대결 duel.py · fin_duel.js · 표 fin_duels(대결 한 번 = 한 줄, material · rounds JSON, 400일): 보유 종목(ETF 제외)마다 fin_views(scope 기업)를 매수 편(관점 긍정) · 매도 편(부정) · 심판석 참고(중립·혼합)로 나눔
+      (REPORT_DAYS 240일 안, 편마다 6건, 리포트 뒤 주가 since_pct = 그날 종가 → 최근 종가). 재료 번호 R(리포트) · N(fin_news 최근 30일 호재/악재 7건씩) · F(사실: 주가 1·3·6개월 · fin_reports 최근 4분기 매출·이익률·EPS · 다음 실적 발표).
+      무료 LLM 다섯 번: 여는 주장 2(매수 편 mistral · 매도 편 gemma — thesis · points[{claim, because, src}] · weak) → 반박 2(rebuttals[{to, reply, src, concede}] · strongest)
+      → 심판 1(openrouter — issues[{issue, bull, bear, evidence, lean: 매수 쪽|매도 쪽|팽팽|아직 모름, check}] · summary · blind · tally). 한 편에 리포트가 없으면 기사만으로 세우고 no_reports.
+      언제: 화면 [이 종목 대결 붙이기] · [새 리포트가 들어온 종목 붙이기](stale = 양쪽 리포트가 있는데 아직 안 붙였거나, 마지막 대결의 latest_view_id 보다 새 견해가 들어온 종목) · 자동 저녁 21시 뒤 하루 한 번 2종목까지(scheduler).
+      API GET /duel · GET /duel/{symbol}?id= · POST /duel/{symbol}/run · POST /duel/run. 규칙: 사라·팔라 없음(_ADVICE 로 거름), '누가 이겼다'가 아니라 쟁점마다 근거의 기울기와 확인할 것, 결정 기록 없음, MCP 도구 없음(계좌 종목).
+      매도 리포트가 없는 종목(2026-11-13: MSFT · GOOGL · META · MRK)은 Claude 에게 '○○ 매도 리포트 찾아줘'(MCP add_market_view, stance 부정)로 더해야 제대로 된 대결이 됨.
+    유튜브 우선 채널·아침 길 비우기·Gemini 요청 남겨 두기는 docs/modules/youtube.md v47.
+    점검(2026-11-13, DB 사본 + LLM 흉내): _desk 묶기·엇갈림 합치기, make_quotes(이름 없는 호칭 버림·맥락 칸 저장), kr_morning channels, persistence, 신문·대결 화면을 헤드리스 크롬으로 그려 확인. 실제 무료 LLM 으로 도는 것은 다음 아침 호에서 처음.
   - 조간 신문 v46(병철 2026-11-12 '기사의 정보가 빈약해 — 섹터 정리는 finviz 종가 히트맵으로, 야간에 있던 주식 시장에 영향을 미칠 만한 사건들 전부, 미국에서 누군가가 시장에 대해 남긴 코멘트를 그대로 · 인터뷰에서 한 말들 전부'):
     시장 지도 heatmap.py: finviz 지도가 쓰는 종목별 하루 등락률(/api/map_perf.ashx?t=sec) + SPY 보유 비중(SSGA 가 매일 올리는 xlsx, 3일마다 · fin_settings spy_weights) →
       build() = 섹터마다 perf(비중 평균)·weight·오른 종목 수·끌어올린/끌어내린 종목·tiles. 그림은 finviz 화면을 떠 오지 않고 그 숫자로 다시 그린 지도(fin_paper.js heatmap SVG, 색 = 등락률 · 칸 크기 = 비중),

@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.core import memory
-from app.modules.finance import briefing, analysis, collect, corr_daily, dossier, gurus, macro_brief, markets, narrative, news, optimizer, paper, perf, portfolio, scheduler, store
+from app.modules.finance import briefing, analysis, collect, corr_daily, dossier, duel, gurus, macro_brief, markets, narrative, news, optimizer, paper, perf, portfolio, scheduler, store
 
 router = APIRouter(prefix="/api/finance", tags=["금융"])
 
@@ -613,3 +613,29 @@ def optimizer_backtest(b: BacktestIn):
     """워크포워드 백테스트 (뒤에서 1~3분). 결과는 GET /optimizer 의 backtest."""
     _guard(optimizer.backtest_background, b.params.model_dump(), b.years)
     return {"started": True}
+
+
+# ---- ⑨ 리포트 대결 v47 (duel.py) — 보유 종목마다 매수 리포트와 매도 리포트를 쟁점별로 맞세움 (신문과 따로)
+@router.get("/duel")
+def duel_overview():
+    """보유 종목마다 매수·매도·중립 리포트 수, 마지막 대결, 새 리포트가 들어와 다시 붙일 종목."""
+    return _guard(duel.overview)
+
+
+@router.post("/duel/run", status_code=202)
+def duel_run_stale():
+    """마지막 대결 뒤 새 리포트가 들어온 종목을 모두 붙인다 (뒤에서 차례로)."""
+    _guard(duel.run_background, duel.stale())
+    return {"state": duel.STATE}
+
+
+@router.get("/duel/{symbol}")
+def duel_detail(symbol: str, id: Optional[int] = Query(None, ge=1)):
+    return _guard(duel.detail, symbol, id)
+
+
+@router.post("/duel/{symbol}/run", status_code=202)
+def duel_run(symbol: str):
+    """한 종목의 대결을 붙인다 (무료 LLM 다섯 번 — 3~6분)."""
+    _guard(duel.run_background, [symbol.upper()])
+    return {"state": duel.STATE}

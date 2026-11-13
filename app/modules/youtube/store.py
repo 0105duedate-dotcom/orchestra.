@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 import urllib.parse
 from datetime import datetime, timedelta
@@ -357,9 +358,12 @@ def gemini(parts: list[dict], *, json_mode: bool = True, max_tokens: int = 24000
     for attempt in (1, 2, 3):
         try:
             resp = _post(model, body, timeout)
+            _count_call(model)
             break
         except _HttpErr as e:
             low = str(e).lower()
+            if e.status == 429:
+                _count_call(model, hit=True)
             if "mediaResolution" in cfg and e.status == 400 and "mediaresolution" in low.replace("_", ""):
                 cfg.pop("mediaResolution", None)        # 그 모델이 낮은 화질 설정을 모르면 빼고 다시
                 continue
@@ -367,7 +371,7 @@ def gemini(parts: list[dict], *, json_mode: bool = True, max_tokens: int = 24000
                 _gone(model)          # v32.8: 없어진 모델(2.5-flash 404) — 하루 동안 고르지 않음
             elif e.status == 429 or e.status >= 500:   # 너무 긴 영상(400) 등은 모델 탓이 아니라 쉬게 하지 않음
                 _cool(model, e)
-            if not fixed and attempt < 3 and (e.status == 404 or e.status >= 500):
+            if not fixed and attempt < 3 and (e.status in (404, 429) or e.status >= 500):   # v47: 한도(429)에 걸린 모델도 쉬게 하고 다음 모델로 (모델마다 무료 한도가 따로)
                 try:                  # v32.8: 바쁨·없어진 모델이면 실패로 끝내지 말고 다음 모델로 한 번 더 (예전엔 3.8 이 바쁘면 2.5 로 가서 404)
                     nxt = _model()
                 except YtError:
@@ -700,6 +704,8 @@ def claim_recheck() -> Optional[dict]:
     c = _conn()
     try:
         with c:
+            if hold_others():   # v47: 아침 우선 채널 차례·몫을 지키는 동안은 다시 보기를 미룸
+                return None
             rows = c.execute("SELECT * FROM yt_notes WHERE state = '완료' AND recheck_at IS NOT NULL AND recheck_at <= ? ORDER BY recheck_at LIMIT 20",
                              (_now(),)).fetchall()
             sh = share_used()
@@ -746,6 +752,176 @@ def revive_late_failures() -> int:
         _x("UPDATE yt_notes SET state = '대기', next_try = ? WHERE id = ?", (_now(), r["id"]))
         n += 1
     return n
+
+
+# ---- v47 우선 채널 (병철 2026-11-13 '무료 LLM 을 1. wepoll 2. 김단테 3. 모건스탠리 로 우선순위를 배정하고,
+#      꼭 아침 7시 부근에 하는 wepoll 생방송이 그 당일 조간에 정리돼 있으면 좋겠어')
+# 낱말: 우선 채널 = 영상 대기열에서 늘 먼저 보는 구독 채널(순서대로). 맨 앞 채널(위폴)의 '아침 생방송'은 조간 신문이 기다린다.
+# - 순서: yt_meta 'priority' [{name, match(채널 제목·주소에 대는 정규식)}] — 없으면 PRIORITY_DEFAULT. 구독(yt_channels)의 제목·핸들·주소에 맞는 것이 그 순위.
+# - 아침 길 비우기: 한국 시각 MORNING_LANE(5~11시) 동안 맨 앞 채널의 오늘 생방송 요약이 끝날 때까지, 우선 채널이 아닌 영상·다시 보기·장표 찾기·장표 읽기는 쉰다
+#   (Gemini 무료 한도는 분당 요청 수 + 모델마다 하루 요청 수 + 하루 영상 8시간 — 아침에 한도가 비어 있어야 갓 끝난 생방송을 바로 본다).
+#   9시 30분까지 생방송도 대기 영상도 안 보이면(방송 없는 날) 길을 푼다.
+# - 저녁부터 남겨 두기: Gemini 하루 한도는 미국 서부 자정(한국 16~17시)에 풀린다. 그 뒤 우선 채널이 아닌 일이 RESERVE_MIN 분을 남기고 다 쓰면 다음 날 아침까지 쉰다.
+PRIORITY_KEY = "priority"
+PRIORITY_DEFAULT = [{"name": "위폴", "match": r"wepoll|위폴"}, {"name": "김단테", "match": r"김단테|내일은\s*투자왕"}, {"name": "모건스탠리", "match": r"morgan\s*stanley"}]
+MORNING_LANE = (5, 11)
+LANE_GIVE_UP = 9.5         # 이 시각까지 맨 앞 채널의 생방송·대기 영상이 안 보이면 길을 푼다
+RESERVE_MIN = 150
+# 남겨 두기는 '요청 수'로도 센다 — 2026-11-13 확인: 한도가 풀린 직후(17시) 장표 읽기 14번이 Gemini 모델 4개를 돌려 쓰고, 다음 날 05:49 김단테·12:21 위폴이 모두 한도에 막힘
+# (무료 한도는 모델마다 하루 요청 수가 따로 있고 작다. 자막 경로는 유튜브가 이 컴퓨터 주소를 막아 못 씀 → Gemini 가 못 보면 요약이 없다).
+# 한도가 풀린 뒤부터 다음 날 아침 맨 앞 채널 방송이 끝날 때까지, 우선 채널이 아닌 Gemini 요청(장표·다시 보기·다른 영상·글 정리 대타)은 OTHERS_CALLS_CAP 번까지만.
+OTHERS_CALLS_CAP = int(os.environ.get("ORCHESTRA_YT_OTHERS_CALLS") or 20)
+CALLS_KEY = "gemini_calls"
+_tl = threading.local()    # 지금 이 스레드가 우선 채널 영상을 보는 중인가 (process 가 켬)
+PRIORITY_RETRY_S = 600     # 우선 채널 영상이 한도에 막히면 1시간이 아니라 10분 뒤 다시 (다른 Gemini 모델이 비어 있을 수 있음)
+NO_RANK = 99
+
+
+def priority() -> list[dict]:
+    p = _meta_get(PRIORITY_KEY)
+    if isinstance(p, list) and p and all(isinstance(x, dict) and x.get("match") for x in p):
+        return [{"name": str(x.get("name") or x["match"]), "match": str(x["match"])} for x in p]
+    return [dict(x) for x in PRIORITY_DEFAULT]
+
+
+def set_priority(items: list[dict]) -> list[dict]:
+    out = []
+    for x in items or []:
+        m = str((x or {}).get("match") or "").strip()
+        if not m:
+            continue
+        try:
+            re.compile(m)
+        except re.error:
+            raise YtError(f"우선 채널 '{m}' 은 정규식으로 읽을 수 없습니다")
+        out.append({"name": str(x.get("name") or m).strip()[:40], "match": m[:120]})
+    _meta_set(PRIORITY_KEY, out)
+    return priority()
+
+
+def prio_map() -> dict:
+    """{구독 번호(channel_ref): 순위 0부터}. 우선 채널이 아닌 구독은 없음."""
+    try:
+        chans = _q("SELECT id, title, handle, url FROM yt_channels")
+    except Exception:   # noqa: BLE001 — 구독 표가 아직 없음
+        return {}
+    out = {}
+    for rank, p in enumerate(priority()):
+        for c in chans:
+            hay = " ".join(str(c.get(k) or "") for k in ("title", "handle", "url"))
+            if c["id"] not in out and re.search(p["match"], hay, re.I):
+                out[c["id"]] = rank
+    return out
+
+
+def prio_rank(channel_ref, pm: Optional[dict] = None) -> int:
+    if channel_ref is None:
+        return NO_RANK
+    return (pm if pm is not None else prio_map()).get(channel_ref, NO_RANK)
+
+
+def _count_call(model: str, hit: bool = False) -> None:
+    """Gemini 요청 한 번을 적는다 (하루 한도가 풀린 뒤부터 다시 셈). hit = 한도(429)에 걸린 요청."""
+    try:
+        since = _reset_local().strftime("%Y-%m-%d %H")
+        c = _meta_get(CALLS_KEY)
+        if not isinstance(c, dict) or c.get("since") != since:
+            c = {"since": since, "prio": 0, "others": 0, "hits": 0, "last_hit": None, "by": {}}
+        if hit:
+            c["hits"] = int(c.get("hits") or 0) + 1
+            c["last_hit"] = _now()
+        else:
+            k = "prio" if getattr(_tl, "prio", False) else "others"
+            c[k] = int(c.get(k) or 0) + 1
+            c["by"][model] = int(c["by"].get(model) or 0) + 1
+        _meta_set(CALLS_KEY, c)
+    except Exception:   # noqa: BLE001 — 세기가 막혀도 요청은 그대로
+        pass
+
+
+def calls_since_reset() -> dict:
+    c = _meta_get(CALLS_KEY)
+    if not isinstance(c, dict) or c.get("since") != _reset_local().strftime("%Y-%m-%d %H"):
+        return {"since": _reset_local().strftime("%Y-%m-%d %H"), "prio": 0, "others": 0, "hits": 0, "last_hit": None, "by": {}, "cap": OTHERS_CALLS_CAP}
+    return {**c, "cap": OTHERS_CALLS_CAP}
+
+
+def _reset_local() -> datetime:
+    """Gemini 무료 하루 한도가 마지막으로 풀린 때(미국 서부 자정)를 이 컴퓨터 시각으로."""
+    now = datetime.now()
+    try:
+        from zoneinfo import ZoneInfo
+        la = datetime.now(ZoneInfo("America/Los_Angeles"))
+        return now - timedelta(hours=la.hour, minutes=la.minute, seconds=la.second)
+    except Exception:   # noqa: BLE001 — 시간대 자료가 없으면 한국 17시로
+        t = now.replace(hour=17, minute=0, second=0, microsecond=0)
+        return t if t <= now else t - timedelta(days=1)
+
+
+def used_since_reset() -> float:
+    """Gemini 하루 한도가 풀린 뒤 영상을 본 분 (자막으로 정리한 것은 뺌) + 장표 찾기."""
+    t = _reset_local().strftime("%Y-%m-%d %H:%M:%S")
+    m = float(_q("SELECT COALESCE(SUM(duration_min), 0) AS m FROM yt_notes WHERE done_at >= ? AND COALESCE(via, '') != '자막'", (t,))[0]["m"] or 0)
+    try:
+        m += float(_q("SELECT COALESCE(SUM(minutes), 0) AS m FROM yt_chart_scans WHERE how = 'scan' AND state = '완료' AND at >= ?", (t,))[0]["m"] or 0)
+    except Exception:   # noqa: BLE001
+        pass
+    return m
+
+
+def morning_pending() -> dict:
+    """맨 앞 우선 채널(위폴)의 '이번 아침' 생방송이 어디까지 왔나 → {waiting, done, why, top}.
+    이번 아침 = 지금이 11시 전이면 오늘, 지났으면 내일. 그 날 5시 뒤에 그 채널에서 들어온 영상이 요약까지 끝났으면 done,
+    방송 중·예정으로 보였거나(channels.check 가 yt_meta 'live_seen' 에 적음) 대기 중이면 waiting."""
+    now = datetime.now()
+    day = now if now.hour < MORNING_LANE[1] else now + timedelta(days=1)
+    start = day.replace(hour=MORNING_LANE[0], minute=0, second=0, microsecond=0).strftime("%Y-%m-%d %H:%M:%S")
+    pm = prio_map()
+    top = [ref for ref, rk in pm.items() if rk == 0]
+    out = {"waiting": False, "done": False, "why": None, "top": (priority() or [{}])[0].get("name"), "note_ids": [], "done_at": None}
+    if not top:
+        return out
+    notes = _q("SELECT id, state, title, done_at, error FROM yt_notes WHERE channel_ref IN (%s) AND created_at >= ? ORDER BY id" % ",".join("?" * len(top)), (*top, start))
+    out["note_ids"] = [n["id"] for n in notes]
+    done = [n for n in notes if n["state"] == "완료"]
+    pend = [n for n in notes if n["state"] in ("대기", "도는 중")]
+    live = _meta_get("live_seen") or {}
+    live_now = [v for k, v in live.items() if k.isdigit() and int(k) in top and str((v or {}).get("at") or "") >= start]
+    if done:
+        out.update(done=True, done_at=max(n["done_at"] or "" for n in done), why=f"{out['top']} 아침 방송 요약 끝")
+    elif pend:
+        out.update(waiting=True, why=f"{out['top']} 아침 방송 요약을 기다리는 중" + (f" ({pend[0]['error'].split(' — ')[0].split('(')[0].strip()[:40]})" if pend[0].get("error") else ""))
+    elif live_now and not notes:
+        out.update(waiting=True, why=f"{out['top']} 생방송이 끝나기를 기다리는 중 ({str(live_now[0].get('at'))[11:16]} 에 방송 중·예정으로 보임)")
+    return out
+
+
+def note_live_seen(channel_ref: int, video_id: str, title: Optional[str]) -> None:
+    live = _meta_get("live_seen") or {}
+    live[str(channel_ref)] = {"at": _now(), "video_id": video_id, "title": (title or "")[:120]}
+    _meta_set("live_seen", live)
+
+
+def hold_others() -> Optional[str]:
+    """우선 채널이 아닌 Gemini 일(영상 보기·다시 보기·장표)을 지금 쉬어야 하면 그 이유, 아니면 None."""
+    now = datetime.now()
+    h = now.hour + now.minute / 60
+    if MORNING_LANE[0] <= h < MORNING_LANE[1]:
+        mp = morning_pending()
+        if mp["done"] or not prio_map():
+            return None
+        if mp["waiting"] or h < LANE_GIVE_UP:
+            return f"아침 길 비우기 — {mp['why'] or (str(mp['top']) + ' 아침 생방송을 먼저 보려고 기다리는 중')}"
+        return None
+    reset = _reset_local()
+    if (now - reset).total_seconds() < (24 - reset.hour + MORNING_LANE[0]) * 3600 and (h >= reset.hour or h < MORNING_LANE[0]) and prio_map():
+        b = budget()
+        if b["total"] > RESERVE_MIN and used_since_reset() >= b["total"] - RESERVE_MIN:
+            return f"내일 아침 우선 채널 몫 {RESERVE_MIN}분을 남겨 두는 중 (Gemini 하루 한도는 {reset.strftime('%H:%M')} 에 풀렸고 그 뒤 {round(used_since_reset())}분을 봄)"
+        n = int(calls_since_reset().get("others") or 0)
+        if n >= OTHERS_CALLS_CAP:
+            return f"내일 아침 우선 채널 몫을 남겨 두는 중 (Gemini 하루 한도가 {reset.strftime('%H:%M')} 에 풀린 뒤 다른 일이 {n}번 물음 — {OTHERS_CALLS_CAP}번까지만)"
+    return None
 
 
 # ---- 하루 몫 나누기
@@ -884,7 +1060,15 @@ def share_used() -> dict:
             "total_used": round(tot_used, 1), "total_left": round(max(b["total"] - tot_used, 0), 1),
             "unassigned": round(max(b["total"] - sum(b["areas"].values()), 0), 1), "leftover": b["leftover"],
             "leftover_hour": SHARE_LEFTOVER_HOUR, "updated_at": b.get("updated_at"), "subs": b["subs"], "subs_today": subs_today, "quota_subs": b["quota_subs"],
-            "full": [a for a in AREAS if used[a] >= b["areas"][a]], "areas": AREAS}
+            "full": [a for a in AREAS if used[a] >= b["areas"][a]], "areas": AREAS,
+            "priority": [p["name"] for p in priority()], "hold": _safe(hold_others), "morning": _safe(morning_pending), "calls": _safe(calls_since_reset)}
+
+
+def _safe(fn):
+    try:
+        return fn()
+    except Exception:   # noqa: BLE001 — 화면용 덧붙임이 몫 계산을 막지 않게
+        return None
 
 
 def _share_ok(area: Optional[str], waiting_areas: set, channel_ref=None, s: Optional[dict] = None) -> bool:
@@ -909,11 +1093,15 @@ def claim_next() -> Optional[dict]:
                              (_now(),)).fetchall()
             guess, sh = _channel_guess(), share_used()
             # v41: 몫이 큰 분야(지금은 금융)부터 → 그 안에서 직접 넣은 것 → 오래된 것
-            rows = sorted(rows, key=lambda x: (-sh["caps"].get(share_area(x["area"], x["channel_ref"], guess), 0), x["channel_ref"] is not None, x["id"]))
+            pm, hold = prio_map(), hold_others()   # v47: 우선 채널(위폴 → 김단테 → 모건스탠리)이 늘 먼저 · 그 안에서는 새 영상 먼저
+            rk = {x["id"]: prio_rank(x["channel_ref"], pm) for x in rows}
+            rows = sorted(rows, key=lambda x: (rk[x["id"]], -x["id"] if rk[x["id"]] < NO_RANK else 0,
+                                               -sh["caps"].get(share_area(x["area"], x["channel_ref"], guess), 0), x["channel_ref"] is not None, x["id"]))
             waiting = {share_area(x["area"], x["channel_ref"], guess) for x in rows}
             route, r = "subs", next((x for x in rows if x["via"] == "검열"), None)   # v40: Gemini 가 거부한 영상은 자막으로
             if not r:
-                route, r = "video", next((x for x in rows if _share_ok(x["area"], waiting, x["channel_ref"], sh)), None)   # 오늘 몫을 다 쓴 분야는 건너뜀
+                route, r = "video", next((x for x in rows if (not hold or rk[x["id"]] < NO_RANK)
+                                          and _share_ok(x["area"], waiting, x["channel_ref"], sh)), None)   # 오늘 몫을 다 쓴 분야는 건너뜀 · 쉬는 동안은 우선 채널만
             if not r:   # v40: 몫이 없는 분야라도 '자막으로 대신'이 켜져 있으면 자막 경로로 (시청 시간을 안 씀)
                 route, r = "subs", next((x for x in rows if x["via"] != "자막없음"
                                          and sh["subs"].get(share_area(x["area"], x["channel_ref"], guess))), None)
@@ -929,6 +1117,14 @@ def process(r: dict) -> dict:
     """한 영상 요약 (일꾼 스레드)."""
     nid, vid = r["id"], r["video_id"]
     recheck = bool(r.get("recheck"))
+    _tl.prio = prio_rank(r.get("channel_ref")) < NO_RANK   # v47: 이 스레드의 Gemini 요청을 우선 채널 몫으로 셈
+    try:
+        return _process(r, nid, vid, recheck)
+    finally:
+        _tl.prio = False
+
+
+def _process(r: dict, nid: int, vid: str, recheck: bool) -> dict:
     try:
         meta = oembed(vid)
         if meta.get("private") or meta.get("missing"):
@@ -1031,6 +1227,8 @@ def process(r: dict) -> dict:
             _x("UPDATE yt_notes SET recheck_at = ?, updated_at = ? WHERE id = ?", (_late() if more else None, _now(), nid))
             return get(nid, full=False)
         state, tries, wait, msg = retry_plan(msg, int(r.get("tries") or 0))
+        if state == "대기" and prio_rank(r.get("channel_ref")) < NO_RANK:
+            wait = min(wait, PRIORITY_RETRY_S)
         _x("UPDATE yt_notes SET state = ?, error = ?, tries = ?, next_try = ?, updated_at = ? WHERE id = ?",
            (state, msg[:600], tries, (datetime.now() + timedelta(seconds=wait)).strftime("%Y-%m-%d %H:%M:%S") if state == "대기" else None, _now(), nid))
     return get(nid, full=False)

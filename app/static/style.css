@@ -1176,7 +1176,7 @@ nav a.memtab { margin-left: auto; }
 .imcard .btns button:disabled { opacity: .5; }
 @media (max-width: 600px) { .imgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
 
-/* 유튜브 요약 (v29) — 금융 ⑩ · 레퍼런스 · 문제 정의 · 보험 · 대시보드 */
+/* 유튜브 요약 (v29) — 금융 ⑪ · 레퍼런스 · 문제 정의 · 보험 · 대시보드 */
 .yt { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .ytadd { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .ytadd .yturl { flex: 2 1 260px; min-width: 0; }

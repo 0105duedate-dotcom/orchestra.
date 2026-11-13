@@ -69,11 +69,15 @@ def text_llm(prompt: str, *, max_tokens: int = 16000, published: Optional[str] =
     errors, resting = [], 0
     rule = S.time_rule(published)
     order = _order()
-    if prefer in order:
+    try:   # v47: 아침 우선 채널(위폴) 몫을 지키는 동안은 글 정리가 Gemini 를 먼저 쓰지도, 대타로 쓰지도 않는다 (다른 통로가 하나라도 있으면)
+        held = bool(S.hold_others())
+    except Exception:   # noqa: BLE001
+        held = False
+    if prefer in order and not (held and prefer == "gemini"):
         order = [prefer] + [x for x in order if x != prefer]
     for name in order:
         if name == "gemini":
-            if not use_gemini:
+            if not use_gemini or (held and len(order) > 1):
                 continue
             try:
                 body, use = S.gemini([{"text": prompt}], max_tokens=max_tokens, low_res=False, timeout=300, published=published)

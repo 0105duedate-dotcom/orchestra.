@@ -63,8 +63,15 @@ SKIP_HINT = re.compile(r"credit-?card|retire|mortgage|Social Security|my (husban
                        r"horoscope|recipe|travel|flying", re.I)   # 생활·개인 재무 상담 글은 뺌
 QUOTE_ARTICLES = 24            # v46.2: 12 → 24 (본문 전체에서 따옴표 안의 말을 프로그램이 모두 찾고, LLM 은 누가·무슨 뜻인지만)
 QUOTE_FETCH_CHARS = 14000      # 기사 본문을 이만큼 읽어 따옴표 안의 말을 찾는다
-QUOTE_CANDS = 8                # 기사 하나에서 LLM 에 묻는 후보 수
-QUOTE_CTX = 170                # 후보 앞뒤로 보여 주는 글자 수 (누가 말했는지 알 수 있게)
+QUOTE_CANDS = 12               # 기사 하나에서 LLM 에 묻는 후보 수 (v47: QUOTE_BATCH 개씩 나눠 물음 — 후보마다 앞뒤 글을 더 길게 주느라)
+QUOTE_BATCH = 6
+QUOTE_CTX = 260                # 후보 앞뒤로 보여 주는 글자 수 (누가·어떤 얘기 끝에 말했는지 알 수 있게 — v47: 170 → 260)
+QUOTE_LEAD = 500               # v47: 기사 첫머리도 함께 줌 (무슨 일을 다루는 기사인지 알아야 말의 맥락을 쓸 수 있음)
+TONES = ("호재", "악재", "혼조")   # v47: 그 말이 주식 시장에 좋은 얘기인가 나쁜 얘기인가 (말한 사람의 낙관·비관과는 다름) — 화면이 종류별로 모음
+GENERIC_WHO = re.compile(r"^(the\s+)?(chairman|chairwoman|chair|ceo|cfo|coo|president|analysts?|strategists?|economists?|officials?|spokes\w+|executives?|"
+                         r"company|he|she|they|we|i|source|sources|traders?|investors?)$", re.I)   # 이름이 아닌 호칭뿐인 발언은 싣지 않음
+PRIORITY_WAIT_UNTIL = (10, 15) # v47: 맨 앞 우선 채널(위폴)의 아침 생방송 요약을 이 시각까지 기다렸다가 '한국 아침 방송'을 쓴다
+LATE_UNTIL = 15                # 그 뒤에 들어오면 이 시각 전까지는 '한국 아침 방송'을 다시 쓰고 신문에 추가판으로 더한다
 QUOTE_VIDEOS = 6
 QUOTE_DOC_CHARS = 4200         # 문서 하나 = LLM 한 번. 프롬프트가 5,800자 안쪽이어야 groq 도 받을 수 있다(textllm.YT_MAX_CHARS) — 통로가 많을수록 덜 막힘
 CHUNK_CHARS = 4000             # 사건: 자료 목록을 이 글자 수씩 잘라 묻는다 (같은 이유)
@@ -155,14 +162,45 @@ def _videos(since: str) -> list[dict]:
     if not _q("SELECT name FROM sqlite_master WHERE name = 'yt_notes'"):
         return []
     out = []
-    for r in _q("SELECT id, title, title_ko, channel, one_line, summary, data, url, done_at FROM yt_notes WHERE area = '금융' AND state = '완료' AND done_at > ? "
-                "ORDER BY done_at DESC LIMIT 8", (since,)):
+    try:   # v47: 우선 채널(위폴 → 김단테 → 모건스탠리) 영상은 맨 앞에, 더 자세히(방송 순서까지) 준다
+        from app.modules.youtube import store as YS
+        pm, names = YS.prio_map(), [p["name"] for p in YS.priority()]
+    except Exception:   # noqa: BLE001
+        pm, names = {}, []
+    for r in _q("SELECT id, title, title_ko, channel, channel_ref, one_line, summary, data, url, done_at FROM yt_notes WHERE state = '완료' AND done_at > ? "
+                "AND (area = '금융' OR channel_ref IN (%s)) ORDER BY done_at DESC LIMIT 14" % (",".join(str(int(k)) for k in pm) or "-1"), (since,)):
         d = _j(r["data"], {})
-        claims = [f"{c.get('claim')} ({c.get('kind') or '주장'})" for c in (d.get("claims") or [])[:6] if isinstance(c, dict) and c.get("claim")]
+        rank = pm.get(r["channel_ref"], 99)
+        pri = rank < 99
+        claims = [f"{c.get('claim')} ({c.get('kind') or '주장'})" for c in (d.get("claims") or [])[:10 if pri else 6] if isinstance(c, dict) and c.get("claim")]
+        secs = [f"{s.get('t') or ''} {s.get('heading') or ''}: {_clean(str(s.get('detail') or ''), 170)}" for s in (d.get("sections") or [])[:14]
+                if isinstance(s, dict) and s.get("heading")] if pri else []
         out.append({"title": r["title_ko"] or r["title"], "url": r["url"], "publisher": r["channel"], "published": (r["done_at"] or "")[:16], "kind": "영상",
-                    "snippet": _clean(r["one_line"] or "", 240), "summary": _clean(r["summary"] or "", 700), "claims": claims,
-                    "speaker": _clean(str(d.get("speaker") or ""), 120)})
-    return out
+                    "snippet": _clean(r["one_line"] or "", 240), "summary": _clean(r["summary"] or "", 1400 if pri else 700), "claims": claims,
+                    "speaker": _clean(str(d.get("speaker") or ""), 120), "rank": rank, "prio": names[rank] if pri and rank < len(names) else None,
+                    "sections": secs, "note_id": r["id"]})
+    out.sort(key=lambda x: x["rank"])   # 안정 정렬 — 같은 순위 안에서는 새 영상부터
+    return out[:9]
+
+
+def prio_waiting() -> Optional[str]:
+    """맨 앞 우선 채널(위폴)의 아침 생방송 요약을 아직 기다리는 중이면 그 까닭 (v47)."""
+    try:
+        from app.modules.youtube import store as YS
+        mp = YS.morning_pending()
+        return mp["why"] if mp["waiting"] else None
+    except Exception:   # noqa: BLE001
+        return None
+
+
+def _top_done() -> Optional[str]:
+    """맨 앞 우선 채널의 오늘 아침 방송 요약이 끝난 시각 (없으면 None)."""
+    try:
+        from app.modules.youtube import store as YS
+        mp = YS.morning_pending()
+        return mp["done_at"] if mp["done"] else None
+    except Exception:   # noqa: BLE001
+        return None
 
 
 def pending_videos() -> int:
@@ -191,8 +229,10 @@ def _listing(items: list[dict]) -> str:
     L = []
     for i, x in enumerate(items, 1):
         if x["kind"] == "영상":
-            L.append(f"{i}. [영상 · {x.get('publisher') or ''} · {x.get('published') or ''}] {x['title']} — {x.get('summary') or x.get('snippet') or ''}"
-                     + (f" / 출연·진행: {x['speaker']}" if x.get("speaker") else "") + (" / 주장: " + " | ".join(x["claims"]) if x.get("claims") else ""))
+            L.append(f"{i}. [{'★' + str(x['rank'] + 1) + '순위 우선 채널 ' + x['prio'] + ' · ' if x.get('prio') else ''}영상 · {x.get('publisher') or ''} · {x.get('published') or ''}] "
+                     f"{x['title']} — {x.get('summary') or x.get('snippet') or ''}"
+                     + (f" / 출연·진행: {x['speaker']}" if x.get("speaker") else "") + (" / 주장: " + " | ".join(x["claims"]) if x.get("claims") else "")
+                     + (" / 방송 순서: " + " ▸ ".join(x["sections"]) if x.get("sections") else ""))
         else:
             L.append(f"{i}. [{x.get('publisher') or '기사'} · {x.get('published') or ''}] {x['title']}" + (f" — {x['snippet']}" if x.get("snippet") else ""))
     return "\n".join(L)
@@ -223,10 +263,14 @@ def _prompt(kind: str, items: list[dict], day: str) -> str:
                 'JSON 으로만: {"voices": [{"who": "", "org": "", "said": "", "stance": "신중", "topic": "", "n": 1}], "summary": ""}')
     return (head + "할 일: 오늘 아침까지 한국의 방송·유튜브·신문이 미국 시장과 오늘 장을 어떻게 정리했는지 모읍니다. 영상 요약은 그 채널·출연자의 주장입니다.\n"
             "- headline: 한 줄 (30자 안팎)\n- summary: 4~6문장 — 방송·매체들이 함께 짚은 것 → 출연자·매체마다 다른 해석 → 그래서 오늘 무엇을 보라고 하는지\n"
-            "- points: 3~8개 [{who: 채널·방송·매체 이름(출연자 이름이 자료에 있으면 '채널 — 출연자'), what: 그들이 말한 요지 한두 문장, n: 자료 번호 하나}]\n"
+            "- channels: 자료에 ★ 가 붙은 '우선 채널' 영상마다 하나씩, ★ 순위 순서대로 [{who: 채널 이름(출연자가 자료에 있으면 '채널 — 출연자'), title: 그 방송이 오늘 다룬 주제 한 줄, "
+            "said: 6~9문장 — 그 방송을 안 본 사람이 흐름을 따라올 수 있게 '방송 순서'대로 이어서: 무슨 일을 짚었나 → 그 까닭을 무엇으로 봤나(근거 숫자·자료) → 출연자의 주장 → 그래서 무엇을 보라고 했나. "
+            "숫자·종목·사람 이름은 자료에 적힌 대로, takeaways: 그 방송이 남긴 핵심 2~4개(각 한 문장), n: 자료 번호 하나}]. ★ 영상이 없으면 빈 목록\n"
+            "- points: 3~8개 [{who: 채널·방송·매체 이름(출연자 이름이 자료에 있으면 '채널 — 출연자'), what: 그들이 말한 요지 한두 문장, n: 자료 번호 하나}] — ★ 영상은 channels 에 썼으니 여기에는 나머지 방송·매체를\n"
             "- kr_watch: 오늘 한국 시장에서 볼 것 0~4개 (각 한 문장, 자료에 있는 것만)\n- split: 서로 엇갈리는 견해가 있으면 한두 문장, 없으면 빈 문자열\n\n"
             f"===== 종가판 =====\n{nums}\n===== 자료 =====\n{_listing(items)}\n===== 끝 =====\n\n"
-            'JSON 으로만: {"headline": "", "summary": "", "points": [{"who": "", "what": "", "n": 1}], "kr_watch": [""], "split": ""}')
+            'JSON 으로만: {"headline": "", "summary": "", "channels": [{"who": "", "title": "", "said": "", "takeaways": [""], "n": 1}], '
+            '"points": [{"who": "", "what": "", "n": 1}], "kr_watch": [""], "split": ""}')
 
 
 def _named(name: str, src: dict) -> bool:
@@ -265,8 +309,16 @@ def _shape(kind: str, body: dict, items: list[dict]) -> Optional[dict]:
             st = str(v.get("stance") or "").strip()
             out["voices"].append({"who": who, "org": org, "said": said, "stance": st if st in STANCES else "중립", "topic": _txt(v.get("topic"), 60), "n": ns[0]})
         return out if out["voices"] or out["summary"] else None
-    out = {"headline": _txt(body.get("headline"), 80), "summary": _txt(body.get("summary"), 1500), "points": [],
+    out = {"headline": _txt(body.get("headline"), 80), "summary": _txt(body.get("summary"), 1500), "points": [], "channels": [],
            "kr_watch": [w for w in (_txt(w, 240) for w in (body.get("kr_watch") or [])[:4]) if w], "split": _txt(body.get("split"), 400)}
+    for ch in body.get("channels") or []:   # v47: 우선 채널 영상 — 자료에 ★ 로 준 것만
+        ns = _ns((ch or {}).get("n"), n) if isinstance(ch, dict) else []
+        if ns and items[ns[0] - 1].get("prio") and _txt(ch.get("said"), 2000) and not any(c["n"] == ns[0] for c in out["channels"]):
+            src = items[ns[0] - 1]
+            out["channels"].append({"who": _txt(ch.get("who"), 80) or src.get("publisher") or src["prio"], "prio": src["prio"], "rank": src["rank"], "title": _txt(ch.get("title"), 120),
+                                    "said": _txt(ch["said"], 2000), "takeaways": [t for t in (_txt(t, 240) for t in (ch.get("takeaways") or [])[:4]) if t], "n": ns[0]})
+    out["channels"].sort(key=lambda c: c["rank"])
+    out["priority"] = [{"name": x["prio"], "rank": x["rank"], "n": i, "title": x["title"]} for i, x in enumerate(items, 1) if x.get("prio")]
     for p in body.get("points") or []:
         ns = _ns((p or {}).get("n"), n) if isinstance(p, dict) else []
         if ns and _txt(p.get("what"), 400) and _named(str(p.get("who") or ""), items[ns[0] - 1]):
@@ -372,7 +424,8 @@ def _desk(events: list[dict], day: str, deadline: datetime) -> tuple[list[dict],
               "할 일 1 — groups: 같은 사건(같은 발표·같은 회사의 같은 일·같은 지표)을 다룬 번호끼리 묶습니다. 묶음 안에서 가장 정확하고 자세한 것을 맨 앞에. "
               "서로 다른 사건은 묶지 마세요(같은 회사라도 다른 일이면 따로). 겹치지 않는 사건은 혼자 한 묶음. 모든 번호가 꼭 한 번씩 나와야 합니다.\n"
               "할 일 2 — 묶음의 순서: 미국 주식 시장 전체에 영향이 큰 사건부터(물가·금리·연준 > 시장을 흔든 대형주 사건 > 정책·지정학 > 개별 기업).\n"
-              "할 일 3 — conflicts: 같은 사건인데 내용이 서로 어긋나는 보도가 있으면 그 번호 쌍과 무엇이 다른지 한 문장 (없으면 빈 목록).\n\n"
+              "할 일 3 — conflicts: 같은 일을 두고 내용이나 방향이 서로 어긋나는 보도(예: '휴전 기대에 유가 하락' 과 '휴전이 불투명해 유가 상승')가 있으면 그 번호들과, "
+              "무엇이 어떻게 다른지 한 문장(note — 번호를 쓰지 말고 말로 풀어서). 없으면 빈 목록.\n\n"
               f"{listing}\n\n"
               'JSON 으로만: {"groups": [[3, 7], [1], [2, 9, 12]], "conflicts": [{"n": [3, 7], "note": ""}]}')
     raw, use = _ask(prompt, "gemma", 3000, deadline, "밤사이 사건 — 묶기")
@@ -388,22 +441,41 @@ def _desk(events: list[dict], day: str, deadline: datetime) -> tuple[list[dict],
             head["when"] = max(head["when"], events[i - 1]["when"])
         if len(ids) > 1:
             head["merged"] = len(ids)
+            head["versions"] = sorted((_version(events[i - 1]) for i in ids), key=lambda v: v["when"], reverse=True)   # v47: 묶인 보도를 버리지 않고 둠 (새 것부터)
+        head["_ids"] = ids
         out.append(head)
-    out += [events[i - 1] for i in range(1, n + 1) if i not in used]   # 빠뜨린 번호는 뒤에 그대로
-    pos = {}
-    for g in raw.get("groups") or []:
-        for i in (g if isinstance(g, list) else [g]):
-            if isinstance(i, int):
-                pos.setdefault(i, (g[0] if isinstance(g, list) else g))
+    out += [dict(events[i - 1], _ids=[i]) for i in range(1, n + 1) if i not in used]   # 빠뜨린 번호는 뒤에 그대로
+    n_conf = 0
     for c in raw.get("conflicts") or []:
         ids = [i for i in ((c or {}).get("n") or []) if isinstance(i, int) and 1 <= i <= n] if isinstance(c, dict) else []
-        note = _txt((c or {}).get("note"), 240) if isinstance(c, dict) else ""
-        if ids and note:
-            for ev in out:
-                if ev["what"] == events[pos.get(ids[0], ids[0]) - 1]["what"]:
-                    ev["conflict"] = note
-                    break
-    return out, {"merged": n - len(out), "before": n, "model": (use or {}).get("model")}
+        note = re.sub(r"\s*\(\s*\d+(?:\s*[,·]\s*\d+)*\s*\)", "", _txt((c or {}).get("note"), 240)).strip() if isinstance(c, dict) else ""
+        home = next((ev for ev in out if ids and ids[0] in ev["_ids"]), None)
+        if not home or not note:
+            continue
+        # v47 (병철 '엇갈린 보도는 일단 시계열로 최신 정보를 게시하되, 그 반대되는 보도도 누르면 확인할 수 있게'):
+        # 가장 새 보도를 머리로 올리고, 나머지(같은 묶음의 다른 보도 + 다른 묶음에 있던 반대 보도)는 versions 에 새 것부터 둔다.
+        vs = home.get("versions") or [_version(home)]
+        for i in ids[1:]:                      # 다른 묶음에 있던 반대 보도 — 그 묶음을 통째로 이 사건에 합침 (같은 일이 두 번 실리지 않게)
+            other = next((ev for ev in out if ev is not home and i in ev["_ids"]), None)
+            if other is None:
+                continue
+            vs += [v for v in (other.get("versions") or [_version(other)]) if not any(v["what"] == w["what"] for w in vs)]
+            home["n"] = sorted(set(home["n"]) | set(other["n"]))
+            home["_ids"] = home["_ids"] + other["_ids"]
+            home["merged"] = len(home["_ids"])
+            out.remove(other)
+        vs.sort(key=lambda v: v["when"], reverse=True)
+        latest = vs[0]
+        home.update(conflict=note, versions=vs, what=latest["what"], why=latest["why"] or home.get("why") or "", dir=latest["dir"], when=latest["when"], latest_n=latest["n"])
+        n_conf += 1
+    for ev in out:
+        ev.pop("_ids", None)
+    return out, {"merged": n - len(out), "before": n, "conflicts": sum(1 for ev in out if ev.get("conflict")), "model": (use or {}).get("model")}
+
+
+def _version(ev: dict) -> dict:
+    """사건 하나의 '보도 한 갈래' (묶을 때 버리지 않고 남겨 두는 모양)."""
+    return {"what": ev["what"], "why": ev.get("why") or "", "dir": ev["dir"], "when": ev.get("when") or "", "n": list(ev["n"])}
 
 
 def make_events(day: str, since: str) -> tuple[Optional[dict], list[dict], Optional[str], Optional[str]]:
@@ -556,14 +628,28 @@ def _quotes_prompt(batch: list[dict], day: str) -> str:
         parts.append(f"##### 문서 {i} — [{d['kind']} · {d['publisher']} · {d.get('published') or ''}] {d['title']}\n{d['text']}")
     return (f"오늘은 {day} (한국 시각 아침)입니다. 당신은 아침 신문 편집부의 '말말말' 담당입니다.\n"
             "할 일: 아래 문서(기사 본문 · 인터뷰 영상 자막)에서, 사람이 미국 주식시장·경기·물가·금리·업종·AI 투자에 대해 '직접 한 말'을 찾아 원문 그대로 가져옵니다.\n"
+            "읽는 사람은 이 문서를 보지 않았습니다. 말만 떼어 놓으면 무슨 얘기인지 알 수 없으니, 말마다 '맥락'을 붙이는 것이 당신의 일입니다.\n"
+            "- about (맨 위에 한 번): 이 문서가 다루는 일을 2문장으로 — 무슨 일이 있었고, 그래서 무엇을 두고 말하고 있나.\n"
             "- quote: 문서에 있는 영어 문장을 한 글자도 바꾸지 말고 그대로 (한 대목 1~2문장, 280자 이내). 기사라면 따옴표 안의 말, 자막이라면 그 사람이 말한 문장. "
             "요약하거나 다듬거나 이어 붙이지 마세요 — 그대로가 아니면 버려집니다.\n"
             "- who: 말한 사람 이름(문서에 적힌 표기 그대로). 자막이라 말한 사람이 분명하지 않으면 제목에 나온 출연자만 — 누군지 모르면 그 말은 넣지 않습니다. 진행자·기자의 말은 넣지 않습니다.\n"
-            "- org: 소속(문서에 있으면), role: 직함(문서에 있으면)\n- ko: quote 의 충실한 한국어 번역 (보태거나 빼지 않음)\n"
-            "- context: 어떤 물음·상황에서 한 말인지 한 문장\n- stance: 낙관 | 신중 | 비관 | 중립 (주식시장·경기를 보는 방향)\n- topic: 무엇에 대한 말인지 짧게\n- doc: 문서 번호\n"
+            "- org: 소속(문서에 있으면), role: 직함(문서에 있으면)\n" + _CTX_FIELDS + "- doc: 문서 번호\n"
             f"문서마다 시장에 의미 있는 말을 0~{QUOTE_PER_DOC}개. 회사 홍보 문구, 인사말, 시장과 상관없는 말은 넣지 않습니다. '사라·팔라'는 말한 사람의 말이면 그대로 두되 당신이 보태지는 마세요.\n\n"
             + "\n\n".join(parts) + "\n\n"
-            'JSON 으로만: {"quotes": [{"doc": 1, "who": "", "org": "", "role": "", "quote": "", "ko": "", "context": "", "stance": "신중", "topic": ""}]}')
+            'JSON 으로만: {"about": "", "quotes": [{"doc": 1, "who": "", "org": "", "role": "", "who_is": "", "quote": "", "context": "", "ko": "", "point": "", "means": "", '
+            '"tone": "혼조", "stance": "신중", "topic": ""}]}')
+
+
+# v47 (병철 2026-11-13 '말말말 부분은 발췌를 하니 맥락을 이해하지 못하겠어. 모든 말들을 맥락을 이해할 수 있게끔 정리해줘'):
+# 말마다 '누구인가 → 어떤 자리·어떤 얘기 끝에 → (대명사를 풀어 준) 번역 → 그 말로 주장하는 바 → 시장에는 무슨 뜻' 을 붙인다.
+_CTX_FIELDS = (
+    "- who_is: 이 사람이 누구이고 왜 이 사람 말이 시장에서 무게가 있는지 한 구절 (글에 있는 것만 — 예: '반도체 업종을 맡는 번스타인의 애널리스트')\n"
+    "- context: 어떤 자리에서, 무엇을 두고 이야기하다가 나온 말인지 1~2문장 (인터뷰·보고서·연설·실적 발표 등 글에 있는 대로 — 바로 앞에서 무슨 얘기를 하고 있었는지까지)\n"
+    "- ko: 그 말의 충실한 한국어 번역 (보태거나 빼지 않음). 다만 it·they·that·this·he 같은 대명사나 '그 조치' 같은 말이 가리키는 것은 [대괄호]로 밝힙니다 — 예: '그것[유가 상한제]은 …'\n"
+    "- point: 이 말로 그 사람이 주장하려는 바를 앞뒤 글까지 살려 쉬운 한국어 2문장으로 — 무엇을 근거로 무엇을 말하는지. 낯선 말은 괄호로 짧게 풉니다\n"
+    "- means: 이 말이 맞다면 주식 시장(또는 관련 업종·종목)에는 무슨 뜻인지 한 문장\n"
+    "- tone: 호재 | 악재 | 혼조 — 이 말의 내용이 미국 주식 시장(또는 그 업종·종목)에 좋은 얘기면 호재, 나쁜 얘기면 악재, 양쪽이 섞였거나 방향을 알 수 없으면 혼조\n"
+    "- stance: 낙관 | 신중 | 비관 | 중립 (말한 사람이 주식시장·경기를 보는 방향)\n- topic: 무엇에 대한 말인지 짧게\n")
 
 
 def _quote_spans(text: str) -> list[tuple[int, int]]:
@@ -601,15 +687,18 @@ def _candidates(text: str) -> list[dict]:
 
 def _cands_prompt(d: dict, cands: list[dict], day: str) -> str:
     listing = "\n".join(f"[{i}] \"{c['quote']}\"\n    앞뒤 글: …{c['ctx']}…" for i, c in enumerate(cands, 1))
+    lead = re.sub(r"\s+", " ", d["text"][:QUOTE_LEAD]).strip()
     return (f"오늘은 {day} (한국 시각 아침)입니다. 당신은 아침 신문 편집부의 '말말말' 담당입니다.\n"
-            f"아래는 기사 「{d['title']}」({d['publisher']})에서 프로그램이 찾아낸 '따옴표 안의 말'과 그 앞뒤 글입니다. 말은 원문 그대로이니 고치지 마세요.\n"
-            "할 일: 후보마다, 사람이 미국 주식시장·경기·물가·금리·정책·업종·기업·AI 투자에 대해 직접 한 말이면 아래를 채워 돌려줍니다. 시장과 상관없는 말, 누가 말했는지 앞뒤 글로 알 수 없는 말, "
-            "제목·문서 이름·홍보 문구는 빼세요(그 번호를 돌려주지 않으면 됩니다). 쓸 만한 말은 빠짐없이 돌려주세요.\n"
-            "- c: 후보 번호\n- who: 말한 사람 이름(앞뒤 글에 적힌 표기 그대로 — 성만 있으면 성만)\n- org: 소속(글에 있으면), role: 직함(글에 있으면)\n"
-            "- ko: 그 말의 충실한 한국어 번역 (보태거나 빼지 않음)\n- context: 어떤 자리·상황에서 한 말인지 한 문장 (인터뷰·보고서·연설·실적 발표 등 글에 있는 대로)\n"
-            "- stance: 낙관 | 신중 | 비관 | 중립 (주식시장·경기를 보는 방향)\n- topic: 무엇에 대한 말인지 짧게\n\n"
-            f"{listing}\n\n"
-            'JSON 으로만: {"quotes": [{"c": 1, "who": "", "org": "", "role": "", "ko": "", "context": "", "stance": "신중", "topic": ""}]}')
+            f"아래는 기사 「{d['title']}」({d['publisher']})의 첫머리와, 그 기사에서 프로그램이 찾아낸 '따옴표 안의 말'·앞뒤 글입니다. 말은 원문 그대로이니 고치지 마세요.\n"
+            "읽는 사람은 이 기사를 읽지 않았습니다. 말만 떼어 놓으면 무슨 얘기인지 알 수 없으니, 말마다 '맥락'을 붙이는 것이 당신의 일입니다.\n"
+            "할 일 1 — about: 이 기사가 다루는 일을 2문장으로 — 무슨 일이 있었고, 그래서 사람들이 무엇을 두고 말하고 있나.\n"
+            "할 일 2 — quotes: 후보마다, 사람이 미국 주식시장·경기·물가·금리·정책·업종·기업·AI 투자에 대해 직접 한 말이면 아래를 채워 돌려줍니다. 시장과 상관없는 말, "
+            "누가 말했는지 앞뒤 글로 알 수 없는 말, 제목·문서 이름·홍보 문구는 빼세요(그 번호를 돌려주지 않으면 됩니다). 쓸 만한 말은 빠짐없이 돌려주세요.\n"
+            "- c: 후보 번호\n- who: 말한 사람 이름(첫머리·앞뒤 글에 적힌 표기 그대로 — 성만 있으면 성만). 'the chairman'·'he' 처럼 이름이 아닌 말로만 나오면 글에서 이름을 찾아 쓰고, "
+            "끝내 못 찾으면 그 후보는 뺍니다\n- org: 소속(글에 있으면), role: 직함(글에 있으면)\n" + _CTX_FIELDS + "\n"
+            f"===== 기사 첫머리 =====\n{lead}\n===== 따옴표 안의 말 후보 =====\n{listing}\n\n"
+            'JSON 으로만: {"about": "", "quotes": [{"c": 1, "who": "", "org": "", "role": "", "who_is": "", "context": "", "ko": "", "point": "", "means": "", '
+            '"tone": "혼조", "stance": "신중", "topic": ""}]}')
 
 
 def _verbatim(quote: str, text_flat: str) -> bool:
@@ -629,15 +718,19 @@ def make_quotes(day: str, since: str) -> tuple[Optional[dict], list[dict], Optio
     deadline = _kst() + timedelta(minutes=BUDGET_MIN["quotes"])
     n_cands, seen_q = 0, set()
 
-    def add(d: dict, quote: str, q: dict) -> bool:
+    def add(d: dict, quote: str, q: dict, about: str = "") -> bool:
         who = _clean(str(q.get("who") or ""), 60)
         key = _flat(quote)[:80]
-        if not who or key in seen_q or not _named(who, {"title": d["title"], "summary": d["text"]}):
+        if not who or GENERIC_WHO.match(who.strip()) or key in seen_q or not _named(who, {"title": d["title"], "summary": d["text"]}):
             return False
         seen_q.add(key)
-        st = str(q.get("stance") or "").strip()
+        st, tone = str(q.get("stance") or "").strip(), str(q.get("tone") or "").strip()
+        st = st if st in STANCES else "중립"
         quotes.append({"who": who, "org": _clean(str(q.get("org") or ""), 80), "role": _clean(str(q.get("role") or ""), 80), "quote": quote,
-                       "ko": _clean(str(q.get("ko") or ""), 500), "context": _clean(str(q.get("context") or ""), 240), "stance": st if st in STANCES else "중립",
+                       "ko": _clean(str(q.get("ko") or ""), 600), "context": _clean(str(q.get("context") or ""), 360), "stance": st,
+                       "tone": tone if tone in TONES else {"낙관": "호재", "비관": "악재"}.get(st, "혼조"),
+                       "who_is": _clean(str(q.get("who_is") or ""), 160), "point": _txt(q.get("point"), 480), "means": _txt(q.get("means"), 280),
+                       "about": about, "doc_title": _clean(d["title"], 160),
                        "topic": _clean(str(q.get("topic") or ""), 60), "n": docs.index(d) + 1, "kind": d["kind"], "auto_subs": bool(d.get("generated"))})
         return True
 
@@ -645,35 +738,37 @@ def make_quotes(day: str, since: str) -> tuple[Optional[dict], list[dict], Optio
         label = f"발언 그대로 {bi + 1}/{len(docs)} — {d['publisher']}"
         STATE["progress"] = label
         # 기사: 따옴표 안의 말을 프로그램이 모두 찾아 두고(그대로임이 보장됨) LLM 은 누가·무슨 뜻인지만. 자막·연설문: 따옴표가 없으니 LLM 이 고르고 그대로인지 검사.
-        cands = _candidates(d["text"])[:QUOTE_CANDS] if d["kind"] == "기사" and d.get("publisher") != "연준 연설" else []
-        n_cands += len(cands)
-        if d["kind"] == "기사" and d.get("publisher") != "연준 연설" and not cands:
+        cands_all = _candidates(d["text"])[:QUOTE_CANDS] if d["kind"] == "기사" and d.get("publisher") != "연준 연설" else []
+        n_cands += len(cands_all)
+        if d["kind"] == "기사" and d.get("publisher") != "연준 연설" and not cands_all:
             continue   # 따옴표 안의 말이 없는 기사 — 묻지 않음
         short = {**d, "text": d["text"][:QUOTE_DOC_CHARS]}
-        try:
-            raw, use = _ask(_cands_prompt(d, cands, day) if cands else _quotes_prompt([short], day), ROTATE[bi % len(ROTATE)], 2800, deadline, label)
-        except Exception as e:   # noqa: BLE001
-            errors.append(str(e)[:100])
-            continue
-        models.add((use or {}).get("model"))
         flat = _flat(short["text"])
-        for q in (raw.get("quotes") if isinstance(raw, dict) else None) or []:
-            if not isinstance(q, dict):
+        for ci, cands in enumerate([cands_all[i:i + QUOTE_BATCH] for i in range(0, len(cands_all), QUOTE_BATCH)] or [[]]):   # v47: 후보를 QUOTE_BATCH 개씩 (앞뒤 글이 길어져서)
+            try:
+                raw, use = _ask(_cands_prompt(d, cands, day) if cands else _quotes_prompt([short], day), ROTATE[(bi + ci) % len(ROTATE)], 4200, deadline, label)
+            except Exception as e:   # noqa: BLE001
+                errors.append(str(e)[:100])
                 continue
-            if cands:
-                try:
-                    c = cands[int(q.get("c")) - 1] if int(q.get("c")) >= 1 else None
-                except (TypeError, ValueError, IndexError):
-                    c = None
-                dropped += 0 if c and add(d, c["quote"], q) else 1
-                continue
-            quote = re.sub(r"\s+", " ", str(q.get("quote") or "")).strip().strip('"“”')
-            cut = re.search(r"[”\"]", quote)      # 따옴표가 닫힌 뒤의 '…라고 누가 말했다' 는 잘라 냄
-            if cut and cut.start() >= 15:
-                quote = quote[:cut.start()].rstrip(" ,")
-            # 그대로인지 · 말한 사람이 문서(제목·본문)에 있는지 검사 — 아니면 버림
-            if not quote or len(quote) > QUOTE_MAX_CHARS or not _verbatim(quote, flat) or not add(d, quote, q):
-                dropped += 1
+            models.add((use or {}).get("model"))
+            about = _txt(raw.get("about"), 320) if isinstance(raw, dict) else ""
+            for q in (raw.get("quotes") if isinstance(raw, dict) else None) or []:
+                if not isinstance(q, dict):
+                    continue
+                if cands:
+                    try:
+                        c = cands[int(q.get("c")) - 1] if int(q.get("c")) >= 1 else None
+                    except (TypeError, ValueError, IndexError):
+                        c = None
+                    dropped += 0 if c and add(d, c["quote"], q, about) else 1
+                    continue
+                quote = re.sub(r"\s+", " ", str(q.get("quote") or "")).strip().strip('"“”')
+                cut = re.search(r"[”\"]", quote)      # 따옴표가 닫힌 뒤의 '…라고 누가 말했다' 는 잘라 냄
+                if cut and cut.start() >= 15:
+                    quote = quote[:cut.start()].rstrip(" ,")
+                # 그대로인지 · 말한 사람이 문서(제목·본문)에 있는지 검사 — 아니면 버림
+                if not quote or len(quote) > QUOTE_MAX_CHARS or not _verbatim(quote, flat) or not add(d, quote, q, about):
+                    dropped += 1
     batches = docs
     if not quotes:
         return None, sources, " · ".join(sorted(m for m in models if m)) or None, "그대로 가져올 발언을 찾지 못했습니다" + (f" — {' / '.join(errors)[:200]}" if errors else "")
@@ -725,6 +820,13 @@ def make(kind: str) -> dict:
             body = _shape(kind, raw, items) if isinstance(raw, dict) else None
             if body is None:
                 err = "LLM 이 쓸 수 있는 답을 주지 않았습니다"
+            elif kind == "kr_morning":   # v47: 맨 앞 우선 채널(위폴)의 오늘 아침 방송이 이 정리에 들어갔나 — 안 들어갔으면 들어온 뒤 다시 쓴다
+                try:
+                    from app.modules.youtube import store as YS
+                    ids = set(YS.morning_pending()["note_ids"])
+                except Exception:   # noqa: BLE001
+                    ids = set()
+                body["top_ok"] = any(x.get("rank") == 0 and x.get("note_id") in ids for x in items)
         except Exception as e:   # noqa: BLE001 — 통로가 모두 막힘 → 다음에 다시
             err = f"무료 LLM 이 막힘 — {str(e)[:200]}"
     srcs = [{"n": i, "title": x["title"], "url": x["url"], "publisher": x.get("publisher"), "published": x.get("published"), "kind": x["kind"]}
@@ -763,7 +865,15 @@ def _todo(now: datetime, force: bool = False) -> list[str]:
         if r is None:
             if kind == "kr_morning" and (now.hour, now.minute) < VIDEO_WAIT_UNTIL and pending_videos():
                 continue      # 아침 방송 영상이 아직 요약 중 — 조금 기다렸다가
+            if kind == "kr_morning" and (now.hour, now.minute) < PRIORITY_WAIT_UNTIL and prio_waiting():
+                continue      # v47: 위폴 아침 생방송(7시대 시작 · 9시쯤 끝남)이 요약될 때까지
             out.append(kind)
+        elif kind == "kr_morning" and r["body"] and now.hour < LATE_UNTIL and r["tries"] < TRIES + 3 and not (_j(r["body"], {}) or {}).get("top_ok") and _top_done():
+            try:              # v47: 위폴 방송 없이 먼저 쓴 날 — 요약이 들어오면 다시 쓴다 (신문은 추가판으로 받음)
+                if (now - datetime.strptime(r["updated_at"], "%Y-%m-%d %H:%M:%S")).total_seconds() > 5 * 60:
+                    out.append(kind)
+            except ValueError:
+                pass
         elif not r["body"] and r["tries"] < TRIES:
             try:
                 if (now - datetime.strptime(r["updated_at"], "%Y-%m-%d %H:%M:%S")).total_seconds() > RETRY_MIN * 60:
@@ -786,7 +896,10 @@ def waiting() -> bool:
         return True
     day = now.strftime("%Y-%m-%d")
     have = {r["kind"] for r in _q("SELECT kind FROM fin_briefing WHERE day = ?", (day,))}
-    return "kr_morning" not in have and (now.hour, now.minute) >= KINDS["kr_morning"]["at"] and (now.hour, now.minute) < VIDEO_WAIT_UNTIL and pending_videos() > 0
+    hm = (now.hour, now.minute)
+    if "kr_morning" not in have and hm >= KINDS["kr_morning"]["at"] and hm < PRIORITY_WAIT_UNTIL and prio_waiting():
+        return True       # v47: 위폴 아침 생방송 요약을 기다리는 중
+    return "kr_morning" not in have and hm >= KINDS["kr_morning"]["at"] and hm < VIDEO_WAIT_UNTIL and pending_videos() > 0
 
 
 def run(force: bool = False, kinds: Optional[list[str]] = None) -> dict:
@@ -833,5 +946,5 @@ def today(day: Optional[str] = None) -> dict:
 
 
 def view(day: Optional[str] = None) -> dict:
-    return {"day": day or _kst().strftime("%Y-%m-%d"), "items": today(day), "state": dict(STATE), "pending_videos": pending_videos(),
+    return {"day": day or _kst().strftime("%Y-%m-%d"), "items": today(day), "state": dict(STATE), "pending_videos": pending_videos(), "prio_waiting": prio_waiting(),
             "kinds": {k: {"label": v["label"], "prefer": v["prefer"], "at": f"{v['at'][0]:02d}:{v['at'][1]:02d}"} for k, v in KINDS.items()}}

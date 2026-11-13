@@ -154,3 +154,20 @@
 - v41.3(병철 2026-10-25 '채널을 고르고, 그 채널 영상 요약만 볼 수 있도록 구획'): GET /api/youtube 에 channel= (yt_notes.channel 과 같은 것만) · 응답에 channels [{channel, n}]
   (그 칸 분야 안에서 채널마다 편수, channel 거르기 전). 화면 youtube.js: 찾기 줄 아래 '채널' 칩(모든 채널 N · 채널 N…) → 고르면 .ytchpane.bychan 테두리 구획 + 머리줄(채널 이름 · 편수 · [모든 채널로]).
   모든 mount(금융 ⑦·레퍼런스·보험·대시보드)에 같이 붙음.
+- v47 우선 채널(병철 2026-11-13 '무료 LLM 을 1. wepoll 2. 김단테 3. 모건스탠리로 우선순위를 배정하고, 꼭 아침 7시 부근에 하는 wepoll 생방송이 그 당일 조간에 정리돼 있으면 좋겠어'): store.py
+  - 왜: 2026-11-13 확인 — Gemini 무료 한도(모델마다 하루 요청 수가 따로, 미국 서부 자정 = 한국 16~17시에 풀림)가 풀린 직후 장표 읽기 14번이 모델 4개를 돌려 쓰고,
+    다음 날 05:49 김단테 · 12:21 위폴이 모두 한도에 막힘(전날 위폴도 18:06 에야 요약). 자막 경로는 유튜브가 이 컴퓨터 주소를 막아(IpBlocked) 못 쓰므로 Gemini 가 못 보면 요약이 없다.
+    또 구독 확인이 5~9시에만 20분 간격이라, 9시쯤 끝나는 위폴 생방송은 다음 3시간 확인(12:21)에야 대기열에 들어갔다.
+  - 순서: yt_meta 'priority' [{name, match(구독 제목·핸들·주소에 대는 정규식)}] — 없으면 PRIORITY_DEFAULT(위폴 → 김단테 → 모건스탠리). prio_map() {구독 번호: 순위} · set_priority(). 화면에서 바꾸는 칸은 아직 없음.
+    claim_next 는 우선 채널을 순위대로 맨 앞에(그 안에서는 새 영상부터) — 직접 넣은 영상보다도 먼저.
+  - 아침 길 비우기 hold_others(): 한국 5~11시(MORNING_LANE) 동안 맨 앞 채널(위폴)의 '이번 아침' 영상 요약이 끝날 때까지(morning_pending — 그날 5시 뒤 그 채널에서 들어온 영상이 완료면 done,
+    방송 중·예정으로 보였거나 대기 중이면 waiting) 우선 채널이 아닌 Gemini 일은 쉰다: 다른 영상(claim_next) · 다시 보기(claim_recheck) · 장표 찾기(charts.claim_scan) · 장표 읽기와 분야 판정(worker) ·
+    신문 그림 검사(paper._pic_ok) · 글 정리의 Gemini 대타(textllm.text_llm — 다른 통로가 하나라도 있으면 Gemini 를 먼저 쓰지도 대타로 쓰지도 않음). 렌즈는 글 LLM 이라 그대로.
+    9:30(LANE_GIVE_UP)까지 생방송도 대기 영상도 안 보이면(방송 없는 날) 푼다.
+  - 저녁부터 남겨 두기: 한도가 풀린 때(_reset_local — zoneinfo America/Los_Angeles 자정, 시간대 자료가 없으면 한국 17시)부터 다음 날 5시까지, 우선 채널이 아닌 Gemini 요청이 OTHERS_CALLS_CAP(기본 20번,
+    .env ORCHESTRA_YT_OTHERS_CALLS)에 닿거나 본 영상이 전체 − RESERVE_MIN(150분)에 닿으면 쉰다. 요청 수는 gemini() 가 yt_meta 'gemini_calls'{since, prio, others, hits, by 모델}에 셈
+    (process 가 우선 채널 영상을 보는 스레드에 표시 _tl.prio). 20번은 어림값 — 실제 무료 한도가 바뀌면 고친다.
+  - 생방송: channels.check 가 우선 채널의 방송 중·예정 영상을 보면 note_live_seen(yt_meta 'live_seen'). MORNING 5~9 → 5~11시(금융 채널 20분마다), 위폴이 방송 중으로 보였고 아직 대기열에 없으면 일꾼이 돌 때마다(5분) 확인.
+    우선 채널은 하루 편수 한도(DAILY_MAX)와 상관없이 넣음. 한도에 막혀도 1시간이 아니라 10분 뒤 다시(PRIORITY_RETRY_S). gemini() 는 429 에도 그 모델을 쉬게 하고 다음 모델로 넘어감(전에는 404·5xx 만).
+  - 화면: 유튜브 칸 머리줄에 '먼저 보는 채널 … · Gemini 요청(한도 풀린 뒤) 우선 채널 n번 · 그 밖 n번 · ⏸ 쉬는 까닭'(share_used 의 priority · calls · hold · morning). 신문 쪽 기다리기·추가판은 docs/modules/finance.md v47.
+  - 남은 위험: 갓 끝난 생방송은 다시보기가 덜 만들어져 Gemini 가 앞부분만 보는 날이 있음(coverage < 0.9 → 3시간 뒤 다시 보기, 아침 길이 풀린 뒤). Gemini 한도가 아침에 실제로 남는지는 며칠 지켜봐야 함.

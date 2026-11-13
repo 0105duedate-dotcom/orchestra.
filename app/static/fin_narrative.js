@@ -56,7 +56,21 @@
     ].filter(Boolean).join(" · ")
       + ((last?.errors || []).length ? ` <details class="tiny" style="display:inline"><summary>읽지 못한 곳 ${last.errors.length}</summary>${last.errors.map(e => `<div>${esc(e)}</div>`).join("")}</details>` : "")
       + (st.error ? `<div class="error">${esc(st.error)}</div>` : "");
-    $("nr-box").innerHTML = data.sectors.map(s => {
+    // v47 내러티브 수명: 이야기가 며칠째 이어지나 · 끊겼다 다시 나왔나 · 잠잠해졌나 (서버 narrative.persistence — 계산만)
+    const L = data.life || {}, LT = { "이어짐": "", "다시 등장": "back", "새로 등장": "new", "잠잠": "quiet", "식음": "quiet" };
+    const lrow = (x) => `<li><span class="nrbadge ${CLS[x.stance] || "m"}">${esc(x.stance)}</span> <b>${esc(x.name)}</b>
+      <span class="nrstrip pplife" aria-hidden="true">${(x.strip || []).map(g => `<i class="${g ? CLS[g.stance] || "m" : ""}" style="${g ? `opacity:${0.4 + 0.2 * (g.heat || 1)}` : ""}" title="${g ? `${esc(g.day)} ${esc(g.stance)} · 열기 ${g.heat}` : "기록 없음"}"></i>`).join("")}</span>
+      <span class="pplifetag ${LT[x.status] ?? ""}">${x.status === "이어짐" ? `${x.streak}일째` : esc(x.status)}</span>
+      <div class="tiny">${esc(x.status === "이어짐" ? `처음 ${md(x.first_day)} · 기록일 ${x.span_logs}일 가운데 ${x.n_days}일 언급${x.runs > 1 ? ` · 그 사이 ${x.runs - 1}번 끊김` : ""}${x.flips ? ` · 방향이 ${x.flips}번 바뀜` : ""}`
+        : x.status === "다시 등장" ? `${md(x.back_from)} 뒤 기록일 ${x.gap}일 동안 안 보이다가 ${md(x.back_on)} 부터 다시 ${x.streak}일째 · 처음 ${md(x.first_day)}`
+        : x.status === "새로 등장" ? `${md(x.first_day)} 처음 잡힘` : `${md(x.last_day)} 뒤 기록일 ${x.away}일째 언급 없음 · 그 전 ${x.n_days}일 언급 (처음 ${md(x.first_day)})`)} · ${(x.sectors || []).map(esc).join("·")}</div></li>`;
+    const lsec = (t, xs, note) => xs.length ? `<section><h4 class="pptri-h">${t} <small>${xs.length}개${note ? ` — ${note}` : ""}</small></h4><ul class="pplifelist">${xs.map(lrow).join("")}</ul></section>` : "";
+    const li = L.items || [];
+    const lifeBox = li.length ? `<div class="panel" data-fold="narr-life"><div class="row"><b class="ptitle">이야기의 수명 — 얼마나 이어지고 있나</b>
+        <span class="tiny">${esc(md(L.since))} 부터 기록일 ${L.all_days}일 (기록일 = 내러티브를 살핀 날) · 띠의 한 칸이 기록일 하루, 진할수록 열기가 높음 · '다시 등장' = 기록일 2일 넘게 안 보이다가 최근 5기록일 안에 돌아온 이야기</span></div>
+      <div class="pplifegrid">${lsec("다시 등장한 이야기", li.filter(x => x.status === "다시 등장"), "사라졌다가 돌아온 것")}${lsec("이어지는 이야기", li.filter(x => x.status === "이어짐").sort((a, b) => b.streak - a.streak || b.heat - a.heat), "오래 이어진 것부터")}
+        ${lsec("새로 등장한 이야기", li.filter(x => x.status === "새로 등장"), "")}${lsec("잠잠해진 이야기", li.filter(x => x.status === "잠잠" || x.status === "식음"), "마지막 기록일에 언급이 없는 것")}</div></div>` : "";
+    $("nr-box").innerHTML = lifeBox + data.sectors.map(s => {
       const live = s.narratives.filter(n => !n.cooled), cold = s.narratives.filter(n => n.cooled);
       const em = s.etf_moves;
       const g = live.filter(n => n.latest.stance === "우호").length, b = live.filter(n => n.latest.stance === "비우호").length, m = live.length - g - b;

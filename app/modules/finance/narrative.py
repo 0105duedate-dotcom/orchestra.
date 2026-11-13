@@ -527,7 +527,7 @@ def overview(days: int = 30) -> dict:
         narrs.sort(key=lambda x: (x["cooled"], -int(x["last_day"].replace("-", "")), -(x["latest"]["heat"] or 1)))
         out.append({**sec, "narratives": narrs, "etf_moves": _etf_moves(sec["etf"]), "queries": [q for _l, q in _queries(sec)]})
     return {"sectors": out, "unknown": unknown, "last": P._setting("narr_at"), "state": dict(STATE), "run_hours": list(RUN_HOURS),
-            "note": NOTE, "today": today, "quiet_days": QUIET_DAYS}
+            "note": NOTE, "today": today, "quiet_days": QUIET_DAYS, "life": persistence()}
 
 
 def recent(since: str) -> list[dict]:
@@ -544,3 +544,80 @@ def recent(since: str) -> list[dict]:
                         "narratives": [{"id": r["narrative_id"], "name": r["name"], "summary": r["summary"], "day": r["day"], "stance": r["stance"], "trend": r["trend"],
                                         "heat": r["heat"], "today": r["today"], "sources": r["sources"][:3]} for r in rows]})
     return out
+
+
+# ---------------------------------------------------------------- v47 내러티브 수명 (얼마나 이어지고 있나 · 사라졌다 다시 나왔나)
+# 병철 2026-11-13 '시장의 핵심 내러티브가 얼마나 지속되고 있는지도 판단할 수 있게 … 사라졌다가 다시 발생한다면 그러한 내러티브도 제시'
+# 낱말: 기록일 = 내러티브 살피기가 돈 날(fin_narr_log 에 한 줄이라도 있는 날). 내러티브가 '언급된 날' = 그 날 그 내러티브에 기록이 있는 날(섹터가 여럿이면 한 번으로 셈).
+#   이어진 날 수(streak) = 마지막으로 언급된 날에서 거슬러, 기록일을 하루도 거르지 않고 이어진 날 수.
+#   다시 등장 = 기록일 기준 RETURN_GAP 일 넘게 언급이 끊겼다가, 최근 RETURN_RECENT 기록일 안에 다시 언급된 것.
+#   잠잠 = 마지막 기록일에는 언급이 없는 것(며칠째인지 함께). QUIET_DAYS(14일) 넘으면 '식음'.
+RETURN_GAP = 2
+RETURN_RECENT = 5
+LIFE_STRIP = 30            # 화면 띠에 보여 주는 최근 기록일 수
+
+
+def persistence(limit: int = 40) -> dict:
+    """→ {days: [기록일…], items: [{id, name, summary, sectors, first_day, last_day, n_days, span_days, streak, status, gap, away, heat, stance, strip}]}
+    status: 새로 등장 | 이어짐 | 다시 등장 | 잠잠 | 식음. strip = 최근 LIFE_STRIP 기록일마다 {day, heat, stance} 또는 None. 계산만 — LLM 을 쓰지 않는다."""
+    all_days = [r["day"] for r in _q("SELECT DISTINCT day FROM fin_narr_log ORDER BY day")]
+    if not all_days:
+        return {"days": [], "items": []}
+    idx = {d: i for i, d in enumerate(all_days)}
+    latest = all_days[-1]
+    by: dict = {}
+    for r in _q("SELECT g.narrative_id, g.sector, g.day, g.stance, g.trend, g.heat, n.name, n.summary FROM fin_narr_log g JOIN fin_narratives n ON n.id = g.narrative_id ORDER BY g.day"):
+        b = by.setdefault(r["narrative_id"], {"id": r["narrative_id"], "name": r["name"], "summary": r["summary"], "sectors": [], "log": {}})
+        if r["sector"] not in b["sectors"]:
+            b["sectors"].append(r["sector"])
+        old = b["log"].get(r["day"])
+        if old is None or (r["heat"] or 0) > old["heat"]:      # 섹터가 여럿이면 그날 가장 뜨거운 기록으로
+            b["log"][r["day"]] = {"day": r["day"], "heat": int(r["heat"] or 1), "stance": r["stance"], "trend": r["trend"]}
+    strip_days = all_days[-LIFE_STRIP:]
+    items = []
+    for b in by.values():
+        days = sorted(b["log"])
+        first, last = days[0], days[-1]
+        runs, cur = [], [days[0]]                              # 기록일을 거르지 않고 이어진 구간들
+        for d in days[1:]:
+            if idx[d] - idx[cur[-1]] == 1:
+                cur.append(d)
+            else:
+                runs.append(cur); cur = [d]
+        runs.append(cur)
+        streak = len(runs[-1])
+        away = len(all_days) - 1 - idx[last]                   # 마지막 언급 뒤 지나간 기록일 수
+        gap = (idx[runs[-1][0]] - idx[runs[-2][-1]] - 1) if len(runs) > 1 else 0   # 지난 구간과 이번 구간 사이에 비어 있던 기록일 수
+        cal_away = (datetime.strptime(latest, "%Y-%m-%d") - datetime.strptime(last, "%Y-%m-%d")).days
+        if away == 0:
+            if gap >= RETURN_GAP and len(all_days) - idx[runs[-1][0]] <= RETURN_RECENT:
+                status = "다시 등장"
+            elif len(days) == 1 and len(all_days) > 1:
+                status = "새로 등장"
+            else:
+                status = "이어짐"
+        else:
+            status = "식음" if cal_away >= QUIET_DAYS else "잠잠"
+        lastlog = b["log"][last]
+        flips = sum(1 for a, c in zip(days, days[1:]) if b["log"][a]["stance"] != b["log"][c]["stance"])
+        items.append({"id": b["id"], "name": b["name"], "summary": b["summary"], "sectors": b["sectors"], "first_day": first, "last_day": last, "n_days": len(days),
+                      "span_days": (datetime.strptime(last, "%Y-%m-%d") - datetime.strptime(first, "%Y-%m-%d")).days + 1,
+                      "span_logs": idx[last] - idx[first] + 1, "streak": streak, "status": status, "gap": gap, "away": away, "runs": len(runs), "flips": flips,
+                      "back_from": runs[-2][-1] if len(runs) > 1 else None, "back_on": runs[-1][0] if len(runs) > 1 else None,
+                      "heat": lastlog["heat"], "stance": lastlog["stance"], "trend": lastlog["trend"],
+                      "strip": [b["log"].get(d) for d in strip_days]})
+    order = {"다시 등장": 0, "이어짐": 1, "새로 등장": 2, "잠잠": 3, "식음": 4}
+    items.sort(key=lambda x: (order[x["status"]], -x["streak"] if x["status"] in ("이어짐", "다시 등장") else x["away"], -x["heat"], -x["n_days"]))
+    return {"days": strip_days, "all_days": len(all_days), "since": all_days[0], "latest": latest, "items": items[:limit]}
+
+
+def life_line(x: dict) -> str:
+    """한 내러티브의 수명을 한 구절로 (신문 재료·화면 공통)."""
+    if x["status"] == "다시 등장":
+        return f"다시 등장 — {x['back_from'][5:].replace('-', '/')} 뒤 기록일 {x['gap']}일 끊겼다가 {x['back_on'][5:].replace('-', '/')} 부터 {x['streak']}일째 (처음 {x['first_day'][5:].replace('-', '/')})"
+    if x["status"] == "새로 등장":
+        return f"새로 등장 ({x['first_day'][5:].replace('-', '/')})"
+    if x["status"] == "이어짐":
+        return (f"{x['streak']}일째 이어짐 (처음 {x['first_day'][5:].replace('-', '/')}" + (f", 그 사이 {x['runs'] - 1}번 끊김" if x["runs"] > 1 else "")
+                + (f", 방향이 {x['flips']}번 바뀜" if x["flips"] else "") + ")")
+    return f"{x['status']} — {x['last_day'][5:].replace('-', '/')} 뒤 기록일 {x['away']}일째 언급 없음 (그 전 {x['n_days']}일 언급)"

@@ -14,7 +14,7 @@ CHANNEL_POLL_S = 300
 _stop = threading.Event()
 _wake = threading.Event()
 _thread = None
-STATE = {"running": None, "last": None, "error": None, "channels_at": None, "channel_error": None}
+STATE = {"running": None, "last": None, "error": None, "channels_at": None, "channel_error": None, "hold": None}
 _last_poll = 0.0
 
 
@@ -115,9 +115,11 @@ def _loop() -> None:
                 store.process_time_fix(nid)
                 STATE["running"] = None
                 continue
-            if _backfill_step() or _lens_step():   # 분야 판정 먼저 (판정이 렌즈를 정함)
+            hold = store.hold_others()             # v47: 아침 우선 채널(위폴) 차례·몫을 지키는 동안 Gemini 를 쓰는 다른 일은 쉼
+            STATE["hold"] = hold
+            if (not hold and _backfill_step()) or _lens_step():   # 분야 판정 먼저 (판정이 렌즈를 정함) — 렌즈는 글 LLM 이라 그대로
                 continue
-            if _chart_step():                      # v35: 장표는 요약·렌즈 다음
+            if not hold and _chart_step():         # v35: 장표는 요약·렌즈 다음
                 continue
         except Exception as e:   # noqa: BLE001
             STATE["error"] = f"{type(e).__name__}: {e}"[:300]

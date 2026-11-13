@@ -31,7 +31,8 @@ from app.modules.finance import portfolio as P
 from app.modules.finance.collect import FinanceError
 
 PAPER_HOUR = 9
-WAIT_MIN = 75              # 9시에 모으기가 아직 돌고 있으면 기다리는 최대 분
+WAIT_MIN = 80              # 9시에 모으기가 아직 돌고 있으면 기다리는 최대 분 (v47: 위폴 아침 생방송 요약을 10:15 까지 기다리느라 75 → 80)
+SUPPLEMENT_UNTIL = 15      # v47: 위폴 아침 방송 요약이 신문보다 늦게 들어오면 이 시각 전까지는 '추가판'으로 방송가·경제면을 다시 쓴다
 STORY_RETRY_MIN = 45
 STORY_TRIES = 4
 KEEP_DAYS = 400
@@ -208,6 +209,8 @@ def _pic_ok(src: str, ref: int, path) -> Optional[bool]:
         return bool(old[0]["ok"])
     try:
         from app.modules.youtube import charts as YC, store as YS
+        if YS.hold_others():   # v47: 아침 우선 채널(위폴) 몫을 지키는 동안은 새 그림 검사를 미룸 (Gemini 요청을 아낌) — 이번 호에는 안 실림
+            return None
         raw, use = YS.gemini([{"inline_data": {"mime_type": "image/jpeg", "data": YC._b64(path, 960)}}, {"text": PIC_PROMPT}],
                              low_res=False, max_tokens=600, timeout=120)
     except Exception:   # noqa: BLE001 — 한도·오류 → 이번 호에는 싣지 않음, 다음에 다시 검사
@@ -305,6 +308,18 @@ def gather(since: str, cutoff: str) -> dict:
     board = _board()
     data = {"day": cutoff[:10], "cutoff": cutoff, "since": since, **board, "portfolio": port, "holdings": comps,
             "narratives": narrative.recent(since), "macro": _macro(since, cutoff), **_extras(since, cutoff)}
+    try:   # v47: 내러티브 수명 — 며칠째 이어지나 · 끊겼다 다시 나왔나 · 잠잠해졌나 (계산만)
+        life = narrative.persistence()
+        data["narr_life"] = life
+        by_id = {x["id"]: x for x in life["items"]}
+        for s in data["narratives"]:
+            for n in s["narratives"]:
+                x = by_id.get(n.get("id"))
+                if x:
+                    n["life"] = {"status": x["status"], "streak": x["streak"], "n_days": x["n_days"], "first_day": x["first_day"], "gap": x["gap"], "text": narrative.life_line(x)}
+    except Exception as e:   # noqa: BLE001
+        data["narr_life"] = None
+        data.setdefault("errors", []).append(f"내러티브 수명: {type(e).__name__} {e}"[:200])
     try:   # v45: 아침 사전 정리본 (밤사이 미국 시장 · 미국 전문가 코멘트 · 한국 아침 방송·매체 — 다른 LLM 들이 미리 정리)
         data["briefing"] = briefing.today(cutoff[:10])
     except Exception:   # noqa: BLE001
@@ -372,12 +387,13 @@ def _brief(data: dict) -> str:
     if ev:
         L.append("\n[밤사이 사건 — 사전 정리본 (분야마다 다른 LLM 이 기사에서 뽑은 것 — 앞에 있을수록 시장에 큰 사건)]")
         L += [f"- [{x['cat']} · {x['dir']} · {(x.get('when') or '')[5:]}] {x['what']}" + (f" — {x['why']}" if x.get("why") else "") + (f" (영향: {', '.join(x['who'])})" if x.get("who") else "")
+              + (f" 〔엇갈린 보도 — 가장 새 보도를 적음. {x['conflict']}〕" if x.get("conflict") else "")
               for x in ev.get("events") or []]
     qt = (bf.get("quotes") or {}).get("body")
     if qt:
         L.append("\n[발언 그대로 — 사전 정리본 (기사 본문·인터뷰 자막에서 원문 그대로 가져온 말과 번역. 모두 그 사람의 '주장')]")
-        L += [f"- {x['who']}" + (f" ({', '.join(v for v in (x.get('role'), x.get('org')) if v)})" if x.get("role") or x.get("org") else "") + f" [{x['stance']}] {x.get('topic') or ''}: “{x['ko'] or x['quote']}”"
-              + (f" — {x['context']}" if x.get("context") else "") for x in qt.get("quotes") or []]
+        L += [f"- {x['who']}" + (f" ({', '.join(v for v in (x.get('role'), x.get('org')) if v)})" if x.get("role") or x.get("org") else "") + f" [{x.get('tone') or x['stance']}] {x.get('topic') or ''}: “{x['ko'] or x['quote']}”"
+              + (f" — 자리: {x['context']}" if x.get("context") else "") + (f" / 요지: {x['point']}" if x.get("point") else "") for x in qt.get("quotes") or []]
     e = (bf.get("experts") or {}).get("body")
     if e:
         L.append("\n[미국 전문가 코멘트 — 사전 정리본 (발언 기사들을 다른 LLM 이 미리 정리한 것, 모두 '주장')]")
@@ -388,6 +404,8 @@ def _brief(data: dict) -> str:
     if k:
         L.append("\n[한국 아침 방송·매체 — 사전 정리본 (오늘 아침까지의 유튜브 요약·시황 기사를 다른 LLM 이 미리 정리한 것, 모두 '주장')]")
         L.append(f"{k.get('headline') or ''} — {k.get('summary') or ''}")
+        for ch in k.get("channels") or []:   # v47: 우선 채널 (위폴 → 김단테 → 모건스탠리)
+            L.append(f"- ★{ch['rank'] + 1}순위 {ch['who']} 「{ch.get('title') or ''}」: {ch['said']}" + (" / 핵심: " + " | ".join(ch["takeaways"]) if ch.get("takeaways") else ""))
         L += [f"- {p.get('who') or ''}: {p['what']}" for p in k.get("points") or []]
         L += [f"- 오늘 한국장에서 볼 것: {x}" for x in k.get("kr_watch") or []]
         if k.get("split"):
@@ -412,9 +430,15 @@ def _brief(data: dict) -> str:
         em = s.get("etf_moves") or {}
         L.append(f"■ {s['name']} ({s['etf']}; 보유 {', '.join(s['holdings'])})" + (f" — ETF 5거래일 {_pc(em.get('d5'))} (S&P 500 {_pc(em.get('spy5'))})" if em else ""))
         for n in s["narratives"]:
-            L.append(f"  · 「{n['name']}」 {n['stance']} · {n['trend']} · 열기 {n['heat']}: {n['today']}" + (f" (이야기: {(n['summary'] or '')[:140]})" if n.get("summary") else ""))
+            L.append(f"  · 「{n['name']}」 {n['stance']} · {n['trend']} · 열기 {n['heat']}" + (f" · {n['life']['text']}" if n.get("life") else "") + f": {n['today']}"
+                     + (f" (이야기: {(n['summary'] or '')[:140]})" if n.get("summary") else ""))
     if not data["narratives"]:
         L.append("(새 기록 없음)")
+    life = data.get("narr_life") or {}
+    if life.get("items"):
+        L.append(f"\n[내러티브 수명 — {life['since']} 부터 기록일 {life['all_days']}일 가운데 (기록일 = 내러티브를 살핀 날)]")
+        for x in life["items"][:16]:
+            L.append(f"- 「{x['name']}」 {x['stance']} · 열기 {x['heat']}: {narrative.life_line(x)}")
     L.append("\n[거시경제]")
     for b in data["macro"]["briefs"]:
         L.append(f"- 주간 정리 · {b['theme']} ({b['week']} 주{', 새로 씀' if b['new'] else ''}): {b['headline']}")
@@ -454,8 +478,9 @@ BRIEF_CAPS = {
               "섹터 내러티브": 2000, "거시경제": 1500, "유튜브": 800, "일정": 600, "그림": 1500},
     "biz": {"시세판": 1200, "시장 지도": 1500, "밤사이 사건": 3500, "발언 그대로": 2500, "보유 종목": 12000, "견해": 1500, "일정": 600},
     "econ": {"시세판": 2500, "시장 지도": 2500, "밤사이 미국 시장": 1200, "밤사이 사건": 4000, "발언 그대로": 2000, "한국 아침": 2500, "섹터 내러티브": 7000, "거시경제": 4000,
-             "견해": 1200, "유튜브": 1200},
+             "견해": 1200, "유튜브": 1200, "내러티브 수명": 1800},
 }
+BRIEF_CAPS["front"]["내러티브 수명"] = 1200
 
 
 def _trim(material: str, part: str) -> str:
@@ -516,11 +541,13 @@ def _prompt_all(data: dict, stocks: list) -> str:
         "② 왜 그랬나(사건과 전문가 발언을 누가 말했는지 밝혀 엮기) ③ 내 종목·섹터에는 어떻게 닿았나 ④ 오늘 이후 무엇이 남았나. 재료에 있는 숫자·이름·발언을 아끼지 말고 구체적으로.\n"
         "- one_line: 바쁜 날 이것만 읽어도 되는 한 문장\n"
         f"- companies: 보유 종목마다 하나씩({', '.join(h['symbol'] for h in stocks)}) — symbol, title(20자 안팎), body(6~9문장: 지난 거래일 주가와 지수 대비 → 핵심 호재·악재 → 새로 들어온 호재·악재를 하나하나 구체적으로(무슨 일·왜 호재/악재인지) → 밤사이 사건·발언·섹터 흐름 중 이 회사에 닿는 것 → 확인할 것)\n"
-        "- sectors: 재료에 내러티브 기록이 있는 섹터마다 하나씩 — etf, title, body(4~6문장: 시장 지도에서 그 섹터가 어땠나(등락률·끌어올린/내린 종목) → 어떤 이야기가 도는지 → 방향이 좋아졌는지 나빠졌는지 → 내 종목과 어떻게 닿는지). 기록이 없으면 빈 목록\n"
+        "- sectors: 재료에 내러티브 기록이 있는 섹터마다 하나씩 — etf, title, body(5~7문장: 시장 지도에서 그 섹터가 어땠나(등락률·끌어올린/내린 종목) → 어떤 이야기가 도는지 → "
+        "그 이야기가 며칠째 이어지는지·끊겼다가 다시 나온 것인지('내러티브 수명'에 적힌 대로 — 오래 이어진 이야기와 막 나온 이야기를 구분) → 방향이 좋아졌는지 나빠졌는지 → 내 종목과 어떻게 닿는지). 기록이 없으면 빈 목록\n"
         "- macro: title, body(7~10문장: 지수·금리·환율·유가 숫자 → 밤사이 사건 가운데 경제지표·연준·정책·지정학 → 주간 정리·새 자료가 말하는 것 → 내 종목에 닿는 길). 재료가 시세판뿐이면 숫자 중심으로 짧게\n"
-        "- wallstreet: 밤사이 뉴욕 증시 기사 — title, body(7~10문장: 지수가 어떻게 끝났나 → 시장이 꼽는 이유 → 밤사이 사건을 중요한 순서로 → '발언 그대로'의 말을 누가 했는지 밝혀 2~4개 옮기기(번역문을 따옴표로) → 말이 모이는 곳·갈리는 곳). 사전 정리본이 없으면 null\n"
+        "- wallstreet: 밤사이 뉴욕 증시 기사 — title, body(7~10문장: 지수가 어떻게 끝났나 → 시장이 꼽는 이유 → 밤사이 사건을 중요한 순서로 → '발언 그대로'의 말을 2~4개 옮기기(누가·어떤 자리에서 한 말인지와 그 요지를 함께, 번역문을 따옴표로) → 말이 모이는 곳·갈리는 곳). 사전 정리본이 없으면 null\n"
         "- market_map: 시장 지도(finviz 히트맵) 읽기 — title, body(6~9문장: 오른 종목·내린 종목 수 → 가장 강한 섹터와 약한 섹터, 각 섹터를 끌어올린·끌어내린 종목 → 왜 그런 그림이 나왔는지(사건·내러티브와 잇기) → 내 종목이 속한 섹터는 어디에 섰나). 시장 지도 재료가 없으면 null\n"
-        "- broadcast: 아침 방송·매체가 짚은 것 — title, body(3~5문장: 한국 방송·매체들이 함께 짚은 것 → 출연자·매체마다 다른 해석 → 오늘 한국장에서 볼 것). 사전 정리본이 없으면 null\n"
+        "- broadcast: 아침 방송·매체가 짚은 것 — title, body(6~10문장, 문단 2~3개: ★ 가 붙은 우선 채널 방송이 재료에 있으면 ★ 순위대로 먼저(위폴 아침 생방송 → 김단테 → 모건스탠리), "
+        "방송마다 '무엇을 짚었고 → 까닭을 무엇으로 봤고 → 무엇을 보라고 했는지' 흐름을 살려서 → 그다음 다른 방송·매체들이 함께 짚은 것과 서로 다른 해석 → 오늘 한국장에서 볼 것). 사전 정리본이 없으면 null\n"
         "- watch: 오늘·이번 주에 확인할 것 2~5개 (각 한 문장, 날짜가 있으면 날짜부터)\n"
         "- figures: '실을 수 있는 그림' 가운데 기사와 맞는 것을 골라 어디에 실을지 0~5개 — id(목록의 id 그대로), place(lead | wallstreet | macro | broadcast | company:종목코드 | sector:ETF코드 중 하나, 한 자리에 하나), "
         "caption(그림이 무엇을 보여 주고 왜 이 기사 옆에 있는지 한두 문장 — 그림 설명에 있는 것만). 맞는 그림이 없으면 빈 목록\n\n"
@@ -584,6 +611,8 @@ def write_story(data: dict, prev: Optional[dict] = None, prev_model: Optional[st
             if part == "front":
                 return None, None, f"기사를 쓰지 못했습니다(무료 LLM 이 막힘) — 재료만 실었습니다. {last or ''}"
             missing.append(cfg["label"])
+            if prev:   # v47: 추가판으로 다시 쓰다 실패 — 먼저 쓴 글은 그대로 둔다
+                body.update({k: prev.get(k) for k in cfg["keys"] if prev.get(k)})
             continue
         body.update({k: got.get(k) for k in cfg["keys"]})
     use = {"model": " · ".join(dict.fromkeys(models))}
@@ -636,6 +665,14 @@ def build(force: bool = False) -> dict:
             data, tries, made = _j(old[0]["data"], {}), old[0]["tries"], old[0]["made_at"]
             cutoff, since = old[0]["cutoff"], old[0]["since"]
             ps = _j(old[0]["story"], None)
+            late = _late_broadcast(data, day)
+            if late:   # v47 추가판: 신문을 낸 뒤 위폴 아침 방송 요약이 들어옴 → 방송가 정리본을 바꿔 끼우고 그 면(산업·경제·방송가)만 다시 쓴다
+                data.setdefault("briefing", {})["kr_morning"] = late
+                data["supplement"] = {"at": _now(), "what": "위폴 아침 방송 요약이 늦게 들어와 아침 방송가를 다시 씀"}
+                if isinstance(ps, dict):
+                    ps["missing"] = list(dict.fromkeys((ps.get("missing") or []) + [PARTS["econ"]["label"]]))
+                    ps["for_cutoff"] = cutoff
+                tries = min(tries, STORY_TRIES - 1)
             if isinstance(ps, dict) and ps.get("missing") and ps.get("for_cutoff") == cutoff:   # 못 쓴 면만 다시
                 prev_story, prev_model = ps, old[0]["model"]
         else:
@@ -678,6 +715,18 @@ def build(force: bool = False) -> dict:
         _lock.release()
 
 
+def _late_broadcast(data: dict, day: str) -> Optional[dict]:
+    """신문에 실린 '한국 아침 방송' 정리본에는 위폴 아침 방송이 없는데, 그 뒤에 다시 쓴 정리본에는 있으면 그 새 정리본 (v47)."""
+    try:
+        have = (((data.get("briefing") or {}).get("kr_morning") or {}).get("body") or {})
+        if have.get("top_ok"):
+            return None
+        new = briefing.today(day).get("kr_morning") or {}
+        return new if (new.get("body") or {}).get("top_ok") else None
+    except Exception:   # noqa: BLE001
+        return None
+
+
 def run_background(force: bool = False) -> None:
     if STATE["running"]:
         raise FinanceError("아침 신문을 이미 만드는 중입니다")
@@ -713,6 +762,13 @@ def due() -> bool:
         _wait_since = None
         return True
     r = row[0]
+    if now.hour < SUPPLEMENT_UNTIL and not (news.STATE["running"] or narrative.STATE["running"] or briefing.STATE["running"]):
+        try:   # v47 추가판: 위폴 아침 방송이 신문보다 늦게 정리됨 → 방송가 면을 다시
+            full = _q("SELECT data FROM fin_paper WHERE day = ?", (now.strftime("%Y-%m-%d"),))
+            if full and _late_broadcast(_j(full[0]["data"], {}), now.strftime("%Y-%m-%d")):
+                return True
+        except Exception:   # noqa: BLE001
+            pass
     whole = bool(r["story"]) and not (_j(r["story"], {}) or {}).get("missing")   # v46.2: 못 쓴 면이 남은 기사도 45분 뒤 그 면만 다시
     if whole or r["tries"] >= STORY_TRIES or news.STATE["running"] or narrative.STATE["running"] or briefing.STATE["running"]:
         return False
@@ -743,7 +799,8 @@ def view(day: Optional[str] = None) -> dict:
     days = [r["day"] for r in _q("SELECT day FROM fin_paper ORDER BY day DESC LIMIT 120")]
     row = _q("SELECT * FROM fin_paper WHERE day = ?", (day,)) if day else _q("SELECT * FROM fin_paper ORDER BY day DESC LIMIT 1")
     out = {"days": days, "state": dict(STATE), "hour": PAPER_HOUR, "not_advice": NOT_ADVICE, "today": _kst().strftime("%Y-%m-%d"), "paper": None,
-           "pre": {"state": dict(briefing.STATE), "kinds": {k: {"label": v["label"], "at": f"{v['at'][0]:02d}:{v['at'][1]:02d}", "prefer": v["prefer"]} for k, v in briefing.KINDS.items()}}}
+           "pre": {"state": dict(briefing.STATE), "prio_waiting": briefing.prio_waiting(),
+                   "kinds": {k: {"label": v["label"], "at": f"{v['at'][0]:02d}:{v['at'][1]:02d}", "prefer": v["prefer"]} for k, v in briefing.KINDS.items()}}}
     if row:
         r = row[0]
         out["paper"] = {"day": r["day"], "cutoff": r["cutoff"], "since": r["since"], "data": _j(r["data"], {}), "story": _j(r["story"], None),

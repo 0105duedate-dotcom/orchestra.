@@ -408,6 +408,7 @@
       }
       if (view === "paper") document.dispatchEvent(new CustomEvent("finpaper"));   // fin_paper.js (v44) 아침 신문
       if (view === "narrative") document.dispatchEvent(new CustomEvent("finnarrative"));   // fin_narrative.js (v44) 섹터 내러티브
+      if (view === "duel") document.dispatchEvent(new CustomEvent("finduel"));   // fin_duel.js (v47) 리포트 대결
       if (view === "sector") await loadSector();
       if (view === "company") await initCompany();
       if (view === "news") document.dispatchEvent(new CustomEvent("finnews"));   // fin_news.js (v43) 보유 종목 호재·악재

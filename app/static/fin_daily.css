@@ -189,3 +189,81 @@
 
 .ppev .conflict { display: block; color: var(--gold); }
 .ppvoices .who span { flex: 1 0 100%; order: 3; }   /* 직함·소속은 이름 아랫줄에 (좁은 단에서 한 낱말씩 꺾이던 것) */
+
+/* ---- v47 (2026-11-13): 호재 · 악재 · 혼조로 모아 읽기 · 엇갈린 보도 펼치기 · 말말말 맥락 · 내러티브 수명 · 우선 채널 */
+.pptrio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 26px; }
+.pptrio.stack { grid-template-columns: 1fr; }
+.pptri { min-width: 0; padding-top: 2px; }
+.pptri-h { font-family: var(--sans); font-size: 12px; font-weight: 800; letter-spacing: .06em; margin: 10px 0 4px; padding: 3px 0 3px 8px; border-left: 4px solid var(--ink); border-bottom: 1px solid var(--line); }
+.pptri-h.g { border-left-color: var(--clay); color: var(--clay); } .pptri-h.b { border-left-color: var(--indigo); color: var(--indigo); } .pptri-h.m { border-left-color: var(--gold); color: var(--gold); }
+.pptri-h small { font-weight: 400; letter-spacing: 0; color: var(--muted); margin-left: 4px; }
+.pptrio .ppev { columns: auto; }
+.pptrio.stack .ppvoices.q { columns: 2 380px; }
+.ppduo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
+.ppalt { margin-top: 4px; font-size: 12px; }
+.ppalt summary { cursor: pointer; color: var(--muted); line-height: 1.55; }
+.ppalt.clash summary { color: var(--gold); } .ppalt summary u { text-underline-offset: 2px; white-space: nowrap; }
+.ppalt ol { list-style: none; margin: 5px 0 2px; padding: 0 0 0 9px; border-left: 2px solid var(--gold); }
+.ppalt ol li { display: block; padding: 4px 0; border-bottom: 1px dotted var(--line); line-height: 1.55; }
+.ppalt ol li.now { background: color-mix(in srgb, var(--gold) 9%, transparent); }
+.ppalt ol li:last-child { border-bottom: none; }
+.ppvoices.ctx li { padding: 10px 0 11px; }
+.ppvoices.ctx .who b { font-size: 14px; }
+.ppvoices .qline { font-size: 12.5px; line-height: 1.65; margin: 3px 0; color: var(--ink); word-break: keep-all; }
+.ppvoices .qline b { display: inline-block; min-width: 3.4em; margin-right: 6px; font-family: var(--sans); font-size: 10.5px; font-weight: 800; letter-spacing: .04em; color: var(--pine); }
+.ppvoices .qline.means { background: color-mix(in srgb, var(--gold) 9%, transparent); padding: 2px 5px; }
+.ppvoices .qone { margin: 7px 0 5px; padding-left: 9px; border-left: 2px solid var(--line); }
+.ppvoices.ctx .ko { margin-left: 0; font-size: 14px; font-weight: 600; }
+.ppvoices.ctx blockquote { border-left: none; padding-left: 0; font-size: 12px; color: var(--muted); line-height: 1.55; }
+.pplifegrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 30px; }
+.pplifelist { list-style: none; margin: 0; padding: 0; }
+.pplifelist li { padding: 6px 0; border-bottom: 1px dashed var(--line); font-size: 12.5px; line-height: 1.6; }
+.pplife { display: inline-flex; gap: 2px; vertical-align: middle; margin: 0 6px; }
+.pplife i { width: 7px; height: 12px; background: var(--line); border-radius: 1px; }
+.pplifetag { font-family: var(--sans); font-size: 10.5px; font-weight: 700; border: 1px solid currentColor; border-radius: 2px; padding: 0 6px; color: var(--pine); white-space: normal; }
+.pplifetag.back { color: var(--gold); } .pplifetag.new { color: var(--clay); } .pplifetag.quiet { color: var(--muted); }
+.ppchan { border-top: 1px dashed var(--line); margin-top: 8px; padding-top: 6px; }
+.ppchan h5 { margin: 0 0 3px; font-size: 13px; }
+.pprank { font-family: var(--sans); font-size: 10.5px; font-weight: 800; color: var(--card); background: var(--ink); border-radius: 2px; padding: 1px 6px; margin-right: 4px; }
+@media (max-width: 900px) { .pptrio, .pplifegrid, .ppduo { grid-template-columns: 1fr; } }
+.ppvoices .who { width: auto; }   /* style.css 의 .who(기억 저장소 글쓴이 띠, 너비 3px)가 여기까지 닿아 직함이 한 낱말씩 꺾였음 */
+.paper .pptri-h.g, .paper .pptri-h.b, .paper .pptri-h.m { font-size: 12.5px; }
+.ppduo li.g a, .ppduo li.b a { color: inherit; }
+
+/* ---- ⑨ 리포트 대결 (v47) — 매수 편 = --clay, 매도 편 = --indigo */
+.dl-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.dl-chip { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; text-align: left; padding: 7px 11px; border: 1px solid var(--line); border-radius: 4px; background: var(--card); cursor: pointer; font: inherit; color: inherit; min-width: 150px; }
+.dl-chip[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 -3px 0 var(--ink); }
+.dl-score { font-size: 12px; } .dl-score i { font-style: normal; font-weight: 700; color: var(--muted); }
+.dl-score i.g, .dl-t.g, .dl-say.g > b, .dl-rh .g { color: var(--clay); } .dl-score i.b, .dl-t.b, .dl-say.b > b, .dl-rh .b { color: var(--indigo); } .dl-t.m { color: var(--gold); }
+.dl-score.big { font-size: 14px; margin-left: 10px; } .dl-score.big > b { margin: 0 6px; font-family: var(--serif); }
+.dl-vs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 34px; position: relative; }
+.dl-vs.tight { gap: 0 18px; }
+.dl-col { min-width: 0; }
+.dl-h { font-family: var(--sans); font-size: 13px; font-weight: 800; margin: 12px 0 6px; padding: 4px 0 4px 9px; border-left: 4px solid var(--ink); border-bottom: 1px solid var(--line); }
+.dl-h.g { border-left-color: var(--clay); color: var(--clay); } .dl-h.b { border-left-color: var(--indigo); color: var(--indigo); }
+.dl-h small, .dl-sub small { font-weight: 400; color: var(--muted); margin-left: 4px; }
+.dl-sub { font-size: 12px; margin: 10px 0 4px; }
+.dl-reps, .dl-news, .dl-reb, .dl-points { margin: 0; padding: 0; list-style: none; }
+.dl-reps li, .dl-news li, .dl-reb li { padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+.dl-rh { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; margin-bottom: 2px; }
+.dl-ref { font-family: var(--sans); font-size: 10.5px; font-weight: 800; color: var(--card); background: var(--muted); border-radius: 2px; padding: 0 5px; }
+.dl-none { border: 1px dashed var(--line); padding: 8px 10px; }
+.dl-thesis { font-family: var(--serif); font-size: 15px; font-weight: 700; line-height: 1.6; margin: 4px 0 8px; }
+.dl-points { counter-reset: dlp; }
+.dl-points li { counter-increment: dlp; padding: 8px 0 8px 26px; border-bottom: 1px dashed var(--line); font-size: 13px; line-height: 1.7; position: relative; }
+.dl-points li::before { content: counter(dlp); position: absolute; left: 0; top: 8px; font-family: var(--serif); font-weight: 800; font-size: 15px; }
+.dl-src { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; } .dl-src a { margin-left: 3px; font-weight: 700; }
+.dl-weak { font-size: 12.5px; line-height: 1.65; border-left: 3px solid var(--gold); padding-left: 9px; margin: 8px 0; }
+.dl-weak b, .dl-ev b { font-family: var(--sans); font-size: 11px; margin-right: 6px; color: var(--pine); }
+.dl-sum p { font-family: var(--serif); font-size: 14.5px; line-height: 1.85; margin: 6px 0; word-break: keep-all; }
+.dl-issue { border-top: 2px solid var(--ink); margin-top: 14px; padding-top: 6px; }
+.dl-issue h4 { margin: 0 0 6px; font-family: var(--serif); font-size: 15.5px; line-height: 1.5; }
+.dl-no { font-family: var(--sans); font-size: 10.5px; font-weight: 800; letter-spacing: .06em; color: var(--muted); margin-right: 6px; }
+.dl-lean { font-family: var(--sans); font-size: 11px; font-weight: 800; border: 1px solid currentColor; border-radius: 2px; padding: 0 7px; margin-left: 6px; color: var(--muted); white-space: nowrap; }
+.dl-lean.g { color: var(--clay); } .dl-lean.b { color: var(--indigo); } .dl-lean.m { color: var(--gold); }
+.dl-say { font-size: 13px; line-height: 1.7; padding: 6px 0 6px 10px; border-left: 3px solid var(--line); }
+.dl-say.g { border-left-color: var(--clay); } .dl-say.b { border-left-color: var(--indigo); } .dl-say > b { font-family: var(--sans); font-size: 11px; margin-right: 6px; }
+.dl-ev { font-size: 12.5px; line-height: 1.65; margin: 6px 0 0; }
+.dl-note { max-width: 1000px; margin: 10px 4px; }
+@media (max-width: 900px) { .dl-vs { grid-template-columns: 1fr; } }

@@ -541,9 +541,15 @@ def check(cid: int) -> dict:
         if not it.get("title") and not it.get("live"):
             it["title"] = store.oembed(it["video_id"]).get("title") or ""
     queued, skipped, held, live = 0, 0, 0, 0
+    rank = store.prio_rank(cid)
     for it in new:
         if it.get("live"):
             live += 1                  # 방송 중·예정 — '본 것'으로 적지 않아 끝난 뒤 다시
+            try:                       # v47: 우선 채널의 생방송이면 적어 둠 (조간 신문이 끝나기를 기다림 · 끝났는지 5분마다 봄)
+                if rank < store.NO_RANK:
+                    store.note_live_seen(cid, it["video_id"], it.get("title"))
+            except Exception:   # noqa: BLE001
+                pass
             continue
         if it["video_id"] in sib:
             _seen(cid, it, "건너뜀", sib[it["video_id"]]); skipped += 1
@@ -555,7 +561,7 @@ def check(cid: int) -> dict:
         if queued >= ch["per_check"]:
             _seen(cid, it, "건너뜀", f"한 번 확인에 {ch['per_check']}편까지 (더 최근 영상 먼저)"); skipped += 1
             continue
-        if today_count() >= DAILY_MAX:
+        if today_count() >= DAILY_MAX and rank >= store.NO_RANK:   # v47: 우선 채널은 하루 편수 한도와 상관없이 넣음
             held += 1          # 오늘 한도 — '본 것'으로 적지 않아 다음 확인(내일)에 다시
             continue
         _queue(ch, it); queued += 1
@@ -565,7 +571,7 @@ def check(cid: int) -> dict:
     return {"id": cid, "title": f["title"], "new": len(new), "queued": queued, "skipped": skipped, "held": held, "live": live, "via": f["via"]}
 
 
-MORNING = (5, 9)           # v45: 아침 신문(9시) 전 — 이 시각(한국) 사이에는 금융 채널을 MORNING_MIN 분마다 본다 (밤사이·아침 방송을 9시 전에 정리하려고)
+MORNING = (5, 11)          # v45: 아침 신문(9시) 전 — 이 시각(한국) 사이에는 금융 채널을 MORNING_MIN 분마다 본다 (밤사이·아침 방송을 9시 전에 정리하려고)
 MORNING_MIN = 20
 
 
@@ -578,6 +584,14 @@ def due() -> list[int]:
         cut2 = (now - timedelta(minutes=MORNING_MIN)).strftime("%Y-%m-%d %H:%M:%S")
         ids += [r["id"] for r in _q("SELECT id FROM yt_channels WHERE enabled = 1 AND area IN ('금융', ?) AND last_check <= ? "
                                     "ORDER BY (source = 'playlist') DESC, last_check", (store.AUTO, cut2)) if r["id"] not in ids]
+        try:   # v47: 맨 앞 우선 채널(위폴)이 방송 중이면 끝났는지 일꾼이 돌 때마다(5분) 본다 — 끝나자마자 대기열에
+            mp = store.morning_pending()
+            if mp["waiting"] and not mp["note_ids"]:
+                cut3 = (now - timedelta(minutes=4)).strftime("%Y-%m-%d %H:%M:%S")
+                top = [ref for ref, rk in store.prio_map().items() if rk == 0]
+                ids += [r["id"] for r in _q("SELECT id FROM yt_channels WHERE enabled = 1 AND last_check <= ?", (cut3,)) if r["id"] in top and r["id"] not in ids]
+        except Exception:   # noqa: BLE001
+            pass
     return ids
 
 

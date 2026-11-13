@@ -1,4 +1,4 @@
-// 유튜브 요약 (v29): 금융 ⑩ · 레퍼런스 '유튜브 요약' · 문제 정의 · 보험 · 대시보드(모든 분야)에 같은 칸을 붙인다.
+// 유튜브 요약 (v29): 금융 ⑪ · 레퍼런스 '유튜브 요약' · 문제 정의 · 보험 · 대시보드(모든 분야)에 같은 칸을 붙인다.
 // window.ytUI.mount(el, area|null) — area 를 주면 그 분야 렌즈가 있는 영상, null 이면 모든 분야(고르기 칩).
 // v29.3: 영상은 한 번 보고(공통 정리 + 분야마다 관련도) → 분야 렌즈(금융·레퍼런스·보험·문제 정의)가 따로 깊게 → [더 깊게]로 층을 쌓음.
 //        구독은 채널의 '갈래'(올린 동영상 · 생방송 다시보기 · 둘 다 · 재생목록) — 재생목록은 불러와서 고름.
@@ -312,7 +312,11 @@
       drawChans(d.channels || []);
       const sh = d.share;   // v32: 하루 몫(무료 Gemini 영상 8시간)을 카드뉴스·금융·보험이 반씩
       $(".ytcount").textContent = `${items.length}개` + (sh?.caps ? ` · 오늘 본 영상 ${Math.round(sh.total_used)}/${Math.round(sh.daily)}분 — `
-        + AREAS.filter(a => sh.caps[a] > 0 || sh.used[a] > 0).map(a => `${a} ${Math.round(sh.used[a])}/${Math.round(sh.caps[a])}`).join(" · ") : "");
+        + AREAS.filter(a => sh.caps[a] > 0 || sh.used[a] > 0).map(a => `${a} ${Math.round(sh.used[a])}/${Math.round(sh.caps[a])}`).join(" · ") : "")
+        // v47: 우선 채널 순서 · Gemini 한도가 풀린 뒤 물은 횟수 · 지금 다른 일을 쉬는 까닭
+        + ((sh?.priority || []).length ? ` · 먼저 보는 채널 ${sh.priority.join(" → ")}` : "")
+        + (sh?.calls ? ` · Gemini 요청(한도 풀린 뒤) 우선 채널 ${sh.calls.prio ?? 0}번 · 그 밖 ${sh.calls.others ?? 0}번${sh.calls.hits ? ` · 한도에 걸림 ${sh.calls.hits}번` : ""}` : "")
+        + (sh?.hold ? ` · ⏸ ${sh.hold}` : "");
       if (sh?.caps) budgetShow(sh, false);
       const list = $(".ytlist");
       const oldBody = openId ? list.querySelector(`.ytcard[data-id="${openId}"] .ytbody`) : null;   // 펼쳐 읽던 요약은 옮겨 붙임

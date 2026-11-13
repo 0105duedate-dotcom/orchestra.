@@ -116,16 +116,29 @@
       <div class="tscroll"><table class="ppquotes hmtable" data-nofold><thead><tr><th>섹터</th><th class="n">등락률</th><th class="n">비중</th><th class="n">오른 종목</th><th>끌어올린 종목</th><th>끌어내린 종목</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }
 
-  // ---- 밤사이 사건 (v46) — 분야마다 다른 LLM 이 기사에서 뽑은 것 전부
-  const DIR = { "호재": "g", "악재": "b", "엇갈림": "m", "불확실": "" };
+  // ---- 밤사이 사건 (v46 → v47: 호재 · 악재 · 혼조로 모아서. 엇갈린 보도는 가장 새 보도를 싣고, 다른 보도는 눌러서 펼침)
+  const DIR = { "호재": "g", "악재": "b", "엇갈림": "m", "불확실": "m", "혼조": "m" };
+  const KIND3 = [["호재", "g", "호재"], ["악재", "b", "악재"], ["혼조", "m", "혼조 · 불확실"]];
+  const kind3 = (v) => v === "호재" || v === "악재" ? v : "혼조";
+  const trio = (items, keyOf, render, cls = "") => `<div class="pptrio ${cls}">${KIND3.map(([k, c, label]) => { const xs = items.filter(x => keyOf(x) === k);
+    return `<section class="pptri"><h4 class="pptri-h ${c}">${label} <small>${xs.length}건</small></h4>${xs.length ? render(xs, k) : `<p class="tiny">없음</p>`}</section>`; }).join("")}</div>`;
+  function eventItem(x, sources) {
+    const vs = x.versions || [], others = vs.filter(v => v.what !== x.what);
+    const alt = others.length ? `<details class="ppalt${x.conflict ? " clash" : ""}"><summary>${x.conflict ? `<b>엇갈린 보도</b> — ${esc(x.conflict)} <u>다른 보도 ${others.length}건 보기</u>` : `같은 사건을 다룬 다른 보도 ${others.length}건 보기`}</summary>
+        <ol>${vs.map(v => `<li${v.what === x.what ? ` class="now"` : ""}><span class="when">${esc((v.when || "").slice(5))}</span> <i class="stance ${DIR[v.dir] ?? ""}">${esc(v.dir)}</i>
+          ${v.what === x.what ? `<span class="tiny">지금 실린 가장 새 보도</span>` : ""}<div>${esc(v.what)}${v.why ? ` <span class="why">${esc(v.why)}</span>` : ""} <span class="tiny">${srcLinks(v.n, sources)}</span></div></li>`).join("")}</ol></details>`
+      : x.conflict ? `<span class="tiny conflict">엇갈린 보도 — ${esc(x.conflict)}</span>` : "";
+    return `<li><span class="when">${esc((x.when || "").slice(5))}</span><span class="cat">${esc(x.cat)}</span><i class="stance ${DIR[x.dir] ?? ""}">${esc(x.dir)}</i>
+      <div class="what"><b>${esc(x.what)}</b>${x.why ? ` <span class="why">${esc(x.why)}</span>` : ""}
+        <span class="tiny">${(x.who || []).length ? `영향 ${x.who.map(esc).join(" · ")} · ` : ""}${srcLinks(x.latest_n || x.n, sources)}${x.merged && !others.length ? ` · 같은 사건 보도 ${x.merged}건을 묶음` : ""}</span>
+        ${alt}</div></li>`;
+  }
   function events(D) {
     const b = D.briefing?.events, ev = b?.body?.events || [];
     if (!ev.length) return "";
-    return `<section class="ppbox ppevents"><h3 class="pph">밤사이 사건 <small>${ev.length}건 — ${b.body.desk ? `시장에 큰 것부터 (겹친 보도 ${b.body.desk.merged}건은 하나로 묶음)` : "새 것부터"} · 주식 시장에 영향을 줄 만한 것 전부</small></h3>
-      <ol class="ppev">${ev.map(x => `<li><span class="when">${esc((x.when || "").slice(5))}</span><span class="cat">${esc(x.cat)}</span><i class="stance ${DIR[x.dir] ?? ""}">${esc(x.dir)}</i>
-        <div class="what"><b>${esc(x.what)}</b>${x.why ? ` <span class="why">${esc(x.why)}</span>` : ""}
-          <span class="tiny">${(x.who || []).length ? `영향 ${x.who.map(esc).join(" · ")} · ` : ""}${srcLinks(x.n, b.sources)}${x.merged ? ` · 같은 사건 보도 ${x.merged}건을 묶음` : ""}</span>
-          ${x.conflict ? `<span class="tiny conflict">엇갈린 보도 — ${esc(x.conflict)}</span>` : ""}</div></li>`).join("")}</ol>
+    const nc = ev.filter(x => x.conflict).length;
+    return `<section class="ppbox ppevents"><h3 class="pph">밤사이 사건 <small>${ev.length}건 — 호재 · 악재 · 혼조로 모음, 묶음 안에서는 ${b.body.desk ? `시장에 큰 것부터 (겹친 보도 ${b.body.desk.merged}건은 하나로 묶음)` : "새 것부터"}${nc ? ` · 엇갈린 보도 ${nc}건은 가장 새 보도를 싣고, 반대 보도는 눌러서 펼침` : ""}</small></h3>
+      ${trio(ev, x => kind3(x.dir), xs => `<ol class="ppev">${xs.map(x => eventItem(x, b.sources)).join("")}</ol>`)}
       <p class="ppby">${(b.body.groups || []).map(g => `${esc(g.label)} — ${g.events}건${g.model ? ` (${esc(g.model)})` : g.error ? " (못 씀)" : ""}`).join(" · ")}</p></section>`;
   }
 
@@ -166,27 +179,49 @@
       ${st?.title ? `<h4>${esc(st.title)}</h4>` : ""}
       ${fig ? figure(fig.f, fig.caption, "inart") : ""}
       ${body ? `<div class="ppbody">${paras(body)}</div>` : ""}
-      ${keys.length ? `<ul class="ppkey">${keys.map(k => `<li class="${k.tone === "호재" ? "g" : "b"}"><b>${k.tone === "호재" ? "주가를 올린 호재" : "주가를 내린 악재"}</b>
-        <span class="tiny">${md(k.tday)} ${arrow(k.move)}</span> ${link(k)}${k.key_why ? `<div class="tiny">${esc(k.key_why)}</div>` : ""}</li>`).join("")}</ul>` : ""}
+      ${[["주가를 올린 호재", "g", h.key_good || []], ["주가를 내린 악재", "b", h.key_bad || []]].filter(([, , xs]) => xs.length).map(([t, c, xs]) => `<h5 class="pptri-h ${c}">${t} <small>${xs.length}건</small></h5>
+        <ul class="ppkey">${xs.map(k => `<li class="${c}"><span class="tiny">${md(k.tday)} ${arrow(k.move)}</span> ${link(k)}${k.key_why ? `<div class="tiny">${esc(k.key_why)}</div>` : ""}</li>`).join("")}</ul>`).join("")}
       ${fresh.length || h.n_repeat ? `<details class="ppmore"><summary class="tiny">새 호재 ${h.n_good} · 새 악재 ${h.n_bad}${h.n_repeat ? ` · 이미 나온 내용이라 뺀 것 ${h.n_repeat}` : ""}${h.n_unsorted ? ` · 아직 못 나눈 것 ${h.n_unsorted}` : ""}</summary>
-        <ul>${fresh.map(x => `<li class="${x.tone === "호재" ? "g" : "b"}"><span class="pptone">${esc(x.tone)}</span> ${link(x)}${x.why ? `<div class="tiny">${esc(x.why)}</div>` : ""}</li>`).join("")}</ul>
+        <div class="ppduo">${[["호재", "g", h.good || []], ["악재", "b", h.bad || []]].map(([t, c, xs]) => `<div><h5 class="pptri-h ${c}">${t} <small>${xs.length}건</small></h5>
+          ${xs.length ? `<ul>${xs.map(x => `<li class="${c}">${link(x)}${x.why ? `<div class="tiny">${esc(x.why)}</div>` : ""}</li>`).join("")}</ul>` : `<p class="tiny">없음</p>`}</div>`).join("")}</div>
         ${(h.n_good > (h.good || []).length || h.n_bad > (h.bad || []).length) ? `<p class="tiny">강한 것부터 4개씩만 — 전부는 ③ 보유 종목 호재·악재에서.</p>` : ""}</details>` : ""}
       ${h.earnings ? `<p class="tiny">다음 실적 발표 ${esc(h.earnings.date)} ${esc(h.earnings.time || "")}</p>` : ""}
     </article>`;
   }
 
-  // ---- 섹터 기사
+  // ---- 섹터 기사 (v47: 이야기를 우호 · 비우호 · 혼조로 모으고, 며칠째 이어지는지 붙임)
+  const LIFE = { "이어짐": "", "다시 등장": "back", "새로 등장": "new", "잠잠": "quiet", "식음": "quiet" };
+  const lifeStrip = (x) => `<span class="nrstrip pplife" aria-hidden="true">${(x.strip || []).map(g => `<i class="${g ? CLS[g.stance] || "m" : ""}" style="${g ? `opacity:${0.4 + 0.2 * (g.heat || 1)}` : ""}" title="${g ? `${esc(g.day)} ${esc(g.stance)} · 열기 ${g.heat}` : "기록 없음"}"></i>`).join("")}</span>`;
   function sector(s, S, fig) {
     const st = (S?.sectors || []).find(x => x.etf === s.etf);
     const em = s.etf_moves;
+    const groups = [["우호", "g"], ["비우호", "b"], ["혼조", "m"]].map(([k, c]) => [k, c, s.narratives.filter(n => (CLS[n.stance] || "m") === c)]).filter(([, , xs]) => xs.length);
     return `<article class="ppart">
       <div class="ppkick"><b>${esc(s.name)}</b><span>${esc(s.etf)} · 내 종목 ${s.holdings.map(esc).join(" · ")}</span>
         ${em ? `<span>ETF 5거래일 <b class="${ud(em.d5)}">${sgn(em.d5, "%", 1)}</b> (S&amp;P 500 ${sgn(em.spy5, "%", 1)})</span>` : ""}</div>
       ${st?.title ? `<h4>${esc(st.title)}</h4>` : ""}${fig ? figure(fig.f, fig.caption, "inart") : ""}${st?.body ? `<div class="ppbody">${paras(st.body)}</div>` : ""}
-      <ul class="ppnarr">${s.narratives.map(n => `<li><span class="nrbadge ${CLS[n.stance] || "m"}">${esc(n.stance)}</span> <b>${esc(n.name)}</b> <span class="tiny">${esc(n.trend)} · 열기 ${n.heat}</span>
+      ${groups.map(([k, c, xs]) => `<h5 class="pptri-h ${c}">${k} 이야기 <small>${xs.length}개</small></h5>
+      <ul class="ppnarr">${xs.map(n => `<li><b>${esc(n.name)}</b> <span class="tiny">${esc(n.trend)} · 열기 ${n.heat}</span>
+        ${n.life ? `<span class="pplifetag ${LIFE[n.life.status] ?? ""}">${esc(n.life.text)}</span>` : ""}
         <div>${esc(n.today || "")}</div>
-        ${(n.sources || []).length ? `<div class="tiny">근거 ${n.sources.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.title)}">${esc(x.publisher || x.kind || "자료")}</a>`).join(" · ")}</div>` : ""}</li>`).join("")}</ul>
+        ${(n.sources || []).length ? `<div class="tiny">근거 ${n.sources.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.title)}">${esc(x.publisher || x.kind || "자료")}</a>`).join(" · ")}</div>` : ""}</li>`).join("")}</ul>`).join("")}
     </article>`;
+  }
+  // ---- 내러티브 수명 (v47) — 얼마나 이어지고 있나 · 끊겼다 다시 나왔나 · 잠잠해졌나
+  function narrLife(D) {
+    const L = D.narr_life, xs = L?.items || [];
+    if (!xs.length) return "";
+    const row = (x) => `<li><span class="nrbadge ${CLS[x.stance] || "m"}">${esc(x.stance)}</span> <b>${esc(x.name)}</b> ${lifeStrip(x)}
+      <span class="pplifetag ${LIFE[x.status] ?? ""}">${x.status === "이어짐" ? `${x.streak}일째` : esc(x.status)}</span>
+      <div class="tiny">${esc(x.status === "이어짐" ? `처음 ${md(x.first_day)} · 기록일 ${x.span_logs}일 가운데 ${x.n_days}일 언급${x.runs > 1 ? ` · 그 사이 ${x.runs - 1}번 끊김` : ""}${x.flips ? ` · 방향이 ${x.flips}번 바뀜` : ""}`
+        : x.status === "다시 등장" ? `${md(x.back_from)} 뒤 기록일 ${x.gap}일 동안 안 보이다가 ${md(x.back_on)} 부터 다시 ${x.streak}일째 · 처음 ${md(x.first_day)}`
+        : x.status === "새로 등장" ? `${md(x.first_day)} 처음 잡힘` : `${md(x.last_day)} 뒤 기록일 ${x.away}일째 언급 없음 · 그 전 ${x.n_days}일 언급 (처음 ${md(x.first_day)})`)} · 열기 ${x.heat} · ${(x.sectors || []).map(esc).join("·")}</div></li>`;
+    const sec = (title, list, note) => list.length ? `<section><h4 class="pptri-h">${title} <small>${list.length}개${note ? ` — ${note}` : ""}</small></h4><ul class="pplifelist">${list.map(row).join("")}</ul></section>` : "";
+    const on = xs.filter(x => x.status === "이어짐").sort((a, b) => b.streak - a.streak || b.heat - a.heat);
+    return `<section class="ppbox pplifebox"><h3 class="pph">내러티브 수명 <small>이야기가 얼마나 이어지고 있나 — ${esc(md(L.since))} 부터 기록일 ${L.all_days}일 (기록일 = 내러티브를 살핀 날). 띠의 한 칸이 기록일 하루, 진할수록 열기가 높음</small></h3>
+      <div class="pplifegrid">${sec("다시 등장한 이야기", xs.filter(x => x.status === "다시 등장"), "사라졌다가 돌아온 것")}${sec("이어지는 이야기", on, "오래 이어진 것부터")}
+        ${sec("새로 등장한 이야기", xs.filter(x => x.status === "새로 등장"), "")}${sec("잠잠해진 이야기", xs.filter(x => x.status === "잠잠" || x.status === "식음"), "마지막 기록일에 언급이 없는 것")}</div>
+      ${L.all_days < 10 ? `<p class="tiny">기록을 시작한 지 ${L.all_days}일이라 아직 '다시 등장'을 가릴 만큼 쌓이지 않았습니다 — 날이 쌓일수록 정확해집니다.</p>` : ""}</section>`;
   }
 
   // ---- 사전 정리본으로 만든 면: 밤사이 뉴욕 · 말말말 · 아침 방송가
@@ -200,16 +235,31 @@
       ${(w?.movers || []).length ? `<p class="tiny ppmovers">${w.movers.map(m => `<b>${esc(m.name)}</b>${m.move ? ` ${esc(m.move)}` : ""}${m.why ? ` — ${esc(m.why)}` : ""}`).join(" · ")}</p>` : ""}
       ${b?.model ? `<p class="ppby">정리 ${esc(b.model)} · 기사 ${(b.sources || []).length}건</p>` : ""}</article>`;
   }
+  // v47 말말말: 호재 · 악재 · 혼조로 모으고, 한 사람이 한 기사에서 한 말은 한 카드에. 말마다 '누구 → 배경 → 어떤 자리 → 말(번역 · 원문) → 요지 → 시장에는'
+  const toneOf = (v) => v.tone || ({ "낙관": "호재", "비관": "악재" }[v.stance] ?? "혼조");
+  function voiceCards(xs, q) {
+    const cards = [];
+    for (const v of xs) { const k = `${v.who}|${v.n}`; let c = cards.find(c => c.k === k); if (!c) cards.push(c = { k, v, list: [] }); c.list.push(v); }
+    return `<ul class="ppvoices q ctx">${cards.map(({ v, list }) => `<li>
+      <div class="who"><b>${esc(v.who)}</b>${v.role || v.org ? ` <span>${esc([v.role, v.org].filter(Boolean).join(", "))}</span>` : ""}</div>
+      ${v.who_is ? `<p class="qline"><b>누구</b>${esc(v.who_is)}</p>` : ""}
+      ${v.about ? `<p class="qline"><b>배경</b>${esc(v.about)}</p>` : ""}
+      ${list.map(x => `<div class="qone">
+        ${x.context ? `<p class="qline"><b>자리</b>${esc(x.context)}</p>` : ""}
+        ${x.ko ? `<p class="ko">“${esc(x.ko)}”</p>` : ""}
+        <blockquote lang="en">“${esc(x.quote)}”</blockquote>
+        ${x.point ? `<p class="qline"><b>요지</b>${esc(x.point)}</p>` : ""}
+        ${x.means ? `<p class="qline means"><b>시장에는</b>${esc(x.means)}</p>` : ""}</div>`).join("")}
+      <div class="tiny">${v.topic ? `${esc(v.topic)} · ` : ""}말한 사람의 시각 ${esc(v.stance)} · ${v.kind === "영상" ? `인터뷰 영상${v.auto_subs ? "(자동 자막)" : ""} ` : ""}${srcLinks(v.n, q.sources)}${v.doc_title ? ` 「${esc(v.doc_title)}」` : ""}</div></li>`).join("")}</ul>`;
+  }
   function voices(D) {
     const q = D.briefing?.quotes, qs = q?.body?.quotes || [];
     if (qs.length) {
-      return `<section class="ppbox"><h3 class="pph">말말말 <small>밤사이 미국에서 나온 말 그대로 — ${qs.length}건 (기사 ${q.body.articles ?? 0}편 · 인터뷰 영상 ${q.body.videos ?? 0}편에서${q.body.candidates ? ` · 따옴표 안의 말 후보 ${q.body.candidates}개` : ""})</small></h3>
-        <ul class="ppvoices q">${qs.map(v => `<li><div class="who"><b>${esc(v.who)}</b>${v.role || v.org ? ` <span>${esc([v.role, v.org].filter(Boolean).join(", "))}</span>` : ""}
-          <i class="stance ${STANCE[v.stance] ?? ""}">${esc(v.stance)}</i></div>
-          <blockquote lang="en">“${esc(v.quote)}”</blockquote>
-          ${v.ko ? `<p class="ko">${esc(v.ko)}</p>` : ""}
-          <div class="tiny">${v.context ? `${esc(v.context)} · ` : ""}${v.topic ? `${esc(v.topic)} · ` : ""}${v.kind === "영상" ? `인터뷰 영상${v.auto_subs ? "(자동 자막)" : ""} ` : ""}${srcLinks(v.n, q.sources)}</div></li>`).join("")}</ul>
-        <p class="ppby">영어 문장은 기사 본문·영상 자막에 그대로 있는지 검사를 통과한 것만 실었습니다(통과 못 해 버린 것 ${q.body.dropped ?? 0}건). 자동 자막은 받아쓰기라 철자가 틀릴 수 있습니다 · 정리 ${esc(q.model || "")}</p></section>`;
+      const old = !qs.some(v => v.point || v.about);
+      return `<section class="ppbox"><h3 class="pph">말말말 <small>밤사이 미국에서 나온 말 — ${qs.length}건 (기사 ${q.body.articles ?? 0}편 · 인터뷰 영상 ${q.body.videos ?? 0}편에서). 주식 시장에 호재로 읽히는 말 · 악재로 읽히는 말 · 혼조로 모았고, 말마다 누가 · 어떤 일로 · 어떤 자리에서 한 말인지와 그 요지를 붙였습니다</small></h3>
+        ${old ? `<p class="ppnote">이 호의 발언은 맥락을 붙이기 전(v46)에 정리된 것이라 배경·요지가 없습니다 — [사전 정리 다시]를 누르면 맥락을 붙여 다시 정리합니다.</p>` : ""}
+        ${trio(qs, toneOf, xs => voiceCards(xs, q), "stack")}
+        <p class="ppby">영어 문장은 기사 본문·영상 자막에 그대로 있는지 검사를 통과한 것만 실었습니다(통과 못 해 버린 것 ${q.body.dropped ?? 0}건). 번역의 [대괄호]는 '그것' 같은 말이 가리키는 것을 편집부가 풀어 적은 것이고, 배경·요지·'시장에는'은 무료 LLM 이 기사 앞뒤 글을 읽고 쓴 풀이입니다. 자동 자막은 받아쓰기라 철자가 틀릴 수 있습니다 · 정리 ${esc(q.model || "")}</p></section>`;
     }
     const b = D.briefing?.experts, e = b?.body;
     if (!e || !(e.voices || []).length) return "";
@@ -220,14 +270,20 @@
       ${e.summary ? `<p class="ppnote">${esc(e.summary)}</p>` : ""}
       <p class="ppby">기사 제목·요약에서 뽑은 요지입니다(직접 인용 아님) · 정리 ${esc(b.model || "")}</p></section>`;
   }
-  function broadcast(D, S, fig) {
+  function broadcast(D, S, fig, isToday) {
     const b = D.briefing?.kr_morning, k = b?.body;
     if (!k && !S?.broadcast) return "";
-    return `<article class="ppart"><div class="ppkick"><b>아침 방송가</b><span>오늘 아침까지 한국 방송·유튜브·매체</span></div>
+    const chans = k?.channels || [], waiting = isToday ? res?.pre?.prio_waiting : null;
+    return `<article class="ppart"><div class="ppkick"><b>아침 방송가</b><span>오늘 아침까지 한국 방송·유튜브·매체 — 우선 채널 ${["위폴", "김단테", "모건스탠리"].join(" → ")} 먼저</span></div>
       <h4>${esc(S?.broadcast?.title || k?.headline || "아침 방송이 짚은 것")}</h4>${fig ? figure(fig.f, fig.caption, "inart") : ""}
+      ${D.supplement ? `<p class="ppnote"><b>추가판</b> ${esc(hm(D.supplement.at))} — ${esc(D.supplement.what)}</p>` : ""}
+      ${k && k.top_ok === false ? `<p class="ppnote">위폴 아침 생방송 요약은 이 호에 들어가지 못했습니다${waiting ? ` (${esc(waiting)})` : ""} — 오후 3시 전에 들어오면 이 면을 추가판으로 다시 씁니다.</p>` : ""}
       <div class="ppbody">${paras(S?.broadcast?.body || k?.summary)}</div>
-      ${(k?.points || []).length ? `<ul class="ppmini">${k.points.map(p => `<li><b>${esc(p.who)}</b> ${esc(p.what)} <span class="tiny">${srcLinks(p.n, b.sources)}</span></li>`).join("")}</ul>` : ""}
-      ${(k?.kr_watch || []).length ? `<ul class="ppwatch">${k.kr_watch.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+      ${chans.map(c => `<section class="ppchan"><h5><span class="pprank">${c.rank + 1}순위</span> ${esc(c.who)}${c.title ? ` — ${esc(c.title)}` : ""} <span class="tiny">${srcLinks(c.n, b.sources)}</span></h5>
+        <div class="ppbody">${paras(c.said)}</div>
+        ${(c.takeaways || []).length ? `<ul class="ppwatch">${c.takeaways.map(t => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}</section>`).join("")}
+      ${(k?.points || []).length ? `<h5 class="ppsub">그 밖의 방송 · 매체</h5><ul class="ppmini">${k.points.map(p => `<li><b>${esc(p.who)}</b> ${esc(p.what)} <span class="tiny">${srcLinks(p.n, b.sources)}</span></li>`).join("")}</ul>` : ""}
+      ${(k?.kr_watch || []).length ? `<h5 class="ppsub">오늘 한국장에서 볼 것</h5><ul class="ppwatch">${k.kr_watch.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
       ${k?.split ? `<p class="ppnote">엇갈리는 곳 — ${esc(k.split)}</p>` : ""}
       ${b?.model ? `<p class="ppby">정리 ${esc(b.model)} · 자료 ${(b.sources || []).length}건 (영상 ${(b.sources || []).filter(s => s.kind === "영상").length})</p>` : ""}</article>`;
   }
@@ -258,7 +314,8 @@
     $("pp-run").textContent = !days.includes(res?.today) ? "오늘 호 지금 만들기" : "지금까지의 정보로 오늘 호 다시 만들기";
     $("pp-run").disabled = !!st.running || !!pre.running;
     $("pp-pre").disabled = !!st.running || !!pre.running;
-    $("pp-info").textContent = pre.running ? `사전 정리 중 — ${pre.progress || ""}` : st.running ? `만드는 중 — ${st.progress || ""}` : `매일 아침 ${res?.hour ?? 9}시에 한 호`;
+    $("pp-info").textContent = pre.running ? `사전 정리 중 — ${pre.progress || ""}` : st.running ? `만드는 중 — ${st.progress || ""}`
+      : res?.pre?.prio_waiting && !days.includes(res?.today) ? `오늘 호 대기 — ${res.pre.prio_waiting}` : `매일 아침 ${res?.hour ?? 9}시에 한 호`;
     if (!P) {
       $("pp-paper").innerHTML = `<div class="panel empty"><b>아직 낸 신문이 없습니다</b>매일 아침 ${res?.hour ?? 9}시에 그때까지 모은 정보로 한 호를 냅니다. 지금 바로 보려면 위의 [오늘 호 지금 만들기]를 누르세요 (1~2분).</div>`;
       return;
@@ -282,7 +339,7 @@
       : `<h2 class="pphead">${esc(md(D.since))} ~ ${esc(md(D.cutoff))} 사이 — 새 호재 ${C.good ?? 0} · 새 악재 ${C.bad ?? 0} · 핵심 ${C.key ?? 0}</h2>
          <p class="ppdeck">기사는 아직 쓰지 못했습니다(무료 LLM 이 막힘). 아래는 모은 재료와 사전 정리본 그대로입니다 — 45분 뒤부터 자동으로 다시 씁니다.</p>
          ${at.lead ? figure(at.lead.f, at.lead.caption, "lead") : ""}`;
-    const ws = wallstreet(D, S, at.wallstreet), bc = broadcast(D, S, at.broadcast), vo = voices(D), evs = events(D), hmap = heatmap(D.heatmap);
+    const ws = wallstreet(D, S, at.wallstreet), bc = broadcast(D, S, at.broadcast, isToday), vo = voices(D), evs = events(D), hmap = heatmap(D.heatmap), life = narrLife(D);
     $("pp-paper").innerHTML = `<div class="panel paper">
       <div class="ppmast">
         <div class="ppmeta"><span>제 ${P.edition} 호</span><span>${esc(longDay(P.day))}</span><span>${esc(hm(P.cutoff))} 마감</span></div>
@@ -292,6 +349,8 @@
           <span>호재 ${C.good ?? 0} · 악재 ${C.bad ?? 0} · 재탕으로 뺀 것 ${C.repeat ?? 0} · 내러티브 ${C.narratives ?? 0} · 사전 정리본 ${C.briefings ?? 0}/${C.briefings_all ?? 3} · 밤사이 사건 ${C.events ?? 0} · 발언 ${C.voices ?? 0} · 영상 ${C.videos ?? 0} · 장표 사진 ${C.pictures ?? 0}</span></div>
       </div>
       ${board(D)}
+      ${hmap ? `<h3 class="ppsect"><span>시장 지도 — 오늘의 분위기</span></h3>${hmap}
+        ${S?.market_map ? `<article class="ppart ppmapart">${S.market_map.title ? `<h4>${esc(S.market_map.title)}</h4>` : ""}<div class="ppbody ppcols">${paras(S.market_map.body)}</div></article>` : ""}` : ""}
       <div class="ppfront">
         <section class="pptop">${lead}</section>
         <aside class="pprail">
@@ -301,15 +360,16 @@
       </div>
       ${P.error && isToday ? `<p class="error">${esc(P.error)}</p>` : ""}
       ${ws || bc || vo || evs ? `<h3 class="ppsect"><span>밤사이 · 아침</span></h3><div class="ppgrid2 pppair">${ws}${bc}</div>${evs}${vo}` : ""}
+      ${isToday && res?.pre?.prio_waiting && !bc ? `<p class="ppnote">${esc(res.pre.prio_waiting)} — 끝나면 '아침 방송가'에 싣습니다.</p>` : ""}
       ${preStatus(D, isToday)}
       <h3 class="ppsect"><span>기업</span></h3>
       ${at.companies ? figure(at.companies.f, at.companies.caption, "wide") : ""}
       <div class="ppgrid2">${stocks.map(h => company(h, S, at[`company:${h.symbol}`])).join("")}</div>
       ${etfs.length ? `<div class="ppetfs">${etfs.map(h => company(h, S)).join("")}</div>` : ""}
       <h3 class="ppsect"><span>산업</span></h3>
-      ${hmap}
-      ${S?.market_map ? `<article class="ppart ppmapart">${S.market_map.title ? `<h4>${esc(S.market_map.title)}</h4>` : ""}<div class="ppbody ppcols">${paras(S.market_map.body)}</div></article>` : ""}
-      ${at.sectors && !hmap ? figure(at.sectors.f, at.sectors.caption, "wide") : ""}
+      ${!hmap && S?.market_map ? `<article class="ppart ppmapart">${S.market_map.title ? `<h4>${esc(S.market_map.title)}</h4>` : ""}<div class="ppbody ppcols">${paras(S.market_map.body)}</div></article>` : ""}
+      ${at.sectors ? figure(at.sectors.f, at.sectors.caption, "wide") : ""}
+      ${life}
       ${(D.narratives || []).length ? `<div class="ppgrid2">${D.narratives.map(s => sector(s, S, at[`sector:${s.etf}`])).join("")}</div>` : `<p class="tiny">이 사이 새로 적힌 내러티브 기록이 없습니다 — ⑤ 섹터 내러티브에서 지금까지의 흐름을 볼 수 있습니다.</p>`}
       <h3 class="ppsect"><span>경제</span></h3>
       <div class="ppfront">
@@ -355,7 +415,8 @@
             <button type="button" class="mini" id="pp-pre" title="밤사이 미국 시장 · 밤사이 사건 · 발언 그대로 · 한국 아침 방송·매체를 지금 다시 정리 (10~20분, 갈래마다 다른 무료 LLM)">사전 정리 다시</button>
             <button type="button" class="mini" id="pp-run">오늘 호 지금 만들기</button>
           </span></div>
-        <p class="tiny" style="margin:4px 0 0">아침 흐름 — 7시 호재·악재 → 8시 섹터 내러티브 → <b>7:45~8:40 사전 정리</b>(밤사이 미국 시장 · 밤사이 사건 · 발언 그대로 · 한국 아침 방송·매체를 갈래·분야마다 다른 무료 LLM 이) → <b>9시 신문</b>.
+        <p class="tiny" style="margin:4px 0 0">아침 흐름 — 7시 호재·악재 → 8시 섹터 내러티브 → <b>7:30~8:40 사전 정리</b>(밤사이 미국 시장 · 밤사이 사건 · 발언 그대로 · 한국 아침 방송·매체를 갈래·분야마다 다른 무료 LLM 이) → <b>9시 신문</b>.
+          유튜브는 위폴 → 김단테 → 모건스탠리 순으로 먼저 보고, <b>위폴 아침 생방송</b>(7시대 시작 · 9시쯤 끝남)이 요약될 때까지 신문이 10시 15분까지 기다립니다(더 늦으면 먼저 내고 추가판).
           시세판과 내 계좌는 끝난 지난 거래일 종가 기준이고, 숫자와 목록은 모은 그대로, 기사 글은 무료 LLM 이 그 재료만 보고 씁니다.</p>
         <div id="pp-err" class="error"></div>
       </div>
