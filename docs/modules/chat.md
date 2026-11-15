@@ -162,3 +162,6 @@
   대화 chat_pick 도 칸 안에서 안 되는 모델을 뺌(다 안 되면 그대로). 화면 '모델 실적'에 '맨 뒤로: 까닭'(빨강), 안 되는 모델이 표 아래로.
   stats 에 last_ok·streak(끝에서 이어진 실패). 렌즈 = 가장 중요한 일(youtube.lens weight quality · claude true). 글 정리 명단: 통로마다 후보 3개(NVIDIA 4), 시험 창구 POST /api/chat/conductor/try {task, prompt, max_tokens}.
   NVIDIA 글 정리 순서(free_channels.nvidia.prefer): nemotron-3-ultra → mistral-large-4 → glm → nemotron-3-super → gemma-4 …, kimi·deepseek 는 avoid.
+  v51.1 보완: broken 은 '진짜 실패'만 센다 — 요청 몰림·잠시 쉼(429·503·시간 초과·한도, conductor.TRANSIENT)은 빼고(그런 모델은 models.cool 로 명단에서 잠시 빠질 뿐),
+  ① 최근 3일 진짜 실패 2번 이상·성공 없음(3일이 지나면 저절로 다시 앞으로) ② 마지막이 없는 모델·권한 ③ 진짜 실패 3번 연속. 처음 판정은 429 두 번도 '안 됨'으로 묶어 영영 못 돌아올 뻔했음.
+  첫 확인(18:51): 렌즈 일 → Jev 가 구독 Claude 88% → 7초 만에 한국어 렌즈. 맨 뒤 = OpenRouter Nemotron Ultra :free(404)·NVIDIA Kimi(404)·NVIDIA GLM 5.3(글 정리 2번 실패).

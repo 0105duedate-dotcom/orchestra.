@@ -190,13 +190,19 @@ def stats(task: Optional[str] = None) -> dict[str, dict]:
     except Exception:   # noqa: BLE001
         rows = []
     now = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 600))
+    recent3 = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 3 * 86400))
     out: dict[str, dict] = {}
     for r in rows:
         s = out.setdefault(r["unit"], {"n": 0, "ok": 0, "secs": [], "task_n": 0, "task_ok": 0, "busy": 0, "last_why": "", "fails_1h": 0,
-                                       "last_ok": None, "streak": 0})
+                                       "last_ok": None, "streak": 0, "ok3": 0, "hard3": 0})
         s["n"] += 1
         s["last_ok"] = bool(r["ok"])
-        s["streak"] = 0 if r["ok"] else s["streak"] + 1      # 끝에서부터 이어진 실패 수
+        soft = not r["ok"] and _transient(r["why"])
+        if not soft:   # 요청 몰림·잠시 쉼(429·503·시간 초과)은 '안 됨'으로 세지 않음 — 곧 풀리므로
+            s["streak"] = 0 if r["ok"] else s["streak"] + 1      # 끝에서부터 이어진 진짜 실패 수
+        if r["at"] >= recent3:
+            s["ok3"] += r["ok"]
+            s["hard3"] += 0 if (r["ok"] or soft) else 1
         s["ok"] += r["ok"]
         if r["secs"] is not None and r["ok"]:
             s["secs"].append(r["secs"])
@@ -306,16 +312,24 @@ def describe(u: dict, st: dict, task: Optional[str] = None) -> str:
     return " ".join(bits)
 
 
+TRANSIENT = ("429", "잦아", "쉬는", "바쁩", "503", "502", "500", "시간 안에", "timeout", "Timeout", "rate", "몰려", "한도")
+
+
+def _transient(why: Optional[str]) -> bool:
+    w = why or ""
+    return any(x in w for x in TRANSIENT) and not any(x in w.lower() for x in ("404", "not found", "제공사가 없", "401", "403"))
+
+
 PERMANENT = ("404", "찾을 수 없", "제공사가 없", "not found", "no endpoints", "401", "403", "권한", "키가", "invalid", "deprecated", "없어진")
 
 
 def broken(uid: str, st: dict) -> Optional[str]:
     """v51.1 (병철 '작동 안 하는 LLM 은 최후순위'): 지금 안 되는 모델이면 그 까닭.
     ① 최근(stats_days) 두 번 넘게 불렀는데 한 번도 쓸 만한 답이 없음 ② 마지막이 '없는 모델·권한·키' 같은 오래갈 실패
-    ③ 끝에서부터 세 번 넘게 이어서 실패. 하나라도 맞으면 순서 맨 뒤 (Jev 가 고른 것이라도)."""
+    ③ 끝에서부터 세 번 넘게 이어서 실패. 요청 몰림·잠시 쉼(429·503·시간 초과)은 세지 않는다(그런 모델은 명단에서 '쉬는 중'으로 잠시 빠짐). 하나라도 맞으면 순서 맨 뒤 (Jev 가 고른 것이라도)."""
     s = st.get(uid) or {}
-    if s.get("n", 0) >= 2 and s.get("ok", 0) == 0:
-        return f"{s['n']}번 모두 실패"
+    if s.get("hard3", 0) >= 2 and s.get("ok3", 0) == 0:      # 최근 3일 진짜 실패만 (요청 몰림은 빼고) — 3일이 지나면 다시 앞으로
+        return f"최근 3일 {s['hard3']}번 실패(성공 없음)"
     if s.get("last_ok") is False and any(w in (s.get("last_why") or "").lower() for w in PERMANENT):
         return "없는 모델·권한 오류"
     if s.get("streak", 0) >= 3:
