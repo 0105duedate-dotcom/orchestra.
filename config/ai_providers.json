@@ -241,33 +241,40 @@
       "vendor": "nvidia",
       "signup": "https://build.nvidia.com",
       "prefer": [
-        "deepseek-v[0-9.]+(?!.*flash)",
-        "deepseek",
-        "kimi",
+        "nemotron-3-ultra",
+        "mistral-large-4",
+        "glm-[0-9]",
+        "nemotron-3-super",
+        "gemma-4",
+        "minimax-m",
         "qwen3",
-        "glm",
-        "nemotron.*ultra",
-        "gpt-oss-120b",
-        "llama-3.3-70b"
+        "gpt-oss-120b"
       ],
       "avoid": [
+        "asr",
+        "code",
+        "codegemma",
+        "coder",
+        "codestral",
+        "deepseek",
         "embed",
         "guard",
+        "image",
+        "kimi",
+        "nv-",
+        "ocr",
+        "omni",
+        "parakeet",
+        "parse",
         "rerank",
+        "retriev",
+        "reward",
+        "safety",
+        "tts",
+        "video",
         "vision",
         "vl",
-        "ocr",
-        "tts",
-        "asr",
-        "whisper",
-        "coder",
-        "code",
-        "safety",
-        "nv-",
-        "retriev",
-        "parakeet",
-        "image",
-        "video"
+        "whisper"
       ],
       "budget": {
         "source_chars": 8000,
@@ -275,7 +282,7 @@
         "max_tokens": 6000
       },
       "classify": false,
-      "_메모": "v49(2026-11-15): 카드 없이 NVIDIA 개발자 계정(휴대폰 인증)으로 키(nvapi-…). 한도는 계정 전체 분당 40번쯤이고 하루 한도는 따로 없다고 알려짐 — 실제 값은 build.nvidia.com 계정 화면에서 확인. 모델 이름은 자주 바뀌므로 prefer 가 안 맞으면 고친다."
+      "_메모": "v49(2026-11-15): 카드 없이 NVIDIA 개발자 계정(휴대폰 인증)으로 키(nvapi-…). 한도는 계정 전체 분당 40번쯤이고 하루 한도는 따로 없다고 알려짐 — 실제 값은 build.nvidia.com 계정 화면에서 확인. 모델 이름은 자주 바뀌므로 prefer 가 안 맞으면 고친다. v51(2026-11-15): 실제 시험에서 kimi-k2.6(404 Function not found)·deepseek-v4.1-flash(답이 멈춤)는 안 돼 avoid, 되는 순서로 prefer 를 고침."
     },
     "cerebras": {
       "label": "Cerebras (무료, 하루 100만 토큰)",

@@ -242,7 +242,7 @@ def text_pool(task: str, prompt_len: int = 0) -> list[dict]:
             lim = T.YT_MAX_CHARS.get(ch)
             if lim and prompt_len > lim:
                 continue
-            for mid in T.candidates(ch, n=2):
+            for mid in T.candidates(ch, n=4 if ch == "nvidia" else 3):
                 if M.cooling(mid):
                     continue
                 out.append(_unit(f"{ch}:{mid}", f"{mid.split('/')[-1]} ({ch})", channel=ch, model=mid))
