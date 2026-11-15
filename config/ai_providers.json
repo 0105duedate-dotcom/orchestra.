@@ -42,18 +42,19 @@
       "free": true,
       "tools_match": [
         "kimi-k2",
-        "deepseek-v3",
+        "deepseek-v[0-9]",
         "deepseek-r1",
         "qwen3",
+        "glm-[0-9]",
         "gpt-oss",
+        "gemma-4",
         "llama-3\\.3-70b",
         "llama-4",
         "mistral-large",
         "mistral-medium",
-        "mistral-small-3",
-        "glm-4",
         "minimax-m",
-        "nemotron.*(super|ultra)"
+        "nemotron-3(\\.5)?-(super|ultra)",
+        "nemotron-ultra"
       ],
       "avoid": [
         "embed",
@@ -66,29 +67,33 @@
         "asr",
         "whisper",
         "coder",
+        "codestral",
+        "codegemma",
         "safety",
         "retriev",
         "parakeet",
         "image",
         "video",
         "reward",
-        "nv-"
+        "parse",
+        "nv-",
+        "omni"
       ],
       "seed": [
         "kimi-k2",
-        "deepseek-v3",
-        "qwen3",
-        "gpt-oss-120b",
-        "llama-3\\.3-70b"
+        "deepseek-v[0-9]",
+        "glm-[0-9]",
+        "mistral-large-[0-9]",
+        "nemotron-3-ultra"
       ],
-      "seed_n": 4,
+      "seed_n": 5,
       "body": {
         "stream_options": {
           "include_usage": true
         }
       },
       "max_tokens": 4096,
-      "_메모": "v50(2026-11-15): AI 대화창에도 NVIDIA 무료 모델. 목록(/models)에 도구 지원·가격이 없어 tools_match(이름 정규식)에 맞는 것만 도구 모델로 보고 가격은 0. 키가 처음 생기면 seed 순서로 seed_n 개를 '내 모델'에 넣음(한 번만). 한도는 계정 전체 분당 40번쯤."
+      "_메모": "v50(2026-11-15): AI 대화창에도 NVIDIA 무료 모델. 목록(/models)에 도구 지원·가격이 없어 tools_match(이름 정규식)에 맞는 것만 도구 모델로 보고 가격은 0. 키가 처음 생기면 seed 순서로 seed_n 개를 '내 모델'에 넣음(한 번만). 한도는 계정 전체 분당 40번쯤. 2026-11-15 실제 목록: kimi-k2.6 · deepseek-v4.1-flash · glm-5.3-flash · mistral-large-4-1t-a52b · nemotron-3-ultra-550b-a55b · gemma-4-31b-it · minimax-m3.1-flash · gpt-oss-20b."
     },
     "_예시_openai": {
       "label": "OpenAI (직접)",

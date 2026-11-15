@@ -134,3 +134,6 @@
      models.seed_provider: 키가 생기면 한 번만(ai_seeded.json 'ai_models:nvidia') seed 순서로 seed_n(4)개를 '내 모델'에. 이름표 = ai:<회사>/<모델>(OpenRouter 로 같은 모델을 쓰면 같은 이름표).
      설정 창 '모델 찾기'에 통로 고르기(ch-cat-prov). 자동(Jev) 고르기 칸 표는 그대로(무료 칸은 OpenRouter ':free' — NVIDIA 는 병철이 직접 고를 때만).
      엔진(ai_engine·providers.stream)은 통로를 가리지 않아 고치지 않음. 짐작이 틀린 모델은 도구를 부를 때 404/400 → 기존 막힘 처리(쉬게·다른 모델로).
+  ③ 실제 시험(2026-11-15, 질문 'list_problems 로 후보 몇 개'): NVIDIA 통로로 도구를 불러 맞게 답함 = Nemotron 3 Ultra(7초) · GLM 5.3 Flash(38초) · Mistral Large 4(35초).
+     Kimi K2.6 = 404(도구 받는 곳 없음 → probe bad, 꺼 둠) · DeepSeek V4.1 Flash = 도구를 부른 뒤 답이 멈춤(꺼 둠). 내 모델에는 켜진 셋만.
+     처음 짐작 규칙이 실제 이름(deepseek-v4.1·glm-5.3·mistral-large-4·nemotron-3-ultra)과 달라 tools_match·seed 를 고침.
