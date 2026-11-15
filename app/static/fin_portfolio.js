@@ -254,7 +254,12 @@
       return;
     }
     const s = cur.summary;
-    $("pf-src").textContent = `${s.source_label ?? ""}${s.accounts?.length ? " " + s.accounts.join(", ") : ""} · ${cur.taken_at?.slice(5, 16) ?? ""} 기준 · 30분마다 새로`;
+    const PB = s.price_basis, cds = Object.keys(PB?.close_dates ?? {}).sort();
+    const pbTxt = !PB ? "" : PB.mode === "live" ? " · 정규장 — 조회 시각 현재가 기준 (5분마다 새로)"
+      : PB.mode === "close" ? ` · 장외 — ${cds.length ? cds.map(d => d.slice(5)).join("·") + " " : "최근 "}정규장 종가 기준 (애프터·프리마켓 가격 뺌)`
+      : ` · 정규장 종목은 현재가, 장외 종목(${esc((PB.closed ?? []).join(", "))})은 ${cds.map(d => d.slice(5)).join("·")} 정규장 종가`;
+    $("pf-src").textContent = `${s.source_label ?? ""}${s.accounts?.length ? " " + s.accounts.join(", ") : ""} · ${cur.taken_at?.slice(5, 16) ?? ""} 조회${pbTxt}`
+      + (PB?.missing?.length ? ` · 종가를 못 구해 토스 현재가 그대로: ${PB.missing.join(", ")}` : "");
     const card = (lbl, big, sub, cls = "") => `<div class="pfcard"><div class="tiny">${lbl}</div><div class="pfbig ${cls}">${big}</div><div class="tiny">${sub}</div></div>`;
     for (const b of document.querySelectorAll("#pf-basis button")) b.setAttribute("aria-pressed", b.dataset.b === basis);
     const B = s.basis || { krw: { value: s.value_krw, cost: s.cost_krw, pl: s.pl_krw, pl_rate: s.pl_rate }, usd: {} };
@@ -277,7 +282,7 @@
     $("pf-heat").hidden = false;
     drawHeat(cur.items);
     const rateName = basis === "USD" ? "달러 기준 총 수익률(주가만)" : "원화 기준 총 수익률(평균 매수 환율로 추정)";
-    $("pf-legend").innerHTML = `넓이 = 평가금액 · 색 = ${metric === "pl_rate" ? rateName : "오늘 수익률(전날 종가 대비)"} — `
+    $("pf-legend").innerHTML = `넓이 = 평가금액 · 색 = ${metric === "pl_rate" ? rateName : (PB?.mode === "close" ? "오늘 수익률(최근 정규장 종가 ÷ 그 전 거래일 종가)" : "오늘 수익률(전날 종가 대비)")} — `
       + `<span class="hmscale fvscale">${[-3, -2, -1, 0, 1, 2, 3].map(k => `<i style="background:${hmColor(k / 3 * SCALE[metric], metric)}">${k ? (k > 0 ? "+" : "−") + Math.abs(k / 3 * SCALE[metric]) + "%" : "0"}</i>`).join("")}</span> (FINVIZ 색) · 칸을 누르면 아래에 그 종목 캔들`
       + (s.errors?.length ? ` · <span class="error">${esc(s.errors.join(" / "))}</span>` : "");
     const krwV = basis !== "USD";

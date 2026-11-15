@@ -452,3 +452,14 @@
     API GET /paper?day(비우면 최근 호: paper{data, story, edition 호수} + days 목록) · POST /paper/run?force(오늘 호가 있으면 기사만 다시, force=true 면 지금까지의 정보로 재료부터).
     화면 ①(fin_paper.js · fin_daily.css): 제호 '오케스트라 조간' · 시세판 · 1면 머리기사(두 단) · 왼쪽 기업 기사(등락 · 기사 · 핵심 · 새 소식 펼치기) / 오른쪽 오늘 볼 것 · 거시경제 · 일정 · 견해 · 영상 · 아래 섹터 이야기.
       지난 호 ◀ ▶ · 날짜 고르기 · [오늘 호 지금 만들기 / 다시 만들기]. MCP 도구 없음(계좌 종목이 담김).
+
+## v51 내 계좌 히트맵 — 정규장 / 장외 가격 기준 (병철 2026-11-15)
+- 요청: '정규장일 때는 조회 시각 기준으로 총 수익률과 오늘 수익률을, 애프터·프리마켓 등 장외 시간에는 가장 최신 거래일 정규장 종가로 히트맵을'.
+- portfolio.py: market_is_regular(US 동부 9:30~16:00 평일 · KR 9:00~15:30 한국 거래일) · apply_price_basis(items) — refresh_holdings 에서 _finish 전에 부름.
+  정규장 종목 = 토스 현재가·수익률 그대로. 장외 종목 = news._sessions(끝난 정규장 일봉)의 마지막 종가로 현재가·평가·총 수익률·오늘 수익률(그 종가 ÷ 그 전 거래일 종가) 다시 계산.
+  일봉이 마감 직후라 아직 없으면 ensure_ohlc(force) 한 번(30분에 한 번까지) → 미국 종목은 Yahoo 일봉 → 그래도 없으면 토스 값 그대로(price_basis.missing).
+  계좌 수익률(계좌 하나) = (1 + 토스 수익률) × 새 평가 ÷ 토스 평가 − 1 — 살 때 환율 거꾸로 계산(buy_fx_of)이 그대로 맞게. 종가로 바꾼 종목이 있으면 오늘 수익률은 종목 합(_finish).
+  summary.price_basis = {mode: live|close|mixed, at, close_dates, live[], closed[], missing[]}. 종목에는 price_basis · close_date · close_src · last_toss(토스 현재가).
+- 새로 받는 간격: 정규장 종목이 있으면 5분, 모두 장외면 30분. 장이 열리거나 닫혀 기준(mode)이 바뀌면 바로 새로.
+- 화면 ②(fin_portfolio.js): 출처 줄에 '정규장 — 조회 시각 현재가 기준' / '장외 — MM-DD 정규장 종가 기준' 표시.
+- 미국 휴장일 달력은 없음(그날은 토스 현재가 = 지난 종가라 결과는 같음).

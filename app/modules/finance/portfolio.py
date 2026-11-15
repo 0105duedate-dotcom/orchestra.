@@ -449,6 +449,112 @@ def _save_snapshot(source: str, summary: dict, items: list[dict]) -> None:
         conn.close()
 
 
+# ---------------------------------------------------------------- v51 정규장 / 장외 가격 기준 (병철 요청 2026-11-15)
+# '정규장일 때는 조회 시각 기준으로 총 수익률과 오늘 수익률을, 애프터·프리마켓 등 장외 시간에는 가장 최근 거래일 정규장 종가로 히트맵을'.
+# 정규장: 미국 = 동부 9:30~16:00 (월~금, 한국 시각은 서머타임에 따라 23:30~06:00 / 00:30~07:00), 한국 = 9:00~15:30 (한국 거래일).
+#   정규장 중인 종목은 토스가 준 현재가(lastPrice)·토스 수익률을 그대로 쓴다.
+#   장외인 종목은 끝난 최근 정규장 일봉 종가(news._sessions — 장 마감 시각이 지난 봉만)로 다시 계산한다:
+#     현재가 = 그 종가, 평가 = 수량 × 종가, 총 수익률 = 평가 ÷ 매입 − 1, 오늘 수익률 = 그 종가 ÷ 그 전 거래일 종가 − 1.
+#   일봉이 아직 그 날 것을 못 받았으면 한 번 새로 받고(30분에 한 번까지), 그래도 없으면 Yahoo 일봉(미국 종목), 그래도 없으면 토스 값 그대로(표시함).
+# 미국 휴장일(추수감사절 등)은 달력이 없어 '정규장 시간'으로 볼 수 있지만, 그날은 거래가 없어 토스 현재가 = 지난 종가라 결과는 같다.
+US_OPEN_MIN = 390   # 정규장 길이 6시간 30분
+_force_seen: dict = {}
+
+
+def market_is_regular(market: str, now: Optional[datetime] = None) -> bool:
+    from app.modules.finance import perf
+    now = now or collect._kst_now()
+    if market == "KR":
+        from app.modules.finance import closes
+        return now.weekday() < 5 and closes.is_kr_trading_day(now.date()) and \
+            now.replace(hour=9, minute=0, second=0, microsecond=0) <= now < now.replace(hour=15, minute=30, second=0, microsecond=0)
+    for d in (now.date(), now.date() - timedelta(days=1)):   # 미국 장은 한국 날짜로 밤을 넘긴다
+        if d.weekday() >= 5:
+            continue
+        close = perf.close_kst(d)
+        if close - timedelta(minutes=US_OPEN_MIN) <= now < close:
+            return True
+    return False
+
+
+def _expected_session(market: str, now: datetime) -> str:
+    """장 마감이 지난 최근 평일(휴장일은 모름) — 일봉이 이 날 것까지 있어야 '최신'."""
+    from app.modules.finance import perf
+    d = now.date()
+    for _ in range(10):
+        if d.weekday() < 5:
+            close = datetime(d.year, d.month, d.day, 15, 30) if market == "KR" else perf.close_kst(d)
+            if close <= now:
+                return d.isoformat()
+        d -= timedelta(days=1)
+    return ""
+
+
+def _last_regular_session(sym: str, market: str, now: datetime) -> Optional[dict]:
+    """끝난 최근 정규장 {date, close, move(%), src}."""
+    from app.modules.finance import news
+    sess = news._sessions(sym, market, n=2, fetch=True)
+    want = _expected_session(market, now)
+    if (not sess or sess[-1]["date"] < want) and _force_seen.get(sym) != (want, now.strftime("%Y-%m-%d %H") + str(now.minute // 30)):
+        _force_seen[sym] = (want, now.strftime("%Y-%m-%d %H") + str(now.minute // 30))
+        ensure_ohlc(sym, 1, force=True)   # 마감 직후라 일봉이 아직 안 왔을 수 있음 → 한 번 새로
+        sess = news._sessions(sym, market, n=2, fetch=False) or sess
+    if (not sess or sess[-1]["date"] < want) and market != "KR":
+        try:
+            from app.modules.finance import closes
+            ys = closes.yahoo_sessions(sym, 2, now)
+            if ys and (not sess or ys[-1]["date"] > sess[-1]["date"]):
+                return {**ys[-1], "src": "Yahoo"}
+        except Exception:   # noqa: BLE001
+            pass
+    return {**sess[-1], "src": "토스 일봉"} if sess else None
+
+
+def apply_price_basis(items: list[dict], now: Optional[datetime] = None) -> dict:
+    """장외 종목을 최근 정규장 종가로 바꾼다(items 를 고침). → summary.price_basis"""
+    now = now or collect._kst_now()
+    live, closed, missing, dates = [], [], [], {}
+    for it in items:
+        mk = "KR" if (it.get("market") == "KR" or it.get("currency") == "KRW") else "US"
+        if market_is_regular(mk, now):
+            it["price_basis"] = "live"
+            live.append(it["symbol"])
+            continue
+        s = None
+        try:
+            s = _last_regular_session(it["symbol"], mk, now)
+        except Exception:   # noqa: BLE001 — 일봉을 못 받으면 토스 값 그대로
+            s = None
+        if not s or not s.get("close") or not it.get("qty"):
+            it["price_basis"] = "live_fallback"
+            missing.append(it["symbol"])
+            continue
+        close = float(s["close"])
+        prev = close / (1 + s["move"] / 100)
+        qty, cost, old_v = it["qty"], it.get("cost"), it.get("value")
+        value = qty * close
+        it["last_toss"] = it.get("last")
+        it.update(last=round(close, 4), value=value, day_pl=qty * (close - prev), day_rate=round(s["move"], 2),
+                  price_basis="close", close_date=s["date"], close_src=s.get("src"))
+        if cost:
+            it["pl"] = value - cost
+            it["pl_rate"] = round((value / cost - 1) * 100, 2)
+        if it.get("pl_rate_after_cost") is not None and old_v:
+            it["pl_rate_after_cost"] = round(((1 + it["pl_rate_after_cost"] / 100) * value / old_v - 1) * 100, 2)
+        closed.append(it["symbol"])
+        dates[s["date"]] = dates.get(s["date"], 0) + 1
+    off = closed + missing   # 장외인 종목 (종가를 못 구한 것 포함 — 기준 판정은 시각으로)
+    mode = "close" if off and not live else ("live" if not off else "mixed")
+    return {"mode": mode, "at": now.strftime("%Y-%m-%d %H:%M"), "close_dates": dates,
+            "live": live, "closed": closed, "missing": missing}
+
+
+def _needed_mode(items: list[dict], now: Optional[datetime] = None) -> str:
+    now = now or collect._kst_now()
+    reg = [market_is_regular("KR" if (it.get("market") == "KR" or it.get("currency") == "KRW") else "US", now) for it in items]
+    return "live" if reg and all(reg) else ("close" if not any(reg) else "mixed")
+
+
 def refresh_holdings() -> dict:
     """토스증권에서 보유 종목을 받아 오늘 줄로 남긴다. 계좌 번호는 끝 4자리만 남긴다."""
     if not collect.toss_ready():
@@ -460,18 +566,25 @@ def refresh_holdings() -> dict:
             raise FinanceError("토스증권에 조회할 수 있는 주식 계좌가 없습니다.")
         overviews = [collect.fetch_toss_holdings(a["accountSeq"]) for a in accounts]
         fx, fx_src = _usdkrw()
-        items, summary = _finish(_toss_items(overviews), fx)
-        if len(overviews) == 1:   # 계좌 하나면 토스가 계산한 계좌 수익률(현재 환율로 원화 환산)을 그대로
+        raw = _toss_items(overviews)
+        raw_value_krw = sum(_krw(it.get("value"), it["currency"], fx) or 0 for it in raw)
+        basis = apply_price_basis(raw)   # v51 장외 종목은 최근 정규장 종가로
+        items, summary = _finish(raw, fx)
+        if len(overviews) == 1:   # 계좌 하나면 토스가 계산한 계좌 수익률(매수 당시 환율 기준 원화)을 쓴다
             ov = overviews[0]
             r = _f((ov.get("profitLoss") or {}).get("rate"))
             ra = _f((ov.get("profitLoss") or {}).get("rateAfterCost"))
             dr = _f((ov.get("dailyProfitLoss") or {}).get("rate"))
+            # 종가로 바꾼 만큼 평가가 달라졌으면 같은 비율로 옮긴다: 매입(살 때 환율) = 토스 평가 ÷ (1 + 토스 수익률) 은 그대로이므로
+            #   새 수익률 = (1 + 토스 수익률) × 새 평가 ÷ 토스 평가 − 1  (buy_fx_of 가 이 수익률로 살 때 환율을 거꾸로 구해도 같은 값)
+            k = summary["value_krw"] / raw_value_krw if raw_value_krw and basis["closed"] else 1.0
             if r is not None:
-                summary["pl_rate"] = round(r * 100, 2)
+                summary["pl_rate"] = round(((1 + r) * k - 1) * 100, 2)
             if ra is not None:
-                summary["pl_rate_after_cost"] = round(ra * 100, 2)
-            if dr is not None:
+                summary["pl_rate_after_cost"] = round(((1 + ra) * k - 1) * 100, 2)
+            if dr is not None and not basis["closed"]:   # 종가로 바꾼 종목이 있으면 오늘 수익률은 종목 합으로(_finish)
                 summary["day_rate"] = round(dr * 100, 2)
+        summary["price_basis"] = basis
         summary.update(fx_source=fx_src, accounts=[_mask(a.get("accountNo")) for a in accounts],
                        source_label="토스증권 계좌")
         _save_snapshot("toss", summary, items)
@@ -564,8 +677,12 @@ def portfolio(refresh: str = "auto") -> dict:
     err = None
     if toss and refresh != "no":
         stale = True
-        try:
-            stale = (datetime.now() - datetime.strptime(meta.get("at") or "", "%Y-%m-%d %H:%M:%S")).total_seconds() > 1800
+        last = latest_snapshot("toss") if toss else None
+        need = _needed_mode((last or {}).get("items") or [])
+        try:   # v51 정규장 중이면 5분, 장외면 30분 — 정규장이 열리거나 닫혀 기준이 바뀌었으면 바로 새로
+            age = (datetime.now() - datetime.strptime(meta.get("at") or "", "%Y-%m-%d %H:%M:%S")).total_seconds()
+            stale = age > (300 if need != "close" else 1800) \
+                or (((last or {}).get("summary") or {}).get("price_basis") or {}).get("mode") != need
         except ValueError:
             pass
         if refresh == "now" or stale:
