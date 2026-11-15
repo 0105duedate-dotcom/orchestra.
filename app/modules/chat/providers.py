@@ -228,6 +228,7 @@ def _stream(name: str, model: str, messages: list[dict], tools: Optional[list[di
             body[k] = v
     url = p["base_url"].rstrip("/") + "/chat/completions"
     text, finish, usage, gen_id = "", None, None, None
+    think = ""      # v51.2: 생각하는 모델이 따로 보내는 생각 글(reasoning_content · reasoning) — 빈 답 진단용
     calls: dict[int, dict] = {}
     reasoning: list = []
     stopped = False
@@ -274,6 +275,9 @@ def _stream(name: str, model: str, messages: list[dict], tools: Optional[list[di
                             raise ProviderError(friendly(e.get("code") if isinstance(e.get("code"), int) else None, str(e.get("message", e)), label),
                                                 None, data[:2000])
                         d = c.get("delta") or {}
+                        for tk in ("reasoning_content", "reasoning"):
+                            if isinstance(d.get(tk), str):
+                                think += d[tk]
                         piece = d.get("content")
                         if piece:
                             text += piece
@@ -305,7 +309,7 @@ def _stream(name: str, model: str, messages: list[dict], tools: Optional[list[di
         tool_calls.append({"id": c["id"] or f"call_{i}_{int(time.time())}", "type": "function",
                            "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}})
     return {"text": text, "tool_calls": tool_calls, "usage": usage, "finish": finish, "id": gen_id,
-            "reasoning_details": reasoning or None, "stopped": stopped}
+            "reasoning_details": reasoning or None, "stopped": stopped, "thinking": think}
 
 
 def get_json(name: str, path: str, auth: bool = True, timeout_s: float = 30.0) -> Any:

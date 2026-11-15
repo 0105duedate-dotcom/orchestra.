@@ -170,7 +170,7 @@ MAX_TRIES = 7       # 배차 순서에서 한 번에 시도할 모델 수
 
 
 def _text_llm_jev(prompt: str, *, max_tokens: int, published: Optional[str], use_gemini: bool, prefer: Optional[str],
-                  task: Optional[str]) -> tuple[Any, dict]:
+                  task: Optional[str], only: Optional[list] = None) -> tuple[Any, dict]:
     import time as _t
     from app.modules.chat import conductor as C
     from app.modules.youtube import store as S
@@ -181,6 +181,8 @@ def _text_llm_jev(prompt: str, *, max_tokens: int, published: Optional[str], use
     except Exception:   # noqa: BLE001
         held = False
     units = C.rank(task, "text", len(prompt), hint=prefer)
+    if only:   # 시험 창구: 이 모델들만 (배차 결정은 그대로)
+        units = [u for u in C.text_pool(task or "generic", len(prompt)) if u["id"] in only]
     if not use_gemini or (held and len(units) > 1):
         units = [u for u in units if u["channel"] != "gemini"] or units
     for u in units[:MAX_TRIES]:
@@ -351,9 +353,14 @@ def _try(name: str, mid: str, prompt: str, rule: str, max_tokens: int, errors: l
                     r = call(False)
                 else:
                     raise
-            body = FL._json_from(r.get("text") or "")
+            try:
+                body = FL._json_from(r.get("text") or "")
+            except ValueError:
+                body = None
             if not isinstance(body, dict) or not body:
-                raise ValueError("빈 답")
+                u = r.get("usage") or {}
+                raise ValueError(f"빈 답 — 끝난 이유 {r.get('finish')}, 글 {len(r.get('text') or '')}자, 생각 {len(r.get('thinking') or '')}자, "
+                                 f"쓴 토큰 {u.get('completion_tokens')}/{mt}, 앞부분 {(r.get('text') or '')[:60]!r}")
             u = r.get("usage") or {}
             return body, {"in": int(u.get("prompt_tokens") or 0), "out": int(u.get("completion_tokens") or 0), "model": f"{name}:{mid}"}
         except P.ProviderError as e:
@@ -363,7 +370,7 @@ def _try(name: str, mid: str, prompt: str, rule: str, max_tokens: int, errors: l
             raw = re.sub(r"\s+", " ", str(getattr(e, "raw", "") or ""))[:220]
             errors.append(f"{name}:{mid}: {e.status} {str(e)[:120]}" + (f" [원문 {raw}]" if raw else "") + ("#429" if e.status == 429 else ""))
         except ValueError as e:
-            errors.append(f"{name}:{mid}: JSON 이 아닌 답 ({str(e)[:60]})")
+            errors.append(f"{name}:{mid}: JSON 이 아닌 답 ({str(e)[:220]})")
         except Exception as e:   # noqa: BLE001
             errors.append(f"{name}:{mid}: {type(e).__name__} {str(e)[:120]}")
     return None

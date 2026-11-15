@@ -259,6 +259,7 @@ class ConductorTry(BaseModel):
     task: str = "generic"
     prompt: str = Field("오늘 날짜와 '배차 시험'이라는 말을 넣어 {\"ok\": true, \"note\": 한국어 한 문장} JSON 으로 답하세요.", max_length=20000)
     max_tokens: int = Field(800, ge=50, le=16000)
+    only: Optional[list[str]] = None     # v51.2 이 모델만 (예: ["nvidia:z-ai/glm-5.3-flash"])
 
 
 @router.post("/conductor/try")
@@ -270,7 +271,10 @@ def conductor_try(b: ConductorTry):
     t0 = _t.time()
     order = [u["id"] for u in conductor.rank(b.task, "text", len(b.prompt))][:8]
     try:
-        body, use = textllm.text_llm(b.prompt, max_tokens=b.max_tokens, task=b.task)
+        if b.only:
+            body, use = textllm._text_llm_jev(b.prompt, max_tokens=b.max_tokens, published=None, use_gemini=True, prefer=None, task=b.task, only=b.only)
+        else:
+            body, use = textllm.text_llm(b.prompt, max_tokens=b.max_tokens, task=b.task)
         return {"ok": True, "order": order, "use": use, "secs": round(_t.time() - t0, 1), "answer": body}
     except Exception as e:   # noqa: BLE001
         return {"ok": False, "order": order, "error": str(e)[:900], "secs": round(_t.time() - t0, 1)}
