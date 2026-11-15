@@ -126,3 +126,11 @@
        검색 실행은 설명 모델을 시작한 뒤에 끝냄(화면이 중간에 '끝'으로 보지 않게). 자료를 못 가져오면 예전처럼 Claude 가 db_preamble 의 'WebSearch 먼저' 표시와 함께 직접.
      막혀서 바꿔 물을 때(start_failover)도 search_block 을 같이 넘김. 병철이 [멈춤]을 누르면 설명으로 넘어가지 않음.
      화면: 한 차례에 실행이 둘(검색 정리 칸 · 설명 칸)로 나란히 보이고, 시작할 때 system 줄 '검색과 설명을 나눕니다'.
+- v50(2026-11-15 병철 '엔비디아 API 만 했고 … 클로드랑 똑같이 UI'): ① 화면을 claude.ai 모양으로(자세히는 docs/modules/ui.md v50). 요소 id 는 그대로라 chat.js 의 동작은 같음 —
+     바뀐 것: 보내기/멈추기 단추를 글자 대신 숨김·보임, 빈 대화 = cl-main.empty, 모델 칩은 입력 상자의 [모델 ▾] 펼침 안 목록(✓ 표시, 한 모델이면 고르면 닫힘),
+     답 아래 복사(data-copy), [새 대화]는 첫 말을 보낼 때 대화 생성, Enter 보내기, openMgr = 설정 창.
+  ② NVIDIA NIM 을 대화창 통로로(config ai_providers.json providers.nvidia, .env NVIDIA_API_KEY): 목록 /models(키 필요 — catalog_auth)에 도구 지원·가격이 없어
+     models._tools_guess 가 tools_match 정규식(kimi-k2·deepseek-v3·qwen3·gpt-oss·llama-3.3-70b 등, avoid 는 뺌)으로 도구 모델을 짐작, free=true 면 가격 0.
+     models.seed_provider: 키가 생기면 한 번만(ai_seeded.json 'ai_models:nvidia') seed 순서로 seed_n(4)개를 '내 모델'에. 이름표 = ai:<회사>/<모델>(OpenRouter 로 같은 모델을 쓰면 같은 이름표).
+     설정 창 '모델 찾기'에 통로 고르기(ch-cat-prov). 자동(Jev) 고르기 칸 표는 그대로(무료 칸은 OpenRouter ':free' — NVIDIA 는 병철이 직접 고를 때만).
+     엔진(ai_engine·providers.stream)은 통로를 가리지 않아 고치지 않음. 짐작이 틀린 모델은 도구를 부를 때 404/400 → 기존 막힘 처리(쉬게·다른 모델로).

@@ -10,11 +10,7 @@
   let timer = null, busyPoll = false, inited = false, sig = "", openGroups = new Set(), delArm = null, shown = false;
   let ov = null, mode = "one", selected = ["auto"], maxPar = 4;
   const mdCache = new Map();
-  const EXAMPLES = `<div class="chempty"><p><b>이렇게 쓸 수 있어요</b></p><ul>
-      <li>“기억 저장소에서 지난주 금융 노트만 요약해줘”</li>
-      <li><b>여럿 함께</b>를 누르고 “엔비디아와 AMD 의 관계를 판단 근거와 함께 정리해줘” — 모델마다 답이 나란히 나오고, 더 나은 답을 고를 수 있습니다</li>
-      <li>“레퍼런스 초고 화면에 글자 수 표시를 넣어줘” — 코드는 Claude 만 고치며, 고치기 전에 [허락]을 물어봅니다</li>
-      <li>“AMD 심층 분석해줘” — 오래 걸리는 조사는 Cowork 우편함으로 넘어가 한 시간 안에 답이 달립니다</li></ul></div>`;
+  const EXAMPLES = "";   // v50: 빈 대화는 Claude 화면처럼 가운데 인사 + 입력 칸 (#cl-hello · #cl-sugg)
 
   // 회사마다 색 (hue) — 다크/라이트는 CSS 가 밝기를 바꿈
   const HUE = { anthropic: 225, openai: 160, google: 210, "x-ai": 0, deepseek: 235, qwen: 265, moonshotai: 30, "z-ai": 195, mistralai: 20, meta: 205, "meta-llama": 205 };
@@ -106,8 +102,9 @@
     for (const m of ov?.models || []) {
       if (!m.enabled) continue;
       const ok = !!keyOK[m.provider];
-      out.push({ key: m.key, label: m.label, company: m.company || "", ok, price: m,
-                 title: ok ? `${m.model_id} · 100만 토큰당 ${price(m.price_in)} / ${price(m.price_out)}` : "OpenRouter 키가 아직 없습니다 — 모델 관리를 보세요" });
+      const via = m.provider === "openrouter" ? "" : ` · ${(ov?.providers || []).find(p => p.name === m.provider)?.label || m.provider}`;   // v50: NVIDIA 등 다른 통로
+      out.push({ key: m.key, label: m.label, company: (m.company || "") + via, ok, price: m,
+                 title: ok ? `${m.model_id} · 100만 토큰당 ${price(m.price_in)} / ${price(m.price_out)}` : `${m.provider} 키가 아직 없습니다 — 모델 관리를 보세요` });
     }
     return out;
   }
@@ -132,6 +129,8 @@
         <i class="dot"></i><span>${esc(m.label)}</span><small>${esc(m.company)}</small></button>`).join("")
       + (list.length === 1 ? `<span class="tiny chnokey">다른 회사 모델은 OpenRouter 키를 넣으면 여기 나타납니다 — <a href="#" data-openmgr>모델 관리</a></span>` : "");
     $("ch-model-wrap").hidden = !selected.includes(CLAUDE);
+    const ml = $("cl-mlabel");
+    if (ml) ml.textContent = selected.length > 1 ? `${selected.length}개 모델 함께` : selected[0] === CLAUDE && $("ch-model").value ? `Claude ${$("ch-model").selectedOptions[0]?.textContent || ""}` : labelOf(selected[0] || AUTO);
     $("ch-pickhint").textContent = selected.includes(AUTO) ? `자동(기본): Jev 가 부탁을 읽고 고릅니다 — ${routeTable()} · 노력 정도도. 칩을 직접 고르면 그 모델로`
       : mode === "many" ? `같은 질문에 ${selected.length}개 모델이 나란히 답합니다 (최대 ${maxPar})` : "고른 모델 하나가 답합니다";
   }
@@ -144,6 +143,7 @@
     $("ch-err").textContent = "";
     remember();
     drawPicker();
+    if (mode === "one") $("cl-mpick").open = false;
   }
 
   function remember() {
@@ -176,7 +176,7 @@
       const dots = parts.length > 1 || (parts[0] && parts[0] !== CLAUDE) ? `<span class="tdots">${parts.map(k => `<i style="--h:${hueOf(k)}" title="${esc(labelOf(k))}"></i>`).join("")}</span>` : "";
       return `<button type="button" class="chthread${t.id === cur ? " on" : ""}${t.archived ? " arch" : ""}" data-t="${t.id}">
         <span class="cht">${dots}${esc(t.title)}</span>
-        <span class="tiny">${esc((t.updated_at || "").slice(5, 16))}${t.run_state === "도는 중" ? " · <b>답하는 중</b>" : ""}${t.waiting ? ` · <b class="warn">허락 ${t.waiting}</b>` : ""}${t.mailbox ? ` · Cowork 대기 ${t.mailbox}` : ""}</span>
+        ${t.run_state === "도는 중" || t.waiting || t.mailbox ? `<span class="tiny">${[t.run_state === "도는 중" ? "<b>답하는 중</b>" : "", t.waiting ? `<b class="warn">허락 ${t.waiting}</b>` : "", t.mailbox ? `Cowork 대기 ${t.mailbox}` : ""].filter(Boolean).join(" · ")}</span>` : ""}
       </button>`;
     }).join("") : `<p class="tiny">아직 대화가 없습니다.</p>`;
   }
@@ -241,7 +241,8 @@
   }
 
   function drawEmpty() {
-    $("ch-title").textContent = "대화를 고르거나 새로 시작하세요";
+    $("ch-title").textContent = "새 대화";
+    setEmpty(true);
     $("ch-sub").textContent = "";
     for (const id of ["ch-rename", "ch-archive", "ch-delete", "ch-stop"]) $(id).hidden = true;
     $("ch-log").innerHTML = EXAMPLES;
@@ -249,8 +250,17 @@
     $("ch-approvals").innerHTML = "";
     auto = null; drawAuto();
     $("ch-run").textContent = "";
-    $("ch-send").disabled = false;
-    $("ch-send").textContent = "보내기";
+    $("ch-send").disabled = false; $("ch-send").hidden = false;
+  }
+
+  // v50: 빈 대화 = 가운데 인사 · 입력 칸 (Claude 첫 화면처럼)
+  function greet() {
+    const h = new Date().getHours();
+    return h < 5 ? "늦은 밤이에요, 병철님" : h < 12 ? "좋은 아침이에요, 병철님" : h < 18 ? "좋은 오후예요, 병철님" : "좋은 저녁이에요, 병철님";
+  }
+  function setEmpty(on) {
+    $("cl-main").classList.toggle("empty", on);
+    if (on) $("cl-greet").textContent = greet();
   }
 
   function nearBottom() {
@@ -302,7 +312,9 @@
       flush();
       if (m.role === "assistant") {
         if (!m.body && !m.meta?.streaming) continue;
-        parts.push(`<div class="chmsg ai${opts.col ? " col" : ""}"><div class="md">${mdc(m)}${m.meta?.streaming ? `<span class="caret">▍</span>` : ""}${m.meta?.cut ? ` <span class="tiny">(끊김)</span>` : ""}</div></div>`);
+        parts.push(`<div class="chmsg ai${opts.col ? " col" : ""}"><div class="md">${mdc(m)}${m.meta?.streaming ? `<span class="caret">▍</span>` : ""}${m.meta?.cut ? ` <span class="tiny">(끊김)</span>` : ""}</div>`
+          + (m.meta?.streaming || !m.body ? "" : `<div class="clacts"><button type="button" class="clact" data-copy="${m.id}" title="복사" aria-label="복사"><svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><rect x="7" y="7" width="9.5" height="9.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M13 4.5H5.5A1.5 1.5 0 0 0 4 6v7.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button></div>`)
+          + `</div>`);
       } else if (m.role === "error") parts.push(`<div class="chmsg err"><b>안 됐습니다</b><div class="md">${mdc(m)}</div></div>`);
       else if (m.role === "cowork") {
         const src = m.meta?.sources || [];
@@ -316,7 +328,7 @@
     return parts.join("");
   }
 
-  function thinking() { return `<div class="chmsg ai thinking"><span class="dots"><i></i><i></i><i></i></span> <span class="tiny">생각하는 중</span></div>`; }
+  function thinking() { return `<div class="chmsg ai thinking"><span class="clspark live" aria-hidden="true"></span> <span class="tiny">생각하는 중</span></div>`; }
 
   function columns(turn, rs, by) {
     const picked = picks[turn];
@@ -347,8 +359,9 @@
     if (document.activeElement !== $("ch-model")) $("ch-model").value = thread.model || "";
     const b = busy();
     $("ch-stop").hidden = !b;
+    $("ch-send").hidden = b;
     $("ch-send").disabled = b;
-    $("ch-send").textContent = b ? "답하는 중…" : "보내기";
+    setEmpty(!msgs.length && !b);
     const allRuns = [...runs.values()];
     const live = allRuns.filter(r => active.includes(r.id));
     if (b) $("ch-run").textContent = `답하는 중 · ${live.map(r => `${r.label || labelOf(runKey(r))} ${secs(r)}초`).join(", ")}`;
@@ -499,6 +512,9 @@
     const u = ov.usage || { total_usd: 0, limit_usd: 10, by_model: [] };
     const keys = ov.providers || [];
     const has = keys.some(p => p.has_key);
+    const ps = $("ch-cat-prov"), pv = ps.value;   // v50: 모델 찾기 통로 (키 있는 것)
+    ps.innerHTML = keys.filter(p => p.has_key).map(p => `<option value="${esc(p.name)}">${esc(p.label)}</option>`).join("") || `<option value="openrouter">OpenRouter</option>`;
+    if ([...ps.options].some(o => o.value === pv)) ps.value = pv;
     $("ch-mgr-sum").textContent = has ? `이번 달 ${money(u.total_usd)} / 한도 ${money(u.limit_usd)} · 내 모델 ${(ov.models || []).filter(m => m.enabled).length}개`
       : "OpenRouter 키를 넣으면 다른 회사 모델을 쓸 수 있습니다";
     $("ch-mgr-keys").innerHTML = keys.map(p => {
@@ -507,7 +523,7 @@
         : p.has_key ? [k.limit != null ? `키 한도 ${money(k.limit)} 중 남은 것 ${money(k.limit_remaining)}${k.limit_reset ? ` (${esc(k.limit_reset)}마다 새로)` : ""}` : "키 한도 없음",
                        k.usage != null ? `지금까지 ${money(k.usage, 3)}` : "", k.usage_monthly != null ? `이번 달 ${money(k.usage_monthly, 3)}` : ""].filter(Boolean).join(" · ") : "";
       return `<div class="row"><b>${esc(p.label)}</b> ${p.has_key ? `<span class="badge ok">키 있음</span>` : `<span class="badge s-후보">키 없음</span>`}
-        <span class="tiny">${p.has_key ? bal : `.env 에 <code>${esc(p.key_env)}=…</code> 를 넣고 서버를 다시 켜세요 — 방법: C:\\orchestra\\config\\OpenRouter_설정방법.txt`}</span></div>`;
+        <span class="tiny">${p.has_key ? bal : `.env 에 <code>${esc(p.key_env)}=…</code> 를 넣고 서버를 다시 켜세요 — 방법: C:\\orchestra\\config\\${p.name === "openrouter" ? "OpenRouter_설정방법.txt" : "무료_LLM_설정방법.txt"}`}</span></div>`;
     }).join("");
     const pct = Math.min(100, (u.total_usd / (u.limit_usd || 1)) * 100);
     $("ch-mgr-usage").innerHTML = `<div class="chusage"><span class="tiny">${esc(u.month)} 다른 모델 비용 ${money(u.total_usd, 4)} / 한도 ${money(u.limit_usd)}
@@ -528,12 +544,13 @@
   }
 
   async function loadCatalog(refresh = false) {
-    const q = $("ch-cat-q").value.trim(), co = $("ch-cat-co").value;
+    const q = $("ch-cat-q").value.trim(), co = $("ch-cat-co").value, prov = $("ch-cat-prov").value || "openrouter";
     $("ch-cat").innerHTML = `<p class="tiny">${refresh ? "OpenRouter 에서 받는 중…" : "찾는 중…"}</p>`;
     let d;
-    try { d = await api(`/models/catalog?q=${encodeURIComponent(q)}&company=${encodeURIComponent(co)}&limit=80${refresh ? "&refresh=true" : ""}`); }
+    try { d = await api(`/models/catalog?provider=${encodeURIComponent(prov)}&q=${encodeURIComponent(q)}&company=${encodeURIComponent(co)}&limit=80${refresh ? "&refresh=true" : ""}`); }
     catch (e) { $("ch-cat").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
     const sel = $("ch-cat-co");
+    if (sel.dataset.prov !== prov) { sel.innerHTML = `<option value="">모든 회사</option>`; sel.dataset.prov = prov; }
     if (sel.options.length <= 1 && d.vendors?.length) sel.innerHTML = `<option value="">모든 회사</option>` + d.vendors.map(v => `<option value="${esc(v.vendor)}">${esc(v.company || v.vendor)}</option>`).join("");
     if (co) sel.value = co;
     const when = d.fetched_at ? new Date(d.fetched_at * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : null;
@@ -556,10 +573,52 @@
     } catch (e) { $("ch-writes").innerHTML = `<p class="error">${esc(e.message)}</p>`; }
   }
 
-  async function openMgr() {
+  async function openMgr() {   // v50: 설정 창(dialog) 안의 모델 관리
+    $("cl-mpick").open = false;
+    const dlg = $("cl-settings");
+    if (!dlg.open) dlg.showModal();
     const d = $("ch-mgr");
-    d.open = true;
-    d.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (d.open) { loadModels(); loadCatalog(); loadWrites(); } else d.open = true;
+  }
+
+  // v50: Claude 화면 조각 — 사이드바 접기, 펼침 메뉴 닫기, 설정 창, 제안, 복사, 실제 머리 높이
+  function initShell() {
+    const SIDE_KEY = "orchestra-chat-side";
+    const setSide = (open) => {
+      $("cl-app").classList.toggle("noside", !open);
+      $("cl-expand").hidden = open;
+      try { localStorage.setItem(SIDE_KEY, open ? "1" : "0"); } catch (e) { /* 무시 */ }
+    };
+    let sideOpen = true;
+    try { sideOpen = localStorage.getItem(SIDE_KEY) !== "0"; } catch (e) { /* 무시 */ }
+    if (matchMedia("(max-width: 820px)").matches) sideOpen = false;
+    setSide(sideOpen);
+    $("cl-collapse").addEventListener("click", () => setSide(false));
+    $("cl-expand").addEventListener("click", () => setSide(true));
+    document.addEventListener("click", (e) => {
+      for (const d of document.querySelectorAll("#tab-dashboard details.clmenu[open]")) if (!d.contains(e.target)) d.open = false;
+    });
+    for (const d of document.querySelectorAll("#tab-dashboard details.clmenu")) d.addEventListener("toggle", () => {
+      if (d.open) for (const o of document.querySelectorAll("#tab-dashboard details.clmenu[open]")) if (o !== d) o.open = false;
+    });
+    $("cl-tmenu").addEventListener("click", (e) => { if (e.target.closest(".clitem") && e.target.id !== "ch-delete") $("cl-tmenu").open = false; });
+    $("cl-settings-open").addEventListener("click", () => { $("cl-settings").showModal(); loadStatus(); });
+    $("cl-settings-close").addEventListener("click", () => $("cl-settings").close());
+    $("cl-settings").addEventListener("click", (e) => { if (e.target === $("cl-settings")) $("cl-settings").close(); });
+    $("cl-sugg").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-sugg]"); if (!b) return;
+      const t = $("ch-input"); t.value = b.dataset.sugg; t.focus(); t.dispatchEvent(new Event("input"));
+    });
+    $("ch-model").addEventListener("change", drawPicker);
+    const fit = () => { const h = document.querySelector("header")?.offsetHeight || 96; $("cl-app").style.setProperty("--hdr", h + "px"); };
+    fit(); addEventListener("resize", fit);
+  }
+  async function copyMsg(id, btn) {
+    const m = byId.get(id); if (!m) return;
+    try { await navigator.clipboard.writeText(m.body); } catch (e) {
+      const t = document.createElement("textarea"); t.value = m.body; document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove();
+    }
+    btn.classList.add("done"); setTimeout(() => btn.classList.remove("done"), 1400);
   }
 
   // ---------------------------------------------------------------- 업데이트 적용
@@ -587,17 +646,26 @@
   // ---------------------------------------------------------------- 연결
   function init() {
     inited = true;
+    initShell();
     // v21 보완: 브라우저에 기억한 예전 고르기는 쓰지 않음 — 따로 고르지 않으면 늘 자동(Jev), 고른 모델은 대화마다 기억(participants)
-    $("ch-new").addEventListener("click", async () => {
+    $("ch-new").addEventListener("click", () => {   // v50: Claude 처럼 첫 말을 보낼 때 대화가 생김 (빈 대화가 쌓이지 않게)
       $("ch-model").value = "";
-      try { const t = await api("/threads", { method: "POST", body: {} }); await openThread(t.id); }
-      catch (e) { $("ch-err").textContent = e.message; }
+      cur = null; msgs = []; byId = new Map(); runs = new Map(); active = []; thread = null; sig = "";
+      try { localStorage.removeItem(LAST_KEY); } catch (e) { /* 무시 */ }
+      drawEmpty(); loadThreads();
+      if (matchMedia("(max-width: 820px)").matches) $("cl-app").classList.add("noside");
+      $("ch-input").focus();
     });
-    $("ch-threads").addEventListener("click", (e) => { const b = e.target.closest("[data-t]"); if (b) openThread(+b.dataset.t); });
+    $("ch-threads").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-t]"); if (!b) return;
+      openThread(+b.dataset.t);
+      if (matchMedia("(max-width: 820px)").matches) { $("cl-app").classList.add("noside"); $("cl-expand").hidden = false; }
+    });
     $("ch-archived").addEventListener("change", loadThreads);
     $("ch-send").addEventListener("click", send);
-    $("ch-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
-    const grow = () => { const t = $("ch-input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight + 2, 260) + "px"; };
+    // v50: Claude 처럼 Enter = 보내기, Shift+Enter = 줄바꿈 (한글 조합 중 Enter 는 글자 확정이라 보내지 않음)
+    $("ch-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); if (!busy()) send(); } });
+    const grow = () => { const t = $("ch-input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight + 2, 320) + "px"; };
     $("ch-input").addEventListener("input", grow);   // 쓰는 만큼 늘어남 (Claude 입력 칸처럼, 최대 260px)
     $("ch-stop").addEventListener("click", async () => { try { await api(`/threads/${cur}/stop`, { method: "POST" }); } catch (e) { $("ch-err").textContent = e.message; } poll(); });
     $("ch-model").addEventListener("change", async () => {
@@ -618,6 +686,7 @@
     $("ch-cat-go").addEventListener("click", () => loadCatalog());
     $("ch-cat-q").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); loadCatalog(); } });
     $("ch-cat-co").addEventListener("change", () => loadCatalog());
+    $("ch-cat-prov").addEventListener("change", () => { $("ch-cat-co").value = ""; loadCatalog(); });
     $("ch-cat-refresh").addEventListener("click", () => loadCatalog(true));
     $("ch-cat").addEventListener("click", async (e) => {
       const a = e.target.closest("[data-add]"); if (!a) return;
@@ -661,6 +730,7 @@
       const n = e.target.closest("[data-deny]"); if (n) decide(+n.dataset.deny, false);
     });
     $("ch-log").addEventListener("click", async (e) => {
+      const cp = e.target.closest("[data-copy]"); if (cp) { copyMsg(+cp.dataset.copy, cp); return; }
       const p = e.target.closest("[data-pick]"); if (p) { pickRun(+p.dataset.turn, +p.dataset.pick); return; }
       const s = e.target.closest("[data-stoprun]");
       if (s) { try { await api(`/runs/${s.dataset.stoprun}/stop`, { method: "POST" }); } catch (err) { $("ch-err").textContent = err.message; } poll(); }

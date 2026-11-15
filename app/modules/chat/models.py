@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import re
 import os
 import time
 from datetime import date
@@ -79,10 +80,27 @@ def _per_m(v) -> Optional[float]:
     return round(x * 1_000_000, 4) if x >= 0 else None
 
 
+def _tools_guess(mid: str, cfg: dict) -> Optional[bool]:
+    """v50: 목록에 도구 지원 표시가 없는 통로(NVIDIA NIM)는 이름으로 짐작 — config tools_match(정규식)에 맞고 avoid 에 안 걸리면 True."""
+    pats = cfg.get("tools_match")
+    if not pats:
+        return None
+    low = mid.lower()
+    if any(w in low for w in cfg.get("avoid") or []):
+        return False
+    return any(re.search(x, low) for x in pats)
+
+
 def _simplify(m: dict, prov: str) -> dict:
     mid = m.get("id", "")
     pr = m.get("pricing") or {}
     params = m.get("supported_parameters") or []
+    cfg = P.providers().get(prov) or {}
+    guess = _tools_guess(mid, cfg)
+    if guess is not None:
+        params = ["tools"] if guess else []
+    if cfg.get("free") and not pr:
+        pr = {"prompt": "0", "completion": "0"}
     name = (m.get("name") or "").strip()
     if ": " in name:              # 'OpenAI: GPT-6.1 Sol' → 'GPT-6.1 Sol' (회사는 따로 보여 줌)
         name = name.split(": ", 1)[1]
@@ -112,7 +130,7 @@ def catalog(prov: str = "openrouter", refresh: bool = False) -> dict:
         p = P.get(prov)
         if p.get("catalog"):
             try:
-                raw = P.get_json(prov, p["catalog"], auth=False)
+                raw = P.get_json(prov, p["catalog"], auth=bool(p.get("catalog_auth")))
                 items = [_simplify(m, prov) for m in (raw.get("data") or []) if m.get("id")]
                 cached = {"provider": prov, "fetched_at": time.time(), "models": items}
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -358,6 +376,34 @@ def seed_defaults(prov: str = "openrouter", force: bool = False) -> list[str]:
     return added
 
 
+def seed_provider(prov: str, force: bool = False) -> list[str]:
+    """v50: 통로마다 따로 처음 한 번 — config 의 seed(정규식 순서)에 맞는 도구 모델을 seed_n 개 '내 모델'에 넣음 (NVIDIA NIM).
+    한 번 넣으면 다시 넣지 않음(data/ai_seeded.json 'ai_models:<통로>'). 병철이 빼도 다시 들어오지 않는다."""
+    p = P.providers().get(prov) or {}
+    pats, flag = p.get("seed") or [], f"ai_models:{prov}"
+    if not pats or not P.has_key(prov) or (seeded(flag) and not force):
+        return []
+    cat = [m for m in catalog(prov).get("models", []) if m["tools"]]
+    if not cat:
+        return []   # 목록을 아직 못 받음 — 다음에 다시
+    mark_seeded(flag)
+    added, used = [], set()
+    for pat in pats:
+        if len(added) >= int(p.get("seed_n") or 4):
+            break
+        cands = [m for m in cat if re.search(pat, m["model_id"].lower()) and m["key"] not in used and not unusable(m["model_id"])]
+        if not cands:
+            continue
+        cands.sort(key=lambda m: (-len(re.findall(r"\d+", m["model_id"])), m["model_id"]), reverse=False)
+        cands.sort(key=lambda m: [int(x) for x in re.findall(r"\d+", m["model_id"])][:3], reverse=True)   # 숫자(판)가 큰 것부터
+        try:
+            add_model(cands[0]["key"])
+            added.append(cands[0]["key"]); used.add(cands[0]["key"])
+        except (ModelError, P.ProviderError):
+            pass
+    return added
+
+
 # ---------------------------------------------------------------- 비용
 
 def monthly_limit() -> float:
@@ -454,6 +500,10 @@ def overview() -> dict:
             if x["has_key"]:
                 try:
                     seed_defaults(x["name"])
+                except Exception:
+                    pass
+                try:
+                    seed_provider(x["name"])
                 except Exception:
                     pass
     return {"providers": provs, "models": my_models(include_off=True), "usage": month_cost()}

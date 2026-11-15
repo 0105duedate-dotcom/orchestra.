@@ -1,6 +1,6 @@
 {
   "_설명": [
-    "대화창에서 쓸 다른 회사 모델의 '통로'. 지금은 OpenRouter 하나(키 하나로 여러 회사 모델).",
+    "대화창에서 쓸 다른 회사 모델의 '통로'. OpenRouter(키 하나로 여러 회사 모델) + NVIDIA NIM(무료, v50).",
     "통로를 더하려면 providers 에 한 칸을 더한다: base_url(OpenAI 호환 /chat/completions 주소), key_env(.env 의 키 이름), label.",
     "  예) 회사 키를 따로 쓰고 싶으면 아래 _예시_ 칸의 이름에서 '_예시_' 를 지우고 .env 에 그 키를 넣은 뒤 서버를 다시 켠다.",
     "키 값은 절대 여기 적지 않는다 — .env 에만.",
@@ -17,30 +17,111 @@
       "catalog": "/models",
       "key_info": "/key",
       "decisions_url": "https://openrouter.ai/api/alpha/decisions",
-      "headers": {"HTTP-Referer": "http://127.0.0.1:8000/", "X-Title": "orchestra"},
-      "body": {"provider": {"data_collection": "deny", "require_parameters": true}, "usage": {"include": true}},
+      "headers": {
+        "HTTP-Referer": "http://127.0.0.1:8000/",
+        "X-Title": "orchestra"
+      },
+      "body": {
+        "provider": {
+          "data_collection": "deny",
+          "require_parameters": true
+        },
+        "usage": {
+          "include": true
+        }
+      },
       "max_tokens": 8000
+    },
+    "nvidia": {
+      "label": "NVIDIA NIM (무료)",
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "key_env": "NVIDIA_API_KEY",
+      "vendor": "nvidia",
+      "catalog": "/models",
+      "catalog_auth": true,
+      "free": true,
+      "tools_match": [
+        "kimi-k2",
+        "deepseek-v3",
+        "deepseek-r1",
+        "qwen3",
+        "gpt-oss",
+        "llama-3\\.3-70b",
+        "llama-4",
+        "mistral-large",
+        "mistral-medium",
+        "mistral-small-3",
+        "glm-4",
+        "minimax-m",
+        "nemotron.*(super|ultra)"
+      ],
+      "avoid": [
+        "embed",
+        "guard",
+        "rerank",
+        "vision",
+        "-vl",
+        "ocr",
+        "tts",
+        "asr",
+        "whisper",
+        "coder",
+        "safety",
+        "retriev",
+        "parakeet",
+        "image",
+        "video",
+        "reward",
+        "nv-"
+      ],
+      "seed": [
+        "kimi-k2",
+        "deepseek-v3",
+        "qwen3",
+        "gpt-oss-120b",
+        "llama-3\\.3-70b"
+      ],
+      "seed_n": 4,
+      "body": {
+        "stream_options": {
+          "include_usage": true
+        }
+      },
+      "max_tokens": 4096,
+      "_메모": "v50(2026-11-15): AI 대화창에도 NVIDIA 무료 모델. 목록(/models)에 도구 지원·가격이 없어 tools_match(이름 정규식)에 맞는 것만 도구 모델로 보고 가격은 0. 키가 처음 생기면 seed 순서로 seed_n 개를 '내 모델'에 넣음(한 번만). 한도는 계정 전체 분당 40번쯤."
     },
     "_예시_openai": {
       "label": "OpenAI (직접)",
       "base_url": "https://api.openai.com/v1",
       "key_env": "OPENAI_API_KEY",
       "vendor": "openai",
-      "body": {"stream_options": {"include_usage": true}}
+      "body": {
+        "stream_options": {
+          "include_usage": true
+        }
+      }
     },
     "_예시_xai": {
       "label": "xAI (직접)",
       "base_url": "https://api.x.ai/v1",
       "key_env": "XAI_API_KEY",
       "vendor": "x-ai",
-      "body": {"stream_options": {"include_usage": true}}
+      "body": {
+        "stream_options": {
+          "include_usage": true
+        }
+      }
     },
     "_예시_deepseek": {
       "label": "DeepSeek (직접)",
       "base_url": "https://api.deepseek.com/v1",
       "key_env": "DEEPSEEK_API_KEY",
       "vendor": "deepseek",
-      "body": {"stream_options": {"include_usage": true}}
+      "body": {
+        "stream_options": {
+          "include_usage": true
+        }
+      }
     }
   },
   "free_channels": {
@@ -57,9 +138,32 @@
       "key_env": "GEMINI_API_KEY",
       "vendor": "google",
       "signup": "https://aistudio.google.com/apikey",
-      "prefer": ["^gemini-[0-9.]+-flash$", "^gemini-[0-9.]+-flash-latest$", "^gemini-flash-latest$", "^gemma-[0-9.]+"],
-      "avoid": ["lite", "image", "tts", "live", "audio", "embedding", "preview", "exp", "thinking", "aqa", "veo", "imagen", "native"],
-      "budget": {"source_chars": 9000, "style_chars": 7000, "max_tokens": 8000},
+      "prefer": [
+        "^gemini-[0-9.]+-flash$",
+        "^gemini-[0-9.]+-flash-latest$",
+        "^gemini-flash-latest$",
+        "^gemma-[0-9.]+"
+      ],
+      "avoid": [
+        "lite",
+        "image",
+        "tts",
+        "live",
+        "audio",
+        "embedding",
+        "preview",
+        "exp",
+        "thinking",
+        "aqa",
+        "veo",
+        "imagen",
+        "native"
+      ],
+      "budget": {
+        "source_chars": 9000,
+        "style_chars": 7000,
+        "max_tokens": 8000
+      },
       "classify": true
     },
     "mistral": {
@@ -68,9 +172,26 @@
       "key_env": "MISTRAL_API_KEY",
       "vendor": "mistralai",
       "signup": "https://console.mistral.ai/api-keys",
-      "prefer": ["^mistral-large-latest$", "^mistral-medium-latest$", "^mistral-small-latest$"],
-      "avoid": ["embed", "moderation", "ocr", "codestral", "devstral", "pixtral", "voxtral", "saba"],
-      "budget": {"source_chars": 8000, "style_chars": 6000, "max_tokens": 6000},
+      "prefer": [
+        "^mistral-large-latest$",
+        "^mistral-medium-latest$",
+        "^mistral-small-latest$"
+      ],
+      "avoid": [
+        "embed",
+        "moderation",
+        "ocr",
+        "codestral",
+        "devstral",
+        "pixtral",
+        "voxtral",
+        "saba"
+      ],
+      "budget": {
+        "source_chars": 8000,
+        "style_chars": 6000,
+        "max_tokens": 6000
+      },
       "classify": true
     },
     "groq": {
@@ -79,24 +200,143 @@
       "key_env": "GROQ_API_KEY",
       "vendor": "groq",
       "signup": "https://console.groq.com/keys",
-      "prefer": ["^groq/compound$", "gpt-oss-120b", "qwen", "llama-3.3-70b"],
-      "avoid": ["whisper", "guard", "tts", "playai", "orpheus", "safeguard", "mini", "prompt"],
-      "budget": {"source_chars": 4000, "style_chars": 3500, "max_tokens": 5000},
-      "body": {"stream_options": {"include_usage": true}},
+      "prefer": [
+        "^groq/compound$",
+        "gpt-oss-120b",
+        "qwen",
+        "llama-3.3-70b"
+      ],
+      "avoid": [
+        "whisper",
+        "guard",
+        "tts",
+        "playai",
+        "orpheus",
+        "safeguard",
+        "mini",
+        "prompt"
+      ],
+      "budget": {
+        "source_chars": 4000,
+        "style_chars": 3500,
+        "max_tokens": 5000
+      },
+      "body": {
+        "stream_options": {
+          "include_usage": true
+        }
+      },
       "classify": false,
       "_메모": "Groq 무료는 모델마다 '분당 토큰'이 작다(gpt-oss-120b 8천). 긴 초고는 분당 7만인 groq/compound 를 먼저 쓴다."
     },
-    "nvidia": {"label": "NVIDIA NIM (무료, 분당 40번쯤)", "base_url": "https://integrate.api.nvidia.com/v1", "key_env": "NVIDIA_API_KEY", "vendor": "nvidia", "signup": "https://build.nvidia.com", "prefer": ["deepseek-v[0-9.]+(?!.*flash)", "deepseek", "kimi", "qwen3", "glm", "nemotron.*ultra", "gpt-oss-120b", "llama-3.3-70b"], "avoid": ["embed", "guard", "rerank", "vision", "vl", "ocr", "tts", "asr", "whisper", "coder", "code", "safety", "nv-", "retriev", "parakeet", "image", "video"], "budget": {"source_chars": 8000, "style_chars": 6000, "max_tokens": 6000}, "classify": false, "_메모": "v49(2026-11-15): 카드 없이 NVIDIA 개발자 계정(휴대폰 인증)으로 키(nvapi-…). 한도는 계정 전체 분당 40번쯤이고 하루 한도는 따로 없다고 알려짐 — 실제 값은 build.nvidia.com 계정 화면에서 확인. 모델 이름은 자주 바뀌므로 prefer 가 안 맞으면 고친다."},
-    "cerebras": {"label": "Cerebras (무료, 하루 100만 토큰)", "base_url": "https://api.cerebras.ai/v1", "key_env": "CEREBRAS_API_KEY", "vendor": "cerebras", "signup": "https://cloud.cerebras.ai", "prefer": ["gpt-oss-120b", "qwen", "llama-3.3-70b", "llama"], "avoid": ["guard", "embed"], "budget": {"source_chars": 6000, "style_chars": 5000, "max_tokens": 6000}, "classify": false, "_메모": "v49: 2026-11 의 안내 글들은 카드 없이 하루 100만 토큰이라고 함(아래 _예시_ 의 2026-09 메모와 다름) — 가입해 보고 카드를 요구하면 쓰지 않는다."},
-    "cohere": {"label": "Cohere (체험 키, 한 달 1,000번)", "base_url": "https://api.cohere.ai/compatibility/v1", "key_env": "COHERE_API_KEY", "vendor": "cohere", "signup": "https://dashboard.cohere.com/api-keys", "prefer": ["command-a", "command-r-plus", "command-r"], "avoid": ["embed", "rerank", "vision", "translate"], "budget": {"source_chars": 8000, "style_chars": 6000, "max_tokens": 4000}, "classify": false, "_메모": "v49: 체험 키는 한 달 1,000번·분당 20번. OpenAI 호환 주소(/compatibility/v1)."},
+    "nvidia": {
+      "label": "NVIDIA NIM (무료, 분당 40번쯤)",
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "key_env": "NVIDIA_API_KEY",
+      "vendor": "nvidia",
+      "signup": "https://build.nvidia.com",
+      "prefer": [
+        "deepseek-v[0-9.]+(?!.*flash)",
+        "deepseek",
+        "kimi",
+        "qwen3",
+        "glm",
+        "nemotron.*ultra",
+        "gpt-oss-120b",
+        "llama-3.3-70b"
+      ],
+      "avoid": [
+        "embed",
+        "guard",
+        "rerank",
+        "vision",
+        "vl",
+        "ocr",
+        "tts",
+        "asr",
+        "whisper",
+        "coder",
+        "code",
+        "safety",
+        "nv-",
+        "retriev",
+        "parakeet",
+        "image",
+        "video"
+      ],
+      "budget": {
+        "source_chars": 8000,
+        "style_chars": 6000,
+        "max_tokens": 6000
+      },
+      "classify": false,
+      "_메모": "v49(2026-11-15): 카드 없이 NVIDIA 개발자 계정(휴대폰 인증)으로 키(nvapi-…). 한도는 계정 전체 분당 40번쯤이고 하루 한도는 따로 없다고 알려짐 — 실제 값은 build.nvidia.com 계정 화면에서 확인. 모델 이름은 자주 바뀌므로 prefer 가 안 맞으면 고친다."
+    },
+    "cerebras": {
+      "label": "Cerebras (무료, 하루 100만 토큰)",
+      "base_url": "https://api.cerebras.ai/v1",
+      "key_env": "CEREBRAS_API_KEY",
+      "vendor": "cerebras",
+      "signup": "https://cloud.cerebras.ai",
+      "prefer": [
+        "gpt-oss-120b",
+        "qwen",
+        "llama-3.3-70b",
+        "llama"
+      ],
+      "avoid": [
+        "guard",
+        "embed"
+      ],
+      "budget": {
+        "source_chars": 6000,
+        "style_chars": 5000,
+        "max_tokens": 6000
+      },
+      "classify": false,
+      "_메모": "v49: 2026-11 의 안내 글들은 카드 없이 하루 100만 토큰이라고 함(아래 _예시_ 의 2026-09 메모와 다름) — 가입해 보고 카드를 요구하면 쓰지 않는다."
+    },
+    "cohere": {
+      "label": "Cohere (체험 키, 한 달 1,000번)",
+      "base_url": "https://api.cohere.ai/compatibility/v1",
+      "key_env": "COHERE_API_KEY",
+      "vendor": "cohere",
+      "signup": "https://dashboard.cohere.com/api-keys",
+      "prefer": [
+        "command-a",
+        "command-r-plus",
+        "command-r"
+      ],
+      "avoid": [
+        "embed",
+        "rerank",
+        "vision",
+        "translate"
+      ],
+      "budget": {
+        "source_chars": 8000,
+        "style_chars": 6000,
+        "max_tokens": 4000
+      },
+      "classify": false,
+      "_메모": "v49: 체험 키는 한 달 1,000번·분당 20번. OpenAI 호환 주소(/compatibility/v1)."
+    },
     "_예시_cerebras": {
       "label": "Cerebras",
       "base_url": "https://api.cerebras.ai/v1",
       "key_env": "CEREBRAS_API_KEY",
       "vendor": "cerebras",
       "signup": "https://cloud.cerebras.ai",
-      "prefer": ["qwen", "gpt-oss", "llama"],
-      "budget": {"source_chars": 6000, "style_chars": 5000, "max_tokens": 6000},
+      "prefer": [
+        "qwen",
+        "gpt-oss",
+        "llama"
+      ],
+      "budget": {
+        "source_chars": 6000,
+        "style_chars": 5000,
+        "max_tokens": 6000
+      },
       "_메모": "2026-09부터 결제 수단을 넣어야 30일짜리 5달러 체험 크레딧이 나옴 — 완전 무료가 아니라 꺼 둠. 쓰려면 이름에서 '_예시_'를 지운다."
     },
     "ollama": {
@@ -106,16 +346,39 @@
       "host_env": "OLLAMA_HOST",
       "vendor": "ollama",
       "signup": "https://ollama.com/download",
-      "prefer": ["exaone", "qwen3", "qwen2.5", "gemma3", "gemma", "llama3"],
-      "avoid": ["embed", "bge", "vision", "-vl", "coder", "guard", "minilm"],
+      "prefer": [
+        "exaone",
+        "qwen3",
+        "qwen2.5",
+        "gemma3",
+        "gemma",
+        "llama3"
+      ],
+      "avoid": [
+        "embed",
+        "bge",
+        "vision",
+        "-vl",
+        "coder",
+        "guard",
+        "minilm"
+      ],
       "num_ctx": 16384,
       "think": false,
       "timeout_s": 1800,
-      "budget": {"source_chars": 5000, "style_chars": 4000, "max_tokens": 4500},
+      "budget": {
+        "source_chars": 5000,
+        "style_chars": 4000,
+        "max_tokens": 4500
+      },
       "classify": true
     }
   },
-  "free_classifier_order": ["gemini", "mistral", "ollama"],
+  "free_classifier_order": [
+    "gemini",
+    "mistral",
+    "ollama"
+  ],
   "jev_direct": {
     "_설명": "Jev 를 OpenRouter 없이 TypeSafe 에서 바로 부르기. .env 에 TYPESAFE_API_KEY 가 있으면 이쪽을 먼저 쓴다(가입 때 5달러 크레딧 ≈ 1억 2천만 토큰). 없으면 OpenRouter, 둘 다 없으면 무료 LLM 이 대신 분류.",
     "label": "TypeSafe (Jev 직접)",
@@ -125,24 +388,65 @@
     "price_in_per_m": 0.042,
     "signup": "https://console.typesafe.ai"
   },
-  "featured": ["openai", "google", "x-ai", "deepseek", "qwen", "moonshotai", "z-ai", "mistralai", "meta-llama"],
+  "featured": [
+    "openai",
+    "google",
+    "x-ai",
+    "deepseek",
+    "qwen",
+    "moonshotai",
+    "z-ai",
+    "mistralai",
+    "meta-llama"
+  ],
   "monthly_limit_usd_default": 10,
   "router": {
     "_설명": "AI 대화의 '자동'(병철이 따로 고르지 않으면 기본). Jev 가 부탁마다 levels 의 몇 번째 칸인지(jev 문장이 Jev 가 읽는 칸 설명), efforts 의 몇 번째 노력인지 매기고, 글 안에서 특정 모델을 콕 집었는지도 본다. 칸을 늘리려면 levels 에 한 줄 더 — 쉬운 칸부터 어려운 칸 순서. target: free(도구 쓰는 무료 모델 자동) · openrouter:회사/모델:free(특정 무료 모델) · claude:haiku · claude:sonnet · claude:opus. allow = 자동이 고를 수 있는 종류(지금 free·claude = 무료 LLM + 구독 Claude, 유료 OpenRouter 모델도 넣으려면 paid 추가). 코드를 고쳐야 하면 최소 code_min. below(선택) = 이 점수 미만이면 이 칸(없으면 반올림).",
     "jev_model": "typesafe/jev-1.13",
     "default_auto": true,
-    "allow": ["free", "claude"],
+    "allow": [
+      "free",
+      "claude"
+    ],
     "levels": [
-      {"name": "기초", "target": "free", "jev": "Basic: a greeting, a quick fact, a short definition or a simple rewrite"},
-      {"name": "보통", "target": "claude:haiku", "jev": "Moderate: a multi-step explanation, looking up stored notes or data, tidying a short text"},
-      {"name": "어려움", "target": "claude:sonnet", "jev": "Hard: careful analysis, combining several sources, a judgment with reasons, a long piece of writing"},
-      {"name": "아주 어려움", "target": "claude:opus", "jev": "Very hard: changing program code, an in-depth company or research analysis, long multi-step reasoning"}
+      {
+        "name": "기초",
+        "target": "free",
+        "jev": "Basic: a greeting, a quick fact, a short definition or a simple rewrite"
+      },
+      {
+        "name": "보통",
+        "target": "claude:haiku",
+        "jev": "Moderate: a multi-step explanation, looking up stored notes or data, tidying a short text"
+      },
+      {
+        "name": "어려움",
+        "target": "claude:sonnet",
+        "jev": "Hard: careful analysis, combining several sources, a judgment with reasons, a long piece of writing"
+      },
+      {
+        "name": "아주 어려움",
+        "target": "claude:opus",
+        "jev": "Very hard: changing program code, an in-depth company or research analysis, long multi-step reasoning"
+      }
     ],
     "efforts": [
-      {"name": "low", "jev": "Low: answer directly"},
-      {"name": "medium", "jev": "Medium: think a little before answering"},
-      {"name": "high", "jev": "High: reason step by step and double-check"},
-      {"name": "max", "jev": "Maximum: deep, exhaustive reasoning with verification"}
+      {
+        "name": "low",
+        "jev": "Low: answer directly"
+      },
+      {
+        "name": "medium",
+        "jev": "Medium: think a little before answering"
+      },
+      {
+        "name": "high",
+        "jev": "High: reason step by step and double-check"
+      },
+      {
+        "name": "max",
+        "jev": "Maximum: deep, exhaustive reasoning with verification"
+      }
     ],
     "code_min": "claude:sonnet",
     "free_model": "auto",

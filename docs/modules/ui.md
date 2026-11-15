@@ -10,4 +10,11 @@
   줄이 8개 넘는 표·목록(.views, #notes 등 fold.js LISTS)은 7줄만 보이고 [나머지 N줄 보기]. 표에 data-nofold 면 제외. MutationObserver 로 알아서 붙음
 - dashboard: app/modules/dashboard/router.py (/api/dashboard, 읽기만) + static/dashboard.js. 첫 화면
   - v22(병철 요청 2026-10-11): 모듈 카드(접기 dash-cards) + 그 아래 AI 대화창(chat.js, 'AI 대화' 탭은 없앰 — #chat 주소는 대시보드 대화창으로).
+  - v50(병철 2026-11-15 '대시보드에 오늘의 상태는 제거하고 LLM 화면만 · 클로드랑 똑같이 UI'): 대시보드 = AI 대화 하나(메뉴 이름 '00 AI 대화', 주소는 #dashboard 그대로).
+    모듈 카드·유튜브 칸(유튜브는 금융·레퍼런스·문제·보험 화면에 따로 있음)을 뺌. dashboard.js 는 index.html 에서 뺐고(파일·/api/dashboard 는 남김).
+    화면은 claude.ai 모양 — static/chat_claude.css(#tab-dashboard 안에만) + index.html 의 .clapp 골격: 왼쪽 사이드바(새 대화 · 최근 항목 · 병철/설정, 접기 ↔ 열기, 820px 아래는 덮어 열림),
+    가운데 768px 기둥(내 말 = 오른쪽 회백 말풍선, 답 = 말풍선 없는 글 + 마우스를 올리면 복사), 맨 아래 둥근 입력 상자(+ 메뉴: Cowork·자동 허락 / 모델 고르기 펼침 / 주황 보내기 ↔ 멈추기).
+    빈 대화는 인사(시간대별) + 입력 상자 + 제안 단추가 가운데. [새 대화]는 서버에 빈 대화를 만들지 않고 첫 말을 보낼 때 생김. Enter = 보내기, Shift+Enter = 줄바꿈(한글 조합 중 Enter 는 안 보냄).
+    모델 관리·엔진 상태·업데이트 적용은 사이드바 아래 [병철 · 설정]의 <dialog id="cl-settings">. 색: 밝음 #faf9f5/#f5f4ed, 어두움 #262624/#1f1e1d, 강조 #c6613f. 상표 그림(로고)은 쓰지 않음.
+    머리 메뉴 높이는 chat.js 가 재서 --hdr 로(.clapp 높이 = 100dvh − 머리). main 의 폭·여백은 main:has(> #tab-dashboard:not([hidden])) 로 풂.
     입력 칸은 Claude 화면처럼 맨 아래 둥근 상자(sticky, 쓰는 만큼 늘어남). 최근 기억 저장소 칸·기억 카드는 뺌 — 기억 저장소는 바닥에서 돌아가고, 머리 메뉴 오른쪽 '기억 저장소' 탭에서 봄
