@@ -294,3 +294,21 @@
 .ppdlg h5 { font-family: var(--sans); font-size: 11.5px; letter-spacing: .05em; color: var(--pine); margin: 14px 0 4px; padding-bottom: 3px; border-bottom: 1px solid var(--line); }
 .ppdlg .ppbody p { font-family: var(--serif); font-size: 14.5px; line-height: 1.8; margin: 5px 0; word-break: keep-all; }
 .ppdlg-life { font-family: var(--sans); font-size: 12.5px; color: var(--pine); line-height: 1.6; margin: 0; }
+
+/* ---- v49 리포트 대결 — 쟁점 하나 = 한 칸 (답 → 핵심 근거 → 논박 → 방어 → 심판) · 내가 보는 쟁점 */
+.dl-issue2 > h4 { font-family: var(--serif); font-size: 17px; line-height: 1.5; margin: 0 0 4px; }
+.dl-why { margin: 0 0 6px; }
+.dl-claim { font-family: var(--serif); font-size: 14.5px; font-weight: 700; line-height: 1.6; margin: 4px 0 6px; }
+.dl-core { border: 1px solid var(--line); border-left: 4px solid var(--ink); padding: 6px 10px; font-size: 13px; line-height: 1.65; background: color-mix(in srgb, var(--gold) 6%, transparent); }
+.dl-col.g .dl-core { border-left-color: var(--clay); } .dl-col.b .dl-core { border-left-color: var(--indigo); }
+.dl-core > b, .dl-step > b { font-family: var(--sans); font-size: 11px; letter-spacing: .04em; margin-right: 6px; }
+.dl-because { font-size: 12.5px; line-height: 1.65; margin: 6px 0 2px; color: var(--ink); }
+.dl-step { margin: 8px 0 0 10px; padding: 6px 0 6px 10px; border-left: 2px dashed var(--line); font-size: 13px; line-height: 1.65; }
+.dl-step.atk > b { color: var(--gold); } .dl-step.def > b { color: var(--pine); }
+.dl-ask { font-size: 12.5px; font-style: italic; margin-top: 3px; }
+.dl-hold { font-family: var(--sans); font-size: 10.5px; font-weight: 800; border-radius: 2px; padding: 0 6px; border: 1px solid currentColor; margin-left: 4px; color: var(--muted); white-space: nowrap; }
+.dl-hold.ok { color: var(--pine); } .dl-hold.mid { color: var(--gold); } .dl-hold.bad { color: var(--clay); }
+.dl-verdict { margin-top: 10px; padding-top: 6px; border-top: 2px solid var(--ink); }
+.dl-mine { margin-top: 8px; border: 1px dashed var(--line); padding: 6px 10px; }
+.dl-mine summary { cursor: pointer; }
+.dl-mine textarea { width: 100%; box-sizing: border-box; margin: 6px 0; font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }

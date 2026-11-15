@@ -86,6 +86,9 @@
       "classify": false,
       "_메모": "Groq 무료는 모델마다 '분당 토큰'이 작다(gpt-oss-120b 8천). 긴 초고는 분당 7만인 groq/compound 를 먼저 쓴다."
     },
+    "nvidia": {"label": "NVIDIA NIM (무료, 분당 40번쯤)", "base_url": "https://integrate.api.nvidia.com/v1", "key_env": "NVIDIA_API_KEY", "vendor": "nvidia", "signup": "https://build.nvidia.com", "prefer": ["deepseek-v[0-9.]+(?!.*flash)", "deepseek", "kimi", "qwen3", "glm", "nemotron.*ultra", "gpt-oss-120b", "llama-3.3-70b"], "avoid": ["embed", "guard", "rerank", "vision", "vl", "ocr", "tts", "asr", "whisper", "coder", "code", "safety", "nv-", "retriev", "parakeet", "image", "video"], "budget": {"source_chars": 8000, "style_chars": 6000, "max_tokens": 6000}, "classify": false, "_메모": "v49(2026-11-15): 카드 없이 NVIDIA 개발자 계정(휴대폰 인증)으로 키(nvapi-…). 한도는 계정 전체 분당 40번쯤이고 하루 한도는 따로 없다고 알려짐 — 실제 값은 build.nvidia.com 계정 화면에서 확인. 모델 이름은 자주 바뀌므로 prefer 가 안 맞으면 고친다."},
+    "cerebras": {"label": "Cerebras (무료, 하루 100만 토큰)", "base_url": "https://api.cerebras.ai/v1", "key_env": "CEREBRAS_API_KEY", "vendor": "cerebras", "signup": "https://cloud.cerebras.ai", "prefer": ["gpt-oss-120b", "qwen", "llama-3.3-70b", "llama"], "avoid": ["guard", "embed"], "budget": {"source_chars": 6000, "style_chars": 5000, "max_tokens": 6000}, "classify": false, "_메모": "v49: 2026-11 의 안내 글들은 카드 없이 하루 100만 토큰이라고 함(아래 _예시_ 의 2026-09 메모와 다름) — 가입해 보고 카드를 요구하면 쓰지 않는다."},
+    "cohere": {"label": "Cohere (체험 키, 한 달 1,000번)", "base_url": "https://api.cohere.ai/compatibility/v1", "key_env": "COHERE_API_KEY", "vendor": "cohere", "signup": "https://dashboard.cohere.com/api-keys", "prefer": ["command-a", "command-r-plus", "command-r"], "avoid": ["embed", "rerank", "vision", "translate"], "budget": {"source_chars": 8000, "style_chars": 6000, "max_tokens": 4000}, "classify": false, "_메모": "v49: 체험 키는 한 달 1,000번·분당 20번. OpenAI 호환 주소(/compatibility/v1)."},
     "_예시_cerebras": {
       "label": "Cerebras",
       "base_url": "https://api.cerebras.ai/v1",

@@ -303,6 +303,20 @@
     옛 번호 → 새 번호: ①포트폴리오→② · ②섹터→④ · ③실적→⑦ · ④호재·악재→③ · ⑤심층→⑧ · ⑥판단→⑨ · ⑦유튜브→⑩ · ⑧거시→⑥.
     **이 문서의 v43 까지 글에 나오는 번호는 옛 번호**(위 표로 읽는다). 코드 주석·화면 글·MCP 도구 설명의 '지금 화면' 번호는 새 번호로 고쳤고,
     없어진 화면의 이름표(옛 ④ 기업 관계 그래프, 옛 ⑦ 포트폴리오 구성기)는 그대로 둠. 화면을 더하거나 옮기면 index.html #f-views 와 이 표를 함께 고친다.
+  - v49 리포트 대결 다시 짬(병철 2026-11-15 '① 번역이 안 된 부분 ② 대결의 질이 좋지 못함 — 팔란티어의 주요 쟁점은 매출 성장 지속 · 중간선거로 정부 매출 감소 가능성 · fwd PER 정당화 가능성인데,
+    핵심 근거를 서로 논박하지 않고 각자 할 말만 함 ③ 더 많고 더 우수한 LLM 이 오케스트라에 접근할 방법'):
+    duel.py v2(rounds.v = 2) — 쟁점 중심, LLM 여덟 번: ① 쟁점 정하기 _frame_prompt(진행자 — 병철이 적은 쟁점 fin_duel_issues 를 글자 그대로 맨 앞에, 나머지를 리포트에서 더해 ISSUE_MAX 5개까지, 쟁점마다 한국어·영어 검색어)
+      → 쟁점마다 Google 뉴스 최근 45일 기사 5건(issue_news, 번호 X) → ② 여는 주장 2(쟁점마다 claim + '핵심 근거 하나' core + because) → ③ 논박 2(_attack_prompt — 자기 주장을 되풀이하지 말고 상대의 core 자체를: target·attack·ask·concede)
+      → ④ 방어 2(_defend_prompt — 겨냥당한 곳과 물음에 직접 답, holds 버팀|흔들림|무너짐을 스스로) → ⑤ 심판(쟁점마다 bull_core·bear_core 상태, clash 실제로 부딪친 곳, evidence, lean, check + summary·blind).
+      재료에 ⑧ 심층 분석 발췌(가장 새 완성본의 재무·가치평가·위험·사업·해자·애널리스트 칸 앞 1,500자씩, 번호 D)를 더함. 한국어가 아닌 답은 버리고 다음 통로에(_ko_ok — 50자 넘는 글의 한글 비율 20% 미만, 영어 검색어 find_en 은 빼고 봄.
+      2026-11-14 팔란티어 대결의 매수 편 반박이 groq gpt-oss 의 영어 글이었음). 통로: 두 편·진행자·심판 모두 구독 Claude 가 먼저, 안 되면 mistral / gemma / openrouter (config finance.json "duel_prefer" 로 바꿈).
+      내 쟁점: 표 fin_duel_issues(symbol, issues JSON) · PUT /duel/{symbol}/issues · 화면 '내가 보는 쟁점' 칸(한 줄에 하나, 5개까지). PLTR 은 병철이 채팅에서 말한 세 쟁점을 처음 한 번 넣어 둠(SEED_ISSUES).
+      화면 fin_duel.js: 쟁점 하나 = 한 칸 — 편마다 답 → 핵심 근거(심판이 본 상태 딱지) → 상대의 논박(겨냥한 곳·물음) → 방어(스스로 본 상태), 맨 아래 심판. 예전 방식(v 없음) 대결은 '다시 붙이기' 안내만.
+      알려진 빈틈: 정부 부문 매출처럼 fin_reports 에 없는 숫자는 심층 분석 발췌·쟁점 기사에 있을 때만 쓸 수 있음(없으면 심판의 blind 에 뜸).
+    더 많은 LLM(v49): youtube/textllm.py — ① claude_once(): AI 대화창과 같은 구독 엔진(claude-agent-sdk + CLAUDE_CODE_OAUTH_TOKEN)을 도구 없이 한 번 불러 JSON 을 받음. text_llm(prefer="claude") 인 곳만 씀(지금은 리포트 대결),
+      구독 사용량을 쓰므로 기본 순서에는 없음. 모델은 config ai_providers.json "text_claude_model"(없으면 구독 기본). ② _order(): free_channels 에 더한 통로 가운데 키가 있는 것은 순서에 안 적어도 Gemini 앞에 저절로 낌.
+      ③ config free_channels 에 nvidia(NVIDIA_API_KEY) · cerebras(CEREBRAS_API_KEY) · cohere(COHERE_API_KEY)를 더함 — 키를 .env 에 넣으면 호재·악재·내러티브·사전 정리·신문·렌즈가 모두 쓰게 됨(config/무료_LLM_설정방법.txt 6번).
+      아직 실제로 불러 보지 못함(키가 없음 · claude_once 는 노트북에서만 돎) — 첫 대결의 '쓴 모델' 줄에서 확인.
   - v48(병철 2026-11-15 '휴장일에는 신문 작성하지 마, 대신 휴장일 이후 첫 거래일에는 휴장일에 있던 이슈까지 전부 확인 … 내러티브의 지속 기간과 설명을 통합해 섹터별로 구분하고 열고 닫기 …
     구체적인 설명은 팝업창으로 … 수명 글이 줄 중간에서 끊기지 않게'):
     휴장일: closes.is_kr_trading_day(d) — 한국 증시가 쉬는 날(토·일 + KR_HOLIDAYS 손으로 적은 공휴일·연말 휴장, 2026-12 ~ 2027) 이 아니면 거래일. 임시공휴일 등은 config finance.json

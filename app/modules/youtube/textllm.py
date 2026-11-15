@@ -36,18 +36,109 @@ class TextError(YtError):
 
 
 def _order() -> list[str]:
+    """통로 순서. v49: config free_channels 에 새로 더한 통로(키가 있는 것 — 예: nvidia · cerebras · cohere)는 적어 두지 않아도 Gemini 앞에 저절로 낀다."""
     from app.modules.chat import providers as P
     try:
         o = P.config().get("youtube_text_order")
     except Exception:   # noqa: BLE001
         o = None
-    return [x for x in (o or YT_TEXT_ORDER) if isinstance(x, str)]
+    order = [x for x in (o or YT_TEXT_ORDER) if isinstance(x, str)]
+    try:
+        from app.modules.reference import free_llm as FL
+        extra = [k for k, v in FL.channels().items() if k not in order and k != "gemini" and not v.get("local") and P.has_key(k)]
+    except Exception:   # noqa: BLE001
+        extra = []
+    if extra:
+        i = order.index("gemini") if "gemini" in order else len(order)
+        order = order[:i] + extra + order[i:]
+    return order
+
+
+# ---- v49 Claude(구독) 한 번 묻기 — 병철 2026-11-15 '더 많고 더 우수한 LLM 들이 오케스트라에 접근할 수 있도록'
+# AI 대화창이 쓰는 것과 같은 엔진(claude-agent-sdk + .env CLAUDE_CODE_OAUTH_TOKEN, 구독 로그인 — API 요금이 나가지 않음)을 도구 없이 한 번만 부른다.
+# 구독 사용량을 쓰므로 기본 순서에는 넣지 않고, text_llm(prefer="claude") 로 '이 일은 Claude 가 먼저'라고 한 곳만 쓴다(지금은 리포트 대결). 안 되면 무료 통로로 넘어간다.
+CLAUDE_TIMEOUT_S = 420
+CLAUDE_MODEL_KEY = "text_claude_model"      # config ai_providers.json 에 적으면 그 모델로(예: "sonnet"), 없으면 구독의 기본 모델
+
+
+def claude_usable() -> tuple[bool, str]:
+    try:
+        from app.modules.chat import engine as E
+        import claude_agent_sdk  # noqa: F401
+    except Exception as e:   # noqa: BLE001
+        return False, f"claude-agent-sdk 없음 ({type(e).__name__})"
+    if E.auth_mode() != "subscription":
+        return False, "구독 로그인이 아님 (API 요금이 나갈 수 있어 쓰지 않음)"
+    cli, _ = E.find_cli()
+    if not cli:
+        return False, "Claude Code 실행 파일을 못 찾음"
+    return True, ""
+
+
+def claude_once(prompt: str, rule: str = "", timeout_s: float = CLAUDE_TIMEOUT_S) -> tuple[Any, dict]:
+    """Claude(구독)에 글 하나를 묻고 JSON 을 받는다. 도구·MCP·프로젝트 설정 없이 한 번. 실패하면 TextError."""
+    import asyncio
+    import sys as _sys
+    ok, why = claude_usable()
+    if not ok:
+        raise TextError(f"claude: {why}")
+    from app.modules.chat import engine as E, providers as P
+    from app.modules.reference import free_llm as FL
+    from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, ResultMessage, TextBlock
+    import dataclasses
+    fields = {f.name for f in dataclasses.fields(ClaudeAgentOptions)}
+    try:
+        model = (P.config().get(CLAUDE_MODEL_KEY) or "").strip() or None
+    except Exception:   # noqa: BLE001
+        model = None
+    kw = {"system_prompt": (rule or "") + "당신은 글만 쓰는 정리 담당입니다. 도구를 쓰지 말고, 요청한 JSON 하나만 답하세요(앞뒤 설명·코드 울타리 없이).",
+          "setting_sources": [], "mcp_servers": {}, "strict_mcp_config": True, "permission_mode": "default", "allowed_tools": [], "max_turns": 1,
+          "model": model, "env": E._env(), "cwd": str(E.ROOT)}
+    if "tools" in fields:
+        kw["tools"] = []
+    cli, _ = E.find_cli()
+    kw["cli_path"] = str(cli)
+    opts = ClaudeAgentOptions(**{k: v for k, v in kw.items() if k in fields})
+    out: dict = {"text": "", "result": None}
+
+    async def go():
+        async with ClaudeSDKClient(options=opts) as client:
+            await client.query(prompt)
+            async for msg in client.receive_response():
+                if isinstance(msg, AssistantMessage):
+                    out["text"] += "".join(b.text for b in msg.content if isinstance(b, TextBlock))
+                elif isinstance(msg, ResultMessage):
+                    out["result"] = msg
+
+    loop = asyncio.ProactorEventLoop() if _sys.platform == "win32" else asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(asyncio.wait_for(go(), timeout_s))
+    except Exception as e:   # noqa: BLE001
+        raise TextError(f"claude: {E.friendly_error(e) if hasattr(E, 'friendly_error') else type(e).__name__}"[:300]) from None
+    finally:
+        try:
+            loop.close()
+        except Exception:   # noqa: BLE001
+            pass
+    r = out["result"]
+    if r is not None and getattr(r, "is_error", False):
+        raise TextError(f"claude: {str(getattr(r, 'result', '') or getattr(r, 'subtype', '') or '오류')[:200]}")
+    try:
+        body = FL._json_from(out["text"] or str(getattr(r, "result", "") or ""))
+    except ValueError:
+        raise TextError("claude: JSON 이 아닌 답") from None
+    if not isinstance(body, dict) or not body:
+        raise TextError("claude: 빈 답")
+    u = (getattr(r, "usage", None) or {}) if r is not None else {}
+    return body, {"in": int(u.get("input_tokens") or 0), "out": int(u.get("output_tokens") or 0), "model": f"claude:{model or '구독 기본'}"}
 
 
 def status() -> list[dict]:
     """화면용: 통로 순서와 쓸 수 있나."""
     from app.modules.reference import free_llm as FL
     out = []
+    ok, why = claude_usable()
+    out.append({"name": "claude", "usable": ok, "why": why, "note": "구독 Claude — 리포트 대결처럼 '먼저 Claude'라고 정한 일에만 (구독 사용량을 씀)"})
     for name in _order():
         if name == "gemini":
             from app.modules.youtube import store as S
@@ -69,6 +160,11 @@ def text_llm(prompt: str, *, max_tokens: int = 16000, published: Optional[str] =
     errors, resting = [], 0
     rule = S.time_rule(published)
     order = _order()
+    if prefer == "claude":   # v49: 이 일은 Claude(구독)가 먼저 — 안 되면 아래 무료 통로로
+        try:
+            return claude_once(prompt, rule)
+        except TextError as e:
+            errors.append(str(e)[:200])
     try:   # v47: 아침 우선 채널(위폴) 몫을 지키는 동안은 글 정리가 Gemini 를 먼저 쓰지도, 대타로 쓰지도 않는다 (다른 통로가 하나라도 있으면)
         held = bool(S.hold_others())
     except Exception:   # noqa: BLE001

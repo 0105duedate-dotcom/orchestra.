@@ -639,3 +639,13 @@ def duel_run(symbol: str):
     """한 종목의 대결을 붙인다 (무료 LLM 다섯 번 — 3~6분)."""
     _guard(duel.run_background, [symbol.upper()])
     return {"state": duel.STATE}
+
+
+class DuelIssuesIn(BaseModel):
+    issues: list[str] = Field(default_factory=list, max_length=10)
+
+
+@router.put("/duel/{symbol}/issues")
+def duel_set_issues(symbol: str, body: DuelIssuesIn):
+    """v49: 병철이 직접 적는 쟁점 (한 줄에 하나) — 다음 대결의 맨 앞 쟁점이 된다. 결정 기록이 아니라 설정."""
+    return {"symbol": symbol.upper(), "issues": _guard(duel.set_my_issues, symbol, body.issues)}

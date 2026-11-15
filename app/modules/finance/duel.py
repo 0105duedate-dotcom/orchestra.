@@ -7,7 +7,8 @@
   쟁점 = 두 편이 같은 회사를 두고 서로 다른 결론을 내는 지점 (예: 'AI 설비투자가 이익으로 돌아오나').
   대결 = 두 편의 리포트를 쟁점마다 맞세워, 누가 무엇을 근거로 무엇을 주장하는지와 지금까지 나온 사실이 어느 쪽을 받치는지 나란히 보는 것.
 
-어떻게 (종목 하나 = 무료 LLM 다섯 번, 편마다 다른 통로):
+※ v49(2026-11-15)부터 대결은 '쟁점 중심'(쟁점 정하기 → 여는 주장 → 논박 → 방어 → 심판, LLM 여덟 번, 구독 Claude 먼저) — 아래 '어떻게'는 v47 의 옛 흐름이고 새 흐름은 상수 위 주석과 docs/modules/finance.md v49.
+어떻게 (v47 — 종목 하나 = 무료 LLM 다섯 번, 편마다 다른 통로):
   0) 재료 모으기 — LLM 없이: 리포트(REPORT_DAYS 일 안, 편마다 REPORT_MAX 건) · 리포트가 나온 뒤 주가(fin_ohlc 종가) · 최근 호재·악재(fin_news 강한 것부터, 매수 편에는 호재·매도 편에는 악재)
      · 사실(최근 분기 실적 fin_reports · 주가 1·3·6개월 · 다음 실적 발표일). 재료마다 번호(R = 리포트, N = 기사, F = 사실)를 붙여 LLM 이 근거로 가리키게 한다.
   1) 여는 주장 — 매수 편 변호인(먼저 쓸 통로 mistral) · 매도 편 변호인(gemma): 자기 편 재료만으로 가장 강한 논거 3~5개 + 스스로 인정하는 약한 고리.
@@ -33,6 +34,11 @@ from app.core.db import get_conn
 from app.modules.finance import narrative, news
 from app.modules.finance.collect import FinanceError
 
+# v49 (병철 2026-11-15 '대결의 질이 좋지 못함 — 팔란티어라면 주요 쟁점은 매출 성장이 지속될 수 있는가 · 중간선거 결과로 정부 매출이 감소할 가능성 · fwd PER 이 정당화 가능한가 이고,
+#   주장의 핵심 근거를 서로 논박하는 결과가 나와야 하는데 각자 할 말만 하는 인상 · 번역이 안 된 부분이 있음'):
+#   대결을 '쟁점 중심'으로 다시 짰다. ① 쟁점 정하기(병철이 적은 쟁점이 맨 앞, 그대로) → 쟁점마다 찾아 온 기사 → ② 두 편이 같은 쟁점에 답하고 '핵심 근거 하나'를 건다
+#   → ③ 서로 상대의 그 핵심 근거를 직접 논박(각자 할 말 금지) → ④ 논박당한 편이 자기 핵심 근거를 방어 → ⑤ 심판이 쟁점마다 두 핵심 근거가 버텼는지·흔들렸는지·무너졌는지 가림.
+#   글은 Claude(구독, textllm.claude_once)가 먼저 쓰고 안 되면 무료 통로. 한국어가 아닌 답은 버리고 다른 통로에 다시 묻는다(_ko_ok).
 REPORT_DAYS = 240          # 이보다 오래된 리포트는 대결에 올리지 않는다
 REPORT_MAX = 6             # 편마다 리포트 수
 NEWS_DAYS = 30
@@ -41,10 +47,19 @@ AUTO_HOUR = 21
 AUTO_MAX = 2               # 자동으로 하루에 붙이는 종목 수 (무료 LLM 을 아낌)
 KEEP_DAYS = 400
 RETRY_WAIT_S = 40
-SIDES = {"bull": {"label": "매수 편", "stance": "긍정", "tone": "호재", "prefer": "mistral"},
-         "bear": {"label": "매도 편", "stance": "부정", "tone": "악재", "prefer": "gemma"}}
-JUDGE_PREFER = "openrouter"
+SIDES = {"bull": {"label": "매수 편", "stance": "긍정", "tone": "호재", "prefer": "claude", "alt": "mistral"},
+         "bear": {"label": "매도 편", "stance": "부정", "tone": "악재", "prefer": "claude", "alt": "gemma"}}
+JUDGE_PREFER = "claude"    # 쟁점 정하기·심판. config finance.json "duel_prefer": {"bull": "mistral", "bear": "gemma", "judge": "openrouter"} 로 바꿀 수 있음 ("claude" = 구독 Claude)
+JUDGE_ALT = "openrouter"
 LEANS = ("매수 쪽", "매도 쪽", "팽팽", "아직 모름")
+HOLDS = ("버팀", "흔들림", "무너짐")
+ISSUE_MAX = 5              # 한 대결의 쟁점 수 (병철이 적은 쟁점 포함)
+MY_ISSUE_MAX = 5
+ISSUE_NEWS = 5             # 쟁점마다 찾아 오는 기사 수 (Google 뉴스, 최근 ISSUE_NEWS_DAYS 일)
+ISSUE_NEWS_DAYS = 45
+DOSSIER_KEYS = (("financials", "재무"), ("valuation", "가치평가"), ("risks", "위험"), ("business", "사업"), ("moat", "해자"), ("analysts", "애널리스트"))
+DOSSIER_CHARS = 1500       # 심층 분석 칸마다 주는 글자 수
+SEED_ISSUES = {"PLTR": ["매출 성장이 지속될 수 있는가", "중간선거 결과로 정부 매출이 감소할 가능성", "선행(forward) PER 이 정당화될 수 있는가"]}   # 병철이 2026-11-15 채팅에서 말한 쟁점 — 표가 비어 있을 때 한 번만 넣음
 NOTE = ("리포트 대결은 증권사·기관 리포트 요약(애널리스트 견해)과 최근 호재·악재를 무료 LLM 이 두 편으로 나눠 맞세운 것입니다. 한쪽 논리를 일부러 가장 강하게 세운 글이라 "
         "그대로 믿으면 안 되고, 사거나 팔라는 뜻이 아닙니다 — 쟁점마다 '다음에 확인할 것'을 직접 확인하세요.")
 
@@ -60,6 +75,11 @@ CREATE TABLE IF NOT EXISTS fin_duels (
     made_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS fin_duels_sym ON fin_duels(symbol, id);
+CREATE TABLE IF NOT EXISTS fin_duel_issues (  -- v49: 병철이 직접 적은 쟁점 (종목마다) — 대결의 맨 앞 쟁점이 된다
+    symbol     TEXT PRIMARY KEY,
+    issues     TEXT NOT NULL,              -- JSON ["쟁점 한 줄", …]
+    updated_at TEXT NOT NULL
+);
 """
 
 _lock = threading.Lock()
@@ -166,9 +186,73 @@ def _pc(v) -> str:
     return "–" if v is None else f"{v:+.1f}%"
 
 
+def my_issues(sym: str) -> list[str]:
+    r = _q("SELECT issues FROM fin_duel_issues WHERE symbol = ?", (sym,))
+    if r:
+        return [x for x in (_j(r[0]["issues"], []) or []) if isinstance(x, str) and x.strip()][:MY_ISSUE_MAX]
+    if sym in SEED_ISSUES:
+        set_my_issues(sym, SEED_ISSUES[sym])
+        return list(SEED_ISSUES[sym])
+    return []
+
+
+def set_my_issues(sym: str, issues: list[str]) -> list[str]:
+    """병철이 화면에 적은 쟁점을 저장 (한 줄에 하나, MY_ISSUE_MAX 개까지). 대결의 맨 앞 쟁점으로 그대로 쓰인다."""
+    sym = str(sym or "").upper().strip()
+    out = []
+    for x in issues or []:
+        t = re.sub(r"\s+", " ", str(x or "")).strip(" -·•\t")[:120]
+        if t and t not in out:
+            out.append(t)
+    out = out[:MY_ISSUE_MAX]
+    c = _conn()
+    try:
+        with c:
+            c.execute("INSERT OR REPLACE INTO fin_duel_issues (symbol, issues, updated_at) VALUES (?,?,?)", (sym, json.dumps(out, ensure_ascii=False), _now()))
+    finally:
+        c.close()
+    return out
+
+
+def _dossier(sym: str) -> list[dict]:
+    """⑧ 기업 심층 분석의 가장 새 완성본에서 재무·가치평가·위험 등 칸의 앞부분 (두 편이 함께 보는 배경 — Claude 가 쓴 글이라 사실과 해석이 섞여 있음)."""
+    if not _has("fin_dossier_versions"):
+        return []
+    v = _q("SELECT id, n, as_of_period FROM fin_dossier_versions WHERE ticker = ? AND state = '완성' ORDER BY n DESC LIMIT 1", (sym,))
+    if not v:
+        return []
+    rows = {r["key"]: r["body"] for r in _q("SELECT key, body FROM fin_dossier_sections WHERE version_id = ?", (v[0]["id"],))}
+    out = []
+    for key, label in DOSSIER_KEYS:
+        body = re.sub(r"[#*`>|]+", " ", rows.get(key) or "")
+        body = re.sub(r"\s+", " ", body).strip()
+        if len(body) > 200:
+            out.append({"key": key, "label": label, "text": body[:DOSSIER_CHARS], "version": v[0]["n"], "period": v[0]["as_of_period"]})
+    return out
+
+
+def _issue_news(name: str, sym: str, queries: list[tuple[str, str]], seen: set) -> list[dict]:
+    """쟁점 하나를 두고 Google 뉴스에서 찾아 온 기사 (제목·짧은 요약만). queries = [(lang, 검색어)]."""
+    out = []
+    for lang, q in queries:
+        try:
+            rows = news._rss(news._google(f"{q} when:{ISSUE_NEWS_DAYS}d", lang), f"google_{lang}")[:8]
+        except Exception:   # noqa: BLE001 — 한 검색이 막혀도 나머지로
+            continue
+        for x in rows:
+            k = news._title_key(x["title"])
+            if len(k) < 10 or k in seen:
+                continue
+            seen.add(k)
+            out.append({"title": x["title"], "snippet": _clean(x.get("snippet") or "", 220), "url": x["url"], "publisher": x.get("publisher"), "published": x.get("published")})
+    out.sort(key=lambda x: x.get("published") or "", reverse=True)
+    return out[:ISSUE_NEWS]
+
+
 def material(sym: str, name: Optional[str] = None) -> dict:
     rep = _reports(sym)
-    m = {"symbol": sym, "name": name or sym, **rep, "news": {"bull": _news(sym, "호재"), "bear": _news(sym, "악재")}, "facts": _facts(sym)}
+    m = {"symbol": sym, "name": name or sym, **rep, "news": {"bull": _news(sym, "호재"), "bear": _news(sym, "악재")}, "facts": _facts(sym),
+         "dossier": _dossier(sym), "my_issues": my_issues(sym), "issue_news": []}
     # 번호: R1.. 리포트(매수 → 매도 → 심판석) · N1.. 기사(호재 → 악재) · F1.. 사실 — 화면과 LLM 이 같은 번호를 쓴다
     i = 0
     for side in ("bull", "bear", "bench"):
@@ -182,6 +266,8 @@ def material(sym: str, name: Optional[str] = None) -> dict:
             x["ref"] = f"N{i}"
     for i, f in enumerate(m["facts"], 1):
         f["ref"] = f"F{i}"
+    for i, d in enumerate(m["dossier"], 1):
+        d["ref"] = f"D{i}"
     m["counts"] = {"bull": len(m["bull"]), "bear": len(m["bear"]), "bench": len(m["bench"]), "good": len(m["news"]["bull"]), "bad": len(m["news"]["bear"])}
     m["latest_view_id"] = max([r["id"] for s in ("bull", "bear", "bench") for r in m[s]] or [0])
     return m
@@ -203,127 +289,248 @@ def _facts_block(m: dict) -> str:
     return "\n".join(f"[{f['ref']}] {f['text']}" for f in m["facts"]) or "(사실 자료 없음)"
 
 
-RULES = ("규칙: 아래 재료에 없는 사실·숫자를 지어내지 마세요. 리포트의 말은 '○○(기관)은 …라고 본다'처럼 누구 말인지 밝혀 '주장'으로, 주가·실적 숫자는 사실로 씁니다. "
-         "읽는 사람(통계학과 대학생)에게 사거나 팔라고 권하지 않습니다 — 당신은 토론에서 한쪽 논리를 가장 잘 대변할 뿐입니다. 낯선 말(예: RPO, capex, 멀티플)은 처음 나올 때 괄호로 짧게 풉니다. "
-         "src 에는 근거로 쓴 재료 번호([R1]·[N3]·[F2] 의 R1·N3·F2)를 적습니다.\n")
+RULES = ("규칙: ① 아래 재료에 없는 사실·숫자를 지어내지 마세요. 리포트의 말은 '○○(기관)은 …라고 본다'처럼 누구 말인지 밝혀 '주장'으로, 주가·실적 숫자는 사실로 씁니다. "
+         "② 모든 글은 한국어로 씁니다 — 영어 문장을 쓰지 마세요(회사·사람·제품 이름과 RPO·PER 같은 약어만 원어 그대로, 약어는 처음 나올 때 괄호로 뜻을 풉니다). "
+         "③ 읽는 사람(통계학과 대학생)에게 사거나 팔라고 권하지 않습니다 — 당신은 토론에서 한쪽 논리를 가장 잘 대변할 뿐입니다. "
+         "④ src 에는 근거로 쓴 재료 번호만 적습니다(R = 리포트, N = 종목 기사, X = 쟁점 기사, F = 사실, D = 심층 분석 — 예: [\"R1\", \"F2\"]).\n")
 
 
-def _open_prompt(m: dict, side: str) -> str:
+def _block(title: str, lines: list[str], empty: str = "(없음)") -> str:
+    return f"===== {title} =====\n" + ("\n".join(lines) or empty) + "\n"
+
+
+def _shared(m: dict) -> str:
+    """두 편이 함께 보는 재료: 사실 · 쟁점마다 찾아 온 기사 · 심층 분석."""
+    xs = [f"[{x['ref']}] (쟁점 {x['issue']}) {(x.get('published') or '')[:10]} {x.get('publisher') or ''} — {x['title']}" + (f" — {x['snippet']}" if x.get("snippet") else "") for x in m.get("issue_news") or []]
+    ds = [f"[{d['ref']}] {d['label']}: {d['text']}" for d in m.get("dossier") or []]
+    return (_block("사실 (orchestra 가 가진 주가·실적 숫자)", [f"[{f['ref']}] {f['text']}" for f in m["facts"]])
+            + _block("쟁점마다 찾아 온 최근 기사 (제목·요약만 — 기사의 주장)", xs)
+            + _block("기업 심층 분석 발췌 (orchestra 에 있는 글 — 숫자는 사실, 해석은 그 글의 견해)", ds))
+
+
+def _side_material(m: dict, side: str) -> str:
     s = SIDES[side]
-    reps, nws = m[side], m["news"][side]
+    return (_block(f"{s['label']} 리포트 ({len(m[side])}건)", [_rep_line(r) for r in m[side]], f"(리포트 없음 — 아래 {s['tone']} 기사와 함께 보는 재료만으로 세웁니다)")
+            + _block(f"최근 {s['tone']} 기사", [_news_line(x) for x in m["news"][side]]))
+
+
+def _frame_prompt(m: dict) -> str:
+    mine = m.get("my_issues") or []
+    return (f"당신은 토론 대회의 진행자입니다. 종목: {m['name']} ({m['symbol']}). 매수 편과 매도 편이 맞붙을 '쟁점'을 정하세요.\n"
+            "쟁점 = 두 편이 같은 물음에 서로 다른 답을 내는 지점. 주가에 중요한 것부터, 서로 겹치지 않게. 모든 글은 한국어로.\n"
+            + (f"※ 이 종목의 주인이 직접 적은 쟁점 {len(mine)}개가 있습니다. 이것들을 순서와 뜻을 바꾸지 말고 맨 앞에 그대로 넣으세요(mine: true): " + " / ".join(f"({i}) {x}" for i, x in enumerate(mine, 1)) + "\n" if mine else "")
+            + f"- issues: 모두 {max(3, min(ISSUE_MAX, len(mine) + 2))}개 안팎(최대 {ISSUE_MAX}) [{{q: 쟁점을 물음 한 문장으로, why: 왜 이 종목 주가에 중요한지 한 문장(낯선 말은 풀어서), "
+            "mine: 주인이 적은 쟁점이면 true, find_ko: 이 쟁점의 최근 근거 기사를 찾을 한국어 검색어(회사 이름 포함, 4~6낱말), find_en: 같은 뜻의 영어 검색어(회사 영어 이름 포함)}]\n\n"
+            + _side_material(m, "bull") + _side_material(m, "bear")
+            + _block("사실", [f"[{f['ref']}] {f['text']}" for f in m["facts"]])
+            + 'JSON 으로만: {"issues": [{"q": "", "why": "", "mine": false, "find_ko": "", "find_en": ""}]}')
+
+
+def _issues_block(issues: list[dict]) -> str:
+    return _block("쟁점", [f"쟁점 {i}. {x['q']}" + (f" — {x['why']}" if x.get("why") else "") + (" 〔주인이 직접 적은 쟁점〕" if x.get("mine") else "") for i, x in enumerate(issues, 1)])
+
+
+def _open_prompt(m: dict, side: str, issues: list[dict]) -> str:
+    s = SIDES[side]
     return (f"당신은 토론 대회에서 '{s['label']}'을 맡은 변호인입니다. 종목: {m['name']} ({m['symbol']}). "
-            f"아래 재료만으로 {s['label']}이 낼 수 있는 가장 강한 논거를 세우세요 — {'이 회사를 좋게 보는 쪽' if side == 'bull' else '이 회사를 나쁘게 보는 쪽(주가가 비싸다·위험이 크다)'}의 논리입니다.\n" + RULES +
+            f"{'이 회사를 좋게 보는 쪽' if side == 'bull' else '이 회사를 나쁘게 보는 쪽(주가가 비싸다·위험이 크다)'}의 논리를 가장 강하게 세우되, 아래 '쟁점'마다 하나씩 답해야 합니다(쟁점 밖의 얘기는 하지 않습니다).\n" + RULES +
             "- thesis: 이 편의 주장을 한 문장으로\n"
-            "- points: 가장 강한 논거 3~5개 [{claim: 논거 한 문장, because: 왜 그런지 2~3문장 — 재료의 숫자·사실을 넣어서, src: [재료 번호]}]\n"
-            "- weak: 이 편이 스스로 인정해야 할 약한 고리 1~2개 (각 한 문장 — 재료에서 보이는 것)\n\n"
-            f"===== {s['label']} 리포트 ({len(reps)}건) =====\n" + ("\n".join(_rep_line(r) for r in reps) or f"(리포트 없음 — 아래 {s['tone']} 기사와 사실만으로 세우고, thesis 끝에 '리포트 없이 기사만으로 세운 논거'라고 밝히세요)")
-            + f"\n===== 최근 {s['tone']} 기사 =====\n" + ("\n".join(_news_line(x) for x in nws) or "(없음)")
-            + "\n===== 사실 (두 편이 함께 봄) =====\n" + _facts_block(m) + "\n===== 끝 =====\n\n"
-            'JSON 으로만: {"thesis": "", "points": [{"claim": "", "because": "", "src": ["R1"]}], "weak": [""]}')
+            "- answers: 쟁점마다 하나씩, 쟁점 번호 순서대로 [{issue: 쟁점 번호, claim: 이 쟁점에 대한 이 편의 답 한 문장, "
+            "core: 그 답을 받치는 '핵심 근거 하나' — 가장 자신 있는 숫자·사실 하나를 출처와 함께 한 문장으로(상대가 바로 이 근거를 공격합니다. 여러 개를 늘어놓지 말고 하나만), "
+            "because: 그 핵심 근거가 왜 이 답으로 이어지는지 2~3문장(개념을 풀어서), src: [재료 번호]}]. 재료가 없어 답할 수 없는 쟁점은 claim 에 '이 쟁점에는 재료가 없다'고 쓰고 core 는 빈 문자열.\n"
+            "- weak: 이 편이 스스로 인정해야 할 약한 고리 1~2개 (각 한 문장)\n\n"
+            + _issues_block(issues) + _side_material(m, side) + _shared(m)
+            + 'JSON 으로만: {"thesis": "", "answers": [{"issue": 1, "claim": "", "core": "", "because": "", "src": ["R1"]}], "weak": [""]}')
 
 
-def _rebut_prompt(m: dict, side: str, mine: dict, theirs: dict) -> str:
+def _attack_prompt(m: dict, side: str, issues: list[dict], mine: dict, theirs: dict) -> str:
     s, o = SIDES[side], SIDES["bear" if side == "bull" else "bull"]
-    reps, nws = m[side], m["news"][side]
-    return (f"당신은 토론 대회에서 '{s['label']}'을 맡은 변호인입니다. 종목: {m['name']} ({m['symbol']}). 상대({o['label']})가 여는 주장을 냈습니다. 상대 논거를 하나씩 반박하세요.\n" + RULES +
-            "- rebuttals: 상대 논거마다 하나씩 [{to: 상대 논거 번호, reply: 2~3문장 — 당신 편 재료와 사실로 왜 그 논거가 약한지(또는 이미 주가에 반영됐는지), src: [재료 번호], "
-            "concede: 반박할 재료가 없어 인정하면 true}]. 인정할 때는 reply 에 '이 점은 인정한다'와 그래도 당신 편이 보는 까닭을 한 문장.\n"
-            "- strongest: 이 대결에서 당신 편이 가장 믿는 한 가지를 한 문장으로\n\n"
-            f"===== 상대({o['label']})의 주장: {theirs.get('thesis') or ''} =====\n" + "\n".join(f"{i}. {p['claim']} — {p['because']}" for i, p in enumerate(theirs.get("points") or [], 1))
-            + f"\n===== 당신 편({s['label']})의 주장: {mine.get('thesis') or ''} =====\n" + "\n".join(f"- {p['claim']}" for p in mine.get("points") or [])
-            + f"\n===== {s['label']} 리포트 =====\n" + ("\n".join(_rep_line(r) for r in reps) or "(리포트 없음)")
-            + f"\n===== 최근 {s['tone']} 기사 =====\n" + ("\n".join(_news_line(x) for x in nws) or "(없음)")
-            + "\n===== 사실 =====\n" + _facts_block(m) + "\n===== 끝 =====\n\n"
-            'JSON 으로만: {"rebuttals": [{"to": 1, "reply": "", "src": ["F1"], "concede": false}], "strongest": ""}')
+    their = "\n".join(f"쟁점 {a['issue']}. 상대의 답: {a['claim']}\n   상대의 핵심 근거: {a['core'] or '(근거를 내지 못함)'}\n   상대의 설명: {a['because']}" for a in theirs.get("answers") or [])
+    return (f"당신은 토론 대회에서 '{s['label']}'을 맡은 변호인입니다. 종목: {m['name']} ({m['symbol']}). 지금은 '논박' 차례입니다.\n"
+            f"상대({o['label']})가 쟁점마다 '핵심 근거'를 하나씩 걸었습니다. 당신이 할 일은 당신 편 주장을 되풀이하는 것이 아니라, **상대의 그 핵심 근거 자체**가 왜 상대의 결론을 받치지 못하는지 보이는 것입니다.\n"
+            "논박하는 길(쓸 수 있는 것만): 그 숫자의 정의·범위가 결론과 다르다 / 기간·기저효과 때문에 부풀려졌다 / 더 새로운 사실이 뒤집는다 / 이미 주가에 반영됐다 / 그 근거가 맞아도 결론이 따라 나오지 않는다 / 같은 재료의 다른 숫자와 어긋난다.\n" + RULES +
+            "- attacks: 쟁점마다 하나씩 [{issue: 쟁점 번호, target: 상대 핵심 근거 가운데 당신이 겨냥하는 바로 그 부분을 한 구절로 옮김, "
+            "attack: 3~4문장 — 그 근거가 왜 약한지 재료의 숫자·사실로(당신 편 주장을 다시 말하지 말 것), ask: 상대가 답해야 하는 물음 한 문장, src: [재료 번호], "
+            "concede: 그 근거를 흔들 재료가 없으면 true — 그때는 attack 에 '이 근거는 인정한다'와 그래도 결론이 달라지는 까닭 한 문장}]\n\n"
+            + _issues_block(issues) + _block(f"상대({o['label']})가 건 것", [their])
+            + _block(f"당신 편({s['label']})이 건 것 (참고)", [f"쟁점 {a['issue']}. {a['claim']} — 핵심 근거: {a['core']}" for a in mine.get("answers") or []])
+            + _side_material(m, side) + _shared(m)
+            + 'JSON 으로만: {"attacks": [{"issue": 1, "target": "", "attack": "", "ask": "", "src": ["F1"], "concede": false}]}')
 
 
-def _judge_prompt(m: dict, op: dict, rb: dict) -> str:
-    def side_block(side: str) -> str:
-        s, o = SIDES[side], op.get(side) or {}
-        r = rb.get(side) or {}
-        return (f"===== {s['label']} — 주장: {o.get('thesis') or '(못 씀)'} =====\n" + "\n".join(f"{i}. {p['claim']} — {p['because']} (근거 {', '.join(p.get('src') or [])})" for i, p in enumerate(o.get("points") or [], 1))
-                + ("\n스스로 인정한 약한 고리: " + " / ".join(o["weak"]) if o.get("weak") else "")
-                + ("\n상대에 대한 반박:\n" + "\n".join(f"  → 상대 {x['to']}번에: {'(인정) ' if x.get('concede') else ''}{x['reply']}" for x in r.get("rebuttals") or []) if r.get("rebuttals") else ""))
-    bench = "\n".join(_rep_line(r) for r in m["bench"])
-    return (f"당신은 토론 대회의 심판입니다. 종목: {m['name']} ({m['symbol']}). 매수 편과 매도 편이 리포트를 근거로 주장하고 서로 반박했습니다. 쟁점별로 정리하세요.\n"
-            "규칙: 어느 편이 '이겼다'거나 사라·팔라고 말하지 않습니다. 쟁점마다 '지금까지 나온 사실'이 어느 쪽 말을 더 받치는지만 가립니다. 재료에 없는 사실·숫자를 지어내지 마세요. 낯선 말은 괄호로 풉니다.\n"
-            "- issues: 두 편이 맞서는 쟁점 3~6개, 이 종목의 주가에 중요한 것부터 [{issue: 쟁점을 물음으로 한 문장(예: 'AI 설비투자가 이익으로 돌아오는가'), bull: 매수 편의 답 한두 문장(누구 리포트인지), "
-            "bear: 매도 편의 답 한두 문장(누구 리포트인지), evidence: 사실([F..])·기사 가운데 무엇이 어느 편을 받치는지 2문장, lean: 매수 쪽 | 매도 쪽 | 팽팽 | 아직 모름, "
-            "check: 이 쟁점을 판가름할 다음 숫자·일정 한 문장}]\n"
-            "- summary: 5~7문장 — 이 대결이 결국 무엇을 두고 갈리는지 → 두 편이 같은 사실을 어떻게 다르게 읽는지(개념을 풀어서) → 무엇이 나오면 어느 쪽으로 기우는지\n"
-            "- blind: 두 편 모두 재료가 없어 말하지 못한 중요한 것 0~3개 (각 한 문장)\n\n"
-            + side_block("bull") + "\n\n" + side_block("bear")
-            + ("\n\n===== 심판석 참고 — 중립·혼합 리포트 =====\n" + bench if bench else "")
-            + "\n\n===== 사실 =====\n" + _facts_block(m) + "\n===== 끝 =====\n\n"
-            'JSON 으로만: {"issues": [{"issue": "", "bull": "", "bear": "", "evidence": "", "lean": "팽팽", "check": ""}], "summary": "", "blind": [""]}')
+def _defend_prompt(m: dict, side: str, issues: list[dict], mine: dict, attacks_on_me: dict) -> str:
+    s, o = SIDES[side], SIDES["bear" if side == "bull" else "bull"]
+    by = {a["issue"]: a for a in attacks_on_me.get("attacks") or []}
+    lines = []
+    for a in mine.get("answers") or []:
+        t = by.get(a["issue"])
+        lines.append(f"쟁점 {a['issue']}. 당신의 핵심 근거: {a['core'] or '(없음)'}\n   상대의 논박: " + (("(인정함) " if t.get("concede") else "") + f"〔겨냥: {t.get('target') or ''}〕 {t['attack']}" + (f"\n   상대의 물음: {t['ask']}" if t.get("ask") else "") if t else "(논박이 없었음)"))
+    return (f"당신은 토론 대회에서 '{s['label']}'을 맡은 변호인입니다. 종목: {m['name']} ({m['symbol']}). 지금은 '방어' 차례입니다.\n"
+            f"상대({o['label']})가 당신의 핵심 근거를 쟁점마다 논박했습니다. 논박에 **직접** 답하세요 — 상대가 겨냥한 그 지점과 상대의 물음에 답해야 하고, 다른 얘기로 넘어가면 안 됩니다. 답할 재료가 없으면 솔직히 물러서세요.\n" + RULES +
+            "- defenses: 쟁점마다 하나씩 [{issue: 쟁점 번호, answer: 2~4문장 — 상대의 논박과 물음에 대한 직접 답(재료의 숫자·사실로), "
+            "holds: 버팀 | 흔들림 | 무너짐 — 논박을 받고 난 지금 당신의 핵심 근거가 어떤 상태인지 스스로 정직하게, src: [재료 번호]}]\n\n"
+            + _issues_block(issues) + _block("논박당한 것", lines) + _side_material(m, side) + _shared(m)
+            + 'JSON 으로만: {"defenses": [{"issue": 1, "answer": "", "holds": "흔들림", "src": ["F1"]}]}')
 
 
-def _ask(prompt: str, prefer: str, label: str, max_tokens: int = 5000):
+def _judge_prompt(m: dict, issues: list[dict], R: dict) -> str:
+    def ex(side: str, n: int) -> str:
+        s, other = SIDES[side], "bear" if side == "bull" else "bull"
+        a = next((x for x in (R["open"].get(side) or {}).get("answers") or [] if x["issue"] == n), None)
+        t = next((x for x in (R["attack"].get(other) or {}).get("attacks") or [] if x["issue"] == n), None)   # 상대가 이 편 근거를 논박한 것
+        d = next((x for x in (R["defend"].get(side) or {}).get("defenses") or [] if x["issue"] == n), None)
+        return (f"  [{s['label']}] 답: {(a or {}).get('claim') or '(없음)'}\n    핵심 근거: {(a or {}).get('core') or '(없음)'} (근거 {', '.join((a or {}).get('src') or [])})\n"
+                f"    → 상대의 논박: {('(인정) ' if (t or {}).get('concede') else '') + (t or {}).get('attack', '(없음)')}\n"
+                f"    → 방어: {(d or {}).get('answer') or '(없음)'} 〔스스로 본 상태: {(d or {}).get('holds') or '?'}〕")
+    body = "\n".join(f"쟁점 {i}. {x['q']}\n{ex('bull', i)}\n{ex('bear', i)}" for i, x in enumerate(issues, 1))
+    return (f"당신은 토론 대회의 심판입니다. 종목: {m['name']} ({m['symbol']}). 쟁점마다 두 편이 핵심 근거를 하나씩 걸고, 서로 그 근거를 논박하고, 방어했습니다.\n"
+            "규칙: 어느 편이 '이겼다'거나 사라·팔라고 말하지 않습니다. 쟁점마다, 논박을 거친 뒤 두 편의 핵심 근거가 각각 버텼는지를 '재료의 사실'에 비춰 가립니다 — 말솜씨가 아니라 근거로. "
+            "재료에 없는 사실·숫자를 지어내지 마세요. 모든 글은 한국어로(약어는 괄호로 풀기).\n"
+            "- issues: 쟁점마다 하나씩, 번호 순서대로 [{issue: 쟁점 번호, bull_core: 매수 편 핵심 근거의 상태 버팀 | 흔들림 | 무너짐, bear_core: 매도 편 핵심 근거의 상태, "
+            "clash: 3~4문장 — 두 편이 실제로 부딪친 지점이 무엇이었고, 어느 논박이 상대 근거에 먹혔고 어느 것은 빗나갔는지(누가 무엇을 답하지 못했는지 포함), "
+            "evidence: 사실([F..])·기사 가운데 무엇이 어느 편을 받치는지 1~2문장, lean: 매수 쪽 | 매도 쪽 | 팽팽 | 아직 모름, check: 이 쟁점을 판가름할 다음 숫자·일정 한 문장}]\n"
+            "- summary: 5~7문장 — 이 대결이 결국 무엇을 두고 갈리는지 → 두 편이 같은 사실을 어떻게 다르게 읽는지(개념을 풀어서) → 논박을 거치고 남은 것 → 무엇이 나오면 어느 쪽으로 기우는지\n"
+            "- blind: 두 편 모두 재료가 없어 제대로 다투지 못한 것 0~3개 (각 한 문장 — 어떤 자료가 있으면 다툴 수 있는지)\n\n"
+            + _block("쟁점별 공방", [body]) + _shared(m)
+            + 'JSON 으로만: {"issues": [{"issue": 1, "bull_core": "흔들림", "bear_core": "버팀", "clash": "", "evidence": "", "lean": "팽팽", "check": ""}], "summary": "", "blind": [""]}')
+
+
+def _strings(v) -> list[str]:
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, dict):
+        return [s2 for k, x in v.items() if k not in ("src", "find_en") for s2 in _strings(x)]   # 영어 검색어는 일부러 영어
+    if isinstance(v, list):
+        return [s2 for x in v for s2 in _strings(x)]
+    return []
+
+
+def _ko_ok(raw) -> bool:
+    """답이 한국어인가 — 50자 넘는 글마다 글자(한글+영문) 가운데 한글이 20% 이상이어야 한다. (2026-11-14 팔란티어 대결의 매수 편 반박이 통째로 영어였음)"""
+    for t in _strings(raw):
+        if len(t) < 50:
+            continue
+        ko, en = len(re.findall(r"[가-힣]", t)), len(re.findall(r"[A-Za-z]", t))
+        if ko < 0.2 * (ko + en):      # 회사·기관 이름과 약어가 많은 한국어 문장은 통과, 영어 문장은 걸림
+            return False
+    return True
+
+
+def _prefer(role: str) -> list[str]:
+    """그 역할을 맡길 통로 순서 (먼저 쓸 것, 대타). config finance.json "duel_prefer" 로 바꿈."""
+    try:
+        from app.modules.finance import collect
+        cfg = collect.config().get("duel_prefer") or {}
+    except Exception:   # noqa: BLE001
+        cfg = {}
+    if role == "judge":
+        return [cfg.get("judge") or JUDGE_PREFER, JUDGE_ALT]
+    return [cfg.get(role) or SIDES[role]["prefer"], SIDES[role]["alt"]]
+
+
+def _ask(prompt: str, prefers: list[str], label: str, max_tokens: int = 6000):
+    """통로를 차례로 — 한국어가 아닌 답·빈 답이면 다음 통로. 모두 막히면 한 번 쉬었다 다시."""
     from app.modules.youtube import textllm
     last = None
-    for attempt in range(3):
-        STATE["progress"] = label + (f" — 무료 LLM 이 쉬는 중이라 다시 ({attempt + 1}/3)" if attempt else "")
-        try:
-            raw, use = textllm.text_llm(prompt, max_tokens=max_tokens, use_gemini=True, prefer=prefer)
-            if isinstance(raw, dict) and raw:
+    for attempt in range(2):
+        for prefer in dict.fromkeys(prefers):
+            STATE["progress"] = label + (" — 다시" if attempt else "")
+            try:
+                raw, use = textllm.text_llm(prompt, max_tokens=max_tokens, use_gemini=True, prefer=prefer)
+            except Exception as e:   # noqa: BLE001
+                last = e
+                continue
+            if not isinstance(raw, dict) or not raw:
+                last = FinanceError("빈 답")
+            elif not _ko_ok(raw):
+                last = FinanceError(f"한국어가 아닌 답({(use or {}).get('model')})이라 버림")
+            else:
                 return raw, (use or {}).get("model") or "?"
-            last = FinanceError("빈 답")
-        except Exception as e:   # noqa: BLE001
-            last = e
-        if attempt < 2:
+        if attempt == 0:
             time.sleep(RETRY_WAIT_S)
     raise FinanceError(f"{label}: {str(last)[:200]}")
 
 
 def _refs(m: dict) -> set:
-    return {r["ref"] for s in ("bull", "bear", "bench") for r in m[s]} | {x["ref"] for s in ("bull", "bear") for x in m["news"][s]} | {f["ref"] for f in m["facts"]}
+    return ({r["ref"] for s in ("bull", "bear", "bench") for r in m[s]} | {x["ref"] for s in ("bull", "bear") for x in m["news"][s]} | {f["ref"] for f in m["facts"]}
+            | {d["ref"] for d in m.get("dossier") or []} | {x["ref"] for x in m.get("issue_news") or []})
 
 
 def _src(v, ok: set) -> list[str]:
     out = []
     for x in (v if isinstance(v, list) else [v]):
-        k = str(x or "").strip().strip("[]").upper()
-        if k in ok and k not in out:
-            out.append(k)
-    return out[:5]
+        for k in re.findall(r"[RNXFD]\d+", str(x or "").upper()):
+            if k in ok and k not in out:
+                out.append(k)
+    return out[:6]
 
 
-def _shape_open(raw: dict, ok: set) -> Optional[dict]:
-    pts = [{"claim": _txt(p.get("claim"), 240), "because": _txt(p.get("because"), 700), "src": _src(p.get("src"), ok)}
-           for p in raw.get("points") or [] if isinstance(p, dict) and _txt(p.get("claim"), 240) and _txt(p.get("because"), 700)][:5]
-    if not pts:
+def _num(v, n: int) -> Optional[int]:
+    try:
+        i = int(v)
+    except (TypeError, ValueError):
         return None
-    return {"thesis": _txt(raw.get("thesis"), 300), "points": pts, "weak": [w for w in (_txt(w, 240) for w in (raw.get("weak") or [])[:2]) if w]}
+    return i if 1 <= i <= n else None
 
 
-def _shape_rebut(raw: dict, ok: set, n_theirs: int) -> dict:
+def _shape_frame(raw: dict, mine: list[str]) -> list[dict]:
+    got = [{"q": _txt(x.get("q"), 160), "why": _txt(x.get("why"), 300), "mine": False, "find_ko": _clean(str(x.get("find_ko") or ""), 80), "find_en": _clean(str(x.get("find_en") or ""), 100)}
+           for x in raw.get("issues") or [] if isinstance(x, dict) and _txt(x.get("q"), 160)]
     out = []
-    for x in raw.get("rebuttals") or []:
-        try:
-            to = int((x or {}).get("to"))
-        except (TypeError, ValueError):
-            continue
-        if 1 <= to <= n_theirs and _txt(x.get("reply"), 700) and not any(y["to"] == to for y in out):
-            out.append({"to": to, "reply": _txt(x["reply"], 700), "src": _src(x.get("src"), ok), "concede": bool(x.get("concede"))})
-    return {"rebuttals": sorted(out, key=lambda y: y["to"]), "strongest": _txt(raw.get("strongest"), 300)}
+    for i, q in enumerate(mine):   # 병철이 적은 쟁점은 글자 그대로 맨 앞에 (LLM 이 준 까닭·검색어만 빌림)
+        g = got[i] if i < len(got) else {}
+        out.append({"q": q, "why": g.get("why") or "", "mine": True, "find_ko": g.get("find_ko") or "", "find_en": g.get("find_en") or ""})
+    out += [g for g in got[len(mine):] if not any(g["q"] == o["q"] for o in out)]
+    return out[:ISSUE_MAX]
 
 
-def _shape_judge(raw: dict) -> Optional[dict]:
+def _shape_open(raw: dict, ok: set, n: int) -> Optional[dict]:
+    ans = []
+    for a in raw.get("answers") or []:
+        i = _num((a or {}).get("issue"), n) if isinstance(a, dict) else None
+        if i and _txt(a.get("claim"), 300) and not any(x["issue"] == i for x in ans):
+            ans.append({"issue": i, "claim": _txt(a["claim"], 300), "core": _txt(a.get("core"), 400), "because": _txt(a.get("because"), 800), "src": _src(a.get("src"), ok)})
+    if not ans:
+        return None
+    return {"thesis": _txt(raw.get("thesis"), 300), "answers": sorted(ans, key=lambda x: x["issue"]), "weak": [w for w in (_txt(w, 240) for w in (raw.get("weak") or [])[:2]) if w]}
+
+
+def _shape_attack(raw: dict, ok: set, n: int) -> dict:
+    out = []
+    for a in raw.get("attacks") or []:
+        i = _num((a or {}).get("issue"), n) if isinstance(a, dict) else None
+        if i and _txt(a.get("attack"), 900) and not any(x["issue"] == i for x in out):
+            out.append({"issue": i, "target": _txt(a.get("target"), 240), "attack": _txt(a["attack"], 900), "ask": _txt(a.get("ask"), 240), "src": _src(a.get("src"), ok), "concede": bool(a.get("concede"))})
+    return {"attacks": sorted(out, key=lambda x: x["issue"])}
+
+
+def _shape_defend(raw: dict, ok: set, n: int) -> dict:
+    out = []
+    for a in raw.get("defenses") or []:
+        i = _num((a or {}).get("issue"), n) if isinstance(a, dict) else None
+        if i and _txt(a.get("answer"), 900) and not any(x["issue"] == i for x in out):
+            h = str(a.get("holds") or "").strip()
+            out.append({"issue": i, "answer": _txt(a["answer"], 900), "holds": h if h in HOLDS else "흔들림", "src": _src(a.get("src"), ok)})
+    return {"defenses": sorted(out, key=lambda x: x["issue"])}
+
+
+def _shape_judge(raw: dict, n: int) -> Optional[dict]:
     issues = []
     for x in raw.get("issues") or []:
-        if not isinstance(x, dict) or not _txt(x.get("issue"), 200):
+        i = _num((x or {}).get("issue"), n) if isinstance(x, dict) else None
+        if not i or any(y["issue"] == i for y in issues):
             continue
-        lean = str(x.get("lean") or "").strip()
-        issues.append({"issue": _txt(x["issue"], 200), "bull": _txt(x.get("bull"), 500), "bear": _txt(x.get("bear"), 500), "evidence": _txt(x.get("evidence"), 600),
-                       "lean": lean if lean in LEANS else "아직 모름", "check": _txt(x.get("check"), 300)})
+        lean, bc, rc = (str(x.get(k) or "").strip() for k in ("lean", "bull_core", "bear_core"))
+        issues.append({"issue": i, "bull_core": bc if bc in HOLDS else "흔들림", "bear_core": rc if rc in HOLDS else "흔들림", "clash": _txt(x.get("clash"), 900),
+                       "evidence": _txt(x.get("evidence"), 600), "lean": lean if lean in LEANS else "아직 모름", "check": _txt(x.get("check"), 300)})
     if not issues:
         return None
     tally = {k: sum(1 for i in issues if i["lean"] == k) for k in LEANS}
-    return {"issues": issues[:6], "summary": _txt(raw.get("summary"), 2200), "blind": [b for b in (_txt(b, 240) for b in (raw.get("blind") or [])[:3]) if b], "tally": tally}
+    return {"issues": sorted(issues, key=lambda y: y["issue"]), "summary": _txt(raw.get("summary"), 2400), "blind": [b for b in (_txt(b, 300) for b in (raw.get("blind") or [])[:3]) if b], "tally": tally}
 
 
 def run(symbol: str) -> dict:
-    """한 종목의 대결을 붙인다 (재료 → 여는 주장 2 → 반박 2 → 심판). 못 쓴 단계가 있어도 쓴 데까지 남긴다."""
+    """한 종목의 대결 (v2 — 쟁점 중심): 재료 → 쟁점 정하기 → 쟁점 기사 찾기 → 여는 주장 2 → 논박 2 → 방어 2 → 심판. 못 쓴 단계가 있어도 쓴 데까지 남긴다."""
     sym = str(symbol or "").upper().strip()
     hs = {h["symbol"]: h for h in news.holdings() if not h["etf"]}
     if sym not in hs:
@@ -335,12 +542,40 @@ def run(symbol: str) -> dict:
         m = material(sym, hs[sym]["name"])
         if not (m["bull"] or m["bear"] or m["news"]["bull"] or m["news"]["bear"]):
             raise FinanceError(f"{sym}: 맞세울 리포트도 호재·악재 기사도 없습니다")
-        ok, models, errors = _refs(m), [], []
-        rounds = {"open": {}, "rebut": {}, "judge": None}
+        models, errors = [], []
+        rounds = {"v": 2, "issues": [], "open": {}, "attack": {}, "defend": {}, "judge": None}
+        # ① 쟁점 정하기 (병철이 적은 쟁점이 맨 앞)
+        try:
+            raw, model = _ask(_frame_prompt(m), _prefer("judge"), f"{sym} 1/5 쟁점 정하기", 3000)
+            rounds["issues"] = _shape_frame(raw, m["my_issues"])
+            models.append(model)
+        except FinanceError as e:
+            errors.append(str(e)[:160])
+        if not rounds["issues"]:
+            rounds["issues"] = [{"q": q, "why": "", "mine": True, "find_ko": "", "find_en": ""} for q in m["my_issues"]]
+        if not rounds["issues"]:
+            raise FinanceError(f"{sym}: 쟁점을 정하지 못했습니다 — 화면에 '내가 보는 쟁점'을 적어 주면 그것으로 붙입니다. {' / '.join(errors)[:200]}")
+        issues, n = rounds["issues"], len(rounds["issues"])
+        # 쟁점마다 최근 기사를 찾아 재료에 더함 (X 번호)
+        STATE["progress"] = f"{sym} 쟁점 기사 찾는 중"
+        seen: set = set()
+        en_name = None
+        try:
+            en_name = news._english_name(sym)
+        except Exception:   # noqa: BLE001
+            pass
+        for i, x in enumerate(issues, 1):
+            qs = [("ko", x["find_ko"] or f"{m['name']} {x['q']}"[:60])]
+            if x.get("find_en") or en_name:
+                qs.append(("en", x["find_en"] or f"{en_name} {sym}"))
+            for it in _issue_news(m["name"], sym, qs, seen):
+                m["issue_news"].append({**it, "issue": i, "ref": f"X{len(m['issue_news']) + 1}"})
+        ok = _refs(m)
+        # ② 여는 주장 — 쟁점마다 답 + 핵심 근거 하나
         for side, s in SIDES.items():
             try:
-                raw, model = _ask(_open_prompt(m, side), s["prefer"], f"{sym} 1/3 여는 주장 — {s['label']}")
-                shaped = _shape_open(raw, ok)
+                raw, model = _ask(_open_prompt(m, side, issues), _prefer(side), f"{sym} 2/5 여는 주장 — {s['label']}")
+                shaped = _shape_open(raw, ok, n)
                 if shaped:
                     rounds["open"][side] = {**shaped, "model": model, "no_reports": not m[side]}
                     models.append(model)
@@ -349,17 +584,30 @@ def run(symbol: str) -> dict:
             except FinanceError as e:
                 errors.append(str(e)[:160])
         if len(rounds["open"]) == 2:
+            # ③ 논박 — 상대의 핵심 근거를 직접
             for side, s in SIDES.items():
                 other = "bear" if side == "bull" else "bull"
                 try:
-                    raw, model = _ask(_rebut_prompt(m, side, rounds["open"][side], rounds["open"][other]), s["prefer"], f"{sym} 2/3 반박 — {s['label']}")
-                    rounds["rebut"][side] = {**_shape_rebut(raw, ok, len(rounds["open"][other]["points"])), "model": model}
+                    raw, model = _ask(_attack_prompt(m, side, issues, rounds["open"][side], rounds["open"][other]), _prefer(side), f"{sym} 3/5 논박 — {s['label']}")
+                    rounds["attack"][side] = {**_shape_attack(raw, ok, n), "model": model}
                     models.append(model)
                 except FinanceError as e:
                     errors.append(str(e)[:160])
+            # ④ 방어 — 논박당한 자기 핵심 근거를
+            for side, s in SIDES.items():
+                other = "bear" if side == "bull" else "bull"
+                if not (rounds["attack"].get(other) or {}).get("attacks"):
+                    continue
+                try:
+                    raw, model = _ask(_defend_prompt(m, side, issues, rounds["open"][side], rounds["attack"][other]), _prefer(side), f"{sym} 4/5 방어 — {s['label']}")
+                    rounds["defend"][side] = {**_shape_defend(raw, ok, n), "model": model}
+                    models.append(model)
+                except FinanceError as e:
+                    errors.append(str(e)[:160])
+            # ⑤ 심판
             try:
-                raw, model = _ask(_judge_prompt(m, rounds["open"], rounds["rebut"]), JUDGE_PREFER, f"{sym} 3/3 심판 — 쟁점 정리", 6000)
-                rounds["judge"] = _shape_judge(raw)
+                raw, model = _ask(_judge_prompt(m, issues, rounds), _prefer("judge"), f"{sym} 5/5 심판 — 쟁점 정리", 7000)
+                rounds["judge"] = _shape_judge(raw, n)
                 if rounds["judge"]:
                     rounds["judge"]["model"] = model
                     models.append(model)
@@ -450,7 +698,7 @@ def overview() -> dict:
                     "last": {"id": last[0]["id"], "made_at": last[0]["made_at"], "tally": j.get("tally"), "error": last[0]["error"]} if last else None,
                     "stale": h["symbol"] in st})
     return {"holdings": out, "state": dict(STATE), "note": NOTE, "auto_hour": AUTO_HOUR, "auto_max": AUTO_MAX, "report_days": REPORT_DAYS,
-            "sides": {k: {"label": v["label"], "prefer": v["prefer"]} for k, v in SIDES.items()}, "judge_prefer": JUDGE_PREFER}
+            "sides": {k: {"label": v["label"], "prefer": _prefer(k)[0]} for k, v in SIDES.items()}, "judge_prefer": _prefer("judge")[0]}
 
 
 def detail(symbol: str, duel_id: Optional[int] = None) -> dict:
@@ -458,7 +706,8 @@ def detail(symbol: str, duel_id: Optional[int] = None) -> dict:
     row = _q("SELECT * FROM fin_duels WHERE symbol = ? AND id = ?", (sym, duel_id)) if duel_id else _q("SELECT * FROM fin_duels WHERE symbol = ? ORDER BY id DESC LIMIT 1", (sym,))
     hist = _q("SELECT id, made_at, error, rounds FROM fin_duels WHERE symbol = ? ORDER BY id DESC LIMIT 30", (sym,))
     name = next((h["name"] for h in news.holdings() if h["symbol"] == sym), sym)
-    out = {"symbol": sym, "name": name, "now": material(sym, name), "state": dict(STATE), "note": NOTE, "duel": None,
+    out = {"symbol": sym, "name": name, "now": material(sym, name), "state": dict(STATE), "note": NOTE, "duel": None, "my_issues": my_issues(sym),
+           "prefer": {"bull": _prefer("bull"), "bear": _prefer("bear"), "judge": _prefer("judge")},
            "history": [{"id": r["id"], "made_at": r["made_at"], "error": r["error"], "tally": (((_j(r["rounds"], {}) or {}).get("judge") or {}).get("tally"))} for r in hist]}
     if row:
         r = row[0]

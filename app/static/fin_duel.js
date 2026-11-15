@@ -27,6 +27,8 @@
     for (const s of ["bull", "bear", "bench"]) for (const r of m?.[s] || []) out[r.ref] = `${r.house || "기관 미상"} ${r.day || ""} — ${(r.summary || "").slice(0, 120)}`;
     for (const s of ["bull", "bear"]) for (const x of m?.news?.[s] || []) out[x.ref] = `${x.publisher || ""} ${(x.published || "").slice(0, 10)} — ${x.title}`;
     for (const f of m?.facts || []) out[f.ref] = f.text;
+    for (const d of m?.dossier || []) out[d.ref] = `심층 분석 · ${d.label} — ${(d.text || "").slice(0, 120)}`;
+    for (const x of m?.issue_news || []) out[x.ref] = `${x.publisher || ""} ${(x.published || "").slice(0, 10)} — ${x.title}`;
     return out;
   }
   const srcs = (list, map) => (list || []).length ? `<span class="dl-src">근거 ${list.map(k => `<a href="#dl-${esc(k)}" title="${esc(map[k] || "")}">${esc(k)}</a>`).join(" ")}</span>` : "";
@@ -52,35 +54,52 @@
       <div class="dl-vs">${col("bull")}${col("bear")}</div>
       ${(m.bench || []).length ? `<h4 class="dl-h">심판석 참고 — 중립·혼합 리포트 <small>${m.bench.length}건 (어느 편도 아님)</small></h4><ul class="dl-reps">${m.bench.map(report).join("")}</ul>` : ""}
       <h4 class="dl-h">사실 <small>두 편이 함께 보는 숫자 (orchestra 가 가진 주가·실적)</small></h4>
-      <ul class="dl-news">${(m.facts || []).map(f => `<li id="dl-${esc(f.ref)}"><b class="dl-ref">${esc(f.ref)}</b> <span class="badge">${esc(f.kind)}</span> ${esc(f.text)}</li>`).join("") || `<li class="tiny">없음</li>`}</ul></div>`;
+      <ul class="dl-news">${(m.facts || []).map(f => `<li id="dl-${esc(f.ref)}"><b class="dl-ref">${esc(f.ref)}</b> <span class="badge">${esc(f.kind)}</span> ${esc(f.text)}</li>`).join("") || `<li class="tiny">없음</li>`}</ul>
+      ${(m.issue_news || []).length ? `<h4 class="dl-h">쟁점마다 찾아 온 기사 <small>${m.issue_news.length}건 — 두 편이 함께 봄 (제목·요약만)</small></h4>
+        <ul class="dl-news">${m.issue_news.map(x => `<li id="dl-${esc(x.ref)}"><b class="dl-ref">${esc(x.ref)}</b> <span class="badge">쟁점 ${x.issue}</span> <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>
+          <span class="tiny">${esc(x.publisher || "")} · ${esc((x.published || "").slice(5, 10))}</span>${x.snippet ? `<div class="tiny">${esc(x.snippet)}</div>` : ""}</li>`).join("")}</ul>` : ""}
+      ${(m.dossier || []).length ? `<h4 class="dl-h">기업 심층 분석 발췌 <small>⑧ 의 ${m.dossier[0].version}판 (${esc(m.dossier[0].period || "")}) — 두 편이 함께 봄</small></h4>
+        <ul class="dl-news">${m.dossier.map(d => `<li id="dl-${esc(d.ref)}"><b class="dl-ref">${esc(d.ref)}</b> <span class="badge">${esc(d.label)}</span> <span class="tiny">${esc(d.text)}…</span></li>`).join("")}</ul>` : ""}</div>`;
   }
 
+  // v49 쟁점 중심 대결: 쟁점 하나 = 한 칸. 그 안에서 편마다 '답 → 핵심 근거 → 상대의 논박 → 방어'가 위에서 아래로 이어지고, 맨 아래 심판이 두 핵심 근거의 상태를 가린다.
+  const HOLD = { "버팀": "ok", "흔들림": "mid", "무너짐": "bad" };
   function duelBox(d) {
     const R = d.rounds, m = d.material, map = refMap(m);
-    if (!R) return `<div class="panel"><p class="error">이 대결은 글을 쓰지 못했습니다 — ${esc(d.error || "무료 LLM 이 막힘")}. [이 종목 대결 붙이기]로 다시 시킬 수 있습니다.</p></div>`;
-    const J = R.judge, O = R.open || {}, B = R.rebut || {};
-    const openCol = (side) => { const [label, c] = SIDE[side], o = O[side];
-      return `<section class="dl-col ${c}"><h4 class="dl-h ${c}">${label}${o?.no_reports ? ` <small>리포트 없이 기사만으로 세움</small>` : ""}</h4>
-        ${o ? `<p class="dl-thesis">${esc(o.thesis)}</p><ol class="dl-points">${o.points.map(p => `<li><b>${esc(p.claim)}</b><div>${esc(p.because)}</div>${srcs(p.src, map)}</li>`).join("")}</ol>
-          ${(o.weak || []).length ? `<p class="dl-weak"><b>스스로 인정하는 약한 고리</b> ${o.weak.map(esc).join(" / ")}</p>` : ""}<p class="tiny">쓴 모델 ${esc(o.model || "")}</p>` : `<p class="tiny">쓰지 못했습니다.</p>`}</section>`; };
-    const rebCol = (side) => { const [label, c] = SIDE[side], other = side === "bull" ? "bear" : "bull", b = B[side], theirs = O[other]?.points || [];
-      return `<section class="dl-col ${c}"><h4 class="dl-h ${c}">${label}의 반박 <small>${SIDE[other][0]}의 논거에</small></h4>
-        ${b ? `<ul class="dl-reb">${b.rebuttals.map(x => `<li><div class="tiny">${SIDE[other][0]} ${x.to}번 — “${esc(theirs[x.to - 1]?.claim || "")}”</div>
-          <div>${x.concede ? `<span class="badge">인정</span> ` : ""}${esc(x.reply)}</div>${srcs(x.src, map)}</li>`).join("") || `<li class="tiny">반박을 내지 못했습니다.</li>`}</ul>
-          ${b.strongest ? `<p class="dl-weak"><b>이 편이 가장 믿는 한 가지</b> ${esc(b.strongest)}</p>` : ""}<p class="tiny">쓴 모델 ${esc(b.model || "")}</p>` : `<p class="tiny">쓰지 못했습니다.</p>`}</section>`; };
+    if (!R) return `<div class="panel"><p class="error">이 대결은 글을 쓰지 못했습니다 — ${esc(d.error || "LLM 이 막힘")}. [지금 재료로 다시 붙이기]로 다시 시킬 수 있습니다.</p></div>`;
+    if (R.v !== 2) return `<div class="panel"><p class="ppnote">이 대결은 예전 방식(각자 주장 → 반박)으로 붙인 것이라 쟁점별 공방이 없습니다 — [지금 재료로 다시 붙이기]를 누르면 새 방식(쟁점마다 핵심 근거를 걸고 서로 논박·방어)으로 다시 붙입니다.</p></div>${materialBox(m, "그때 쓴 재료")}`;
+    const J = R.judge, O = R.open || {}, A = R.attack || {}, Df = R.defend || {};
+    const pick = (list, n) => (list || []).find(x => x.issue === n);
+    const sideCol = (side, n, jx) => { const [label, c] = SIDE[side], other = side === "bull" ? "bear" : "bull";
+      const a = pick(O[side]?.answers, n), t = pick(A[other]?.attacks, n), df = pick(Df[side]?.defenses, n), status = jx?.[`${side}_core`];
+      if (!a) return `<section class="dl-col ${c}"><h5 class="dl-h ${c}">${label}</h5><p class="tiny">이 쟁점에 답을 내지 못했습니다.</p></section>`;
+      return `<section class="dl-col ${c}"><h5 class="dl-h ${c}">${label}의 답</h5>
+        <p class="dl-claim">${esc(a.claim)}</p>
+        <div class="dl-core"><b>핵심 근거</b>${status ? `<span class="dl-hold ${HOLD[status] ?? ""}" title="논박을 거친 뒤 심판이 본 이 근거의 상태">심판: ${esc(status)}</span>` : ""}<div>${esc(a.core || "근거를 내지 못함")}</div></div>
+        ${a.because ? `<p class="dl-because">${esc(a.because)}</p>` : ""}${srcs(a.src, map)}
+        <div class="dl-step atk"><b>↳ ${SIDE[other][0]}의 논박</b>${t ? `${t.concede ? ` <span class="badge">이 근거는 인정</span>` : ""}
+          ${t.target ? `<div class="tiny">겨냥한 곳 — “${esc(t.target)}”</div>` : ""}<div>${esc(t.attack)}</div>${t.ask ? `<div class="dl-ask">물음 — ${esc(t.ask)}</div>` : ""}${srcs(t.src, map)}` : `<div class="tiny">논박이 없었습니다.</div>`}</div>
+        <div class="dl-step def"><b>↳ ${label}의 방어</b>${df ? `<span class="dl-hold ${HOLD[df.holds] ?? ""}" title="방어한 편이 스스로 본 상태">스스로: ${esc(df.holds)}</span><div>${esc(df.answer)}</div>${srcs(df.src, map)}` : `<div class="tiny">방어가 없었습니다.</div>`}</div>
+      </section>`; };
+    const issueCards = (R.issues || []).map((x, i) => { const n = i + 1, jx = pick(J?.issues, n);
+      return `<article class="panel dl-issue2"><h4><span class="dl-no">쟁점 ${n}</span> ${esc(x.q)}${x.mine ? ` <span class="badge" title="화면에 직접 적은 쟁점">내가 적은 쟁점</span>` : ""}
+          ${jx ? `<span class="dl-lean ${LEAN[jx.lean] ?? ""}">${esc(jx.lean)}</span>` : ""}</h4>
+        ${x.why ? `<p class="tiny dl-why">${esc(x.why)}</p>` : ""}
+        <div class="dl-vs">${sideCol("bull", n, jx)}${sideCol("bear", n, jx)}</div>
+        ${jx ? `<div class="dl-verdict"><p class="dl-ev"><b>심판 — 실제로 부딪친 곳</b> ${esc(jx.clash)}</p>
+          ${jx.evidence ? `<p class="dl-ev"><b>지금까지의 근거</b> ${esc(jx.evidence)}</p>` : ""}${jx.check ? `<p class="dl-ev"><b>다음에 확인할 것</b> ${esc(jx.check)}</p>` : ""}</div>` : ""}</article>`; }).join("");
+    const used = [O.bull?.model, O.bear?.model, A.bull?.model, A.bear?.model, J?.model].filter(Boolean);
     return `
       ${J ? `<div class="panel dl-judge"><div class="row"><b class="ptitle">심판의 정리 — 무엇을 두고 갈리나</b><span class="tiny">쟁점 ${J.issues.length}개의 기울기: ${tallyText(J.tally)}</span></div>
         <div class="dl-sum">${paras(J.summary)}</div>
-        <div class="dl-issues">${J.issues.map((x, i) => `<article class="dl-issue"><h4><span class="dl-no">쟁점 ${i + 1}</span> ${esc(x.issue)} <span class="dl-lean ${LEAN[x.lean] ?? ""}">${esc(x.lean)}</span></h4>
-          <div class="dl-vs tight"><div class="dl-say g"><b>매수 편</b> ${esc(x.bull)}</div><div class="dl-say b"><b>매도 편</b> ${esc(x.bear)}</div></div>
-          ${x.evidence ? `<p class="dl-ev"><b>지금까지의 근거</b> ${esc(x.evidence)}</p>` : ""}${x.check ? `<p class="dl-ev"><b>다음에 확인할 것</b> ${esc(x.check)}</p>` : ""}</article>`).join("")}</div>
-        ${(J.blind || []).length ? `<p class="dl-weak"><b>두 편 모두 재료가 없어 말하지 못한 것</b> ${J.blind.map(esc).join(" / ")}</p>` : ""}
-        <p class="tiny">'기울기'는 그 쟁점에서 지금까지 나온 사실이 어느 편 말을 더 받치는지에 대한 심판(무료 LLM ${esc(J.model || "")})의 읽기입니다. 종목을 사거나 팔라는 뜻이 아니고, 쟁점 수를 세어 승패를 가리는 것도 아닙니다.</p></div>`
-        : `<div class="panel"><p class="tiny">심판의 쟁점 정리는 쓰지 못했습니다${d.error ? ` — ${esc(d.error)}` : ""}.</p></div>`}
-      <div class="panel" data-fold="duel-open"><div class="row"><b class="ptitle">1라운드 — 여는 주장</b><span class="tiny">편마다 자기 편 리포트와 기사만으로 가장 강한 논거를 세움 (서로 다른 무료 LLM)</span></div>
-        <div class="dl-vs">${openCol("bull")}${openCol("bear")}</div></div>
-      <div class="panel" data-fold="duel-rebut"><div class="row"><b class="ptitle">2라운드 — 반박</b><span class="tiny">상대의 논거를 하나씩 받아침 (반박할 재료가 없으면 인정)</span></div>
-        <div class="dl-vs">${rebCol("bull")}${rebCol("bear")}</div></div>
+        ${(J.blind || []).length ? `<p class="dl-weak"><b>재료가 없어 제대로 다투지 못한 것</b> ${J.blind.map(esc).join(" / ")}</p>` : ""}
+        <p class="tiny">'기울기'와 '버팀·흔들림·무너짐'은 논박을 거친 뒤 재료의 사실이 어느 편 근거를 더 받치는지에 대한 심판(${esc(J.model || "")})의 읽기입니다. 종목을 사거나 팔라는 뜻이 아니고, 쟁점 수로 승패를 가리는 것도 아닙니다.</p></div>`
+        : `<div class="panel"><p class="tiny">심판의 정리는 쓰지 못했습니다${d.error ? ` — ${esc(d.error)}` : ""}.</p></div>`}
+      ${issueCards}
+      ${(O.bull?.weak || []).length || (O.bear?.weak || []).length ? `<div class="panel"><div class="row"><b class="ptitle">두 편이 스스로 인정한 약한 고리</b></div>
+        <div class="dl-vs">${["bull", "bear"].map(sd => `<section class="dl-col"><h5 class="dl-h ${SIDE[sd][1]}">${SIDE[sd][0]}${O[sd]?.no_reports ? ` <small>리포트 없이 기사만으로 세움</small>` : ""}</h5>
+          <p class="dl-thesis">${esc(O[sd]?.thesis || "")}</p><p class="dl-weak">${(O[sd]?.weak || []).map(esc).join(" / ") || "없음"}</p></section>`).join("")}</div>
+        <p class="tiny">쓴 모델 — ${[...new Set(used)].map(esc).join(" · ")}</p></div>` : ""}
       ${materialBox(m, "이 대결에 쓴 재료")}`;
   }
 
@@ -102,7 +121,11 @@
         <span style="margin-left:auto" class="row">
           ${(det.history || []).length > 1 ? `<select id="dl-hist" aria-label="지난 대결">${det.history.map(h => `<option value="${h.id}"${d && h.id === d.id ? " selected" : ""}>${esc(hm(h.made_at))}${h.tally ? ` (매수 쪽 ${h.tally["매수 쪽"] ?? 0} · 매도 쪽 ${h.tally["매도 쪽"] ?? 0})` : " (못 씀)"}</option>`).join("")}</select>` : ""}
           <button type="button" class="mini" id="dl-run"${stNow.running ? " disabled" : ""}>${d ? "지금 재료로 다시 붙이기" : "이 종목 대결 붙이기"}</button></span></div>
-      <p class="tiny" style="margin:4px 0 0">${d ? `${esc(hm(d.made_at))} 에 붙인 대결${d.model ? ` · 쓴 모델 ${esc(d.model)}` : ""}${d.error ? ` · <span class="error">${esc(d.error)}</span>` : ""}` : "아직 붙인 대결이 없습니다 — 아래는 지금 모여 있는 재료입니다. [이 종목 대결 붙이기]를 누르면 3~6분 걸립니다(무료 LLM 다섯 번)."}
+      <details class="dl-mine"${(det.my_issues || []).length ? "" : " open"}><summary><b>내가 보는 쟁점</b> <span class="tiny">${(det.my_issues || []).length ? det.my_issues.map(esc).join(" · ") : "아직 없음 — 적어 두면 대결의 맨 앞 쟁점이 됩니다"}</span></summary>
+        <textarea id="dl-issues" rows="4" placeholder="한 줄에 하나씩 (5개까지). 예: 매출 성장이 지속될 수 있는가">${esc((det.my_issues || []).join("\n"))}</textarea>
+        <div class="row"><button type="button" class="mini" id="dl-save">쟁점 저장</button><span class="tiny" id="dl-saved">저장한 쟁점은 글자 그대로 맨 앞 쟁점이 되고, 나머지 한두 개는 진행자(LLM)가 리포트에서 더합니다. 저장한 뒤 [다시 붙이기]를 눌러야 반영됩니다.</span></div></details>
+      <p class="tiny" style="margin:4px 0 0">글 쓰는 통로 — 매수 편 ${esc((det.prefer?.bull || []).join(" → "))} · 매도 편 ${esc((det.prefer?.bear || []).join(" → "))} · 진행자·심판 ${esc((det.prefer?.judge || []).join(" → "))} (claude = 구독 Claude, 안 되면 뒤의 무료 통로)</p>
+      <p class="tiny" style="margin:4px 0 0">${d ? `${esc(hm(d.made_at))} 에 붙인 대결${d.model ? ` · 쓴 모델 ${esc(d.model)}` : ""}${d.error ? ` · <span class="error">${esc(d.error)}</span>` : ""}` : "아직 붙인 대결이 없습니다 — 아래는 지금 모여 있는 재료입니다. [이 종목 대결 붙이기]를 누르면 5~10분 걸립니다(LLM 여덟 번: 쟁점 정하기 → 여는 주장 → 논박 → 방어 → 심판)."}
         ${!c.bull || !c.bear ? ` · <b>${!c.bull ? "매수" : "매도"} 리포트가 없어</b> 그 편은 기사만으로 세웁니다.` : ""}</p></div>
       ${d ? duelBox(d) : materialBox(now, "지금 모여 있는 재료")}
       <p class="tiny dl-note">${esc(det.note)}</p>`;
@@ -112,6 +135,12 @@
       duelId = null; setTimeout(load, 800);
     });
     $("dl-hist")?.addEventListener("change", (e) => { duelId = Number(e.target.value); load(); });
+    $("dl-save")?.addEventListener("click", async () => {
+      const issues = $("dl-issues").value.split(/\n+/).map(x => x.trim()).filter(Boolean);
+      try { const r = await api(`/duel/${sym}/issues`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ issues }) });
+        det.my_issues = r.issues; $("dl-saved").textContent = `저장했습니다 (${r.issues.length}개) — [다시 붙이기]를 누르면 이 쟁점으로 붙입니다.`; }
+      catch (e) { $("dl-err").textContent = e.message; }
+    });
   }
 
   async function load() {
@@ -133,7 +162,7 @@
         <div class="row"><b class="ptitle">리포트 대결 — 매수 리포트 vs 매도 리포트</b><span class="tiny" id="dl-info"></span>
           <span style="margin-left:auto"><button type="button" class="mini" id="dl-all">새 리포트가 들어온 종목 붙이기</button></span></div>
         <p class="tiny" style="margin:4px 0 0"><b>매수 리포트</b> = 증권사·기관이 그 종목을 좋게 보는 보고서(관점 '긍정'), <b>매도 리포트</b> = 나쁘게 보는 보고서(관점 '부정' — 매도·비중축소 의견, 적정 가치가 주가보다 낮다는 보고서). 둘 다 ⑧ 기업 심층 분석과 채팅에서 Claude 가 요약해 넣어 둔 '애널리스트·기관 견해'입니다.
-          <b>대결</b>은 ① 편마다 변호인(무료 LLM)이 자기 편 리포트와 최근 호재·악재로 가장 강한 논거를 세우고 ② 서로 반박한 뒤 ③ 심판(다른 무료 LLM)이 <b>쟁점</b>(두 편이 다른 결론을 내는 지점)마다 양쪽 말, 지금까지 나온 사실이 어느 쪽을 받치는지(<b>기울기</b>), 다음에 확인할 것을 정리합니다. 사거나 팔라는 말은 쓰지 않습니다 — 판단은 병철이 합니다.</p>
+          <b>대결</b>은 <b>쟁점</b>(두 편이 같은 물음에 다른 답을 내는 지점) 중심입니다 — ① 진행자가 쟁점을 정하고(내가 적은 쟁점이 맨 앞) 쟁점마다 최근 기사를 찾아 옴 ② 두 편이 쟁점마다 답과 <b>핵심 근거 하나</b>를 걸고 ③ 서로 상대의 그 핵심 근거를 직접 <b>논박</b>하고 ④ 논박당한 편이 <b>방어</b>한 뒤 ⑤ 심판이 쟁점마다 두 핵심 근거가 <b>버팀 · 흔들림 · 무너짐</b> 가운데 어디인지와 <b>기울기</b>, 다음에 확인할 것을 가립니다. 글은 구독 Claude 가 먼저 쓰고 안 되면 무료 LLM 이 씁니다. 사거나 팔라는 말은 쓰지 않습니다 — 판단은 병철이 합니다.</p>
         <div class="dl-chips" id="dl-chips"></div>
         <div id="dl-err" class="error"></div>
       </div>
