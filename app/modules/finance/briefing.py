@@ -89,6 +89,7 @@ QUERIES = {
 }
 PER_FEED = 12
 MAX_ITEMS = 40
+BREAK_MAX_DAYS = 7         # v48: 휴장 뒤 첫 거래일에 거슬러 보는 최대 날 수
 VIDEO_WAIT_UNTIL = (9, 10)
 RETRY_MIN = 10
 TRIES = 4
@@ -140,9 +141,10 @@ def _txt(v, n: int) -> str:
 def _feeds(kind: str, since: str) -> tuple[list[dict], list[str]]:
     """Google 뉴스 RSS — since(한국 시각 'YYYY-MM-DD HH:MM') 뒤에 나온 것만, 같은 제목은 하나로."""
     got, seen, errors = [], set(), []
+    days = _span_days(since)
     for lang, q in QUERIES[kind]:
         try:
-            rows = news._rss(news._google(f"{q} when:1d", lang), f"google_{lang}")[:PER_FEED]
+            rows = news._rss(news._google(f"{q} when:{days}d", lang), f"google_{lang}")[:PER_FEED * (2 if days > 1 else 1)]
         except Exception as e:   # noqa: BLE001 — 한 검색이 막혀도 나머지로
             errors.append(f"{q}: {str(e)[:80]}")
             continue
@@ -154,7 +156,7 @@ def _feeds(kind: str, since: str) -> tuple[list[dict], list[str]]:
             got.append({"title": x["title"], "snippet": _clean(x.get("snippet") or "", 200), "url": x["url"], "publisher": x.get("publisher"),
                         "published": x.get("published"), "kind": "기사", "lang": lang})
     got.sort(key=lambda x: x.get("published") or "", reverse=True)
-    return got[:MAX_ITEMS], errors
+    return got[:MAX_ITEMS * (2 if days > 1 else 1)], errors
 
 
 def _videos(since: str) -> list[dict]:
@@ -242,8 +244,21 @@ COMMON = ("규칙: 아래 '자료'의 제목·요약에 있는 것만 쓰세요.
           "낯선 말은 처음 나올 때 괄호로 짧게 풉니다. '사라·팔라' 같은 말은 쓰지 않습니다. n 은 근거가 된 자료 번호입니다.\n")
 
 
+def _break_note() -> str:
+    """휴장 뒤 첫 거래일이면 LLM 에 '휴장일 동안의 것도 빠짐없이'라고 알리는 한 줄 (아니면 빈 글)."""
+    try:
+        from app.modules.finance import closes
+        days = closes.closed_days_before()
+        if days:
+            return (f"※ 오늘은 휴장일({days[0][5:]}~{days[-1][5:]}) 뒤 첫 거래일입니다. 자료에는 지난 신문 뒤 휴장일 동안 나온 것이 모두 들어 있으니, "
+                    "어젯밤 것만이 아니라 휴장일 동안의 일도 빠짐없이 다루고 언제 있었던 일인지 날짜를 밝히세요.\n")
+    except Exception:   # noqa: BLE001
+        pass
+    return ""
+
+
 def _prompt(kind: str, items: list[dict], day: str) -> str:
-    head = f"오늘은 {day} (한국 시각 아침)입니다. 당신은 아침 신문 편집부의 자료 정리 담당입니다.\n" + COMMON
+    head = f"오늘은 {day} (한국 시각 아침)입니다. 당신은 아침 신문 편집부의 자료 정리 담당입니다.\n" + COMMON + _break_note()
     nums = _numbers()
     if kind == "us_wrap":
         return (head + "할 일: 밤사이 미국 증시가 어떻게 끝났고, 기사들이 그 이유로 무엇을 꼽는지 정리합니다. 지수 숫자는 '종가판'의 값만 씁니다.\n"
@@ -367,9 +382,10 @@ def _listing_numbered(pairs: list[tuple[int, dict]]) -> str:
 
 def _group_feeds(g: dict, since: str, extra: list[dict]) -> list[dict]:
     got, seen = [], set()
+    days = _span_days(since)
     for lang, q in g["q"]:
         try:
-            rows = news._rss(news._google(f"{q} when:1d", lang), f"google_{lang}")[:PER_FEED]
+            rows = news._rss(news._google(f"{q} when:{days}d", lang), f"google_{lang}")[:PER_FEED * (2 if days > 1 else 1)]
         except Exception:   # noqa: BLE001
             continue
         for x in rows:
@@ -385,7 +401,7 @@ def _group_feeds(g: dict, since: str, extra: list[dict]) -> list[dict]:
             seen.add(k)
             got.append(x)
     got.sort(key=lambda x: x.get("published") or "", reverse=True)
-    return got[:MAX_ITEMS + 10]
+    return got[:(MAX_ITEMS + 10) * (2 if days > 1 else 1)]
 
 
 def _direct_feeds(since: str) -> list[dict]:
@@ -406,7 +422,7 @@ def _direct_feeds(since: str) -> list[dict]:
 
 
 def _events_prompt(g: dict, pairs: list[tuple[int, dict]], day: str) -> str:
-    return (f"오늘은 {day} (한국 시각 아침)입니다. 당신은 아침 신문 편집부의 '밤사이 사건' 담당입니다. 맡은 분야: {g['label']}.\n" + COMMON +
+    return (f"오늘은 {day} (한국 시각 아침)입니다. 당신은 아침 신문 편집부의 '밤사이 사건' 담당입니다. 맡은 분야: {g['label']}.\n" + COMMON + _break_note() +
             "할 일: 아래 자료에서 '미국 주식 시장에 영향을 줄 만한 사건'을 빠짐없이 뽑습니다 — 발표된 지표, 연준·정부의 결정과 발언, 정책·규제·소송, 전쟁·제재, "
             "기업 실적·가이던스·인수합병·큰 계약·제품, 시간외 급등락, 원자재·금리·환율의 큰 움직임. 같은 사건을 다룬 기사는 하나로 묶습니다(n 에 번호를 모두).\n"
             f"- events: 중요한 것부터 최대 {EVENT_PER_GROUP // 2}개 [{{what: 무슨 일이 있었나 — 사실 한 문장(숫자·이름은 자료에 적힌 대로), "
@@ -780,7 +796,38 @@ def make_quotes(day: str, since: str) -> tuple[Optional[dict], list[dict], Optio
 
 # ---------------------------------------------------------------- 한 갈래 쓰기
 
+def _last_paper_cutoff(now: datetime) -> Optional[str]:
+    """오늘보다 앞선 마지막 신문의 마감 시각 'YYYY-MM-DD HH:MM' (없으면 None)."""
+    try:
+        r = _q("SELECT cutoff FROM fin_paper WHERE day < ? ORDER BY day DESC LIMIT 1", (now.strftime("%Y-%m-%d"),))
+        return r[0]["cutoff"][:16] if r else None
+    except Exception:   # noqa: BLE001 — 신문 표가 아직 없음
+        return None
+
+
 def _since(kind: str, now: datetime) -> str:
+    """v48: 휴장일 뒤 첫 거래일에는 지난 신문 마감 뒤(휴장일 동안)의 것까지 — 평소 범위와 지난 신문 마감 가운데 더 이른 때부터 (BREAK_MAX_DAYS 일까지만)."""
+    base = _since_base(kind, now)
+    try:
+        from app.modules.finance import closes
+        last = _last_paper_cutoff(now)
+        if last and closes.closed_days_before(now) and last < base:
+            return max(last, (now - timedelta(days=BREAK_MAX_DAYS)).strftime("%Y-%m-%d %H:%M"))
+    except Exception:   # noqa: BLE001
+        pass
+    return base
+
+
+def _span_days(since: str) -> int:
+    """since 부터 지금까지 며칠인가 (Google 뉴스 'when:Nd' · 자료 수 한도에 씀). 1~BREAK_MAX_DAYS."""
+    try:
+        d = (_kst() - datetime.strptime(since[:16], "%Y-%m-%d %H:%M")).total_seconds() / 86400
+    except ValueError:
+        return 1
+    return max(1, min(BREAK_MAX_DAYS, int(d) + (1 if d > 1.25 else 0)))
+
+
+def _since_base(kind: str, now: datetime) -> str:
     if kind == "kr_morning":      # 어제 오후 3시 뒤 (한국 장 마감 뒤 방송부터 오늘 아침까지)
         return (now - timedelta(days=1)).replace(hour=15, minute=0).strftime("%Y-%m-%d %H:%M")
     try:                          # 미국 것: 지난 미국 장이 끝나기 3시간 전부터
@@ -809,7 +856,7 @@ def make(kind: str) -> dict:
     items, errors = _feeds(kind, since)
     if kind == "kr_morning":
         items = _videos(since.replace(" ", " ") + ":00") + items
-    items = items[:MAX_ITEMS]
+    items = items[:MAX_ITEMS + (20 if _span_days(since) > 1 else 0)]
     body, model, err = None, None, None
     if len(items) < 3:
         err = f"자료가 {len(items)}건뿐이라 쓰지 않았습니다" + (f" ({'; '.join(errors)[:160]})" if errors else "")
@@ -883,8 +930,16 @@ def _todo(now: datetime, force: bool = False) -> list[str]:
     return out
 
 
+def _open_today() -> bool:
+    try:
+        from app.modules.finance import closes
+        return closes.is_kr_trading_day()
+    except Exception:   # noqa: BLE001
+        return True
+
+
 def due() -> bool:
-    if STATE["running"] or news.STATE["running"] or narrative.STATE["running"]:
+    if STATE["running"] or news.STATE["running"] or narrative.STATE["running"] or not _open_today():   # v48: 휴장일에는 사전 정리도 쉼 (신문을 안 내므로)
         return False
     return bool(_todo(_kst()))
 
@@ -892,6 +947,8 @@ def due() -> bool:
 def waiting() -> bool:
     """신문이 기다려야 하나: 정리가 돌고 있거나, 쓸 갈래가 남았거나, 아침 방송 영상 요약을 기다리는 중."""
     now = _kst()
+    if not _open_today():
+        return False
     if STATE["running"] or _todo(now):
         return True
     day = now.strftime("%Y-%m-%d")

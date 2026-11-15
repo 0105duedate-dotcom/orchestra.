@@ -233,3 +233,43 @@ def yahoo_sessions(sym: str, n: int = 5, now: Optional[datetime] = None) -> list
         if c and pc:
             out.append({"date": d, "close_at": perf.close_kst(date.fromisoformat(d)), "close": round(c, 4), "move": round((c / pc - 1) * 100, 2), "excess": None, "big": False, "src": "Yahoo"})
     return out[-n:]
+
+
+# ---------------------------------------------------------------- v48 한국 거래일 (조간 신문을 내는 날)
+# 병철 2026-11-15 '휴장일에는 신문 작성하지 마, 대신 휴장일 이후 첫 거래일에는 휴장일에 있던 이슈까지 전부 확인하는 걸로'.
+# 휴장일 = 한국 증시가 쉬는 날(토·일 + 아래 공휴일·연말 휴장). 달력은 손으로 적은 것이라 임시공휴일·선거일처럼 바뀌는 날은
+# config finance.json "kr_holidays": ["YYYY-MM-DD", …] 로 더하고 "kr_trading_days": […] 로 뺄 수 있다.
+KR_HOLIDAYS = {
+    "2026-12-25", "2026-12-31",
+    "2027-01-01", "2027-02-08", "2027-02-09", "2027-03-01", "2027-05-05", "2027-05-13", "2027-08-16", "2027-09-14", "2027-09-15", "2027-09-16",
+    "2027-10-04", "2027-10-11", "2027-12-27", "2027-12-31",
+}
+
+
+def is_kr_trading_day(d=None) -> bool:
+    d = d or news._kst().date()
+    if hasattr(d, "date"):
+        d = d.date()
+    iso = d.isoformat()
+    try:
+        from app.modules.finance import collect
+        cfg = collect.config()
+        if iso in set(cfg.get("kr_trading_days") or []):
+            return True
+        extra = set(cfg.get("kr_holidays") or [])
+    except Exception:   # noqa: BLE001
+        extra = set()
+    return d.weekday() < 5 and iso not in KR_HOLIDAYS and iso not in extra
+
+
+def closed_days_before(d=None) -> list[str]:
+    """d(기본 오늘) 바로 앞에 이어진 휴장일들 (오래된 날부터) — 휴장 뒤 첫 거래일의 신문이 '어느 날들의 소식까지 담았나'를 밝히려고."""
+    d = d or news._kst().date()
+    if hasattr(d, "date"):
+        d = d.date()
+    out = []
+    x = d - timedelta(days=1)
+    while not is_kr_trading_day(x) and len(out) < 12:
+        out.append(x.isoformat())
+        x -= timedelta(days=1)
+    return out[::-1]

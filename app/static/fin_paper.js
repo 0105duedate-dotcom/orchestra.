@@ -189,39 +189,68 @@
     </article>`;
   }
 
-  // ---- 섹터 기사 (v47: 이야기를 우호 · 비우호 · 혼조로 모으고, 며칠째 이어지는지 붙임)
+  // ---- 산업면 (v48, 병철 2026-11-15 '내러티브의 지속 기간과 설명이 분리돼 있는데 통합해서 섹터별로 구분하고 열고 닫기 · 구체적인 설명은 팝업으로 · 수명 글이 줄 중간에서 끊기지 않게')
+  //   섹터 하나 = 접었다 펴는 한 칸(<details>): 섹터 기사 → 우호 · 비우호 · 혼조 · 잠잠해진 이야기. 이야기 한 줄 = 이름(누르면 팝업) + 띠 + 수명(따로 한 줄).
+  //   팝업 = 그 이야기가 무엇인지(summary) · 오늘 기록 · 흐름·열기 · 수명 · 근거 링크.
   const LIFE = { "이어짐": "", "다시 등장": "back", "새로 등장": "new", "잠잠": "quiet", "식음": "quiet" };
-  const lifeStrip = (x) => `<span class="nrstrip pplife" aria-hidden="true">${(x.strip || []).map(g => `<i class="${g ? CLS[g.stance] || "m" : ""}" style="${g ? `opacity:${0.4 + 0.2 * (g.heat || 1)}` : ""}" title="${g ? `${esc(g.day)} ${esc(g.stance)} · 열기 ${g.heat}` : "기록 없음"}"></i>`).join("")}</span>`;
-  function sector(s, S, fig) {
-    const st = (S?.sectors || []).find(x => x.etf === s.etf);
-    const em = s.etf_moves;
-    const groups = [["우호", "g"], ["비우호", "b"], ["혼조", "m"]].map(([k, c]) => [k, c, s.narratives.filter(n => (CLS[n.stance] || "m") === c)]).filter(([, , xs]) => xs.length);
-    return `<article class="ppart">
-      <div class="ppkick"><b>${esc(s.name)}</b><span>${esc(s.etf)} · 내 종목 ${s.holdings.map(esc).join(" · ")}</span>
-        ${em ? `<span>ETF 5거래일 <b class="${ud(em.d5)}">${sgn(em.d5, "%", 1)}</b> (S&amp;P 500 ${sgn(em.spy5, "%", 1)})</span>` : ""}</div>
-      ${st?.title ? `<h4>${esc(st.title)}</h4>` : ""}${fig ? figure(fig.f, fig.caption, "inart") : ""}${st?.body ? `<div class="ppbody">${paras(st.body)}</div>` : ""}
-      ${groups.map(([k, c, xs]) => `<h5 class="pptri-h ${c}">${k} 이야기 <small>${xs.length}개</small></h5>
-      <ul class="ppnarr">${xs.map(n => `<li><b>${esc(n.name)}</b> <span class="tiny">${esc(n.trend)} · 열기 ${n.heat}</span>
-        ${n.life ? `<span class="pplifetag ${LIFE[n.life.status] ?? ""}">${esc(n.life.text)}</span>` : ""}
-        <div>${esc(n.today || "")}</div>
-        ${(n.sources || []).length ? `<div class="tiny">근거 ${n.sources.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.title)}">${esc(x.publisher || x.kind || "자료")}</a>`).join(" · ")}</div>` : ""}</li>`).join("")}</ul>`).join("")}
-    </article>`;
+  const lifeStrip = (x) => `<span class="nrstrip pplife" aria-hidden="true">${(x?.strip || []).map(g => `<i class="${g ? CLS[g.stance] || "m" : ""}" style="${g ? `opacity:${0.4 + 0.2 * (g.heat || 1)}` : ""}" title="${g ? `${esc(g.day)} ${esc(g.stance)} · 열기 ${g.heat}` : "기록 없음"}"></i>`).join("")}</span>`;
+  const lifeText = (x) => !x ? "" : x.status === "이어짐" ? `${x.streak}일째 이어짐 — 처음 ${md(x.first_day)}, 기록일 ${x.span_logs}일 가운데 ${x.n_days}일 언급${x.runs > 1 ? `, 그 사이 ${x.runs - 1}번 끊김` : ""}${x.flips ? `, 방향이 ${x.flips}번 바뀜` : ""}`
+    : x.status === "다시 등장" ? `다시 등장 — ${md(x.back_from)} 뒤 기록일 ${x.gap}일 동안 안 보이다가 ${md(x.back_on)} 부터 ${x.streak}일째 (처음 ${md(x.first_day)})`
+    : x.status === "새로 등장" ? `새로 등장 — ${md(x.first_day)} 처음 잡힘`
+    : `${x.status} — ${md(x.last_day)} 뒤 기록일 ${x.away}일째 언급 없음, 그 전 ${x.n_days}일 언급 (처음 ${md(x.first_day)})`;
+  let NARR = {};   // 팝업에 띄울 이야기들 — `${etf}:${id}` → {n(오늘 기록), x(수명), sector}
+  const foldMem = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* 기억 못 해도 동작 */ } } };
+  function sectorBlocks(D, S, at) {
+    NARR = {};
+    const L = D.narr_life || {}, items = L.items || [], names = L.sector_names || {}, byId = Object.fromEntries(items.map(x => [x.id, x]));
+    const secs = (D.narratives || []).map(s => ({ ...s }));
+    for (const x of items) for (const e of x.sectors || []) if (!secs.some(s => s.etf === e)) secs.push({ etf: e, name: names[e] || e, holdings: [], narratives: [], etf_moves: null });
+    if (!secs.length) return "";
+    const row = (etf, name, n, x) => { const key = `${etf}:${n?.id ?? x?.id}`; NARR[key] = { n, x, sector: name };
+      const stance = n?.stance || x?.stance, lt = n?.life?.text && !x ? n.life.text : lifeText(x), st = x?.status || n?.life?.status;
+      return `<li><button type="button" class="ppnbtn" data-narr="${esc(key)}" title="눌러서 이 이야기의 자세한 설명 보기">${esc(n?.name || x?.name)}</button>
+        <span class="tiny">${n ? `${esc(n.trend)} · 열기 ${n.heat}` : `마지막 방향 ${esc(stance || "")}`}</span>${x ? lifeStrip(x) : ""}
+        ${lt ? `<div class="pplifeline ${LIFE[st] ?? ""}">${esc(lt)}</div>` : ""}</li>`; };
+    return `<div class="row ppsecbar"><span class="tiny">섹터 이름줄을 누르면 접고 펼칩니다 · 이야기 이름을 누르면 자세한 설명이 팝업으로 뜹니다 · 띠의 한 칸이 기록일 하루(진할수록 열기가 높음)${L.all_days ? ` · 기록 ${esc(md(L.since))} 부터 ${L.all_days}일` : ""}</span>
+        <span style="margin-left:auto"><button type="button" class="mini" data-secall="1">모두 펼치기</button> <button type="button" class="mini" data-secall="0">모두 접기</button></span></div>
+      ${secs.map(s => {
+        const st = (S?.sectors || []).find(x => x.etf === s.etf), em = s.etf_moves, fig = at[`sector:${s.etf}`];
+        const todayIds = new Set(s.narratives.map(n => n.id));
+        const rest = items.filter(x => (x.sectors || []).includes(s.etf) && !todayIds.has(x.id));
+        const live = [...s.narratives.map(n => ({ n, x: byId[n.id] })), ...rest.filter(x => x.status !== "잠잠" && x.status !== "식음").map(x => ({ n: null, x }))];
+        const quiet = rest.filter(x => x.status === "잠잠" || x.status === "식음");
+        const groups = [["우호", "g"], ["비우호", "b"], ["혼조", "m"]].map(([k, c]) => [k, c, live.filter(({ n, x }) => (CLS[n?.stance || x?.stance] || "m") === c)]);
+        const open = foldMem.get(`ppsec:${s.etf}`) !== "0";
+        return `<details class="ppsec" data-sec="${esc(s.etf)}"${open ? " open" : ""}>
+          <summary><b>${esc(s.name)}</b> <span class="tiny">${esc(s.etf)}${(s.holdings || []).length ? ` · 내 종목 ${s.holdings.map(esc).join(" · ")}` : ""}</span>
+            ${em ? `<span class="tiny">ETF 5거래일 <b class="${ud(em.d5)}">${sgn(em.d5, "%", 1)}</b> (S&amp;P 500 ${sgn(em.spy5, "%", 1)})</span>` : ""}
+            <span class="ppseccount">${groups.map(([k, c, xs]) => `<i class="${c}">${k} ${xs.length}</i>`).join(" · ")}${quiet.length ? ` · <i>잠잠 ${quiet.length}</i>` : ""}</span></summary>
+          <div class="ppsecbody">
+            ${st?.title ? `<h4>${esc(st.title)}</h4>` : ""}${fig ? figure(fig.f, fig.caption, "inart") : ""}${st?.body ? `<div class="ppbody ppcols">${paras(st.body)}</div>` : ""}
+            <div class="ppsecgrid">${groups.filter(([, , xs]) => xs.length).map(([k, c, xs]) => `<section><h5 class="pptri-h ${c}">${k} 이야기 <small>${xs.length}개</small></h5>
+              <ul class="ppnarr">${xs.map(({ n, x }) => row(s.etf, s.name, n, x)).join("")}</ul></section>`).join("")}
+              ${quiet.length ? `<section><h5 class="pptri-h">잠잠해진 이야기 <small>${quiet.length}개 — 마지막 기록일에 언급이 없는 것</small></h5><ul class="ppnarr">${quiet.map(x => row(s.etf, s.name, null, x)).join("")}</ul></section>` : ""}</div>
+            ${!live.length && !quiet.length ? `<p class="tiny">이 섹터에서 잡힌 이야기가 없습니다.</p>` : ""}
+          </div></details>`; }).join("")}
+      ${L.all_days && L.all_days < 10 ? `<p class="tiny">기록을 시작한 지 ${L.all_days}일이라 아직 '다시 등장'을 가릴 만큼 쌓이지 않았습니다 — 날이 쌓일수록 정확해집니다.</p>` : ""}`;
   }
-  // ---- 내러티브 수명 (v47) — 얼마나 이어지고 있나 · 끊겼다 다시 나왔나 · 잠잠해졌나
-  function narrLife(D) {
-    const L = D.narr_life, xs = L?.items || [];
-    if (!xs.length) return "";
-    const row = (x) => `<li><span class="nrbadge ${CLS[x.stance] || "m"}">${esc(x.stance)}</span> <b>${esc(x.name)}</b> ${lifeStrip(x)}
-      <span class="pplifetag ${LIFE[x.status] ?? ""}">${x.status === "이어짐" ? `${x.streak}일째` : esc(x.status)}</span>
-      <div class="tiny">${esc(x.status === "이어짐" ? `처음 ${md(x.first_day)} · 기록일 ${x.span_logs}일 가운데 ${x.n_days}일 언급${x.runs > 1 ? ` · 그 사이 ${x.runs - 1}번 끊김` : ""}${x.flips ? ` · 방향이 ${x.flips}번 바뀜` : ""}`
-        : x.status === "다시 등장" ? `${md(x.back_from)} 뒤 기록일 ${x.gap}일 동안 안 보이다가 ${md(x.back_on)} 부터 다시 ${x.streak}일째 · 처음 ${md(x.first_day)}`
-        : x.status === "새로 등장" ? `${md(x.first_day)} 처음 잡힘` : `${md(x.last_day)} 뒤 기록일 ${x.away}일째 언급 없음 · 그 전 ${x.n_days}일 언급 (처음 ${md(x.first_day)})`)} · 열기 ${x.heat} · ${(x.sectors || []).map(esc).join("·")}</div></li>`;
-    const sec = (title, list, note) => list.length ? `<section><h4 class="pptri-h">${title} <small>${list.length}개${note ? ` — ${note}` : ""}</small></h4><ul class="pplifelist">${list.map(row).join("")}</ul></section>` : "";
-    const on = xs.filter(x => x.status === "이어짐").sort((a, b) => b.streak - a.streak || b.heat - a.heat);
-    return `<section class="ppbox pplifebox"><h3 class="pph">내러티브 수명 <small>이야기가 얼마나 이어지고 있나 — ${esc(md(L.since))} 부터 기록일 ${L.all_days}일 (기록일 = 내러티브를 살핀 날). 띠의 한 칸이 기록일 하루, 진할수록 열기가 높음</small></h3>
-      <div class="pplifegrid">${sec("다시 등장한 이야기", xs.filter(x => x.status === "다시 등장"), "사라졌다가 돌아온 것")}${sec("이어지는 이야기", on, "오래 이어진 것부터")}
-        ${sec("새로 등장한 이야기", xs.filter(x => x.status === "새로 등장"), "")}${sec("잠잠해진 이야기", xs.filter(x => x.status === "잠잠" || x.status === "식음"), "마지막 기록일에 언급이 없는 것")}</div>
-      ${L.all_days < 10 ? `<p class="tiny">기록을 시작한 지 ${L.all_days}일이라 아직 '다시 등장'을 가릴 만큼 쌓이지 않았습니다 — 날이 쌓일수록 정확해집니다.</p>` : ""}</section>`;
+  function narrPopup(key) {
+    const it = NARR[key]; if (!it) return;
+    const { n, x, sector } = it, stance = n?.stance || x?.stance, lt = n?.life?.text && !x ? n.life.text : lifeText(x);
+    let dlg = $("pp-dlg");
+    if (!dlg) { dlg = document.createElement("dialog"); dlg.id = "pp-dlg"; dlg.className = "ppdlg"; document.body.appendChild(dlg);
+      dlg.addEventListener("click", (e) => { if (e.target === dlg || e.target.closest("[data-close]")) dlg.close(); }); }
+    dlg.innerHTML = `<article>
+      <header><span class="nrbadge ${CLS[stance] || "m"}">${esc(stance || "")}</span> <span class="tiny">${esc(sector)} 섹터의 이야기</span>
+        <button type="button" class="mini" data-close style="margin-left:auto" aria-label="닫기">닫기 ✕</button></header>
+      <h3>${esc(n?.name || x?.name)}</h3>
+      ${lt ? `<p class="ppdlg-life">${x ? lifeStrip(x) : ""} ${esc(lt)}</p>` : ""}
+      ${(n?.summary || x?.summary) ? `<h5>무슨 이야기인가</h5><div class="ppbody">${paras(n?.summary || x?.summary)}</div>` : ""}
+      ${n ? `<h5>${esc(md(n.day))} 기록 — ${esc(n.stance)} · ${esc(n.trend)} · 열기 ${n.heat}</h5><div class="ppbody">${paras(String(n.today || "").replace(/ \/ /g, "\n"))}</div>`
+          : `<p class="tiny">이번 호 사이에는 새 기록이 없습니다 — 마지막 기록은 ${esc(md(x?.last_day))} (${esc(x?.stance || "")} · 열기 ${x?.heat ?? "–"}). 지난 기록은 ⑤ 섹터 내러티브에서 볼 수 있습니다.</p>`}
+      ${(n?.sources || []).length ? `<h5>근거</h5><ul class="ppmini">${n.sources.map(q => `<li><a href="${esc(q.url)}" target="_blank" rel="noopener">${esc(q.title || q.publisher || "자료")}</a> <span class="tiny">${esc(q.publisher || q.kind || "")}</span></li>`).join("")}</ul>` : ""}
+      <p class="tiny">내러티브는 '시장에서 지금 도는 이야기'를 기사 제목·보고서 요약에서 무료 LLM 이 뽑은 것입니다. 사실 판정도, 사거나 팔라는 뜻도 아닙니다.</p></article>`;
+    if (!dlg.open) dlg.showModal();
   }
 
   // ---- 사전 정리본으로 만든 면: 밤사이 뉴욕 · 말말말 · 아침 방송가
@@ -315,7 +344,8 @@
     $("pp-run").disabled = !!st.running || !!pre.running;
     $("pp-pre").disabled = !!st.running || !!pre.running;
     $("pp-info").textContent = pre.running ? `사전 정리 중 — ${pre.progress || ""}` : st.running ? `만드는 중 — ${st.progress || ""}`
-      : res?.pre?.prio_waiting && !days.includes(res?.today) ? `오늘 호 대기 — ${res.pre.prio_waiting}` : `매일 아침 ${res?.hour ?? 9}시에 한 호`;
+      : res?.closed_today && !days.includes(res?.today) ? "오늘은 휴장일 — 신문을 내지 않습니다. 오늘 소식은 다음 거래일 호에 모두 담습니다"
+      : res?.pre?.prio_waiting && !days.includes(res?.today) ? `오늘 호 대기 — ${res.pre.prio_waiting}` : `거래일 아침 ${res?.hour ?? 9}시에 한 호 (휴장일은 쉬고, 다음 거래일 호가 휴장일 소식까지)`;
     if (!P) {
       $("pp-paper").innerHTML = `<div class="panel empty"><b>아직 낸 신문이 없습니다</b>매일 아침 ${res?.hour ?? 9}시에 그때까지 모은 정보로 한 호를 냅니다. 지금 바로 보려면 위의 [오늘 호 지금 만들기]를 누르세요 (1~2분).</div>`;
       return;
@@ -339,13 +369,13 @@
       : `<h2 class="pphead">${esc(md(D.since))} ~ ${esc(md(D.cutoff))} 사이 — 새 호재 ${C.good ?? 0} · 새 악재 ${C.bad ?? 0} · 핵심 ${C.key ?? 0}</h2>
          <p class="ppdeck">기사는 아직 쓰지 못했습니다(무료 LLM 이 막힘). 아래는 모은 재료와 사전 정리본 그대로입니다 — 45분 뒤부터 자동으로 다시 씁니다.</p>
          ${at.lead ? figure(at.lead.f, at.lead.caption, "lead") : ""}`;
-    const ws = wallstreet(D, S, at.wallstreet), bc = broadcast(D, S, at.broadcast, isToday), vo = voices(D), evs = events(D), hmap = heatmap(D.heatmap), life = narrLife(D);
+    const ws = wallstreet(D, S, at.wallstreet), bc = broadcast(D, S, at.broadcast, isToday), vo = voices(D), evs = events(D), hmap = heatmap(D.heatmap), secs = sectorBlocks(D, S, at);
     $("pp-paper").innerHTML = `<div class="panel paper">
       <div class="ppmast">
         <div class="ppmeta"><span>제 ${P.edition} 호</span><span>${esc(longDay(P.day))}</span><span>${esc(hm(P.cutoff))} 마감</span></div>
         <div class="ppname"><div class="ppear left"><span class="k">오늘 한 줄</span><span>${esc(S?.one_line || `새 호재 ${C.good ?? 0} · 새 악재 ${C.bad ?? 0} · 핵심 ${C.key ?? 0}`)}</span></div>
           <h1>오케스트라 조간</h1>${accountBox(D)}</div>
-        <div class="ppmeta sub"><span>${esc(hm(D.since))} 뒤부터 ${esc(hm(P.cutoff))} 까지 모인 소식</span>
+        <div class="ppmeta sub"><span>${esc(hm(D.since))} 뒤부터 ${esc(hm(P.cutoff))} 까지 모인 소식${D.after_break ? ` — <b>휴장일(${esc(md(D.after_break.days[0]))}${D.after_break.days.length > 1 ? `~${esc(md(D.after_break.days.at(-1)))}` : ""}) 동안의 소식 포함</b>` : ""}</span>
           <span>호재 ${C.good ?? 0} · 악재 ${C.bad ?? 0} · 재탕으로 뺀 것 ${C.repeat ?? 0} · 내러티브 ${C.narratives ?? 0} · 사전 정리본 ${C.briefings ?? 0}/${C.briefings_all ?? 3} · 밤사이 사건 ${C.events ?? 0} · 발언 ${C.voices ?? 0} · 영상 ${C.videos ?? 0} · 장표 사진 ${C.pictures ?? 0}</span></div>
       </div>
       ${board(D)}
@@ -369,8 +399,7 @@
       <h3 class="ppsect"><span>산업</span></h3>
       ${!hmap && S?.market_map ? `<article class="ppart ppmapart">${S.market_map.title ? `<h4>${esc(S.market_map.title)}</h4>` : ""}<div class="ppbody ppcols">${paras(S.market_map.body)}</div></article>` : ""}
       ${at.sectors ? figure(at.sectors.f, at.sectors.caption, "wide") : ""}
-      ${life}
-      ${(D.narratives || []).length ? `<div class="ppgrid2">${D.narratives.map(s => sector(s, S, at[`sector:${s.etf}`])).join("")}</div>` : `<p class="tiny">이 사이 새로 적힌 내러티브 기록이 없습니다 — ⑤ 섹터 내러티브에서 지금까지의 흐름을 볼 수 있습니다.</p>`}
+      ${secs || `<p class="tiny">아직 잡힌 내러티브 기록이 없습니다 — ⑤ 섹터 내러티브에서 [지금 살피기].</p>`}
       <h3 class="ppsect"><span>경제</span></h3>
       <div class="ppfront">
         <section class="ppart">
@@ -422,6 +451,12 @@
       </div>
       <div id="pp-paper"></div>`;
     $("pp-day").addEventListener("change", () => load($("pp-day").value));
+    $("pp-paper").addEventListener("click", (e) => {   // v48: 이야기 이름 → 팝업 · 섹터 모두 펼치기/접기
+      const nb = e.target.closest("[data-narr]"); if (nb) { narrPopup(nb.dataset.narr); return; }
+      const all = e.target.closest("[data-secall]");
+      if (all) for (const d of $("pp-paper").querySelectorAll("details.ppsec")) { d.open = all.dataset.secall === "1"; foldMem.set(`ppsec:${d.dataset.sec}`, d.open ? "1" : "0"); }
+    });
+    $("pp-paper").addEventListener("toggle", (e) => { const d = e.target; if (d.matches?.("details.ppsec")) foldMem.set(`ppsec:${d.dataset.sec}`, d.open ? "1" : "0"); }, true);
     $("pp-prev").addEventListener("click", () => { const ds = res.days, i = ds.indexOf(day); if (i >= 0 && i < ds.length - 1) load(ds[i + 1]); });
     $("pp-next").addEventListener("click", () => { const ds = res.days, i = ds.indexOf(day); if (i > 0) load(ds[i - 1]); });
     $("pp-run").addEventListener("click", async () => {

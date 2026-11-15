@@ -608,7 +608,8 @@ def persistence(limit: int = 40) -> dict:
                       "strip": [b["log"].get(d) for d in strip_days]})
     order = {"다시 등장": 0, "이어짐": 1, "새로 등장": 2, "잠잠": 3, "식음": 4}
     items.sort(key=lambda x: (order[x["status"]], -x["streak"] if x["status"] in ("이어짐", "다시 등장") else x["away"], -x["heat"], -x["n_days"]))
-    return {"days": strip_days, "all_days": len(all_days), "since": all_days[0], "latest": latest, "items": items[:limit]}
+    return {"days": strip_days, "all_days": len(all_days), "since": all_days[0], "latest": latest, "items": items[:limit],
+            "sector_names": {v["etf"]: v["ko"] for v in SECTORS.values()}}
 
 
 def life_line(x: dict) -> str:

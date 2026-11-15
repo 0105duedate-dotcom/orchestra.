@@ -317,6 +317,7 @@ def gather(since: str, cutoff: str) -> dict:
                 x = by_id.get(n.get("id"))
                 if x:
                     n["life"] = {"status": x["status"], "streak": x["streak"], "n_days": x["n_days"], "first_day": x["first_day"], "gap": x["gap"], "text": narrative.life_line(x)}
+        life["sector_names"] = {v["etf"]: v["ko"] for v in narrative.SECTORS.values()}   # v48: 화면이 섹터마다 묶어 보여 주려고
     except Exception as e:   # noqa: BLE001
         data["narr_life"] = None
         data.setdefault("errors", []).append(f"내러티브 수명: {type(e).__name__} {e}"[:200])
@@ -527,6 +528,8 @@ def _prompt_all(data: dict, stocks: list) -> str:
     return (
         "당신은 개인 투자자 한 사람을 위한 아침 신문의 편집자입니다. 아래 '재료'만으로 오늘 아침 신문 기사를 쓰세요. "
         f"오늘은 {data['day']} 이고, 마감은 {data['cutoff'][11:16]} (한국 시각) — 그때까지 모인 정보입니다.\n"
+        + (f"※ 오늘은 휴장일({data['after_break']['days'][0][5:]}~{data['after_break']['days'][-1][5:]}) 뒤 첫 거래일이라, 재료에는 지난 호({data['since'][:16]}) 뒤 휴장일 동안의 소식이 모두 들어 있습니다. "
+           "'밤사이'만이 아니라 휴장일 동안 있었던 일을 날짜를 밝혀 빠짐없이 다루세요.\n" if data.get("after_break") else "") +
         "읽는 사람: 통계학과 대학생, 보험·금융에 관심. 금융 용어는 알지만 낯선 말(예: capex, RPO, 가이던스)은 처음 나올 때 괄호로 짧게 풀어 주세요.\n"
         "쓰는 법:\n"
         "- 신문 기사체의 쉬운 한국어. 한 기사 안에서 '무슨 일이 있었나 → 왜 중요한가(개념을 풀어서) → 그래서 내 종목·섹터·거시가 어떻게 이어지나(큰 그림)' 순서로 차근차근.\n"
@@ -687,9 +690,14 @@ def build(force: bool = False) -> dict:
             now = _kst()
             cutoff = now.strftime("%Y-%m-%d %H:%M:%S")
             prev = _q("SELECT cutoff FROM fin_paper WHERE day < ? ORDER BY day DESC LIMIT 1", (day,))
-            floor = (now - timedelta(days=4)).strftime("%Y-%m-%d %H:%M:%S")
+            floor = (now - timedelta(days=briefing.BREAK_MAX_DAYS)).strftime("%Y-%m-%d %H:%M:%S")   # v48: 4일 → 7일 (긴 연휴 뒤 첫 거래일에 휴장일 소식까지)
             since = max(prev[0]["cutoff"], floor) if prev else (now - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
             data, tries, made = gather(since, cutoff), 0, _now()
+            try:   # v48: 휴장 뒤 첫 거래일 — 어느 휴장일들의 소식까지 담았는지 적어 둠
+                gap = closes.closed_days_before(now)
+                data["after_break"] = {"days": gap, "since": since} if gap else None
+            except Exception:   # noqa: BLE001
+                data["after_break"] = None
         STATE["progress"] = "기사 쓰는 중 (무료 LLM)"
         story, model, err = write_story(data, prev_story, prev_model)
         if story:
@@ -748,6 +756,8 @@ def due() -> bool:
         _wait_since = None
         return False
     row = _q("SELECT story, tries, updated_at FROM fin_paper WHERE day = ?", (now.strftime("%Y-%m-%d"),))
+    if not row and not closes.is_kr_trading_day(now):   # v48: 휴장일(토·일·공휴일)에는 신문을 내지 않는다 — 그 사이 소식은 다음 거래일 호가 모두 담음. 화면 [만들기]로는 낼 수 있음
+        return False
     if not row:
         # 호재·악재 정리(7시)·내러티브 살피기(8시)가 돌고 있거나 밀려 있으면 끝나기를 기다린다 (WAIT_MIN 분까지)
         busy = news.STATE["running"] or narrative.STATE["running"] or briefing.STATE["running"]
@@ -790,7 +800,8 @@ def seconds_to_next() -> float:
 def waiting() -> bool:
     """9시는 지났는데 오늘 호가 아직 없다(모으기가 끝나기를 기다리는 중) — scheduler 가 자주 확인하려고."""
     now = _kst()
-    return now.hour >= PAPER_HOUR and not STATE["running"] and not _q("SELECT 1 FROM fin_paper WHERE day = ?", (now.strftime("%Y-%m-%d"),))
+    return (now.hour >= PAPER_HOUR and not STATE["running"] and closes.is_kr_trading_day(now)
+            and not _q("SELECT 1 FROM fin_paper WHERE day = ?", (now.strftime("%Y-%m-%d"),)))
 
 
 # ---------------------------------------------------------------- 읽기 (화면)
@@ -799,6 +810,7 @@ def view(day: Optional[str] = None) -> dict:
     days = [r["day"] for r in _q("SELECT day FROM fin_paper ORDER BY day DESC LIMIT 120")]
     row = _q("SELECT * FROM fin_paper WHERE day = ?", (day,)) if day else _q("SELECT * FROM fin_paper ORDER BY day DESC LIMIT 1")
     out = {"days": days, "state": dict(STATE), "hour": PAPER_HOUR, "not_advice": NOT_ADVICE, "today": _kst().strftime("%Y-%m-%d"), "paper": None,
+           "closed_today": not closes.is_kr_trading_day(), "closed_before": closes.closed_days_before(),
            "pre": {"state": dict(briefing.STATE), "prio_waiting": briefing.prio_waiting(),
                    "kinds": {k: {"label": v["label"], "at": f"{v['at'][0]:02d}:{v['at'][1]:02d}", "prefer": v["prefer"]} for k, v in briefing.KINDS.items()}}}
     if row:
