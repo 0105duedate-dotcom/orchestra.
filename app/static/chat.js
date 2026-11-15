@@ -631,7 +631,7 @@
         <td><button type="button" class="mini" data-cforget="${esc(t.task)}">다시</button></td></tr>`).join("")}</tbody></table></div>`
       : `<p class="tiny">아직 결정이 없습니다 — 호재·악재·신문·렌즈 같은 일이 한 번 돌면 여기에 Jev 의 선택이 쌓입니다.</p>`;
     $("cl-cond-models").innerHTML = d.models.length ? `<div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>모델</th><th>체급</th><th>부른 수</th><th>쓸 만한 답</th><th>걸린 시간(가운데)</th><th>최근 실패</th></tr></thead><tbody>
-      ${d.models.map(m => `<tr><td>${esc(m.id)}</td><td>${m.tier}</td><td>${m.n}</td><td>${m.n ? Math.round(100 * m.ok / m.n) : 0}%</td><td>${m.secs != null ? `${Math.round(m.secs)}초` : "–"}</td><td class="tiny">${esc(m.last_why || "")}</td></tr>`).join("")}</tbody></table></div>`
+      ${d.models.map(m => `<tr${m.broken ? ' class="warn" title="안 되는 모델 — 모든 일에서 순서 맨 뒤"' : ""}><td>${esc(m.id)}${m.broken ? `<br><span class="tiny warn">맨 뒤로: ${esc(m.broken)}</span>` : ""}</td><td>${m.tier}</td><td>${m.n}</td><td>${m.n ? Math.round(100 * m.ok / m.n) : 0}%</td><td>${m.secs != null ? `${Math.round(m.secs)}초` : "–"}</td><td class="tiny">${esc(m.last_why || "")}</td></tr>`).join("")}</tbody></table></div>`
       : `<p class="tiny">아직 실적이 없습니다.</p>`;
   }
 

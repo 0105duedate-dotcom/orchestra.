@@ -71,8 +71,10 @@ TASKS: dict[str, dict] = {
                       "desc": "Write one page of a Korean morning newspaper (long, well-structured Korean articles in JSON) from prepared notes. Long, fluent Korean output matters most."},
     "finance.duel": {"ko": "리포트 대결 (매수·매도·심판)", "weight": "quality", "claude": True,
                      "desc": "Debate a stock: build the strongest case for one side on given issues, attack the opponent's core evidence, defend, or judge. Must be precise, cite sources, and be written entirely in Korean. Quality matters most; runs a few times a day."},
-    "youtube.lens": {"ko": "유튜브 분야 렌즈", "weight": "balanced", "claude": False,
-                     "desc": "Rewrite a YouTube video summary through a subject lens (finance, insurance, social problems, culture) as long Korean JSON. Many videos queue up; steady throughput matters."},
+    "youtube.lens": {"ko": "유튜브 분야 렌즈 (가장 중요)", "weight": "quality", "claude": True,
+                     "desc": "Think through a YouTube video summary with a subject lens (finance: thesis, causal chain, second-order effects, counter-arguments, "
+                             "what to check; also insurance, social problems, culture) and write long, precise Korean JSON. This is the user's most "
+                             "important feature: it feeds the morning newspaper and company research reports, and runs only on demand — quality first."},
     "youtube.subs": {"ko": "유튜브 자막 정리", "weight": "balanced", "claude": False,
                      "desc": "Summarise a long video transcript chunk into Korean JSON (facts, numbers, opinions). Long input; many chunks."},
     "youtube.classify": {"ko": "유튜브 분야 판정", "weight": "cheap", "claude": False,
@@ -190,8 +192,11 @@ def stats(task: Optional[str] = None) -> dict[str, dict]:
     now = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 600))
     out: dict[str, dict] = {}
     for r in rows:
-        s = out.setdefault(r["unit"], {"n": 0, "ok": 0, "secs": [], "task_n": 0, "task_ok": 0, "busy": 0, "last_why": "", "fails_1h": 0})
+        s = out.setdefault(r["unit"], {"n": 0, "ok": 0, "secs": [], "task_n": 0, "task_ok": 0, "busy": 0, "last_why": "", "fails_1h": 0,
+                                       "last_ok": None, "streak": 0})
         s["n"] += 1
+        s["last_ok"] = bool(r["ok"])
+        s["streak"] = 0 if r["ok"] else s["streak"] + 1      # 끝에서부터 이어진 실패 수
         s["ok"] += r["ok"]
         if r["secs"] is not None and r["ok"]:
             s["secs"].append(r["secs"])
@@ -301,6 +306,40 @@ def describe(u: dict, st: dict, task: Optional[str] = None) -> str:
     return " ".join(bits)
 
 
+PERMANENT = ("404", "찾을 수 없", "제공사가 없", "not found", "no endpoints", "401", "403", "권한", "키가", "invalid", "deprecated", "없어진")
+
+
+def broken(uid: str, st: dict) -> Optional[str]:
+    """v51.1 (병철 '작동 안 하는 LLM 은 최후순위'): 지금 안 되는 모델이면 그 까닭.
+    ① 최근(stats_days) 두 번 넘게 불렀는데 한 번도 쓸 만한 답이 없음 ② 마지막이 '없는 모델·권한·키' 같은 오래갈 실패
+    ③ 끝에서부터 세 번 넘게 이어서 실패. 하나라도 맞으면 순서 맨 뒤 (Jev 가 고른 것이라도)."""
+    s = st.get(uid) or {}
+    if s.get("n", 0) >= 2 and s.get("ok", 0) == 0:
+        return f"{s['n']}번 모두 실패"
+    if s.get("last_ok") is False and any(w in (s.get("last_why") or "").lower() for w in PERMANENT):
+        return "없는 모델·권한 오류"
+    if s.get("streak", 0) >= 3:
+        return f"{s['streak']}번 이어서 실패"
+    try:
+        from app.modules.chat import models as M
+        mid = uid.split(":", 1)[1] if ":" in uid and not uid.startswith("claude") else ""
+        why = M.unusable(mid) if mid else None
+        if why:
+            return str(why)
+    except Exception:   # noqa: BLE001
+        pass
+    return None
+
+
+def _demote(order: list[dict], st: dict) -> list[dict]:
+    """순서는 그대로 두고 안 되는 모델만 맨 뒤로 (그 안에서는 원래 순서)."""
+    good = [u for u in order if not broken(u["id"], st)]
+    bad = [u for u in order if broken(u["id"], st)]
+    for u in bad:
+        u["broken"] = broken(u["id"], st)
+    return good + bad
+
+
 def _heuristic(units: list[dict], st: dict, weight: str) -> list[dict]:
     def key(u):
         s = st.get(u["id"]) or {}
@@ -357,10 +396,11 @@ def rank(task: Optional[str], kind: str = "text", prompt_len: int = 0, hint: Opt
     if fresh and not top_bad and not new_units:
         order = [ids[i] for i in mem["order"] if i in ids]
         rest = [u for u in _heuristic(pool, st, spec["weight"]) if u not in order]
-        return order + rest
-    order, why, cost, via = _ask_jev(t, spec, pool, st, prompt_len, hint)
+        return _demote(order + rest, st)
+    healthy = [u for u in pool if not broken(u["id"], st)]
+    order, why, cost, via = _ask_jev(t, spec, healthy or pool, st, prompt_len, hint)   # 안 되는 모델은 Jev 후보에서도 뺌
     rest = [u for u in _heuristic(pool, st, spec["weight"]) if u not in order]
-    full = order + rest
+    full = _demote(order + rest, st)
     with _LOCK:
         _MEM[t] = {"ts": time.time(), "at": time.strftime("%Y-%m-%d %H:%M"), "kind": kind, "ko": spec.get("ko", t),
                    "order": [u["id"] for u in full], "labels": [u["label"] for u in full][:6], "probs": why,
@@ -405,6 +445,8 @@ def chat_pick(levels_name: str, A: dict, pool: list[dict]) -> Optional[dict]:
     a = A.get("model") or {}
     probs = a.get("probabilities") if isinstance(a, dict) and isinstance(a.get("probabilities"), dict) else {}
     inband = [u for u in pool if lo <= u["tier"] <= hi]
+    st = stats("chat")
+    inband = [u for u in inband if not broken(u["id"], st)] or inband
     if not inband:
         return None
     best = max(inband, key=lambda u: float(probs.get(u["_opt"], 0) or 0))
@@ -434,7 +476,7 @@ def overview() -> dict:
     for t, m in sorted(_MEM.items(), key=lambda kv: -kv[1].get("ts", 0)):
         tasks.append({"task": t, "ko": m.get("ko") or task_spec(t).get("ko", t), "at": m.get("at"), "via": m.get("via"),
                       "labels": m.get("labels", [])[:4], "probs": m.get("probs") or {}, "cost_usd": m.get("cost_usd", 0)})
-    models = sorted(({"id": k, **v, "tier": profile(k)[0]} for k, v in st.items()), key=lambda x: (-x["n"]))
+    models = sorted(({"id": k, **v, "tier": profile(k)[0], "broken": broken(k, st)} for k, v in st.items()), key=lambda x: (bool(x["broken"]), -x["n"]))
     return {"enabled": enabled(), "tasks": tasks, "models": models[:40], "task_list": {k: v["ko"] for k, v in TASKS.items()},
             "bands": cfg().get("bands")}
 

@@ -182,7 +182,23 @@ def _videos(since: str) -> list[dict]:
                     "speaker": _clean(str(d.get("speaker") or ""), 120), "rank": rank, "prio": names[rank] if pri and rank < len(names) else None,
                     "sections": secs, "note_id": r["id"]})
     out.sort(key=lambda x: x["rank"])   # 안정 정렬 — 같은 순위 안에서는 새 영상부터
-    return out[:9]
+    out = out[:9]
+    _with_lenses(out, budget_s=300, max_n=3)
+    return out
+
+
+def _with_lenses(vids: list[dict], budget_s: float, max_n: int) -> None:
+    """v51.1 (병철 '아침 신문에 유튜브 관련 자료를 추가할 때 원활하도록'): 쓰기 직전에 앞쪽 영상의 금융 렌즈가 아직이면 그 자리에서 돌리고
+    (Jev 배차 — 가장 중요한 일이라 품질 우선), 렌즈의 논리·사슬·반대·확인할 것을 자료에 붙인다."""
+    try:
+        from app.modules.youtube import lenses as YL
+        STATE["progress"] = "유튜브 렌즈 마무리 중 (신문 자료)"
+        YL.run_now([v["note_id"] for v in vids[:max_n + 2] if v.get("note_id")], "금융", budget_s=budget_s, max_n=max_n)
+        for v in vids:
+            if v.get("note_id"):
+                v["lens"] = YL.fin_brief(v["note_id"])
+    except Exception:   # noqa: BLE001 — 렌즈가 없어도 영상 요약으로 씀
+        pass
 
 
 def prio_waiting() -> Optional[str]:
@@ -234,7 +250,9 @@ def _listing(items: list[dict]) -> str:
             L.append(f"{i}. [{'★' + str(x['rank'] + 1) + '순위 우선 채널 ' + x['prio'] + ' · ' if x.get('prio') else ''}영상 · {x.get('publisher') or ''} · {x.get('published') or ''}] "
                      f"{x['title']} — {x.get('summary') or x.get('snippet') or ''}"
                      + (f" / 출연·진행: {x['speaker']}" if x.get("speaker") else "") + (" / 주장: " + " | ".join(x["claims"]) if x.get("claims") else "")
-                     + (" / 방송 순서: " + " ▸ ".join(x["sections"]) if x.get("sections") else ""))
+                     + (" / 방송 순서: " + " ▸ ".join(x["sections"]) if x.get("sections") else "")
+                     + (f" / [금융 렌즈] 핵심 논리: {x['lens']['thesis']} · 사슬: {x['lens']['chain']} · 반대 논리: {x['lens']['counter']} · 확인할 것: {x['lens']['checkpoints']}"
+                        if x.get("lens") else ""))
         else:
             L.append(f"{i}. [{x.get('publisher') or '기사'} · {x.get('published') or ''}] {x['title']}" + (f" — {x['snippet']}" if x.get("snippet") else ""))
     return "\n".join(L)

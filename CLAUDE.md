@@ -9,7 +9,7 @@
 - chat / AI 대화(Claude 구독 엔진 + 다른 회사 모델(OpenRouter · v50 NVIDIA NIM 무료), Jev 자동 고르기) → docs/modules/chat.md
 - Jev 배차(v51, app/modules/chat/conductor.py): 모든 LLM 일(글 정리 text_llm(task=)·free_llm.ask_json(task=)·대화 자동 고르기)을 Jev 가 모델 명단·체급·실적(표 conductor_calls)을 보고 맡김. 새 LLM 일은 task 이름을 달고 conductor.TASKS 에 한 줄 → docs/modules/chat.md v51
 - judgment 판단 사슬 → docs/modules/judgment.md
-- youtube 요약(Gemini, 하루 몫 절반 카드뉴스 · 절반 금융·보험, v35 화면 장표 그림 → 거시경제·심층 분석에 잇기, v47 우선 채널 위폴 → 김단테 → 모건스탠리 · 아침 길 비우기 · Gemini 요청 남겨 두기) → docs/modules/youtube.md
+- youtube 요약(Gemini, 하루 몫 절반 카드뉴스 · 절반 금융·보험, v35 화면 장표 그림 → 거시경제·심층 분석에 잇기, v47 우선 채널 위폴 → 김단테 → 모건스탠리 · 아침 길 비우기 · Gemini 요청 남겨 두기) · v51.1 렌즈는 필요할 때(요청·아침 신문·심층 분석 직전 run_now, 그 밖은 3시간에 하나) → docs/modules/youtube.md
 - problem: 사회 문제 후보 수집 → 보험가능성 1차 판정 → 채택은 사용자가 결정
   - 코드: app/modules/problem/ (store.py 로직, router.py API), 화면 static/problem.js, 테이블 problems·insurability (스키마 v3)
   - 상태 변경은 store.decide() 하나뿐이고 화면 버튼에서만 부른다. 근거 필수, 결과는 byeong의 결정 note로 남는다

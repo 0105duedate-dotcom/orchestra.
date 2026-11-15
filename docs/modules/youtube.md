@@ -171,3 +171,15 @@
     우선 채널은 하루 편수 한도(DAILY_MAX)와 상관없이 넣음. 한도에 막혀도 1시간이 아니라 10분 뒤 다시(PRIORITY_RETRY_S). gemini() 는 429 에도 그 모델을 쉬게 하고 다음 모델로 넘어감(전에는 404·5xx 만).
   - 화면: 유튜브 칸 머리줄에 '먼저 보는 채널 … · Gemini 요청(한도 풀린 뒤) 우선 채널 n번 · 그 밖 n번 · ⏸ 쉬는 까닭'(share_used 의 priority · calls · hold · morning). 신문 쪽 기다리기·추가판은 docs/modules/finance.md v47.
   - 남은 위험: 갓 끝난 생방송은 다시보기가 덜 만들어져 Gemini 가 앞부분만 보는 날이 있음(coverage < 0.9 → 3시간 뒤 다시 보기, 아침 길이 풀린 뒤). Gemini 한도가 아침에 실제로 남는지는 며칠 지켜봐야 함.
+
+## v51.1 렌즈는 필요할 때 (병철 2026-11-15 '유튜브 렌즈가 제일 중요한 기능이야. 자주 스캔할 필요 없어. 내가 요청할 때, 아침 신문에 유튜브 관련 자료를 추가할 때, 기업분석 레포트에 자료 기입할 때 세가지가 원활하도록')
+- 일꾼(worker._lens_step): lenses.claim_next(urgent_only=True) 를 바로, 그 밖의 렌즈는 lenses.IDLE_EVERY_MIN(기본 180분, .env ORCHESTRA_YT_LENS_IDLE_MIN)에 하나만.
+  급한 렌즈(_urgent_sql) = ① 요청: forced(분야를 직접 고름) · channel_ref 없음(직접 넣은 영상) · pending([더 깊게]) ② 신문: 우선 채널(prio_map) 영상의 금융 렌즈, 들어온 지 30시간 안
+  ③ 기업 분석: fin_dossiers 티커가 요약 data 에 나온 영상의 금융 렌즈. 순서: forced → 금융 → 새것.
+- lenses.run_now(note_ids, area, budget_s, make, max_n): 쓰는 쪽이 직접 그 자리에서 돌림(_claim — '대기'일 때만 맡아 일꾼과 안 겹침, '도는 중'이면 waiting).
+  lenses.fin_brief(nid) = 금융 렌즈 1층의 thesis·chain·counter·checkpoints·big_picture (잘라서).
+- 아침 신문: briefing._videos(kr_morning 8:40) → _with_lenses(앞 영상 5편 중 3편, 300초) + 자료 줄에 '[금융 렌즈] 핵심 논리·사슬·반대 논리·확인할 것'.
+  paper._extras(9시 신문) → 영상 4편 중 2편 180초 + '[새로 정리된 금융 유튜브]' 줄에 렌즈 논리·확인할 것.
+- 기업 분석: dossier_link.note_ids(ticker) · prepare(ticker)(make=True — 금융 렌즈가 없으면 만듦, 병철의 want 에는 안 적음) · prepare_background(tickers)(스레드 하나).
+  dossier.plan() 이 이번에 쓸 회사들을 뒤에서 미리 돌리고, dossier.facts() 의 _youtube_facts 가 쓰기 직전에 하나 더(60초) — 남은 것이 있으면 youtube_videos.lens_pending.
+- 렌즈 모델: Jev 배차 일 youtube.lens 를 '가장 중요' — weight quality, 구독 Claude 도 후보(드물게 도니까). docs/modules/chat.md v51.1.

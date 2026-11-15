@@ -39,10 +39,19 @@ def _channels() -> None:
 _failed_areas: dict[int, int] = {}
 
 
+_last_idle_lens = 0.0
+
+
 def _lens_step() -> bool:
-    """분야 렌즈 하나 (글만 읽고 생각 — 영상 한도를 쓰지 않음, v29.3)."""
+    """분야 렌즈 하나 (글만 읽고 생각 — 영상 한도를 쓰지 않음, v29.3).
+    v51.1 (병철 '자주 스캔할 필요 없어'): 급한 렌즈(요청·아침 신문 우선 채널·심층 분석 회사)는 바로, 그 밖은 lenses.IDLE_EVERY_MIN 분에 하나만."""
+    global _last_idle_lens
     from app.modules.youtube import lenses
-    l = lenses.claim_next()
+    l = lenses.claim_next(urgent_only=True)
+    if not l and time.monotonic() - _last_idle_lens >= lenses.IDLE_EVERY_MIN * 60:
+        l = lenses.claim_next()
+        if l:
+            _last_idle_lens = time.monotonic()
     if not l:
         return False
     STATE["running"] = f"렌즈 {l['area']} #{l['note_id']}"

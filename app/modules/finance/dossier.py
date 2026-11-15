@@ -587,8 +587,16 @@ def _youtube_facts(t: str) -> dict:
     """v41: 이 회사가 나온 유튜브 영상(요약·주장·금융 렌즈) — '유튜브 영상의 논리와 투자 연결' 칸의 자료."""
     try:
         from app.modules.youtube import dossier_link as YD
+        prep = {}
+        try:   # v51.1: 이 회사 영상의 금융 렌즈가 아직이면 쓰기 전에 하나 마저 (나머지는 뒤에서 — plan 이 미리 돌려 둠)
+            prep = YD.prepare(t, budget_s=60, max_n=1)
+            if prep.get("skipped") or prep.get("waiting"):
+                YD.prepare_background([t])
+        except Exception:   # noqa: BLE001
+            pass
         vs = YD.videos(t, limit=12)
-        return {"youtube_videos": {"count": len(vs), "items": [YD.brief(v) for v in vs], "rule": YD.RULE}}
+        return {"youtube_videos": {"count": len(vs), "items": [YD.brief(v) for v in vs], "rule": YD.RULE,
+                                   **({"lens_pending": len(prep.get("skipped") or []) + len(prep.get("waiting") or [])} if prep else {})}}
     except Exception as e:   # noqa: BLE001
         return {"youtube_videos": {"count": 0, "items": [], "error": f"{type(e).__name__}: {e}"[:200]}}
 
@@ -797,5 +805,10 @@ def plan() -> dict:
     except Exception as e:   # noqa: BLE001
         guru_due = [{"error": str(e)}]
     due.sort(key=lambda x: x["trigger"] == "영상")   # v41 영상 판(유튜브 칸만)은 가벼우니 뒤로
+    try:   # v51.1: 이번에 쓸 회사들의 유튜브 금융 렌즈를 뒤에서 미리 (dossier_facts 가 기다리지 않게)
+        from app.modules.youtube import dossier_link as YD
+        YD.prepare_background([x.get("ticker") for x in due if isinstance(x, dict) and x.get("ticker")])
+    except Exception:   # noqa: BLE001
+        pass
     return {"due": due, "waiting": waiting, "guru_due": guru_due,
             "sections": [{"key": k, "title": t2, "what": g} for k, t2, g in SECTIONS], "rules": RULES}

@@ -180,9 +180,17 @@ def _macro(since: str, cutoff: str) -> dict:
 def _extras(since: str, cutoff: str) -> dict:
     out = {"videos": [], "views": []}
     if _has("yt_notes"):
-        for r in _q("SELECT title, title_ko, channel, one_line, url, done_at FROM yt_notes WHERE area = '금융' AND state = '완료' AND done_at > ? AND done_at <= ? "
+        for r in _q("SELECT id, title, title_ko, channel, one_line, url, done_at FROM yt_notes WHERE area = '금융' AND state = '완료' AND done_at > ? AND done_at <= ? "
                     "ORDER BY done_at DESC LIMIT 8", (since, cutoff)):
-            out["videos"].append({"title": r["title_ko"] or r["title"], "channel": r["channel"], "one_line": _clean(r["one_line"] or "", 260), "url": r["url"], "done_at": r["done_at"]})
+            out["videos"].append({"title": r["title_ko"] or r["title"], "channel": r["channel"], "one_line": _clean(r["one_line"] or "", 260), "url": r["url"],
+                                  "done_at": r["done_at"], "note_id": r["id"]})
+        try:   # v51.1: 신문에 넣기 직전 금융 렌즈 마무리(사전 정리가 이미 돌렸으면 바로 지나감) + 렌즈 핵심을 자료에
+            from app.modules.youtube import lenses as YL
+            YL.run_now([v["note_id"] for v in out["videos"][:4]], "금융", budget_s=180, max_n=2)
+            for v in out["videos"]:
+                v["lens"] = YL.fin_brief(v["note_id"])
+        except Exception:   # noqa: BLE001
+            pass
     if _has("fin_views"):
         for r in _q("SELECT scope, target, house, analyst, stance, summary, key_numbers, url, as_of FROM fin_views WHERE created_at > ? AND created_at <= ? "
                     "ORDER BY id DESC LIMIT 8", (since, cutoff)):
@@ -452,7 +460,9 @@ def _brief(data: dict) -> str:
         L += [f"- {v['scope']} {v['target']} · {v.get('house') or ''} · {v.get('stance') or ''}: {v['summary'][:200]}" for v in data["views"]]
     if data["videos"]:
         L.append("\n[새로 정리된 금융 유튜브 — 영상 속 주장]")
-        L += [f"- {v['channel'] or ''}: {v['title']} — {v['one_line'][:180]}" for v in data["videos"]]
+        L += [f"- {v['channel'] or ''}: {v['title']} — {v['one_line'][:180]}"
+              + (f" / [금융 렌즈] 논리: {v['lens']['thesis'][:300]} · 확인할 것: {v['lens']['checkpoints'][:200]}" if v.get("lens") else "")
+              for v in data["videos"]]
     if data["calendar"]:
         L.append("\n[일정]")
         L += [f"- {c['date']}: {c['what']}" for c in data["calendar"]]

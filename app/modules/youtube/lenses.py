@@ -354,21 +354,115 @@ def _prompt(lens: dict, note: dict) -> str:
             f"JSON 하나로만 답하세요:\n{DEEPER}")
 
 
-def claim_next() -> Optional[dict]:
+# ---------------------------------------------------------------- v51.1 필요할 때 (병철 2026-11-15 '유튜브 렌즈가 제일 중요한 기능 · 자주 스캔할 필요 없어 ·
+# 내가 요청할 때, 아침 신문에 유튜브 자료를 추가할 때, 기업분석 레포트에 자료 기입할 때 세 가지가 원활하도록')
+# 일꾼은 '급한 렌즈'만 바로 돌리고, 그 밖의 렌즈는 IDLE_EVERY_MIN 분에 하나씩만(무료 LLM 요청 한도를 아낌).
+# 급한 렌즈 = ① 병철이 요청(분야를 직접 고름 forced · 직접 넣은 영상 channel_ref 없음 · [더 깊게] pending)
+#            ② 아침 신문 — 우선 채널(위폴·김단테·모건스탠리) 영상의 금융 렌즈, 들어온 지 30시간 안
+#            ③ 기업 분석 — 심층 분석 대상 회사(fin_dossiers)의 티커가 요약에 나온 영상의 금융 렌즈
+# 그리고 신문·기업 분석이 쓰기 직전에 run_now 로 그 자리에서 마저 돌린다(시간 한도 안에서).
+import os as _os
+IDLE_EVERY_MIN = float(_os.environ.get("ORCHESTRA_YT_LENS_IDLE_MIN") or 180)
+
+
+def _dossier_tickers() -> list[str]:
+    try:
+        return [r["ticker"] for r in _q("SELECT ticker FROM fin_dossiers WHERE ticker IS NOT NULL")][:40]
+    except Exception:   # noqa: BLE001
+        return []
+
+
+def _urgent_sql() -> tuple[str, list]:
+    conds = ["l.forced = 1", "n.channel_ref IS NULL", "l.pending IS NOT NULL"]
+    params: list = []
+    try:
+        pm = store.prio_map()
+    except Exception:   # noqa: BLE001
+        pm = {}
+    if pm:
+        conds.append("(l.area = '금융' AND n.channel_ref IN (%s) AND n.created_at >= ?)" % ",".join(str(int(k)) for k in pm))
+        params.append((datetime.now() - timedelta(hours=30)).strftime("%Y-%m-%d %H:%M:%S"))
+    tks = _dossier_tickers()
+    if tks:
+        conds.append("(l.area = '금융' AND (" + " OR ".join("n.data LIKE ?" for _ in tks) + "))")
+        params += [f'%"{t}"%' for t in tks]
+    return "(" + " OR ".join(conds) + ")", params
+
+
+def claim_next(urgent_only: bool = False) -> Optional[dict]:
     c = _conn()
     try:
         with c:
+            extra, params = _urgent_sql() if urgent_only else ("1", [])
             r = c.execute("SELECT l.* FROM yt_lenses l JOIN yt_notes n ON n.id = l.note_id WHERE l.state = '대기' AND n.state = '완료' "
                           "AND (l.next_try IS NULL OR l.next_try <= ?) "
                           # 분야 판정을 다시 기다리는 영상의 임시 '기타' 렌즈는 건너뜀 (판정이 끝나면 치워짐 — 한도를 아낌)
                           "AND NOT (l.area = '기타' AND l.forced = 0 AND (n.data NOT LIKE '%\"areas\"%' OR n.data LIKE '%\"areas_error\"%')) "
-                          "ORDER BY l.forced DESC, l.id LIMIT 1", (store._now(),)).fetchone()
+                          f"AND {extra} "
+                          "ORDER BY l.forced DESC, (l.area = '금융') DESC, l.id DESC LIMIT 1", [store._now()] + params).fetchone()
             if not r:
                 return None
             c.execute("UPDATE yt_lenses SET state = '도는 중', tries = tries + 1, updated_at = ? WHERE id = ?", (store._now(), r["id"]))
             return _row(dict(r))
     finally:
         c.close()
+
+
+def _claim(lid: int) -> Optional[dict]:
+    """그 렌즈를 지금 이 스레드가 맡음 (일꾼과 겹치지 않게 '대기'일 때만)."""
+    c = _conn()
+    try:
+        with c:
+            n = c.execute("UPDATE yt_lenses SET state = '도는 중', tries = tries + 1, updated_at = ? WHERE id = ? AND state = '대기'",
+                          (store._now(), lid)).rowcount
+            if not n:
+                return None
+            return _row(dict(c.execute("SELECT * FROM yt_lenses WHERE id = ?", (lid,)).fetchone()))
+    finally:
+        c.close()
+
+
+def run_now(note_ids: list[int], area: str = "금융", budget_s: float = 240, make: bool = False, max_n: int = 4) -> dict:
+    """신문·기업 분석이 쓰기 직전에: 이 영상들의 그 분야 렌즈가 아직이면 그 자리에서 돌린다 (budget_s 초·max_n 개까지, 새것부터).
+    make=True 면 렌즈가 없을 때 만든다(병철이 고른 분야로 적지는 않음). → {done, failed, skipped, waiting}"""
+    import time as _t
+    t0, out = _t.time(), {"done": [], "failed": [], "skipped": [], "waiting": []}
+    for nid in list(dict.fromkeys(int(x) for x in note_ids if x))[:max_n * 3]:
+        rows = _q("SELECT l.id, l.state FROM yt_lenses l JOIN yt_notes n ON n.id = l.note_id WHERE l.note_id = ? AND l.area = ? AND n.state = '완료'", (nid, area))
+        if not rows and make:
+            _x("INSERT OR IGNORE INTO yt_lenses (note_id, area, forced) VALUES (?, ?, 0)", (nid, area))
+            rows = _q("SELECT id, state FROM yt_lenses WHERE note_id = ? AND area = ?", (nid, area))
+        if not rows or rows[0]["state"] == "완료":
+            continue
+        if rows[0]["state"] == "도는 중":
+            out["waiting"].append(nid)
+            continue
+        if len(out["done"]) + len(out["failed"]) >= max_n or _t.time() - t0 > budget_s:
+            out["skipped"].append(nid)
+            continue
+        lens = _claim(rows[0]["id"])
+        if not lens:
+            continue
+        r = process(lens)
+        (out["done"] if r.get("state") == "완료" else out["failed"]).append(nid)
+    return out
+
+
+def fin_brief(nid: int) -> Optional[dict]:
+    """신문 자료용: 끝난 금융 렌즈의 핵심 (논리·사슬·반대·확인할 것)."""
+    rows = _q("SELECT layers FROM yt_lenses WHERE note_id = ? AND area = '금융' AND state = '완료'", (nid,))
+    try:
+        layers = json.loads(rows[0]["layers"] or "[]") if rows else []
+    except ValueError:
+        layers = []
+    if not layers:
+        return None
+    b = layers[0].get("body") or {}
+    def _t(x, n):
+        x = x if isinstance(x, str) else json.dumps(x, ensure_ascii=False) if x else ""
+        return x[:n]
+    return {"thesis": _t(b.get("thesis"), 500), "chain": _t(b.get("chain"), 500), "counter": _t(b.get("counter"), 300),
+            "checkpoints": _t(b.get("checkpoints"), 300), "big_picture": _t(b.get("big_picture"), 300)}
 
 
 def process(lens: dict) -> dict:

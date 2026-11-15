@@ -86,6 +86,49 @@ def brief(v: dict) -> dict:
         "lens_checkpoints": lens.get("checkpoints")}
 
 
+def note_ids(ticker: str, limit: int = 12) -> list[int]:
+    """이 회사가 요약(tickers)에 나온 영상 번호 (새것부터) — 금융 렌즈가 아직 없어도."""
+    tk = _norm(ticker)
+    rows = S._q("SELECT id, data FROM yt_notes WHERE state = '완료' AND data LIKE ? "
+                "ORDER BY COALESCE(json_extract(data, '$.published'), done_at) DESC LIMIT 60", (f'%"{tk}"%',))
+    out = []
+    for r in rows:
+        try:
+            d = json.loads(r["data"] or "{}")
+        except ValueError:
+            continue
+        if tk in [_norm(str(x)) for x in d.get("tickers") or []]:
+            out.append(r["id"])
+        if len(out) >= limit:
+            break
+    return out
+
+
+def prepare(ticker: str, budget_s: float = 120, max_n: int = 2) -> dict:
+    """v51.1 (병철 '기업분석 레포트에 자료 기입할 때 원활하도록'): 이 회사 영상의 금융 렌즈가 없거나 대기면 그 자리에서 돌림 (새 영상부터)."""
+    from app.modules.youtube import lenses as YL
+    return YL.run_now(note_ids(ticker), "금융", budget_s=budget_s, make=True, max_n=max_n)
+
+
+def prepare_background(tickers: list[str]) -> None:
+    """다음 판을 쓸 회사들의 렌즈를 뒤에서 미리 (dossier.plan 이 부름). 한 번에 하나의 스레드만."""
+    import threading
+    global _prep_thread
+    if _prep_thread and _prep_thread.is_alive():
+        return
+    def run():
+        for t in tickers[:8]:
+            try:
+                prepare(t, budget_s=600, max_n=4)
+            except Exception:   # noqa: BLE001
+                continue
+    _prep_thread = threading.Thread(target=run, daemon=True, name="dossier-lens-prep")
+    _prep_thread.start()
+
+
+_prep_thread = None
+
+
 def newest(ticker: str) -> Optional[str]:
     """이 회사 영상 가운데 가장 늦게 요약된 때."""
     vs = videos(ticker, limit=1)

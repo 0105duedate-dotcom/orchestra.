@@ -157,3 +157,8 @@
      bands 기본: 기초 1~4 · 보통 3~4 · 어려움 4~5 · 아주 어려움 5(=Opus).
   ⑥ 화면: 설정 창 'Jev 배차' — 일마다 고른 때·방법(Jev / 순서)·순서 4위까지·[다시], 모델 실적(부른 수·쓸 만한 답 %·걸린 시간·최근 실패), [모두 다시 고르게]. API GET /api/chat/conductor · POST /conductor/forget?task=.
   Jev 한 번 ≈ 0.01원 안팎, 일마다 3시간에 한 번쯤이라 하루 수십 번.
+- v51.1(2026-11-15 병철 '작동 안 하는 LLM 은 작업에서 최후순위'): conductor.broken(uid, stats) = ① 최근 2번 넘게 불러 한 번도 성공 없음 ② 마지막 실패가 오래갈 것(404·없는 모델·제공사 없음·401/403·키)
+  ③ 끝에서부터 3번 이어서 실패 ④ models.unusable. rank() 는 안 되는 모델을 Jev 후보에서 빼고, 최종 순서에서도 맨 뒤로(_demote — Jev 결정을 다시 쓸 때도).
+  대화 chat_pick 도 칸 안에서 안 되는 모델을 뺌(다 안 되면 그대로). 화면 '모델 실적'에 '맨 뒤로: 까닭'(빨강), 안 되는 모델이 표 아래로.
+  stats 에 last_ok·streak(끝에서 이어진 실패). 렌즈 = 가장 중요한 일(youtube.lens weight quality · claude true). 글 정리 명단: 통로마다 후보 3개(NVIDIA 4), 시험 창구 POST /api/chat/conductor/try {task, prompt, max_tokens}.
+  NVIDIA 글 정리 순서(free_channels.nvidia.prefer): nemotron-3-ultra → mistral-large-4 → glm → nemotron-3-super → gemma-4 …, kimi·deepseek 는 avoid.
