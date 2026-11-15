@@ -165,3 +165,8 @@
   v51.1 보완: broken 은 '진짜 실패'만 센다 — 요청 몰림·잠시 쉼(429·503·시간 초과·한도, conductor.TRANSIENT)은 빼고(그런 모델은 models.cool 로 명단에서 잠시 빠질 뿐),
   ① 최근 3일 진짜 실패 2번 이상·성공 없음(3일이 지나면 저절로 다시 앞으로) ② 마지막이 없는 모델·권한 ③ 진짜 실패 3번 연속. 처음 판정은 429 두 번도 '안 됨'으로 묶어 영영 못 돌아올 뻔했음.
   첫 확인(18:51): 렌즈 일 → Jev 가 구독 Claude 88% → 7초 만에 한국어 렌즈. 맨 뒤 = OpenRouter Nemotron Ultra :free(404)·NVIDIA Kimi(404)·NVIDIA GLM 5.3(글 정리 2번 실패).
+- v51.2 빈 답 고침(2026-11-15 병철 '해결해봐'): 원인 = Gemma 4 가 본문 앞에 <thought>…(1만 자, 닫는 표시 없을 때도)를 붙이는데 free_llm.clean 은 <think> 만 걷어 냈고,
+  _json_from 은 '\{.*\}' 욕심 찾기라 생각 글 속 중괄호부터 잡아 깨짐 → '빈 답'. 고침: clean 이 think·thought·thinking·reasoning·reflection 을 모두(닫는 표시 없으면 첫 JSON 앞까지) 걷고,
+  _json_from = 통째로 → ```json 블록(마지막부터) → 글 안의 온전한 {…} 중 가장 긴 것(raw_decode). textllm._try: 본문이 비면 생각 칸(providers._stream 이 이제 reasoning_content·reasoning 을 thinking 으로 모음)의 JSON.
+  빈 답 오류에 끝난 이유·글/생각 길이·쓴 토큰·앞부분이 남음. 같은 때 Nemotron 3 Ultra(NVIDIA, 19~20초)·GLM 5.3(90초)은 호재·악재 일에 실제로 성공 —
+  아까의 빈 답은 이 해석 버그 탓으로 보고, 실적 장부의 'JSON 이 아닌 답' 실패 줄을 지움(모델 탓이 아님). 시험 창구 conductor/try 에 only(모델 하나만).

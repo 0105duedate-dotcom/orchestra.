@@ -357,6 +357,11 @@ def _try(name: str, mid: str, prompt: str, rule: str, max_tokens: int, errors: l
                 body = FL._json_from(r.get("text") or "")
             except ValueError:
                 body = None
+            if (not isinstance(body, dict) or not body) and r.get("thinking"):   # v51.2: 본문이 비고 생각 칸에만 답을 둔 모델
+                try:
+                    body = FL._json_from(r["thinking"][-20000:])
+                except ValueError:
+                    body = None
             if not isinstance(body, dict) or not body:
                 u = r.get("usage") or {}
                 raise ValueError(f"빈 답 — 끝난 이유 {r.get('finish')}, 글 {len(r.get('text') or '')}자, 생각 {len(r.get('thinking') or '')}자, "

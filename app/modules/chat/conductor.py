@@ -137,6 +137,8 @@ def _ensure() -> None:
             conn.execute("CREATE TABLE IF NOT EXISTS conductor_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL DEFAULT (datetime('now','localtime')),"
                          " task TEXT NOT NULL, unit TEXT NOT NULL, ok INTEGER NOT NULL, secs REAL, why TEXT)")
             conn.execute("CREATE INDEX IF NOT EXISTS conductor_calls_unit ON conductor_calls(unit, at)")
+            # v51.2: JSON 해석 버그(<thought> 생각 글)로 생긴 실패 줄 — 모델 탓이 아니라 지움 (그 전 기록만, 여러 번 돌아도 같음)
+            conn.execute("DELETE FROM conductor_calls WHERE ok = 0 AND why LIKE 'JSON 이 아닌 답%' AND at < '2026-11-15 19:05:00'")
     finally:
         conn.close()
 

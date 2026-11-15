@@ -188,22 +188,53 @@ def chat(name: str, model: str, messages: list[dict], max_tokens: int, timeout_s
     return P.stream(name, model, messages, None, max_tokens=max_tokens, timeout_s=float(timeout_s or 300), body_override=over)
 
 
+THINK_TAGS = ("think", "thought", "thinking", "reasoning", "reflection")
+
+
 def clean(text: str) -> str:
-    """생각 글(<think>…</think>) 같은 것을 걷어낸다."""
-    t = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S | re.I)
-    return re.sub(r"^\s*<think>.*", "", t, flags=re.S | re.I).strip() if "<think>" in t.lower() else t.strip()
+    """생각 글을 걷어낸다 — <think>·<thought>·<thinking>·<reasoning>·<reflection> (v51.2: Gemma 4 는 <thought> 로 1만 자를 앞에 붙임).
+    닫는 표시가 없으면 여는 표시부터 첫 JSON 앞까지를 버린다."""
+    t = text or ""
+    for tag in THINK_TAGS:
+        t = re.sub(rf"<{tag}>.*?</{tag}>", "", t, flags=re.S | re.I)
+    for tag in THINK_TAGS:
+        m = re.search(rf"<{tag}>", t, re.I)
+        if m:
+            rest = t[m.end():]
+            j = re.search(r"```(?:json)?\s*\{|^\s*\{", rest, re.M)
+            t = t[:m.start()] + (rest[j.start():] if j else "")
+    return t.strip()
 
 
 def _json_from(text: str) -> Any:
+    """글에서 JSON 을 꺼낸다: 통째로 → ```json 블록(마지막부터) → 글 안의 온전한 {…} 가운데 가장 긴 것 (v51.2 — 앞에 생각 글이 붙어도)."""
     t = clean(text)
-    t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t.strip())
+    s0 = re.sub(r"^```(?:json)?\s*|\s*```$", "", t.strip())
     try:
-        return json.loads(t)
+        return json.loads(s0)
     except ValueError:
-        m = re.search(r"\{.*\}", t, re.S)
-        if m:
-            return json.loads(m.group(0))
-        raise
+        pass
+    for blk in reversed(re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", t, re.S)):
+        try:
+            return json.loads(blk)
+        except ValueError:
+            continue
+    dec, best, tried = json.JSONDecoder(), None, 0
+    for m in re.finditer(r"\{", t):
+        if tried >= 400:
+            break
+        tried += 1
+        try:
+            obj, end = dec.raw_decode(t, m.start())
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and (best is None or end - m.start() > best[1]):
+            best = (obj, end - m.start())
+            if end - m.start() > len(t) * 0.5:
+                break
+    if best:
+        return best[0]
+    raise ValueError("JSON 을 찾지 못함")
 
 
 def order(kind: str = "classify") -> list[str]:
