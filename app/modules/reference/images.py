@@ -318,7 +318,7 @@ def make_queries(topic: str, detail: str, purpose: str) -> dict:
     err = ""
     for attempt in (1, 2):   # Gemini 가 잠깐 바쁘면(503·429) 30초 쉬고 한 번 더
         try:
-            d, who = FL.ask_json(system, f"Theme: {topic}\nAbout: {detail or '-'}", max_tokens=3000)   # Gemini 2.5+ 는 생각에도 토큰을 씀 → 넉넉히
+            d, who = FL.ask_json(system, f"Theme: {topic}\nAbout: {detail or '-'}", max_tokens=3000, task="reference.image")   # Gemini 2.5+ 는 생각에도 토큰을 씀 → 넉넉히
             qs = [str(q).strip() for q in (d.get("queries") or []) if str(q).strip() and str(q).strip() not in used][:3] if isinstance(d, dict) else []
             if qs:
                 return {"queries": qs, "mood": d.get("mood"), "colors": d.get("colors") or [], "why": d.get("why_ko"), "by": who}

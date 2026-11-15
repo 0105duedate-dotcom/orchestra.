@@ -596,7 +596,7 @@ def write_story(data: dict, prev: Optional[dict] = None, prev_model: Optional[st
         got, last, got_model = None, None, None
         for prefer in (cfg["prefer"], cfg.get("alt")):   # 먼저 맡긴 통로의 글이 비었거나 너무 짧으면 다른 통로에 한 번 더 — 더 긴 쪽을 싣는다
             try:
-                raw, use = textllm.text_llm(_prompt(data, part), max_tokens=cfg["max_tokens"], use_gemini=True, prefer=prefer)
+                raw, use = textllm.text_llm(_prompt(data, part), max_tokens=cfg["max_tokens"], use_gemini=True, prefer=prefer, task="finance.paper")
             except Exception as e:   # noqa: BLE001 — 모두 막힘: 바로 다시 불러도 같음
                 last = str(e)[:200]
                 break
@@ -608,6 +608,12 @@ def write_story(data: dict, prev: Optional[dict] = None, prev_model: Optional[st
                 last = "글이 짧음"
             else:
                 last = "빈 답"
+            try:   # v51: 버린(짧은·빈) 답 — Jev 배차가 다음 시도에서 다른 모델을 쓰게
+                from app.modules.chat import conductor as _C
+                if (use or {}).get("unit"):
+                    _C.reject("finance.paper", use["unit"], last)
+            except Exception:   # noqa: BLE001
+                pass
         if got is not None:
             models.append(got_model)
         if got is None:

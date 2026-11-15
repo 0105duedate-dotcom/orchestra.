@@ -7,6 +7,7 @@
 - reference(카드뉴스 자료 — 영화·인디음악에서 시작해 애니·책·시·소설·산문을 엮는 자료, AI 는 자료만·글은 병철이 씀 · 카드뉴스 그림 · 이미지 모음 · 단상 · 인스타 두 겹 · 화면 배치) → docs/modules/reference.md
 - 영어 에세이 공장 — v32(2026-10-14)부터 멈추고 자료함에 보관만 → docs/modules/essay_factory.md
 - chat / AI 대화(Claude 구독 엔진 + 다른 회사 모델(OpenRouter · v50 NVIDIA NIM 무료), Jev 자동 고르기) → docs/modules/chat.md
+- Jev 배차(v51, app/modules/chat/conductor.py): 모든 LLM 일(글 정리 text_llm(task=)·free_llm.ask_json(task=)·대화 자동 고르기)을 Jev 가 모델 명단·체급·실적(표 conductor_calls)을 보고 맡김. 새 LLM 일은 task 이름을 달고 conductor.TASKS 에 한 줄 → docs/modules/chat.md v51
 - judgment 판단 사슬 → docs/modules/judgment.md
 - youtube 요약(Gemini, 하루 몫 절반 카드뉴스 · 절반 금융·보험, v35 화면 장표 그림 → 거시경제·심층 분석에 잇기, v47 우선 채널 위폴 → 김단테 → 모건스탠리 · 아침 길 비우기 · Gemini 요청 남겨 두기) → docs/modules/youtube.md
 - problem: 사회 문제 후보 수집 → 보험가능성 1차 판정 → 채택은 사용자가 결정

@@ -137,3 +137,23 @@
   ③ 실제 시험(2026-11-15, 질문 'list_problems 로 후보 몇 개'): NVIDIA 통로로 도구를 불러 맞게 답함 = Nemotron 3 Ultra(7초) · GLM 5.3 Flash(38초) · Mistral Large 4(35초).
      Kimi K2.6 = 404(도구 받는 곳 없음 → probe bad, 꺼 둠) · DeepSeek V4.1 Flash = 도구를 부른 뒤 답이 멈춤(꺼 둠). 내 모델에는 켜진 셋만.
      처음 짐작 규칙이 실제 이름(deepseek-v4.1·glm-5.3·mistral-large-4·nemotron-3-ultra)과 달라 tools_match·seed 를 고침.
+- v51 Jev 배차(2026-11-15 병철 '쓸 수 있는 모든 모델 Jev 가 사용할 수 있게 · 다른 모든 기능에 가용한 LLM 들 전부 JEV 가 선별해서 접근 · 적합하게 조정'):
+  app/modules/chat/conductor.py — 모든 LLM 일의 길목. config ai_providers.json "conductor"(enabled·chat·ttl_min 180·reject_min 30·bands·tasks·profiles).
+  ① 명단: text_pool(일) = 구독 Claude(그 일의 tasks.claude 가 true 일 때만 — 기본은 리포트 대결만) · textllm._order() 통로마다 candidates 2개(쉬는 모델 빼고, groq 는 6,000자 넘는 글 빼고) · Gemini.
+     chat_pool(allow) = Claude Haiku/Sonnet/Opus · 내 모델(도구 지원, 키 있음, 무료 — 유료는 allow 에 paid 가 있어야) · OpenRouter 무료 도구 후보 3.
+     체급·특징 PROFILES(정규식 → tier 1~5, 영어 설명) — config profiles 로 덮어씀. Opus 5 · Sonnet/Nemotron Ultra/Mistral Large/GLM 5/Kimi/DeepSeek 4 · Haiku/Gemma/Gemini/Qwen 3 · 작은 모델 2.
+  ② 실적 장부: 표 conductor_calls(task, unit, ok, secs, why) — conductor 가 CREATE IF NOT EXISTS(새 표라 기존 자료 그대로). 글 정리는 _text_llm_jev 가 부를 때마다,
+     대화는 store.finish_run(끝/실패, 멈춤은 뺌)이 일 'chat' 으로 적음. 60일 넘은 줄은 가끔 지움.
+  ③ 일 목록 TASKS: finance.news · news_key · narrative · briefing · paper · duel / youtube.lens · subs · classify / reference.musing · image · classify / generic.
+     일마다 ko(화면 이름) · desc(Jev 가 읽는 영어 설명) · weight(quality|balanced|cheap) · claude.
+  ④ rank(task): Jev choice(모델마다 '이름: 특징. 체급. 이 일의 실적 n/N. 최근 1시간 실패. 10분 안 부른 수 = 바쁨') → 확률 순서 + 나머지는 체급·성공률 순(heuristic).
+     같은 일은 ttl_min 동안 결정을 다시 씀 — 1등이 최근 1시간에 두 번 실패했거나 명단에 새 모델이 생기면 바로 다시 물음. Jev 를 못 부르면 heuristic. 결정은 data/conductor.json.
+     prefer(예전 통로 지정)는 'program_hint'(부하를 나누려는 힌트)로만 건넴. reject(일, 모델, 이유) = 실패로 적고 그 일에서 reject_min 분 뺌 —
+     리포트 대결(한국어 아님·빈 답)과 신문(짧음·빈 답)이 씀 → 같은 일을 다시 부르면 다음 모델.
+  ⑤ 연결: textllm.text_llm(task=…) → 배차가 켜져 있으면 _text_llm_jev(순서대로 최대 7개 모델, Claude 는 claude_once, Gemini 는 S.gemini — 위폴 시간에는 빼고), 꺼졌거나 고장 나면 _text_llm_order(예전).
+     free_llm.ask_json(task=…) → 같은 길(system+user 를 한 글로), 이름표는 free_llm._who. 일 이름을 단 곳: news·news_key·narrative·briefing(둘)·paper·duel·lenses(둘)·자막(셋)·images·musings.
+     대화 autoroute: Jev 질문 묶음에 'model'(choice, 명단 전체)을 함께 넣고(한 번에), 수준 칸이 정해지면 bands[칸 이름] 체급 안에서 확률이 가장 높은 모델(chat_pick).
+     콕 집은 부탁·코드 수정(Claude 만)은 건너뜀, 못 고르면 예전 칸의 target. kind_of: 무료 통로(providers.<이름>.free) 모델도 'free'. 이유 줄에 'Jev 배차 ○○(%)'.
+     bands 기본: 기초 1~4 · 보통 3~4 · 어려움 4~5 · 아주 어려움 5(=Opus).
+  ⑥ 화면: 설정 창 'Jev 배차' — 일마다 고른 때·방법(Jev / 순서)·순서 4위까지·[다시], 모델 실적(부른 수·쓸 만한 답 %·걸린 시간·최근 실패), [모두 다시 고르게]. API GET /api/chat/conductor · POST /conductor/forget?task=.
+  Jev 한 번 ≈ 0.01원 안팎, 일마다 3시간에 한 번쯤이라 하루 수십 번.

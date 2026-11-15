@@ -119,6 +119,8 @@ def kind_of(target: str) -> str:
         return "claude"
     if t.endswith(":free"):
         return "free"
+    if (P.providers().get(t.split(":", 1)[0]) or {}).get("free"):   # v51: 무료 통로(NVIDIA NIM)의 모델
+        return "free"
     return "paid"
 
 
@@ -180,7 +182,7 @@ def _ask_desc(t: str) -> str:
     return f"The user explicitly asks for the model {target_label(t)}."
 
 
-def _questions(c: dict) -> tuple[dict, dict[str, str]]:
+def _questions(c: dict, pool: Optional[list] = None) -> tuple[dict, dict[str, str]]:
     q = {
         "level": jev.score("How hard is this request for an AI assistant? (The user writes in Korean.)", [lv["jev"] for lv in c["levels"]]),
         "effort": jev.score("How much careful thinking does a good answer need?", [e["jev"] for e in c["efforts"]]),
@@ -212,6 +214,11 @@ def _questions(c: dict) -> tuple[dict, dict[str, str]]:
             q["ask"] = jev.choice("Does the user explicitly name which AI model should answer? Mentioning a model only as a topic "
                                   "(e.g. comparing models) does not count.",
                                   {"none": "No specific model is requested.", **{k: _ask_desc(t) for k, t in opts.items()}})
+    if pool:   # v51 Jev 배차: 명단 전체 중 어느 모델이 답하면 좋을까 — 수준 칸의 체급 안에서 가장 높은 것을 씀
+        from app.modules.chat import conductor
+        mq = conductor.chat_question(pool)
+        if mq:
+            q["model"] = mq
     return q, opts
 
 
@@ -231,7 +238,7 @@ def _free_model(c: dict, want: str = "free") -> Optional[str]:
     """도구를 쓰는 무료 모델 키. target 이 특정 모델이면 그것, 아니면 config free_model(auto 면 내 모델 중 ':free' → 목록에서 하나 골라 넣음)."""
     if want not in ("free", "free:auto"):
         key = want[5:] if want.startswith("free:") else want
-        return key if key.endswith(":free") else None
+        return key if kind_of(key) == "free" else None
     pref = c.get("free_model") or "auto"
     if pref != "auto":
         return pref if pref.endswith(":free") else None
@@ -315,7 +322,14 @@ def decide(tid: int, text: str) -> dict:
     c = cfg()
     levels, efforts = c["levels"], c["efforts"]
     out: dict[str, Any] = {"fallback": False, "cost_usd": 0.0, "requested": None}
-    q, opts = _questions(c)
+    pool = []
+    try:   # v51: Jev 배차 — 쓸 수 있는 대화 모델 전부(구독 Claude · 내 모델(OpenRouter·NVIDIA) · OpenRouter 무료 도구 모델)
+        from app.modules.chat import conductor
+        if conductor.enabled() and conductor.cfg().get("chat", True):
+            pool = conductor.chat_pool(c["allow"])
+    except Exception:   # noqa: BLE001
+        pool = []
+    q, opts = _questions(c, pool)
     prev = _prev(tid)
     state = {"request": text[:6000], "recent_conversation": _context(tid)}
     if prev:
@@ -388,6 +402,18 @@ def decide(tid: int, text: str) -> dict:
             j = next((i for i, lv in enumerate(levels) if lv["target"] == cm), None)
             target = levels[j]["target"] if j is not None and j > idx else cm
             why.append("코드를 고쳐야 해 Claude")
+    # v51 Jev 배차: 수준 칸이 정해지면 그 칸의 체급(conductor bands) 안에서 Jev 가 매긴 확률이 가장 높은 모델.
+    # 병철이 콕 집었거나(requested) 코드를 고쳐야 하면(Claude 만) 건너뜀. 못 고르면 예전처럼 칸의 target.
+    if pool and not out.get("requested") and code_p < 0.6:
+        try:
+            from app.modules.chat import conductor
+            pk = conductor.chat_pick(levels[idx]["name"], A, pool)
+        except Exception:   # noqa: BLE001
+            pk = None
+        if pk:
+            target = f"claude:{pk['claude_model']}" if pk.get("claude_model") else pk["key"]
+            why.append(f"Jev 배차 {pk['label']}({round(pk['p'] * 100)}%)")
+            out["conductor"] = {"pick": pk["id"], "p": pk["p"], "pool": len(pool)}
     # v46.1 (병철 '검색이 가능한 모델과 설명하는 모델을 분리'): 최신 정보가 필요하면 검색 담당(웹 검색이 되는 구독 Claude, 기본 Haiku)이
     # 먼저 사실만 모으고, 설명은 수준에 맞게 고른 모델(무료 모델 포함)이 그 자료로 한다. 코드를 고치는 일은 나누지 않는다.
     search = None

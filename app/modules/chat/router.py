@@ -248,6 +248,21 @@ def usage(month: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}$")):
             "keys": {n: M.key_info(n) for n in P.providers()}}
 
 
+@router.get("/conductor")
+def conductor_overview():
+    """v51 Jev 배차: 일마다 마지막 결정(누구 순서로 맡겼나) + 모델마다 최근 실적."""
+    from app.modules.chat import conductor
+    return conductor.overview()
+
+
+@router.post("/conductor/forget")
+def conductor_forget(task: Optional[str] = None):
+    """결정을 지움 — 다음 번에 Jev 가 새로 고름. task 를 주지 않으면 모든 일."""
+    from app.modules.chat import conductor
+    conductor.forget(task)
+    return conductor.overview()
+
+
 @router.get("/ai-writes")
 def ai_writes(who: Optional[str] = None, thread_id: Optional[int] = None, limit: int = Query(100, ge=1, le=500)):
     """다른 모델이 도구로 orchestra 에 쓴 기록."""

@@ -175,6 +175,15 @@ def pick_stats() -> list[dict]:
 def finish_run(run_id: int, state: str, error: Optional[str] = None, result: Optional[dict] = None) -> None:
     _x("UPDATE chat_runs SET state = ?, error = ?, result = ?, finished_at = datetime('now', 'localtime') WHERE id = ?",
        (state, error, json.dumps(result, ensure_ascii=False, default=str) if result else None, run_id))
+    try:   # v51: Jev 배차 실적 장부 — 대화 모델도 일 'chat' 으로 (멈춤은 병철이 멈춘 것이라 세지 않음)
+        if state in ("끝", "실패"):
+            r = get_run(run_id) or {}
+            eng, mod = r.get("engine") or "claude", r.get("model") or ""
+            unit = (f"claude:{mod}" if mod and mod != "claude" else "claude") if eng == "claude" else mod
+            from app.modules.chat import conductor
+            conductor.record("chat", unit, state == "끝", (result or {}).get("duration_s"), (error or "")[:120])
+    except Exception:   # noqa: BLE001
+        pass
     # 끝났는데 아직 허락을 기다리던 것은 정리
     _x("UPDATE chat_approvals SET state = '시간 초과', decided_at = datetime('now', 'localtime') WHERE run_id = ? AND state = '대기'", (run_id,))
 

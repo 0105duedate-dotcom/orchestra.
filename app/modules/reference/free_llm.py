@@ -213,9 +213,18 @@ def order(kind: str = "classify") -> list[str]:
     return [n for n in names if channels()[n].get(kind, True) and usable(n)[0]]
 
 
-def ask_json(system: str, user: str, max_tokens: int = 2000, kind: str = "classify") -> tuple[Any, str]:
-    """JSON 답을 받는다 → (답, 이름표 who). 통로를 차례로 시도."""
+def ask_json(system: str, user: str, max_tokens: int = 2000, kind: str = "classify", task: Optional[str] = None) -> tuple[Any, str]:
+    """JSON 답을 받는다 → (답, 이름표 who). v51: 배차가 켜져 있으면 Jev 가 이 일(task)에 맞는 모델을 고른다(textllm.text_llm 과 같은 길).
+    배차가 꺼졌거나 고장 나면 예전처럼 통로를 차례로."""
     from app.modules.chat import models as M
+    try:
+        from app.modules.chat import conductor as C
+        if C.enabled():
+            from app.modules.youtube import textllm as T
+            body, use = T.text_llm(f"{system}\n\n{user}", max_tokens=max_tokens, use_gemini=True, task=task or f"reference.{kind}")
+            return body, _who(use)
+    except Exception:   # noqa: BLE001 — 아래 예전 길
+        pass
     errors = []
     for name in order(kind):
         try:
@@ -244,6 +253,21 @@ def ask_json(system: str, user: str, max_tokens: int = 2000, kind: str = "classi
             errors.append(f"{name}: JSON 이 아닌 답 ({e})"[:160])
     raise FreeError("무료 LLM 을 부르지 못했습니다 — " + ("; ".join(errors) if errors else
                     "쓸 수 있는 무료 통로가 없음 (.env 에 GEMINI_API_KEY 등, 또는 Ollama — config/무료_LLM_설정방법.txt)"))
+
+
+def _who(use: dict) -> str:
+    """배차로 답한 모델 → 이름표 (claude | ai:회사/모델)."""
+    from app.modules.chat import models as M
+    unit = str((use or {}).get("unit") or "")
+    if unit.startswith("claude"):
+        return "claude"
+    name, _, mid = str((use or {}).get("model") or unit).partition(":")
+    if unit == "gemini" and not mid:
+        name, mid = "gemini", name
+    try:
+        return M.who_for(f"{'gemini' if name == 'gemma' else name}:{mid}")
+    except Exception:   # noqa: BLE001
+        return "ai:unknown/model"
 
 
 # ---------------------------------------------------------------- Jev 대신 분류 (같은 질문 → 같은 모양의 답)

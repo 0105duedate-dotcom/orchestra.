@@ -427,7 +427,7 @@ def classify(h: dict, day: str) -> dict:
         _day_row(h, day, None, None)
         return {"asked": 0}
     try:
-        body, use = textllm.text_llm(_prompt(h, ask, done, day), max_tokens=6000, use_gemini=True)
+        body, use = textllm.text_llm(_prompt(h, ask, done, day), max_tokens=6000, use_gemini=True, task="finance.news")
     except Exception as e:   # noqa: BLE001 — 모두 막힘 → 미분류로 남김
         _day_row(h, day, None, None)
         return {"asked": len(ask), "error": f"{sym}: LLM 못 씀 — {str(e)[:200]}"}
@@ -624,7 +624,7 @@ def attribute(hs: Optional[list[dict]] = None) -> dict:
     picks: dict[int, str] = {}
     by, err = None, None
     try:
-        body, use = textllm.text_llm(_key_prompt(groups), max_tokens=3000, use_gemini=True)
+        body, use = textllm.text_llm(_key_prompt(groups), max_tokens=3000, use_gemini=True, task="finance.news_key")
         by = (use or {}).get("model") or "LLM"
         per: dict[tuple, int] = {}
         for r in (body.get("keys") if isinstance(body, dict) else None) or []:

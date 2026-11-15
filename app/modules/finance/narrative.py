@@ -318,7 +318,7 @@ def update_sector(sec: dict, items: list[dict], day: str) -> dict:
         return {"sector": sec["etf"], "items": 0, "written": 0}
     mine, others = _tracked(sec["etf"])
     try:
-        body, use = textllm.text_llm(_prompt(sec, items, mine, others, day), max_tokens=5000, use_gemini=True)
+        body, use = textllm.text_llm(_prompt(sec, items, mine, others, day), max_tokens=5000, use_gemini=True, task="finance.narrative")
     except Exception as e:   # noqa: BLE001 — 모두 막힘 → 다음에 다시
         return {"sector": sec["etf"], "items": len(items), "written": 0, "error": f"{sec['name']}: LLM 못 씀 — {str(e)[:180]}"}
     model = (use or {}).get("model")

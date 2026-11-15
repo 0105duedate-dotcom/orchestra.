@@ -151,9 +151,81 @@ def status() -> list[dict]:
 
 
 def text_llm(prompt: str, *, max_tokens: int = 16000, published: Optional[str] = None, use_gemini: bool = True,
-             prefer: Optional[str] = None) -> tuple[Any, dict]:
-    """글 → (JSON dict, {in, out, model}). 통로를 차례로. 모두 막히면 TextError ('쉬는 중' 이 들어가면 시도 횟수로 안 셈).
-    prefer = 먼저 써 볼 통로 이름(v45 — 아침 사전 정리가 갈래마다 다른 LLM 에 나눠 맡기려고). 막히면 나머지 순서대로."""
+             prefer: Optional[str] = None, task: Optional[str] = None) -> tuple[Any, dict]:
+    """글 → (JSON dict, {in, out, model, unit}). 모두 막히면 TextError ('쉬는 중' 이 들어가면 시도 횟수로 안 셈).
+    v51: 배차(chat/conductor)가 켜져 있으면 Jev 가 이 일(task)에 맞는 모델 순서를 정한다 — prefer 는 '부하를 나누려는 힌트'로만 건넴.
+    배차가 꺼져 있으면 예전처럼 통로 순서(prefer = 먼저 써 볼 통로, v45)."""
+    try:
+        from app.modules.chat import conductor as C
+        if C.enabled():
+            return _text_llm_jev(prompt, max_tokens=max_tokens, published=published, use_gemini=use_gemini, prefer=prefer, task=task)
+    except TextError:
+        raise
+    except Exception:   # noqa: BLE001 — 배차가 고장 나도 글 정리는 예전 길로
+        pass
+    return _text_llm_order(prompt, max_tokens=max_tokens, published=published, use_gemini=use_gemini, prefer=prefer)
+
+
+MAX_TRIES = 7       # 배차 순서에서 한 번에 시도할 모델 수
+
+
+def _text_llm_jev(prompt: str, *, max_tokens: int, published: Optional[str], use_gemini: bool, prefer: Optional[str],
+                  task: Optional[str]) -> tuple[Any, dict]:
+    import time as _t
+    from app.modules.chat import conductor as C
+    from app.modules.youtube import store as S
+    errors, resting = [], 0
+    rule = S.time_rule(published)
+    try:
+        held = bool(S.hold_others())
+    except Exception:   # noqa: BLE001
+        held = False
+    units = C.rank(task, "text", len(prompt), hint=prefer)
+    if not use_gemini or (held and len(units) > 1):
+        units = [u for u in units if u["channel"] != "gemini"] or units
+    for u in units[:MAX_TRIES]:
+        ch, mid, t0 = u["channel"], u.get("model") or "", _t.time()
+        if ch == "claude":
+            try:
+                body, use = claude_once(prompt, rule)
+                C.record(task, u["id"], True, _t.time() - t0)
+                return body, {**use, "unit": u["id"]}
+            except TextError as e:
+                errors.append(f"claude: {str(e)[:160]}")
+                C.record(task, u["id"], False, None, str(e)[:120])
+            continue
+        if ch == "gemini":
+            try:
+                body, use = S.gemini([{"text": prompt}], max_tokens=max_tokens, low_res=False, timeout=300, published=published)
+                if isinstance(body, dict) and body:
+                    C.record(task, u["id"], True, _t.time() - t0)
+                    return body, {**(use or {}), "unit": u["id"]}
+                errors.append("gemini: 빈 답")
+                C.record(task, u["id"], False, None, "빈 답")
+            except S.YtError as e:
+                errors.append(f"gemini: {str(e)[:160]}")
+                resting += int(S._resting(str(e)) or "바쁩니다" in str(e))
+                C.record(task, u["id"], False, None, str(e)[:120])
+            continue
+        n0 = len(errors)
+        got = _try(ch, mid, prompt, rule, max_tokens, errors)
+        if got is not None:
+            C.record(task, u["id"], True, _t.time() - t0)
+            return got[0], {**got[1], "unit": u["id"]}
+        last = errors[-1] if len(errors) > n0 else "?"
+        if last.endswith("#429"):
+            resting += 1
+            errors[-1] = last = last[:-4]
+        C.record(task, u["id"], False, None, last.split(": ", 1)[-1][:120])
+    if not errors:
+        raise TextError("글 정리에 쓸 LLM 이 없습니다 — .env 의 키(MISTRAL·GROQ·NVIDIA·GEMINI …)를 확인하세요")
+    head = "글 정리 모델이 모두 잠시 쉬는 중입니다" if resting and resting >= len(errors) else "글 정리 모델을 부르지 못했습니다"
+    raise TextError((head + " (Jev 배차) — " + " / ".join(errors))[:900])
+
+
+def _text_llm_order(prompt: str, *, max_tokens: int = 16000, published: Optional[str] = None, use_gemini: bool = True,
+                    prefer: Optional[str] = None) -> tuple[Any, dict]:
+    """v50 까지의 길: 통로 순서대로 (배차가 꺼졌거나 고장 났을 때)."""
     from app.modules.chat import models as M, providers as P
     from app.modules.reference import free_llm as FL
     from app.modules.youtube import store as S
@@ -422,12 +494,12 @@ def summarize_subs(vid: str, area, note: Optional[str], meta: dict) -> tuple[dic
         chunks = chunks[:SUB_MAX_CHUNKS]
     info = {"lang": subs["lang"], "generated": subs["generated"], "chars": len(text)}
     if len(chunks) == 1:
-        d, use = text_llm(_sub_prompt(area, note, meta, subs) + chunks[0], published=meta.get("published"))
+        d, use = text_llm(_sub_prompt(area, note, meta, subs) + chunks[0], published=meta.get("published"), task="youtube.subs")
         use.update(chunks=1, subs=info)
         return S._clean(d), use
     parts, tin, tout, model = [], 0, 0, None
     for i, ch in enumerate(chunks):
-        d, use = text_llm(_sub_prompt(area, note, meta, subs, (i, len(chunks))) + ch, max_tokens=8000, published=meta.get("published"))
+        d, use = text_llm(_sub_prompt(area, note, meta, subs, (i, len(chunks))) + ch, max_tokens=8000, published=meta.get("published"), task="youtube.subs")
         parts.append(S._clean(d))
         tin += use["in"]; tout += use["out"]; model = use["model"]
     merged = _merge(parts)
@@ -436,7 +508,7 @@ def summarize_subs(vid: str, area, note: Optional[str], meta: dict) -> tuple[dic
         top, use = text_llm("아래는 한 유튜브 영상의 자막을 시간 순서로 나눠 정리한 묶음별 요약입니다. 영상 전체를 하나로 보고 JSON 으로만 답하세요: "
                             '{"one_line": 한 줄 요약, "summary": 5~10문장 — 낯선 개념을 먼저 풀고 영상의 논리를 순서대로 따라가 큰 그림으로 마무리}\n\n'
                             + "\n\n".join(f"[{i + 1}] {p.get('one_line', '')}\n{p.get('summary', '')}" for i, p in enumerate(parts))[:20000],
-                            max_tokens=3000, published=meta.get("published"))
+                            max_tokens=3000, published=meta.get("published"), task="youtube.subs")
         tin += use["in"]; tout += use["out"]
         merged["one_line"] = str(top.get("one_line") or merged["one_line"]).strip()
         merged["summary"] = str(top.get("summary") or merged["summary"]).strip()

@@ -602,7 +602,12 @@
       if (d.open) for (const o of document.querySelectorAll("#tab-dashboard details.clmenu[open]")) if (o !== d) o.open = false;
     });
     $("cl-tmenu").addEventListener("click", (e) => { if (e.target.closest(".clitem") && e.target.id !== "ch-delete") $("cl-tmenu").open = false; });
-    $("cl-settings-open").addEventListener("click", () => { $("cl-settings").showModal(); loadStatus(); });
+    $("cl-settings-open").addEventListener("click", () => { $("cl-settings").showModal(); loadStatus(); loadCond(); });
+    $("cl-cond-forget").addEventListener("click", async () => { try { await api("/conductor/forget", { method: "POST" }); } catch (e) { /* 무시 */ } loadCond(); });
+    $("cl-cond-tasks").addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-cforget]"); if (!b) return;
+      try { await api(`/conductor/forget?task=${encodeURIComponent(b.dataset.cforget)}`, { method: "POST" }); } catch (err) { /* 무시 */ } loadCond();
+    });
     $("cl-settings-close").addEventListener("click", () => $("cl-settings").close());
     $("cl-settings").addEventListener("click", (e) => { if (e.target === $("cl-settings")) $("cl-settings").close(); });
     $("cl-sugg").addEventListener("click", (e) => {
@@ -613,6 +618,23 @@
     const fit = () => { const h = document.querySelector("header")?.offsetHeight || 96; $("cl-app").style.setProperty("--hdr", h + "px"); };
     fit(); addEventListener("resize", fit);
   }
+  // v51 Jev 배차 — 일마다 고른 순서 · 모델 실적
+  async function loadCond() {
+    let d;
+    try { d = await api("/conductor"); } catch (e) { $("cl-cond-sum").textContent = e.message; return; }
+    const pct = (p) => p == null ? "" : ` <span class="tiny">${Math.round(p * 100)}%</span>`;
+    $("cl-cond-sum").innerHTML = d.enabled ? `켜짐 · 결정한 일 ${d.tasks.length}개 · 대화 수준 칸 체급 ${Object.entries(d.bands || {}).map(([k, v]) => `${esc(k)} ${v[0]}~${v[1]}`).join(" · ")}`
+      : `<span class="warn">꺼짐</span> — config ai_providers.json conductor.enabled`;
+    $("cl-cond-tasks").innerHTML = d.tasks.length ? `<div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>일</th><th>고른 때</th><th>방법</th><th>순서 (1등이 막히면 다음)</th><th></th></tr></thead><tbody>
+      ${d.tasks.map(t => `<tr><td><b>${esc(t.ko)}</b><br><span class="tiny">${esc(t.task)}</span></td><td class="tiny">${esc(t.at || "")}</td><td class="tiny">${esc(t.via || "")}${t.probs?.error ? `<br><span class="warn">${esc(t.probs.error)}</span>` : ""}</td>
+        <td>${(t.labels || []).map((l, i) => `${i + 1}. ${esc(l)}`).join("<br>")}</td>
+        <td><button type="button" class="mini" data-cforget="${esc(t.task)}">다시</button></td></tr>`).join("")}</tbody></table></div>`
+      : `<p class="tiny">아직 결정이 없습니다 — 호재·악재·신문·렌즈 같은 일이 한 번 돌면 여기에 Jev 의 선택이 쌓입니다.</p>`;
+    $("cl-cond-models").innerHTML = d.models.length ? `<div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>모델</th><th>체급</th><th>부른 수</th><th>쓸 만한 답</th><th>걸린 시간(가운데)</th><th>최근 실패</th></tr></thead><tbody>
+      ${d.models.map(m => `<tr><td>${esc(m.id)}</td><td>${m.tier}</td><td>${m.n}</td><td>${m.n ? Math.round(100 * m.ok / m.n) : 0}%</td><td>${m.secs != null ? `${Math.round(m.secs)}초` : "–"}</td><td class="tiny">${esc(m.last_why || "")}</td></tr>`).join("")}</tbody></table></div>`
+      : `<p class="tiny">아직 실적이 없습니다.</p>`;
+  }
+
   async function copyMsg(id, btn) {
     const m = byId.get(id); if (!m) return;
     try { await navigator.clipboard.writeText(m.body); } catch (e) {

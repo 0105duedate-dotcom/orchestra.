@@ -350,7 +350,7 @@ def _ask(prompt: str, prefer: str, max_tokens: int, deadline: datetime, label: s
     last = None
     for attempt in range(3):
         try:
-            raw, use = textllm.text_llm(prompt, max_tokens=max_tokens, use_gemini=True, prefer=prefer)
+            raw, use = textllm.text_llm(prompt, max_tokens=max_tokens, use_gemini=True, prefer=prefer, task="finance.briefing")
             if isinstance(raw, dict):
                 return raw, use
             last = FinanceError("JSON 이 아닌 답")
@@ -862,7 +862,7 @@ def make(kind: str) -> dict:
         err = f"자료가 {len(items)}건뿐이라 쓰지 않았습니다" + (f" ({'; '.join(errors)[:160]})" if errors else "")
     else:
         try:
-            raw, use = textllm.text_llm(_prompt(kind, items, day), max_tokens=5000, use_gemini=True, prefer=KINDS[kind]["prefer"])
+            raw, use = textllm.text_llm(_prompt(kind, items, day), max_tokens=5000, use_gemini=True, prefer=KINDS[kind]["prefer"], task="finance.briefing")
             model = (use or {}).get("model")
             body = _shape(kind, raw, items) if isinstance(raw, dict) else None
             if body is None:

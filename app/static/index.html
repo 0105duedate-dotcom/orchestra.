@@ -119,6 +119,13 @@
       <div class="clsetbody">
         <p class="tiny">모든 모델이 orchestra 자료를 도구로 읽고, 후보·메모·판단을 <b>자기 이름표</b>로 저장합니다(결정은 병철만). 코드 수정은 Claude 만, <b>[허락]</b>을 눌러야 실행.</p>
         <div id="ch-status" class="tiny chstatus"></div>
+        <details class="panel" id="cl-cond" open>
+          <summary><b>Jev 배차</b> <span class="tiny">모든 LLM 일을 Jev 가 맞는 모델에 맡긴 기록 — 일마다 고른 순서 · 모델마다 최근 실적</span></summary>
+          <div class="row"><span class="tiny" id="cl-cond-sum"></span><button type="button" class="mini" id="cl-cond-forget" style="margin-left:auto" title="모든 일의 결정을 지움 — 다음 번에 Jev 가 새로 고름">모두 다시 고르게</button></div>
+          <div id="cl-cond-tasks"></div>
+          <h4 class="chh">모델 실적 <span class="tiny">최근 14일 · 체급 5 = 가장 강함</span></h4>
+          <div id="cl-cond-models"></div>
+        </details>
         <details class="panel chmgr" id="ch-mgr">
           <summary><b>모델 관리</b> <span class="tiny" id="ch-mgr-sum">키·비용·내 모델·모델 찾기</span></summary>
           <div id="ch-mgr-keys" class="chmgrkeys"></div>
@@ -843,6 +850,6 @@
 <script src="/static/fin_narrative.js?v=48a"></script>
 <script src="/static/fin_duel.js?v=49a"></script>
 <script src="/static/fin_paper.js?v=48a"></script>
-<script src="/static/chat.js?v=50a"></script>
+<script src="/static/chat.js?v=51a"></script>
 </body>
 </html>

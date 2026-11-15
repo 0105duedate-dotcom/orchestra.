@@ -428,6 +428,16 @@ def _prefer(role: str) -> list[str]:
     return [cfg.get(role) or SIDES[role]["prefer"], SIDES[role]["alt"]]
 
 
+def _reject(use, why: str) -> None:
+    """v51: 버린 답 — Jev 배차 장부에 실패로 적고 30분 동안 이 일에서 그 모델을 뺌(다음 시도는 다른 모델)."""
+    try:
+        from app.modules.chat import conductor as C
+        if (use or {}).get("unit"):
+            C.reject("finance.duel", use["unit"], why)
+    except Exception:   # noqa: BLE001
+        pass
+
+
 def _ask(prompt: str, prefers: list[str], label: str, max_tokens: int = 6000):
     """통로를 차례로 — 한국어가 아닌 답·빈 답이면 다음 통로. 모두 막히면 한 번 쉬었다 다시."""
     from app.modules.youtube import textllm
@@ -436,14 +446,16 @@ def _ask(prompt: str, prefers: list[str], label: str, max_tokens: int = 6000):
         for prefer in dict.fromkeys(prefers):
             STATE["progress"] = label + (" — 다시" if attempt else "")
             try:
-                raw, use = textllm.text_llm(prompt, max_tokens=max_tokens, use_gemini=True, prefer=prefer)
+                raw, use = textllm.text_llm(prompt, max_tokens=max_tokens, use_gemini=True, prefer=prefer, task="finance.duel")
             except Exception as e:   # noqa: BLE001
                 last = e
                 continue
             if not isinstance(raw, dict) or not raw:
                 last = FinanceError("빈 답")
+                _reject(use, "빈 답")
             elif not _ko_ok(raw):
                 last = FinanceError(f"한국어가 아닌 답({(use or {}).get('model')})이라 버림")
+                _reject(use, "한국어 아님")
             else:
                 return raw, (use or {}).get("model") or "?"
         if attempt == 0:

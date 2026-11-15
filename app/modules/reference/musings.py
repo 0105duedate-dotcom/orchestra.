@@ -362,7 +362,7 @@ def learn(by: str = "자동") -> dict:
     nums = "\n".join(f"- {x['label']}: {x['value']}" for x in pf["numbers"][:12])
     user = f"버릇 숫자(계산한 값):\n{nums}\n\n단상 {n}편:\n\n{text}"
     try:
-        d, who = FL.ask_json(LEARN_SYSTEM, user, max_tokens=6000)
+        d, who = FL.ask_json(LEARN_SYSTEM, user, max_tokens=6000, task="reference.musing")
     except Exception as e:   # noqa: BLE001
         _x("INSERT INTO ref_musing_learns (n_musings, max_id, error) VALUES (?, ?, ?)", (n, max_id, str(e)[:500]))
         raise MusingError(f"문체를 배우지 못했습니다 — {e}") from None

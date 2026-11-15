@@ -457,5 +457,40 @@
     "free_model": "auto",
     "honor_requests": true,
     "request_min": 0.8
+  },
+  "conductor": {
+    "_설명": [
+      "v51 Jev 배차 (병철 2026-11-15 '쓸 수 있는 모든 모델 Jev 가 사용 · 모든 기능의 LLM 을 Jev 가 선별 · 적합하게 조정'). 코드: app/modules/chat/conductor.py",
+      "글 정리(호재·악재·내러티브·사전 정리·신문·리포트 대결·렌즈·자막·단상·이미지 주제·분류)와 대화창 자동 고르기가 모두 Jev 에게 '이 일에 어느 모델?'을 묻는다.",
+      "enabled=false 면 예전 통로 순서로. ttl_min = 같은 일의 결정을 다시 쓰는 시간(1등이 최근 1시간에 두 번 실패하면 바로 다시 물음). reject_min = 버린 답의 모델을 그 일에서 빼 두는 시간.",
+      "bands = 대화창 수준 칸마다 고를 수 있는 체급 [최소, 최대] (체급: Opus 5 · Sonnet 4 · 큰 무료 모델 4 · Haiku 3 · 보통 무료 3 · 작은 모델 2).",
+      "tasks.<일>.claude = true 면 그 일에 구독 Claude 도 후보 (기본은 리포트 대결만 — 구독 사용량을 씀). weight = quality | balanced | cheap.",
+      "profiles = [{match: 정규식, tier, note}] 로 모델 체급·특징을 덮어씀 (없으면 conductor.PROFILES)."
+    ],
+    "enabled": true,
+    "chat": true,
+    "ttl_min": 180,
+    "reject_min": 30,
+    "stats_days": 14,
+    "bands": {
+      "기초": [
+        1,
+        4
+      ],
+      "보통": [
+        3,
+        4
+      ],
+      "어려움": [
+        4,
+        5
+      ],
+      "아주 어려움": [
+        5,
+        5
+      ]
+    },
+    "tasks": {},
+    "profiles": []
   }
 }
