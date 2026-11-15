@@ -255,6 +255,27 @@ def conductor_overview():
     return conductor.overview()
 
 
+class ConductorTry(BaseModel):
+    task: str = "generic"
+    prompt: str = Field("오늘 날짜와 '배차 시험'이라는 말을 넣어 {\"ok\": true, \"note\": 한국어 한 문장} JSON 으로 답하세요.", max_length=20000)
+    max_tokens: int = Field(800, ge=50, le=16000)
+
+
+@router.post("/conductor/try")
+def conductor_try(b: ConductorTry):
+    """v51 시험: 배차 길(text_llm)을 한 번 돌려 누가 답했는지·몇 초·어떤 순서였는지 돌려줌."""
+    import time as _t
+    from app.modules.chat import conductor
+    from app.modules.youtube import textllm
+    t0 = _t.time()
+    order = [u["id"] for u in conductor.rank(b.task, "text", len(b.prompt))][:8]
+    try:
+        body, use = textllm.text_llm(b.prompt, max_tokens=b.max_tokens, task=b.task)
+        return {"ok": True, "order": order, "use": use, "secs": round(_t.time() - t0, 1), "answer": body}
+    except Exception as e:   # noqa: BLE001
+        return {"ok": False, "order": order, "error": str(e)[:900], "secs": round(_t.time() - t0, 1)}
+
+
 @router.post("/conductor/forget")
 def conductor_forget(task: Optional[str] = None):
     """결정을 지움 — 다음 번에 Jev 가 새로 고름. task 를 주지 않으면 모든 일."""
