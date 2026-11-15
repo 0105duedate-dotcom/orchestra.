@@ -32,6 +32,7 @@ TF_YEARS = {"d": 3, "w": 10, "m": 25}           # 이동평균 200 봉까지 그
 PERIOD_DAYS = {"3m": 63, "6m": 126, "1y": 252, "3y": 756}
 PERIOD_LABEL = {"3m": "3개월", "6m": "6개월", "1y": "1년", "3y": "3년"}
 RECHECK_HOURS = 3                               # 같은 종목 일봉을 다시 확인하는 간격
+RECHECK_FAIL_MIN = 10                           # 지난번 받기가 실패했으면 이만큼 뒤 다시
 MAX_BASKET = 20
 SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,11}$")
 NOT_ADVICE = "과거 수익률로 계산한 결과일 뿐 앞으로도 같다는 뜻이 아니며, 사거나 팔라는 추천이 아닙니다."
@@ -102,7 +103,9 @@ def ensure_ohlc(symbol: str, years: float = 3, force: bool = False) -> dict:
         need_full = not rows or (asked_from > want_from and rows[0][0] > want_from)
         checked = meta.get("checked") or ""
         try:
-            fresh = (datetime.now() - datetime.strptime(checked, "%Y-%m-%d %H:%M:%S")).total_seconds() < RECHECK_HOURS * 3600
+            # 지난번에 실패했으면(인증·네트워크) 3시간이 아니라 10분 뒤 다시 — 실패가 '확인함'으로 굳어 오류만 계속 보이던 것(2026-11-15)
+            wait_s = RECHECK_FAIL_MIN * 60 if meta.get("error") else RECHECK_HOURS * 3600
+            fresh = (datetime.now() - datetime.strptime(checked, "%Y-%m-%d %H:%M:%S")).total_seconds() < wait_s
         except ValueError:
             fresh = False
         if not (need_full or force or not fresh):
