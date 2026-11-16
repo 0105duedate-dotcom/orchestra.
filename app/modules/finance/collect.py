@@ -194,6 +194,18 @@ def _toss_base() -> str:
     return _base("FIN_TOSS_BASE", "https://openapi.tossinvest.com")
 
 
+def _public_ip() -> str:
+    """지금 공인 IP (토스 허용 IP 안내용). 못 구하면 ''."""
+    for url in ("https://api.ipify.org", "https://checkip.amazonaws.com"):
+        try:
+            ip = _get(url, timeout=5).decode("ascii", "ignore").strip()
+            if re.fullmatch(r"[0-9a-fA-F:.]{7,45}", ip):
+                return ip
+        except Exception:   # noqa: BLE001
+            continue
+    return ""
+
+
 def _toss_token(force: bool = False) -> str:
     if not force and _toss["token"] and time.time() < _toss["exp"] - 300:
         return _toss["token"]
@@ -203,7 +215,12 @@ def _toss_token(force: bool = False) -> str:
         d = json.loads(_get(f"{_toss_base()}/oauth2/token", data=body,
                             headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"}))
     except FinanceError as e:
-        if e.status in (400, 401, 403):
+        if e.status == 403:   # 키는 맞지만 이 공인 IP 가 허용 목록에 없음 (이사·휴대폰 데이터로 IP 가 바뀌면 생김, 2026-11-15)
+            ip = _public_ip()
+            raise FinanceError(f"토스증권이 이 인터넷 주소를 막았습니다(403) — WTS 설정 > Open API > 허용 IP 관리에 "
+                               f"{'지금 공인 IP ' + ip + ' 를' if ip else '지금 공인 IP 를'} 추가해 주세요 "
+                               "(키 문제가 아님 · 휴대폰 데이터·핫스팟은 IP 가 자주 바뀜).", 403) from None
+        if e.status in (400, 401):
             raise FinanceError(f"토스증권 인증 실패({e.status}) — .env 의 TOSS_CLIENT_ID·TOSS_CLIENT_SECRET 을 확인해 주세요 "
                                "(WTS 설정 > Open API 에서 발급).", e.status) from None
         raise
