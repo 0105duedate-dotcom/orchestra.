@@ -593,6 +593,34 @@ def _weight(raw: dict, keys) -> int:
     return n
 
 
+def _check_story(story: dict, data: dict) -> dict:
+    """v52 (병철 2026-11-16 '원문과 요약 차이') — 기사 문장의 숫자·영문 이름을 이번 호 재료 전체와 대조해, 재료에 없는 것이 든 문장을 뺀다.
+    (반올림·만/억 단위는 같은 숫자로 봄. 뜻이 미묘하게 바뀐 것은 못 잡음 — 사건 요약 단계(briefing._check_events)에서 원문과 먼저 맞춘다.)"""
+    from app.modules.finance import fidelity
+    src = fidelity.data_source(data)
+    dropped = []
+    def fix(obj, key, where):
+        if obj and isinstance(obj.get(key), str):
+            obj[key], d = fidelity.filter_text(obj[key], src)
+            dropped.extend({**x, "where": where} for x in d)
+    fix(story, "lead", "1면")
+    fix(story, "one_line", "한 줄")
+    for c in story.get("companies") or []:
+        fix(c, "body", c.get("symbol"))
+    for x in story.get("sectors") or []:
+        fix(x, "body", x.get("etf"))
+    for key, where in (("macro", "경제"), ("wallstreet", "월가"), ("broadcast", "방송가"), ("market_map", "시장 지도")):
+        fix(story.get(key), "body", where)
+    w2 = []
+    for w in story.get("watch") or []:
+        if fidelity.problems(w, src, directions=False):
+            dropped.append({"sentence": w[:300], "why": " · ".join(fidelity.problems(w, src, directions=False)), "where": "오늘 볼 것"})
+        else:
+            w2.append(w)
+    story["watch"] = w2
+    return {"dropped": len(dropped), "examples": dropped[:8]}
+
+
 def write_story(data: dict, prev: Optional[dict] = None, prev_model: Optional[str] = None) -> tuple[Optional[dict], Optional[str], Optional[str]]:
     """→ (기사, 모델, 오류). v46.2: 면마다 따로(PARTS) — 1면을 못 쓰면 기사 없음, 다른 면을 못 쓰면 그 면만 재료로 나간다.
     prev = 같은 재료로 먼저 쓴 기사(못 쓴 면이 있던 것) — 이미 쓴 면은 그대로 두고 못 쓴 면만 다시 쓴다."""
@@ -664,6 +692,7 @@ def write_story(data: dict, prev: Optional[dict] = None, prev_model: Optional[st
         if gid in ids and place in places and gid not in used_id and place not in used_place:
             used_id.add(gid); used_place.add(place)
             story["figures"].append({"id": gid, "place": place, "caption": _txt(g.get("caption"), 300)})
+    story["fidelity"] = _check_story(story, data)   # v52 재료 대조 — 재료에 없는 숫자·이름이 든 문장은 뺀다
     story["missing"] = missing
     return story, (use or {}).get("model"), (f"못 쓴 면: {' · '.join(missing)} (무료 LLM 이 막힘) — 그 면은 재료만 실었습니다. [다시 만들기]로 다시 쓸 수 있습니다." if missing else None)
 

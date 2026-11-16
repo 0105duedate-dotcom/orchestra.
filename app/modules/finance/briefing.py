@@ -512,6 +512,69 @@ def _version(ev: dict) -> dict:
     return {"what": ev["what"], "why": ev.get("why") or "", "dir": ev["dir"], "when": ev.get("when") or "", "n": list(ev["n"])}
 
 
+# ---------------------------------------------------------------- v52 원문 대조 (병철 2026-11-16 '요약이 원문과 다르다 — 연준(Kimberly Fed)이 내년 3.75%… ← 원문은 알리안츠의 2028년 말 전망')
+# LLM 이 쓴 사건 한 줄(what)을 그 근거 기사(제목·요약)와 프로그램이 대조한다(fidelity.problems — 숫자 · 영문 이름 · 연도 · 올림/내림 방향).
+# 걸리면 ① 문제와 원문을 보여 주고 한 번 고쳐 쓰게 한 뒤 다시 대조 → ② 그래도 걸리면 원문 제목을 그대로 싣는다(fidelity='원문 제목').
+# why(왜 시장에 영향인가)는 해설이라 숫자만 본다 — 원문에 없는 숫자가 있으면 비운다.
+
+def _src_of(ev: dict):
+    from app.modules.finance import fidelity
+    xs = ev.get("_src") or []
+    return fidelity.Source([f"{x.get('title') or ''} {x.get('snippet') or ''}" for x in xs], [x.get("published") or "" for x in xs])
+
+
+def _headline(ev: dict) -> str:
+    x = (ev.get("_src") or [{}])[0]
+    t = re.sub(r"\s+[-|–]\s+[^-|–]{2,40}$", "", (x.get("title") or "").strip())   # 끝의 ' - 매체 이름' 을 뗌
+    return f"{t} ({x.get('publisher')})" if x.get("publisher") else t
+
+
+def _check_events(events: list[dict], day: str, deadline: datetime) -> dict:
+    from app.modules.finance import fidelity
+    bad = []
+    for ev in events:
+        src = _src_of(ev)
+        why = fidelity.problems(ev["what"], src)
+        if why:
+            bad.append((ev, src, why))
+        if ev.get("why") and any(p.startswith("원문에 없는 숫자") for p in fidelity.problems(ev["why"], src, directions=False)):
+            ev["why"] = ""
+    stat = {"checked": len(events), "flagged": len(bad), "rewritten": 0, "headline": 0, "examples": []}
+    fixed: dict[int, str] = {}
+    if bad:
+        STATE["progress"] = f"밤사이 사건 — 원문과 다른 {len(bad)}건 고쳐 쓰기"
+        lines = []
+        for k, (ev, src, why) in enumerate(bad, 1):
+            srcs = " / ".join(f"[{x.get('publisher') or '기사'}] {x.get('title') or ''}" + (f" — {x.get('snippet')[:200]}" if x.get("snippet") else "") for x in ev.get("_src") or [])
+            lines.append(f"{k}. 쓴 문장: {ev['what']}\n   문제: {' · '.join(why)}\n   원문: {srcs}")
+        prompt = (f"오늘은 {day} 입니다. 아래 문장들은 기사 원문을 한국어 한 문장으로 옮긴 것인데, 원문과 어긋난 곳이 있습니다(문제 칸).\n"
+                  "할 일: 각 문장을 원문에 맞게 다시 씁니다. 규칙 — 원문에 있는 것만. 숫자·연도·날짜는 원문 그대로(‘2028년 말’을 ‘내년’으로 바꾸지 않음). "
+                  "누가 한 말·전망인지(기관·사람) 원문대로 밝힙니다(예: '알리안츠는 …로 전망했다'). 올림/내림 · 오름/내림 방향을 뒤집지 않습니다. "
+                  "원문에 없는 이름을 넣지 않습니다. 영어 원문은 한국어로 옮깁니다(사람·회사 이름은 원문 철자 그대로 괄호에).\n\n"
+                  + "\n".join(lines) + '\n\nJSON 으로만: {"fixes": [{"k": 1, "what": ""}]}')
+        try:
+            raw, _use = _ask(prompt, "gemma", 2500, deadline, "밤사이 사건 — 원문 대조 고쳐 쓰기")
+            for f in raw.get("fixes") or []:
+                if isinstance(f, dict) and isinstance(f.get("k"), int) and 1 <= f["k"] <= len(bad) and _txt(f.get("what"), 300):
+                    fixed[f["k"]] = _txt(f["what"], 300)
+        except Exception:   # noqa: BLE001 — 못 고치면 원문 제목으로
+            pass
+    for k, (ev, src, why) in enumerate(bad, 1):
+        old = ev["what"]
+        new = fixed.get(k)
+        if new and not fidelity.problems(new, src):
+            ev["what"], ev["fidelity"] = new, "고쳐 씀"
+            stat["rewritten"] += 1
+        else:
+            ev["what"], ev["fidelity"] = _headline(ev), "원문 제목"
+            stat["headline"] += 1
+        if len(stat["examples"]) < 6:
+            stat["examples"].append({"was": old[:200], "why": " · ".join(why), "now": ev["what"][:200]})
+    for ev in events:
+        ev.pop("_src", None)
+    return stat
+
+
 def make_events(day: str, since: str) -> tuple[Optional[dict], list[dict], Optional[str], Optional[str]]:
     """→ (body {events, groups}, sources, model 요약, 오류). 묶음마다 다른 LLM 을 먼저 써서 따로 뽑고 합친다."""
     from app.modules.youtube import textllm
@@ -550,12 +613,13 @@ def make_events(day: str, since: str) -> tuple[Optional[dict], list[dict], Optio
                 when = max((items[i - 1].get("published") or "") for i in ns)
                 events.append({"what": what, "cat": cat if cat in EVENT_CATS else "기타", "why": _txt(ev.get("why"), 300), "dir": d if d in ("호재", "악재", "엇갈림", "불확실") else "불확실",
                                "who": [w for w in (_txt(w, 40) for w in (ev.get("who") or [])[:6] if isinstance(w, str)) if w], "when": when, "group": g["key"],
-                               "n": [base + i for i in ns]})
+                               "n": [base + i for i in ns], "_src": [items[i - 1] for i in ns]})
                 n_ok += 1
         if errs:
             errors.append(f"{g['label']}: {len(errs)}/{len(chunks)} 묶음 못 씀 ({errs[0]})")
         groups.append({"key": g["key"], "label": g["label"], "items": len(items), "events": n_ok, "model": " · ".join(sorted(m for m in used if m)) or None,
                        "error": (f"{len(errs)}/{len(chunks)} 묶음 못 씀" if errs else None)})
+    fid = _check_events(events, day, deadline)   # v52 원문 대조 — 원문과 어긋난 문장은 고쳐 쓰거나 원문 제목으로
     # 묶음 사이에 겹친 사건(같은 기사 번호는 없으니 글이 거의 같은 것)을 하나로
     uniq, seen = [], []
     for ev in events:
@@ -575,7 +639,7 @@ def make_events(day: str, since: str) -> tuple[Optional[dict], list[dict], Optio
     if not uniq:
         return None, sources, None, "사건을 뽑지 못했습니다" + (f" — {' / '.join(errors)[:200]}" if errors else "")
     models = " · ".join(sorted({m for g in groups if g.get("model") for m in g["model"].split(" · ")}))
-    return {"events": uniq, "groups": groups, "desk": desk}, sources, models, (" / ".join(errors)[:300] or None)
+    return {"events": uniq, "groups": groups, "desk": desk, "fidelity": fid}, sources, models, (" / ".join(errors)[:300] or None)
 
 
 # ---------------------------------------------------------------- v46 발언 그대로 (기사 본문 · 인터뷰 자막에서)
