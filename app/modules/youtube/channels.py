@@ -529,7 +529,11 @@ def check(cid: int) -> dict:
     try:
         f = feed(ch)
     except store.YtError as e:
-        _x("UPDATE yt_channels SET last_check = ?, last_error = ? WHERE id = ?", (store._now(), str(e)[:300], cid))
+        from app.core import net
+        at = store._now()
+        if net.is_offline_error(e):   # v53: 인터넷이 끊겨 못 봤으면 3시간 뒤가 아니라 10분 뒤 다시 (아침 생방송을 놓치지 않게)
+            at = (datetime.now() - timedelta(hours=CHECK_EVERY_H) + timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M:%S")
+        _x("UPDATE yt_channels SET last_check = ?, last_error = ? WHERE id = ?", (at, str(e)[:300], cid))
         return {"id": cid, "error": str(e)}
     if not ch.get("primed"):
         q = _prime(ch, f)

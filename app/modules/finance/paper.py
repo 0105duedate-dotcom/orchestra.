@@ -35,6 +35,8 @@ WAIT_MIN = 80              # 9시에 모으기가 아직 돌고 있으면 기다
 SUPPLEMENT_UNTIL = 15      # v47: 위폴 아침 방송 요약이 신문보다 늦게 들어오면 이 시각 전까지는 '추가판'으로 방송가·경제면을 다시 쓴다
 STORY_RETRY_MIN = 45
 STORY_TRIES = 4
+OFFLINE_RETRY_MIN = 10     # v53: 인터넷이 끊겨 기사·재료를 못 만들었으면 연결이 돌아온 뒤 이 간격으로 재료부터 다시
+OFFLINE_REBUILDS = 6       #      그렇게 다시 만드는 최대 횟수 (STORY_TRIES 에 더해)
 KEEP_DAYS = 400
 MARKET_IDS = ("KOSPI", "KOSDAQ", "VIX", "USDKRW", "DXY", "US2Y", "US10Y", "US10Y2Y", "WTI", "BRENT")   # 금·구리·반도체 지수는 ETF 값으로 대신 받는 날이 있어(값의 크기가 달라 오해) 뺌
 NOT_ADVICE = ("이 신문은 orchestra 가 모은 자료를 무료 LLM 이 엮은 것입니다. 사거나 팔라는 뜻이 아니며, 기사 제목·요약만 보고 쓴 것이라 틀릴 수 있습니다 — "
@@ -65,6 +67,7 @@ CREATE TABLE IF NOT EXISTS fin_paper_pics (   -- v45: 신문에 실을 그림 �
 _lock = threading.Lock()
 STATE = {"running": False, "progress": None, "error": None}
 _wait_since: Optional[datetime] = None
+_force_next = False        # v53: due() 가 '재료부터 다시'로 판단했을 때 run_background 가 force 로 돎
 
 
 def _conn():
@@ -784,6 +787,9 @@ def run_background(force: bool = False) -> None:
     if STATE["running"]:
         raise FinanceError("아침 신문을 이미 만드는 중입니다")
 
+    global _force_next
+    force, _force_next = force or _force_next, False
+
     def go():
         try:
             build(force)
@@ -824,6 +830,18 @@ def due() -> bool:
                 return True
         except Exception:   # noqa: BLE001
             pass
+    try:   # v53: 인터넷이 끊긴 채로 만든 호(기사 못 씀 · 재료 빠짐) — 연결이 돌아오면 10분 간격으로 재료부터 다시
+        from app.core import net
+        global _force_next
+        full = _q("SELECT data, error, tries, updated_at FROM fin_paper WHERE day = ?", (now.strftime("%Y-%m-%d"),))[0]
+        off = net.count_offline((_j(full["data"], {}) or {}).get("errors") or []) + (1 if net.is_offline_error(full["error"]) else 0)
+        age = (now - datetime.strptime(full["updated_at"], "%Y-%m-%d %H:%M:%S")).total_seconds()
+        if off and full["tries"] < STORY_TRIES + OFFLINE_REBUILDS and age > OFFLINE_RETRY_MIN * 60 and net.online() \
+                and not (news.STATE["running"] or narrative.STATE["running"] or briefing.STATE["running"]):
+            _force_next = True
+            return True
+    except Exception:   # noqa: BLE001
+        pass
     whole = bool(r["story"]) and not (_j(r["story"], {}) or {}).get("missing")   # v46.2: 못 쓴 면이 남은 기사도 45분 뒤 그 면만 다시
     if whole or r["tries"] >= STORY_TRIES or news.STATE["running"] or narrative.STATE["running"] or briefing.STATE["running"]:
         return False

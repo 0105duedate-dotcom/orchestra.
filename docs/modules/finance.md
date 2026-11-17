@@ -474,3 +474,9 @@
   why 는 원문에 없는 숫자가 있으면 비움. 결과 body.fidelity {checked, flagged, rewritten, headline, examples}. (지난 4호 91건에 돌리면 7건 — 대부분 실제로 어긋난 것)
 - paper._check_story: 기사(1면·종목·섹터·경제·월가·방송가·시장 지도·오늘 볼 것) 문장의 숫자·영문 이름을 이번 호 재료 전체와 대조해 없는 것이 든 문장은 뺌 → story.fidelity {dropped, examples}. 지난 3호에서 뺀 문장 0.
 - 한계: 글자 대조라 뜻이 미묘하게 바뀐 것(주체 바꿈 등)은 다 못 잡음. 사건 요약 단계에서 먼저 맞추는 것이 핵심.
+
+## v53 인터넷 끊김에 강하게 (병철 2026-11-17 '공유기를 설치했어 — 핫스팟으로 인한 문제들 해결하자')
+- app/core/net.py: is_offline_error(오류 글 — getaddrinfo 11001 · NameResolutionError 등) · count_offline · online()(DNS 한 번, 1분 캐시).
+- 신문(paper.due): 그날 호의 재료 오류·기사 오류에 '끊김'이 있으면 연결이 돌아온 뒤 OFFLINE_RETRY_MIN(10분) 간격으로 재료부터 다시(force) — STORY_TRIES + OFFLINE_REBUILDS(6)번까지.
+- 받기(scheduler): 전체 받기·지수 받기 오류의 OFFLINE_MIN_ERRORS(5)개 이상이 '끊김'이면 연결이 돌아온 뒤 30분(전체)·15분(지수) 뒤 다시 — 전엔 다음 날·3시간 뒤.
+- 토스 403 은 끊김이 아니라 허용 IP 문제(v51 덧붙임 문구). 공유기 공인 IP 59.6.97.200 (2026-11-17).

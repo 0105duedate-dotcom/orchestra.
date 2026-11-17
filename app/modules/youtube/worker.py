@@ -143,6 +143,7 @@ def start() -> None:
         return
     try:
         store.reset_running()
+        store.revive_offline_waits()    # v53: 인터넷이 끊겨 밀린 것 → 바로 다시
         store.revive_quota_failures()   # v29.3: 하루 한도로 '실패'가 된 것을 되살림
         store.revive_late_failures()    # v29.6: 3번 만에 '실패'가 된 것 → 3시간 간격 다시
         store.recheck_backfill()        # v29.6: 최근 요약 중 영상 길이를 다 덮지 못한 것 → 다시 볼 때를 잡음

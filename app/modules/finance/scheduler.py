@@ -82,17 +82,37 @@ def run_background(part: str = "all") -> None:
     threading.Thread(target=go, name=f"finance-{part}", daemon=True).start()
 
 
+OFFLINE_MIN_ERRORS = 5      # v53: 이만큼 이상이 '인터넷 끊김' 오류면 끊긴 채로 받은 것으로 봄
+OFFLINE_RERUN_MIN = {"all": 30, "indices": 15}
+
+
+def _offline_rerun(part: str, at: str, errors) -> bool:
+    """v53: 핫스팟이 끊긴 채로 받아 대부분 실패한 받기 — 연결이 돌아오면 다음 날·3시간을 기다리지 않고 다시."""
+    from app.core import net
+    if net.count_offline(errors) < OFFLINE_MIN_ERRORS:
+        return False
+    try:
+        age = (datetime.now() - datetime.strptime(at or "", "%Y-%m-%d %H:%M:%S")).total_seconds()
+    except ValueError:
+        return False
+    return age > OFFLINE_RERUN_MIN[part] * 60 and net.online()
+
+
 def _due() -> bool:
     now = datetime.now()
     if now.hour < 4:
         return False
-    last = (store.get_setting("last_refresh") or {}).get("at", "")
-    return last[:10] != now.strftime("%Y-%m-%d")
+    lr = store.get_setting("last_refresh") or {}
+    last = lr.get("at", "")
+    return last[:10] != now.strftime("%Y-%m-%d") or _offline_rerun("all", last, lr.get("errors"))
 
 
 def _indices_due() -> bool:
     last = (store.get_setting("indices_at") or {}).get("at")
     if not last:
+        return True
+    lr = state.get("last_result") or {}
+    if lr.get("part") == "indices" and _offline_rerun("indices", lr.get("at"), lr.get("errors")):
         return True
     try:
         return (datetime.now() - datetime.strptime(last, "%Y-%m-%d %H:%M:%S")).total_seconds() > INDEX_EVERY_HOURS * 3600

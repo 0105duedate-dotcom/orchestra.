@@ -464,6 +464,21 @@ def _resting(msg: str) -> bool:
     return "쉬는 중" in msg or "exceeded your current quota" in msg.lower()
 
 
+def revive_offline_waits() -> int:
+    """v53: 인터넷이 끊겨 '대기'·'실패'로 밀린 영상(3시간 뒤 · 횟수 소진) → 횟수를 돌려주고 바로 다시. 서버가 켜질 때 한 번."""
+    from app.core import net
+    c = _conn()
+    try:
+        rows = c.execute("SELECT id, error FROM yt_notes WHERE state IN ('대기', '실패') AND error IS NOT NULL").fetchall()
+        ids = [r[0] for r in rows if net.is_offline_error(r[1])]
+        with c:
+            for i in ids:
+                c.execute("UPDATE yt_notes SET state = '대기', tries = 0, next_try = NULL WHERE id = ?", (i,))
+        return len(ids)
+    finally:
+        c.close()
+
+
 def revive_quota_failures() -> int:
     """v29.3: 예전엔 무료 하루 한도(quota)도 3번 만에 '실패'로 끝냈음 → 다시 '대기'로 (한도가 풀리면 처리)."""
     c = _conn()
@@ -482,6 +497,9 @@ def retry_plan(msg: str, tries_before: int) -> tuple[str, int, int, str]:
     if _resting(msg):
         wait = 3600 if "quota" in msg.lower() else max(RETRY_MIN * 60, int(_rest_left()))
         return "대기", tries_before, wait, msg
+    from app.core import net
+    if net.is_offline_error(msg):   # v53: 인터넷이 끊겨서 생긴 실패 — 횟수로 세지 않고 10분 뒤 다시 (핫스팟이 끊길 때마다 3시간씩 밀리던 것)
+        return "대기", tries_before, RETRY_MIN * 60, f"인터넷 연결이 끊겨 {RETRY_MIN}분 뒤 다시 — {msg}"
     tries = tries_before + 1
     if any(k in msg for k in _FINAL):
         return "실패", tries, 0, msg

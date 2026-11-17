@@ -183,3 +183,8 @@
 - 기업 분석: dossier_link.note_ids(ticker) · prepare(ticker)(make=True — 금융 렌즈가 없으면 만듦, 병철의 want 에는 안 적음) · prepare_background(tickers)(스레드 하나).
   dossier.plan() 이 이번에 쓸 회사들을 뒤에서 미리 돌리고, dossier.facts() 의 _youtube_facts 가 쓰기 직전에 하나 더(60초) — 남은 것이 있으면 youtube_videos.lens_pending.
 - 렌즈 모델: Jev 배차 일 youtube.lens 를 '가장 중요' — weight quality, 구독 Claude 도 후보(드물게 도니까). docs/modules/chat.md v51.1.
+
+## v53 인터넷 끊김 (2026-11-17)
+- store.retry_plan: 오류가 '인터넷 끊김'(core/net.is_offline_error)이면 횟수로 세지 않고 10분 뒤 다시 — 핫스팟이 끊길 때마다 3시간씩 밀리고 횟수가 줄던 것(11-16 위폴 생방송 요약이 5번 실패).
+- store.revive_offline_waits(): 서버가 켜질 때 끊김으로 '대기'·'실패'가 된 영상의 횟수를 돌려주고 바로 다시.
+- channels.check: 채널 피드를 끊김으로 못 읽으면 3시간이 아니라 10분 뒤 다시 확인(아침 생방송을 놓치지 않게).
