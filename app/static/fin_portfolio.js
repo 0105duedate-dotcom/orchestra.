@@ -259,7 +259,8 @@
       : PB.mode === "close" ? ` · 장외 — ${cds.length ? cds.map(d => d.slice(5)).join("·") + " " : "최근 "}정규장 종가 기준 (애프터·프리마켓 가격 뺌)`
       : ` · 정규장 종목은 현재가, 장외 종목(${esc((PB.closed ?? []).join(", "))})은 ${cds.map(d => d.slice(5)).join("·")} 정규장 종가`;
     $("pf-src").textContent = `${s.source_label ?? ""}${s.accounts?.length ? " " + s.accounts.join(", ") : ""} · ${cur.taken_at?.slice(5, 16) ?? ""} 조회${pbTxt}`
-      + (PB?.missing?.length ? ` · 종가를 못 구해 토스 현재가 그대로: ${PB.missing.join(", ")}` : "");
+      + (PB?.missing?.length ? ` · 종가를 못 구해 토스 현재가 그대로: ${PB.missing.join(", ")}` : "")
+      + (s.stale_holdings ? ` · ⚠ 토스 계좌를 새로 받지 못해 보유 수량은 ${s.stale_holdings.slice(5, 16)} 기록, 가격만 최신 종가로 다시 계산` : "");
     const card = (lbl, big, sub, cls = "") => `<div class="pfcard"><div class="tiny">${lbl}</div><div class="pfbig ${cls}">${big}</div><div class="tiny">${sub}</div></div>`;
     for (const b of document.querySelectorAll("#pf-basis button")) b.setAttribute("aria-pressed", b.dataset.b === basis);
     const B = s.basis || { krw: { value: s.value_krw, cost: s.cost_krw, pl: s.pl_krw, pl_rate: s.pl_rate }, usd: {} };

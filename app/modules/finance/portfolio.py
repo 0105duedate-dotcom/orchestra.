@@ -513,13 +513,13 @@ def _last_regular_session(sym: str, market: str, now: datetime) -> Optional[dict
     return {**sess[-1], "src": "토스 일봉"} if sess else None
 
 
-def apply_price_basis(items: list[dict], now: Optional[datetime] = None) -> dict:
-    """장외 종목을 최근 정규장 종가로 바꾼다(items 를 고침). → summary.price_basis"""
+def apply_price_basis(items: list[dict], now: Optional[datetime] = None, force_close: bool = False) -> dict:
+    """장외 종목을 최근 정규장 종가로 바꾼다(items 를 고침). → summary.price_basis. force_close = 정규장이어도 종가로(토스 현재가를 못 받았을 때)."""
     now = now or collect._kst_now()
     live, closed, missing, dates = [], [], [], {}
     for it in items:
         mk = "KR" if (it.get("market") == "KR" or it.get("currency") == "KRW") else "US"
-        if market_is_regular(mk, now):
+        if not force_close and market_is_regular(mk, now):
             it["price_basis"] = "live"
             live.append(it["symbol"])
             continue
@@ -672,6 +672,36 @@ def history(days: int = 400) -> list[dict]:
     return out[::-1]
 
 
+def _kst_today() -> str:
+    return collect._kst_now().strftime("%Y-%m-%d")
+
+
+def reprice_stale(snap: dict) -> dict:
+    """v53.1 (병철 2026-11-17 '히트맵 등락률이 실제랑 다르다' — 토스가 IP 를 막은 동안 화면이 금요일 기록을 그대로 그림).
+    토스 계좌를 새로 받지 못했을 때: 보유 수량·평균 단가는 마지막 기록 그대로 두고, 가격만 끝난 최근 정규장 종가(토스 일봉 → Yahoo)로 다시 계산한다.
+    정규장 중이라도 현재가를 받을 길이 없으므로 모두 종가 기준. 계좌 수익률은 v51 과 같은 식으로 평가 변화 비율만큼 옮긴다."""
+    items = [dict(it) for it in snap.get("items") or []]
+    old_sum = dict(snap.get("summary") or {})
+    try:
+        fx, fx_src = _usdkrw()
+    except Exception:   # noqa: BLE001
+        fx, fx_src = old_sum.get("fx"), old_sum.get("fx_source")
+    fx = fx or old_sum.get("fx")
+    for it in items:   # 장중이 아닌 것처럼 종가로 (apply_price_basis 가 '정규장'이면 그대로 두므로 시각을 장외로 간주)
+        it.pop("price_basis", None)
+    basis = apply_price_basis(items, collect._kst_now(), force_close=True)
+    old_v = sum(_krw(it.get("value"), it["currency"], old_sum.get("fx") or fx) or 0 for it in snap.get("items") or [])
+    items, summary = _finish(items, fx)
+    k = summary["value_krw"] / old_v if old_v else 1.0   # 지난 기록 → 지금 (주가 변화 + 환율 변화)
+    if old_sum.get("source_label") == "토스증권 계좌" and len(old_sum.get("accounts") or []) == 1:
+        for key in ("pl_rate", "pl_rate_after_cost"):   # 계좌 수익률(살 때 환율 기준)은 매입이 그대로이므로 평가가 변한 비율만큼 옮긴다
+            if old_sum.get(key) is not None:
+                summary[key] = round(((1 + old_sum[key] / 100) * k - 1) * 100, 2)
+    summary.update(fx_source=fx_src, accounts=old_sum.get("accounts"), source_label=old_sum.get("source_label"), price_basis=basis,
+                   stale_holdings=snap.get("taken_at"))
+    return {**snap, "items": items, "summary": summary, "repriced_at": collect._kst_now().strftime("%Y-%m-%d %H:%M")}
+
+
 def portfolio(refresh: str = "auto") -> dict:
     """화면 ②(내 포트폴리오)의 계좌 칸. refresh = auto(30분 넘었으면 새로) | now | no."""
     meta = _setting("portfolio_at") or {}
@@ -704,6 +734,11 @@ def portfolio(refresh: str = "auto") -> dict:
         cur = compute_manual()
     else:
         cur = snap   # 계좌 조회가 막혔으면 마지막으로 받은 것이라도
+    if cur and cur.get("items") and cur is snap and (err or str(cur.get("taken_at") or "")[:10] != _kst_today()):
+        try:   # v53.1 토스 계좌를 못 받았으면 지난 기록을 그대로 그리지 않고, 수량은 그대로·가격은 최신 정규장 종가로 다시
+            cur = reprice_stale(cur)
+        except Exception:   # noqa: BLE001 — 못 하면 지난 기록 그대로 (화면에 오류가 함께 나옴)
+            pass
     if cur and cur.get("items"):   # v36 원화 기준 · 달러 기준
         cur = {**cur}
         cur["summary"], cur["items"] = with_basis(dict(cur["summary"]), [dict(it) for it in cur["items"]])
