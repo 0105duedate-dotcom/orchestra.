@@ -130,10 +130,67 @@ def _us_open(now: datetime) -> bool:
     return False
 
 
+# v53.2 (병철 2026-11-17 '머크 0.41% 상승, 마이크로소프트 -0.53% 하락이라 나오는데 어제 실제로 그러지 않았다'):
+# finviz 지도는 미국 동부 04:00(한국 18:00, 서머타임 17:00)부터 '프리마켓 등락률'로 바뀐다. 아침 신문이 늦게(18:13) 만들어진 날
+# 그 값이 '11-16 종가'로 실렸다. → finviz 값을 orchestra 일봉(fin_ohlc, 끝난 정규장)의 등락률과 대조해, 어긋나면 일봉으로 다시 계산한다.
+CHECK_MIN_ANCHORS = 30      # 대조에 쓸 수 있는 종목이 이만큼은 있어야 판단
+CHECK_MAX_MEDIAN = 0.15     # finviz − 일봉 등락률 차이의 중앙값이 이보다 크면(%p) finviz 값이 그날 종가가 아닌 것으로 봄
+OWN_MIN_SHARE = 0.8         # 일봉으로 다시 계산하려면 지도 종목의 이만큼은 그날 일봉이 있어야 함
+
+
+def own_moves(tickers, ref: Optional[str]) -> dict[str, float]:
+    """ref(끝난 정규장 날) 종가 ÷ 그 전 거래일 종가 − 1 (%) — orchestra 일봉에 그날 값이 있는 종목만."""
+    if not ref:
+        return {}
+    c = get_conn()
+    try:
+        prev = c.execute("SELECT MAX(date) FROM fin_ohlc WHERE symbol = 'SPY' AND date < ?", (ref,)).fetchone()[0]
+        if not prev:
+            return {}
+        rows = c.execute("SELECT symbol, date, close FROM fin_ohlc WHERE date IN (?, ?)", (prev, ref)).fetchall()
+    finally:
+        c.close()
+    by: dict[str, dict] = {}
+    for r in rows:
+        by.setdefault(_norm(r["symbol"]), {})[r["date"]] = r["close"]
+    out = {}
+    for t in tickers:
+        d = by.get(t) or by.get(t.replace("-", "."))
+        if d and d.get(ref) and d.get(prev):
+            out[t] = round((d[ref] / d[prev] - 1) * 100, 2)
+    return out
+
+
+def check_perf(perf: dict[str, float], ref: Optional[str], live: bool) -> tuple[dict[str, float], Optional[str]]:
+    """finviz 값이 ref 종가 등락률과 맞는지 보고, 아니면 일봉으로 바꾼다 → (쓸 값, 알림). 바꿀 수도 없으면 FinanceError."""
+    if live or not ref:
+        return perf, None
+    own = own_moves(perf.keys(), ref)
+    anchors = [t for t in perf if t in own]
+    if len(anchors) < CHECK_MIN_ANCHORS:
+        return perf, None
+    diffs = sorted(abs(perf[t] - own[t]) for t in anchors)
+    med = diffs[len(diffs) // 2]
+    if med <= CHECK_MAX_MEDIAN:
+        return perf, None
+    if len(anchors) >= OWN_MIN_SHARE * len(perf):
+        return ({t: own[t] for t in anchors},
+                f"finviz 값이 {ref} 종가 등락률과 달라(프리마켓·장외 값으로 보임, 차이 중앙값 {med:.2f}%p) orchestra 일봉 종가로 다시 계산 — {len(anchors)}/{len(perf)}종목")
+    raise collect.FinanceError(f"finviz 값이 {ref} 종가가 아니고(차이 중앙값 {med:.2f}%p — 프리마켓 값으로 보임) 일봉도 {len(anchors)}/{len(perf)}종목뿐이라 시장 지도를 싣지 않음")
+
+
 def build(now: Optional[datetime] = None) -> dict:
     """→ {source, url, as_of, live, total, breadth, sectors[{name, en, perf, weight, n, up, down, top[], bottom[], tiles[{t, n, p, w}]}], errors[]}"""
     now = now or news._kst()
     perf = fetch_perf()
+    live = _us_open(now)
+    as_of = None
+    try:
+        from app.modules.finance import closes
+        as_of = closes.refs(now)["us"]
+    except Exception:   # noqa: BLE001
+        pass
+    perf, checked = check_perf(perf, as_of, live)
     ws = weights()
     w, wsec = ws.get("w") or {}, ws.get("sector") or {}
     c = get_conn()
@@ -161,15 +218,10 @@ def build(now: Optional[datetime] = None) -> dict:
                         "pull_up": [{"t": x["t"], "n": x["n"], "p": x["p"]} for x in lead[::-1][:3] if x["p"] > 0],
                         "pull_down": [{"t": x["t"], "n": x["n"], "p": x["p"]} for x in lead[:3] if x["p"] < 0], "tiles": tiles})
     sectors.sort(key=lambda s: -s["weight"])
-    live = _us_open(now)
-    as_of = None
-    try:
-        from app.modules.finance import closes
-        as_of = closes.refs(now)["us"]
-    except Exception:   # noqa: BLE001
-        pass
     allp = [x for s in sectors for x in s["tiles"]]
-    return {"source": "finviz S&P 500 지도 (등락률) · SPY 보유 비중 (칸 크기)" if has_w else "finviz S&P 500 지도 (등락률) — 비중을 못 받아 칸 크기는 같게",
+    src = ("orchestra 일봉 종가 등락률 (finviz 가 프리마켓 값이라 대신)" if checked else "finviz S&P 500 지도 (등락률)") \
+        + (" · SPY 보유 비중 (칸 크기)" if has_w else " — 비중을 못 받아 칸 크기는 같게")
+    return {"source": src, "checked": checked,
             "url": MAP_URL, "as_of": as_of, "live": live, "made_at": now.strftime("%Y-%m-%d %H:%M"), "total": len(allp), "sized": has_w,
             "avg": round(sum(x["p"] * x["w"] for x in allp) / (sum(x["w"] for x in allp) or 1), 2),
             "breadth": {"up": sum(x["p"] > 0 for x in allp), "down": sum(x["p"] < 0 for x in allp), "flat": sum(x["p"] == 0 for x in allp)},
