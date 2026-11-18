@@ -36,6 +36,8 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    from app.core import awake
+    awake.start()  # v54 노트북이 새벽에 잠들어 아침 위폴 생방송을 놓치지 않게 (.env ORCHESTRA_KEEP_AWAKE=0 이면 꺼짐)
     chat_store.orphan_runs()  # 서버가 꺼지며 끊긴 대화 답은 '실패'로 정리
     inbox_watcher.start()  # inbox 자동 가져오기 (.env ORCHESTRA_AUTO_IMPORT=0 이면 꺼짐)
     finance_scheduler.start()  # 금융 자료 하루 한 번 (.env ORCHESTRA_FIN_AUTO=0 이면 꺼짐)
@@ -44,6 +46,7 @@ async def lifespan(app: FastAPI):
     essay_scheduler.start()  # 영어 에세이 공장 하루 한 번 (v21, .env ORCHESTRA_ESSAY_AUTO=0 이면 꺼짐)
     yt_worker.start()  # 유튜브 요약 일꾼 (v29, .env ORCHESTRA_YT_AUTO=0 이면 꺼짐)
     yield
+    awake.stop()
     yt_worker.stop()
     essay_scheduler.stop()
     finance_scheduler.stop()

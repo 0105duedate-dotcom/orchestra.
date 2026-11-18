@@ -523,6 +523,29 @@ def _siblings(ch: dict) -> dict[str, str]:
     return out
 
 
+LIVE_CONFIRM_MAX = 3
+
+
+def _confirm_live(items: list[dict]) -> None:
+    """v54: 탭 페이지는 '길이 표시가 없으면 방송 중'으로 본다 — 그런데 긴 생방송은 끝난 뒤 다시보기를 만드는 몇 시간 동안
+    길이 표시가 안 붙을 수 있어, 끝난 방송을 계속 기다리는 일이 생긴다. 우선 채널(위폴 등)만 영상 페이지를 직접 열어
+    isLiveNow·isUpcoming 이 모두 false 면 '끝남'으로 바로잡는다 (페이지를 못 읽으면 그대로 기다림)."""
+    n = 0
+    for it in items:
+        if not it.get("live") or n >= LIVE_CONFIRM_MAX:
+            continue
+        n += 1
+        try:
+            info = store.video_info(it["video_id"])
+        except Exception:   # noqa: BLE001
+            continue
+        if info and not info.get("live_now") and not info.get("upcoming") and info.get("secs"):
+            it["live"] = False
+            it["minutes"] = round(info["secs"] / 60, 1)
+            if not it.get("title"):
+                it["title"] = store.oembed(it["video_id"]).get("title") or ""
+
+
 def check(cid: int) -> dict:
     """한 갈래: 처음 보는 영상 → 걸러서 최근 것부터 per_check 편까지 대기열에 (오늘 한도 안에서, 방송 중인 것은 끝날 때까지 기다림)."""
     ch = get(cid)
@@ -546,6 +569,8 @@ def check(cid: int) -> dict:
             it["title"] = store.oembed(it["video_id"]).get("title") or ""
     queued, skipped, held, live = 0, 0, 0, 0
     rank = store.prio_rank(cid)
+    if rank < store.NO_RANK:
+        _confirm_live(new)
     for it in new:
         if it.get("live"):
             live += 1                  # 방송 중·예정 — '본 것'으로 적지 않아 끝난 뒤 다시
