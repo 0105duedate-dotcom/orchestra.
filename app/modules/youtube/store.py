@@ -781,7 +781,8 @@ def revive_late_failures() -> int:
 #   9시 30분까지 생방송도 대기 영상도 안 보이면(방송 없는 날) 길을 푼다.
 # - 저녁부터 남겨 두기: Gemini 하루 한도는 미국 서부 자정(한국 16~17시)에 풀린다. 그 뒤 우선 채널이 아닌 일이 RESERVE_MIN 분을 남기고 다 쓰면 다음 날 아침까지 쉰다.
 PRIORITY_KEY = "priority"
-PRIORITY_DEFAULT = [{"name": "위폴", "match": r"wepoll|위폴"}, {"name": "김단테", "match": r"김단테|내일은\s*투자왕"}, {"name": "모건스탠리", "match": r"morgan\s*stanley"}]
+PRIORITY_DEFAULT = [{"name": "위폴", "match": r"wepoll|위폴"}, {"name": "김단테", "match": r"김단테|내일은\s*투자왕"}, {"name": "모건스탠리", "match": r"morgan\s*stanley"},
+                    {"name": "골드만삭스", "match": r"goldman\s*sachs|골드만"}]   # v55 병철 '골드만삭스·김단테 같은 다른 경제채널도 신문에'
 MORNING_LANE = (5, 11)
 LANE_GIVE_UP = 9.5         # 이 시각까지 맨 앞 채널의 생방송·대기 영상이 안 보이면 길을 푼다
 RESERVE_MIN = 150

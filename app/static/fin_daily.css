@@ -312,3 +312,25 @@
 .dl-mine { margin-top: 8px; border: 1px dashed var(--line); padding: 6px 10px; }
 .dl-mine summary { cursor: pointer; }
 .dl-mine textarea { width: 100%; box-sizing: border-box; margin: 6px 0; font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+
+/* v55 말말말 사람마다 한 카드 · 방송가 — 채널별 방송 (꼭지 · 방송 순서 · 장표) */
+.ppvoices .ppperson > .qone + .qone { border-top: 1px dashed var(--line); margin-top: 8px; padding-top: 8px; }
+.ppcount { font-style: normal; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 9px; padding: 0 6px; margin-left: 4px; }
+.ppshow { border-top: 2px solid var(--ink); padding-top: 10px; margin: 18px 0 8px; }
+.ppshow.top { border-top-width: 3px; }
+.ppshow h4 a { color: inherit; text-decoration: none; }
+.ppshow h4 a:hover { text-decoration: underline; }
+.ppdeck.small { font-size: 13.5px; }
+.ppsegs { margin-top: 10px; }
+.ppseg { min-width: 0; }
+.ppseg h5 { font-size: 14px; margin: 4px 0 4px; padding-bottom: 3px; border-bottom: 1px solid var(--line); }
+.ppseg h5 small { font-weight: 400; color: var(--muted); margin-left: 4px; }
+.ppguest { margin: 0 0 6px; }
+.ppsecs { list-style: none; margin: 4px 0 0; padding: 0; font-size: 13px; line-height: 1.6; }
+.ppsecs li { padding: 5px 0; border-bottom: 1px dotted var(--line); }
+.ppsecs li .when { font-variant-numeric: tabular-nums; font-size: 11.5px; margin-right: 4px; color: var(--muted); }
+.ppsecs li div { color: var(--ink); opacity: .9; }
+.ppseg details summary { cursor: pointer; font-size: 12.5px; color: var(--muted); margin: 4px 0; }
+.ppcharts { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 10px; }
+.ppshowfig { margin: 0; }
+.ppshowfig figcaption { font-size: 11.5px; }

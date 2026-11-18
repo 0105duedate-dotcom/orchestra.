@@ -403,12 +403,20 @@ def _clean_read(d: Any, n: int) -> dict:
             "as_of": str(d.get("as_of") or "")[:40] or None, "source": str(d.get("source") or "")[:200] or None}
 
 
-def claim_chart(manual_only: bool = False) -> Optional[dict]:
-    """manual_only = 병철·Claude 가 직접 넣은 장표만 (일꾼이 장표 찾기보다 먼저 봄)."""
+def claim_chart(manual_only: bool = False, prio_only: bool = False) -> Optional[dict]:
+    """manual_only = 병철·Claude 가 직접 넣은 장표만 (일꾼이 장표 찾기보다 먼저 봄).
+    v55 (병철 '영상에서 나오는 장표들도 신문에'): 순서 = 직접 넣은 것 → 우선 채널(위폴 → 김단테 → …) → 새 영상 → 영상 안에서는 앞에서부터.
+    예전에는 오래된 것부터라, 밀린 장표 뒤로 그날 아침 위폴 장표가 줄을 섰다. prio_only = 우선 채널 영상의 장표만."""
+    try:
+        pm = S.prio_map()
+    except Exception:   # noqa: BLE001
+        pm = {}
+    rk = "CASE n.channel_ref " + " ".join(f"WHEN {int(k)} THEN {int(v)}" for k, v in pm.items()) + " ELSE 99 END" if pm else "99"
     with _LOCK:
-        rows = _q("SELECT * FROM yt_charts WHERE state = '대기' AND (next_try IS NULL OR next_try <= ?) "
-                  + ("AND added_by != 'auto' " if manual_only else "")
-                  + "ORDER BY (added_by = 'auto'), id LIMIT 1", (_now(),))   # 병철이 직접 넣은 것 먼저
+        rows = _q("SELECT c.* FROM yt_charts c LEFT JOIN yt_notes n ON n.id = c.note_id WHERE c.state = '대기' AND (c.next_try IS NULL OR c.next_try <= ?) "
+                  + ("AND c.added_by != 'auto' " if manual_only else "")
+                  + (f"AND {rk} < 99 " if prio_only else "")
+                  + f"ORDER BY (c.added_by = 'auto'), {rk}, c.note_id DESC, c.t LIMIT 1", (_now(),))   # 병철이 직접 넣은 것 먼저
         if not rows:
             return None
         _x("UPDATE yt_charts SET state = '도는 중', tries = tries + 1, updated_at = ? WHERE id = ?", (_now(), rows[0]["id"]))

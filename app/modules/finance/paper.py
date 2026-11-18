@@ -314,6 +314,115 @@ def figures(data: dict, since: str, cutoff: str) -> list[dict]:
     return figs + ext
 
 
+
+# ---------------------------------------------------------------- v55 방송면 (병철 2026-11-18 '위폴은 미국 증시 요약과 전문가 초대석 두 가지 — 둘 다 살려서,
+#   영상의 장표도, 위폴 뿐 아니라 골드만삭스·김단테 같은 다른 경제 채널도 신문에')
+# 낱말: 방송(show) = 이번 호 사이에 요약이 끝난 금융 영상 하나. 꼭지(part) = 방송 안의 한 덩어리.
+#   위폴은 앞이 '미국 증시 요약'(바이킹스), 뒤가 '전문가 초대석'(버디버디). 나누는 곳 = 제목 괄호의 출연자 이름이 처음 나오는 방송 순서(꼭지 제목·내용),
+#   없으면 '버디버디·대담·초대·합류·인터뷰' 같은 말이 처음 나오는 곳. 못 찾으면 꼭지 하나.
+# 재료는 LLM 이 새로 쓰지 않는다 — 영상 요약(yt_notes.data.sections, Gemini 가 영상을 보고 쓴 방송 순서)을 그대로, 장표(yt_charts)는 영상 속 시각으로 꼭지에 배정.
+# 오늘 호는 화면이 열 때마다 다시 셈(view) → 신문보다 늦게 끝난 방송·장표도 들어옴. 지난 호에 실린 방송은 다음 호에 다시 싣지 않음.
+SHOW_MAX = 10
+SHOW_CHART_MAX = 12
+_GUEST = re.compile(r"([가-힣]{2,4})\s*(과장|위원|실장|대표|센터장|팀장|이사|차장|대리|주임|수석|부장|연구원|애널리스트|교수|본부장|상무|전무|매니저|소장|원장|박사|작가)")
+_GUEST_HINT = re.compile(r"버디버디|초대석|대담|초대|합류|인터뷰|게스트|출연|모시고")
+
+
+def _secs(t) -> Optional[int]:
+    try:
+        if isinstance(t, (int, float)):
+            return int(t)
+        p = [int(x) for x in str(t).strip().split(":")]
+        return p[0] * 3600 + p[1] * 60 + p[2] if len(p) == 3 else p[0] * 60 + p[1] if len(p) == 2 else None
+    except (ValueError, IndexError):
+        return None
+
+
+def _guests(title: str) -> list[str]:
+    paren = re.findall(r"\(([^()]*)\)", title or "")
+    return [m.group(0).strip() for p in paren[-1:] for m in _GUEST.finditer(p)]
+
+
+def split_parts(title: str, sections: list[dict]) -> list[dict]:
+    """방송 순서를 꼭지로 나눔 → [{name, title, guest, t0, t1, sections}]."""
+    secs = [s for s in sections if isinstance(s, dict) and s.get("heading")]
+    for s in secs:
+        s["sec"] = _secs(s.get("t"))
+    guests = _guests(title)
+    names = [g.split()[0] if " " in g else _GUEST.match(g).group(1) for g in guests]
+    cut = None
+    for i, s in enumerate(secs[1:], 1):
+        hay = f"{s.get('heading')} {s.get('detail') or ''}"
+        if any(n in hay for n in names) and (_GUEST_HINT.search(hay) or any(n in str(s.get("heading")) for n in names)):
+            cut = i
+            break
+    if cut is None:
+        for i, s in enumerate(secs[1:], 1):
+            if _GUEST_HINT.search(str(s.get("heading"))):
+                cut = i
+                break
+    tparts = [x.strip() for x in (title or "").split("|")]
+    wepoll = "바이킹스" in (title or "") or "버디버디" in (title or "")
+    if cut is None:
+        return [{"name": "방송 정리", "title": title, "guest": ", ".join(guests), "t0": 0, "t1": None, "sections": secs}]
+    a, b = secs[:cut], secs[cut:]
+    ta = tparts[0] if len(tparts) > 1 else ""
+    tb = tparts[-1] if len(tparts) > 1 else ""
+    return [{"name": "미국 증시 요약" if wepoll else "시장 정리", "title": re.sub(r"^\[[^\]]+\]\s*", "", ta), "guest": "", "t0": 0, "t1": b[0]["sec"], "sections": a},
+            {"name": "전문가 초대석", "title": re.sub(r"\([^()]*\)\s*$", "", re.sub(r"^\[[^\]]+\]\s*", "", tb)).strip(), "guest": ", ".join(guests),
+             "t0": b[0]["sec"], "t1": None, "sections": b}]
+
+
+def _shown_before(day: str) -> set:
+    prev = _q("SELECT data FROM fin_paper WHERE day < ? ORDER BY day DESC LIMIT 1", (day,))
+    return {s.get("note_id") for s in (_j(prev[0]["data"], {}).get("shows") or [])} if prev else set()
+
+
+def shows(since: str, until: Optional[str], day: str) -> dict:
+    """이번 호의 방송면 재료 → {items, waiting_charts}. until=None 이면 지금까지 (오늘 호를 화면이 열 때)."""
+    if not _has("yt_notes"):
+        return {"items": []}
+    try:
+        from app.modules.youtube import store as YS
+        pm, names = YS.prio_map(), [p["name"] for p in YS.priority()]
+    except Exception:   # noqa: BLE001
+        pm, names = {}, []
+    skip = _shown_before(day)
+    rows = _q("SELECT id, title, title_ko, channel, channel_ref, one_line, summary, data, url, done_at, duration_min FROM yt_notes WHERE state = '완료' AND done_at > ? "
+              + ("AND done_at <= ? " if until else "") + "AND (area = '금융' OR channel_ref IN (%s)) ORDER BY done_at DESC LIMIT 40" % (",".join(str(int(k)) for k in pm) or "-1"),
+              (since, until) if until else (since,))
+    rows = [r for r in rows if r["id"] not in skip]
+    rows.sort(key=lambda r: pm.get(r["channel_ref"], 99))   # 우선 채널 먼저 · 같은 순위 안에서는 새 영상부터 (안정 정렬)
+    out, wait = [], 0
+    bad = {r["ref"] for r in _q("SELECT ref FROM fin_paper_pics WHERE src = 'yt' AND ok = 0")} if _has("fin_paper_pics") else set()
+    for r in rows[:SHOW_MAX]:
+        d = _j(r["data"], {})
+        title = r["title"] or r["title_ko"] or ""
+        parts = split_parts(title, d.get("sections") or [])
+        charts = []
+        if _has("yt_charts"):
+            for c in _q("SELECT id, t, state, title, chart_type, what, reading, as_of, source FROM yt_charts WHERE note_id = ? ORDER BY t", (r["id"],)):
+                if c["state"] in ("대기", "도는 중"):
+                    wait += 1
+                elif c["state"] == "완료" and (c["chart_type"] or "").strip() not in PIC_TYPES_NO and c["id"] not in bad:
+                    charts.append(c)
+        for p in parts:
+            p["charts"] = [{"id": c["id"], "t": c["t"], "img": f"/api/youtube/charts/{c['id']}/image", "title": c["title"], "chart_type": c["chart_type"],
+                            "what": _clean(c["what"] or "", 220), "reading": _clean(c["reading"] or "", 360), "as_of": c["as_of"], "source": c["source"],
+                            "url": f"{r['url']}{'&' if '?' in (r['url'] or '') else '?'}t={int(c['t'])}s"}
+                           for c in charts if (c["t"] or 0) >= (p["t0"] or 0) and (p["t1"] is None or (c["t"] or 0) < p["t1"])][:SHOW_CHART_MAX]
+            p["sections"] = [{"t": s.get("t"), "sec": s.get("sec"), "heading": _clean(str(s.get("heading")), 120), "detail": _clean(str(s.get("detail") or ""), 600)}
+                             for s in p["sections"]]
+        rank = pm.get(r["channel_ref"], 99)
+        out.append({"note_id": r["id"], "channel": r["channel"], "rank": rank if rank < 99 else None, "prio": names[rank] if rank < len(names) else None,
+                    "title": r["title_ko"] or title, "url": r["url"], "done_at": r["done_at"], "minutes": r["duration_min"], "published": d.get("published"),
+                    "speaker": _clean(str(d.get("speaker") or ""), 160), "one_line": _clean(r["one_line"] or "", 260),
+                    "summary": _clean(r["summary"] or "", 900) if len(parts) == 1 and not parts[0]["sections"] else "",
+                    "charts_waiting": sum(1 for c in _q("SELECT state FROM yt_charts WHERE note_id = ?", (r["id"],)) if c["state"] in ("대기", "도는 중")) if _has("yt_charts") else 0,
+                    "parts": parts})
+    return {"items": out, "more": max(0, len(rows) - SHOW_MAX), "at": _now()}
+
+
 def gather(since: str, cutoff: str) -> dict:
     comps, port = _companies(since, cutoff)
     board = _board()
@@ -341,6 +450,11 @@ def gather(since: str, cutoff: str) -> dict:
     except Exception as e:   # noqa: BLE001
         data["heatmap"] = None
         data.setdefault("errors", []).append(f"finviz 히트맵: {type(e).__name__} {e}"[:200])
+    try:   # v55: 방송면 — 채널별 방송을 꼭지(미국 증시 요약 | 전문가 초대석)로 나누고 장표를 꼭지에
+        data["shows"] = shows(since, cutoff, cutoff[:10])
+    except Exception as e:   # noqa: BLE001
+        data["shows"] = {"items": []}
+        data.setdefault("errors", []).append(f"방송면: {type(e).__name__} {e}"[:200])
     try:
         data["figures"] = figures(data, since, cutoff)
     except Exception as e:   # noqa: BLE001 — 그림이 없어도 신문은 낸다
@@ -881,4 +995,21 @@ def view(day: Optional[str] = None) -> dict:
         out["paper"] = {"day": r["day"], "cutoff": r["cutoff"], "since": r["since"], "data": _j(r["data"], {}), "story": _j(r["story"], None),
                         "model": r["model"], "error": r["error"], "tries": r["tries"], "made_at": r["made_at"], "updated_at": r["updated_at"],
                         "edition": _q("SELECT COUNT(*) n FROM fin_paper WHERE day <= ?", (r["day"],))[0]["n"]}
+        if r["day"] == out["today"]:   # v55: 오늘 호의 방송면은 열 때마다 다시 셈 (신문보다 늦게 끝난 방송·장표도) — 다음 호가 같은 방송을 다시 싣지 않게 저장
+            try:
+                d = out["paper"]["data"]
+                new = shows(r["since"], None, r["day"])
+                if [x["note_id"] for x in new["items"]] != [x["note_id"] for x in (d.get("shows") or {}).get("items") or []] or \
+                        sum(len(p["charts"]) for x in new["items"] for p in x["parts"]) != sum(len(p["charts"]) for x in (d.get("shows") or {}).get("items") or [] for p in x.get("parts") or []):
+                    d["shows"] = new
+                    c = _conn()
+                    try:
+                        with c:
+                            c.execute("UPDATE fin_paper SET data = ? WHERE day = ?", (json.dumps(d, ensure_ascii=False), r["day"]))
+                    finally:
+                        c.close()
+                else:
+                    d["shows"] = new
+            except Exception:   # noqa: BLE001
+                pass
     return out
