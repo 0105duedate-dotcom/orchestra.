@@ -306,7 +306,7 @@ def _post(model: str, body: dict, timeout: float) -> dict:
             msg = ((j or {}).get("error") or {}).get("message") or r.text
         except ValueError:
             msg = r.text
-        raise _HttpErr(r.status_code, str(msg)[:600])
+        raise _HttpErr(r.status_code, str(msg)[:1500])   # v56: 600 → 1500 (429 원문 뒤쪽의 'Quota exceeded for metric … limit …' 까지)
     return r.json()
 
 
@@ -364,6 +364,7 @@ def gemini(parts: list[dict], *, json_mode: bool = True, max_tokens: int = 24000
             low = str(e).lower()
             if e.status == 429:
                 _count_call(model, hit=True)
+                _log_429(model, str(e), parts)
             if "mediaResolution" in cfg and e.status == 400 and "mediaresolution" in low.replace("_", ""):
                 cfg.pop("mediaResolution", None)        # 그 모델이 낮은 화질 설정을 모르면 빼고 다시
                 continue
@@ -399,7 +400,8 @@ def _friendly(e: "_HttpErr") -> str:
     s, m = e.status, str(e)
     low = m.lower()
     if s == 429:
-        return "Gemini 무료 한도에 걸렸습니다(분당 요청 또는 하루 유튜브 8시간) — 조금 뒤 다시 합니다. 원문: " + m[:160]
+        q = quota_of(m)
+        return ("Gemini 무료 한도에 걸렸습니다" + (f" [{q}]" if q else "(분당 요청 또는 하루 유튜브 8시간)") + " — 조금 뒤 다시 합니다. 원문: " + m[:160])
     if s in (500, 502, 503, 504):
         return "Gemini 가 지금 바쁩니다 — 조금 뒤 다시 합니다. 원문: " + m[:160]
     if s in (401, 403) and ("api key" in low or "permission" in low):
@@ -407,6 +409,34 @@ def _friendly(e: "_HttpErr") -> str:
     if s == 400 and ("private" in low or "unavailable" in low or "not supported" in low and "video" in low):
         return "이 영상은 Gemini 가 볼 수 없습니다(비공개·일부 공개·연령 제한·지역 제한일 수 있음). 원문: " + m[:160]
     return f"Gemini 오류 {s}: {m[:300]}"
+
+
+_QUOTA = re.compile(r"metric:\s*([\w./-]+)[^\n]*?limit:\s*(\d+)", re.I)
+
+
+def quota_of(msg: str) -> str:
+    """v56: 429 원문에서 걸린 한도 이름·값 → '분당 입력 토큰 250000' 같은 짧은 말 (모르면 빈 문자열)."""
+    out = []
+    for metric, lim in _QUOTA.findall(msg or ""):
+        low = metric.lower()
+        kind = ("분당 입력 토큰" if "token" in low else "하루 요청" if "per_day" in low or "perday" in low else
+                "분당 요청" if "request" in low else metric.rsplit("/", 1)[-1])
+        if "per_day" in low and "token" in low:
+            kind = "하루 입력 토큰"
+        out.append(f"{kind} {lim}")
+    return " · ".join(dict.fromkeys(out))
+
+
+def _log_429(model: str, msg: str, parts: list) -> None:
+    """v56 (병철 2026-11-19 '이번에는 왜 생방송이 안 들어온 거야?'): 거절 원문을 잘라 버려 어느 한도에 걸렸는지 몰랐다 — 최근 30건을 yt_meta 'gemini_429' 에."""
+    try:
+        vid = next((p["file_data"]["file_uri"] for p in parts if isinstance(p, dict) and p.get("file_data")), None)
+        span = next((p.get("video_metadata") for p in parts if isinstance(p, dict) and p.get("video_metadata")), None)
+        log = (_meta_get("gemini_429") or [])[-29:]
+        log.append({"at": _now(), "model": model, "video": vid, "span": span, "quota": quota_of(msg), "msg": msg[:1500]})
+        _meta_set("gemini_429", log)
+    except Exception:   # noqa: BLE001
+        pass
 
 
 def _gone(model: str) -> None:
@@ -557,15 +587,60 @@ def _video_part(vid: str, start: Optional[int] = None, end: Optional[int] = None
     return p
 
 
+PIECE_S = 30 * 60          # v56: 한도에 걸린 긴 방송은 30분씩 (한 번에 보내는 토큰을 1/4 로)
+SPLIT_OVER_S = 40 * 60     #      이보다 긴 영상만 나눔
+PIECE_GAP_S = 65           #      조각 사이 쉼 — 분당 한도가 풀리게
+
+
+def _tpm_like(msg: str) -> bool:
+    """한 번에 너무 많이 보내서 걸린 한도인가 (분당 입력 토큰) — '하루 요청 수'면 나눠 봐야 요청만 늘어 소용없음."""
+    if "한도에 걸렸" not in msg:
+        return False
+    m = re.search(r"한도에 걸렸습니다 \[([^\]]+)\]", msg)   # _friendly 가 붙인 한도 이름
+    q = m.group(1) if m else quota_of(msg)
+    return not q or ("토큰" in q and "하루" not in q)
+
+
+def _pieces(vid: str, area, note: Optional[str], meta: dict, secs: int) -> tuple[dict, dict]:
+    """v56: 긴 방송을 PIECE_S 씩 보고 합침. 끝낸 조각은 yt_meta 'pieces:<vid>' 에 남겨, 중간에 한도에 걸려도 다음 시도는 남은 조각부터."""
+    key = f"pieces:{vid}"
+    done = _meta_get(key) or {}
+    n = min(8, max(2, -(-secs // PIECE_S)))
+    tin, tout, model, first = 0, 0, None, True
+    for i in range(n):
+        if str(i) in done:
+            continue
+        if not first:
+            time.sleep(PIECE_GAP_S)
+        first = False
+        a, b = i * PIECE_S, min((i + 1) * PIECE_S, secs + 60)
+        d, use = gemini([_video_part(vid, a, b), {"text": _prompt(area, note, meta, (a, min(b, secs)))}], published=meta.get("published"))
+        done[str(i)] = _clean(d)
+        _meta_set(key, done)
+        tin += use["in"]; tout += use["out"]; model = use["model"]
+    parts = [done[str(i)] for i in range(n) if str(i) in done]
+    merged, use = gemini([{"text": f"아래는 한 유튜브 영상을 {PIECE_S // 60}분씩 나눠 정리한 JSON 들입니다. 겹치는 것을 합쳐 영상 전체 하나로 다시 정리하세요. "
+                                   "sections 는 모두 이어 붙이고(시각 순서), summary·one_line·concepts·areas 는 전체 기준으로 새로.\n"
+                                   + _prompt(area, note, meta) + "\n\n" + json.dumps(parts, ensure_ascii=False)[:400000]}], low_res=False)
+    _meta_set(key, None)
+    return _clean(merged), {"in": tin + use["in"], "out": tout + use["out"], "model": model or use["model"], "chunks": len(parts)}
+
+
 def summarize(vid: str, area, note: Optional[str], meta: dict) -> tuple[dict, dict]:
-    """→ (요약 dict, {in, out, model, chunks}). meta.secs(영상 길이)가 LONG_S 보다 길면 처음부터 1시간씩 나눠 봄."""
+    """→ (요약 dict, {in, out, model, chunks}). meta.secs(영상 길이)가 LONG_S 보다 길면 처음부터 1시간씩 나눠 봄.
+    v56: 40분 넘는 영상이 한 번에 보내다 '분당 입력 토큰' 한도에 걸리면(위폴 2시간 생방송 ≈ 60만 토큰) 30분씩 나눠 봄 — 한 번 걸린 영상은 다음 시도부터 바로 나눔."""
     secs = int(meta.get("secs") or 0)
+    if secs > SPLIT_OVER_S and (_meta_get(f"pieces:{vid}") is not None):
+        return _pieces(vid, area, note, meta, secs)
     if secs <= LONG_S:
         try:
             d, use = gemini([_video_part(vid), {"text": _prompt(area, note, meta)}], published=meta.get("published"))
             use["chunks"] = 1
             return _clean(d), use
         except YtError as e:
+            if secs > SPLIT_OVER_S and _tpm_like(str(e)):
+                _meta_set(f"pieces:{vid}", {})       # 다음 시도부터 바로 나눠 봄
+                return _pieces(vid, area, note, meta, secs)
             secs = _too_long(str(e))
             if not secs:
                 raise
@@ -1119,7 +1194,8 @@ def claim_next() -> Optional[dict]:
             waiting = {share_area(x["area"], x["channel_ref"], guess) for x in rows}
             route, r = "subs", next((x for x in rows if x["via"] == "검열"), None)   # v40: Gemini 가 거부한 영상은 자막으로
             if not r:
-                route, r = "video", next((x for x in rows if (not hold or rk[x["id"]] < NO_RANK)
+                lane0 = bool(hold) and str(hold).startswith("아침 길 비우기")   # v56: 아침에는 맨 앞 채널(위폴)만 — 2026-11-19 위폴이 기다리는 사이 골드만삭스·김단테가 Gemini 를 씀
+                route, r = "video", next((x for x in rows if (not hold or (rk[x["id"]] == 0 if lane0 else rk[x["id"]] < NO_RANK))
                                           and _share_ok(x["area"], waiting, x["channel_ref"], sh)), None)   # 오늘 몫을 다 쓴 분야는 건너뜀 · 쉬는 동안은 우선 채널만
             if not r:   # v40: 몫이 없는 분야라도 '자막으로 대신'이 켜져 있으면 자막 경로로 (시청 시간을 안 씀)
                 route, r = "subs", next((x for x in rows if x["via"] != "자막없음"
