@@ -365,6 +365,8 @@ def gemini(parts: list[dict], *, json_mode: bool = True, max_tokens: int = 24000
             if e.status == 429:
                 _count_call(model, hit=True)
                 _log_429(model, str(e), parts)
+            elif e.status == 0 and "timeout" in str(e).lower():
+                _count_call(model)   # v56: 응답을 기다리다 끊긴 요청도 Google 쪽 하루 한도에서는 한 번 — 예전엔 안 세서 남은 몫을 많게 봤음
             if "mediaResolution" in cfg and e.status == 400 and "mediaresolution" in low.replace("_", ""):
                 cfg.pop("mediaResolution", None)        # 그 모델이 낮은 화질 설정을 모르면 빼고 다시
                 continue
@@ -411,14 +413,14 @@ def _friendly(e: "_HttpErr") -> str:
     return f"Gemini 오류 {s}: {m[:300]}"
 
 
-_QUOTA = re.compile(r"metric:\s*([\w./-]+)[^\n]*?limit:\s*(\d+)", re.I)
+_QUOTA = re.compile(r"metric:\s*([\w./-]+)[^\n]*?limit:\s*(\d+)([^\n]*)", re.I)
 
 
 def quota_of(msg: str) -> str:
     """v56: 429 원문에서 걸린 한도 이름·값 → '분당 입력 토큰 250000' 같은 짧은 말 (모르면 빈 문자열)."""
     out = []
-    for metric, lim in _QUOTA.findall(msg or ""):
-        low = metric.lower()
+    for metric, lim, rest in _QUOTA.findall(msg or ""):
+        low = metric.lower() + " " + rest.lower().replace(" ", "_")   # 2026-11-19 실제: metric 이름엔 없고 description 에 'requests per day' 가 있음
         kind = ("분당 입력 토큰" if "token" in low else "하루 요청" if "per_day" in low or "perday" in low else
                 "분당 요청" if "request" in low else metric.rsplit("/", 1)[-1])
         if "per_day" in low and "token" in low:
@@ -864,7 +866,7 @@ RESERVE_MIN = 150
 # 남겨 두기는 '요청 수'로도 센다 — 2026-11-13 확인: 한도가 풀린 직후(17시) 장표 읽기 14번이 Gemini 모델 4개를 돌려 쓰고, 다음 날 05:49 김단테·12:21 위폴이 모두 한도에 막힘
 # (무료 한도는 모델마다 하루 요청 수가 따로 있고 작다. 자막 경로는 유튜브가 이 컴퓨터 주소를 막아 못 씀 → Gemini 가 못 보면 요약이 없다).
 # 한도가 풀린 뒤부터 다음 날 아침 맨 앞 채널 방송이 끝날 때까지, 우선 채널이 아닌 Gemini 요청(장표·다시 보기·다른 영상·글 정리 대타)은 OTHERS_CALLS_CAP 번까지만.
-OTHERS_CALLS_CAP = int(os.environ.get("ORCHESTRA_YT_OTHERS_CALLS") or 20)
+OTHERS_CALLS_CAP = int(os.environ.get("ORCHESTRA_YT_OTHERS_CALLS") or 18)   # v56: 20 → 18 — 2026-11-19 실제 한도는 모델마다 하루 20번인데 3.7·latest 는 3.8 몫, 3.5 는 3.6 몫으로 세어 하루 ≈ 40번
 CALLS_KEY = "gemini_calls"
 _tl = threading.local()    # 지금 이 스레드가 우선 채널 영상을 보는 중인가 (process 가 켬)
 PRIORITY_RETRY_S = 600     # 우선 채널 영상이 한도에 막히면 1시간이 아니라 10분 뒤 다시 (다른 Gemini 모델이 비어 있을 수 있음)
@@ -1194,8 +1196,8 @@ def claim_next() -> Optional[dict]:
             waiting = {share_area(x["area"], x["channel_ref"], guess) for x in rows}
             route, r = "subs", next((x for x in rows if x["via"] == "검열"), None)   # v40: Gemini 가 거부한 영상은 자막으로
             if not r:
-                lane0 = bool(hold) and str(hold).startswith("아침 길 비우기")   # v56: 아침에는 맨 앞 채널(위폴)만 — 2026-11-19 위폴이 기다리는 사이 골드만삭스·김단테가 Gemini 를 씀
-                route, r = "video", next((x for x in rows if (not hold or (rk[x["id"]] == 0 if lane0 else rk[x["id"]] < NO_RANK))
+                # v56: 쉬는 동안(아침 길 비우기 · 내일 아침 몫 남겨 두기)은 맨 앞 채널(위폴)만 — 2026-11-19 위폴이 기다리는 사이 골드만삭스·김단테가 하루 한도를 씀
+                route, r = "video", next((x for x in rows if (not hold or rk[x["id"]] == 0)
                                           and _share_ok(x["area"], waiting, x["channel_ref"], sh)), None)   # 오늘 몫을 다 쓴 분야는 건너뜀 · 쉬는 동안은 우선 채널만
             if not r:   # v40: 몫이 없는 분야라도 '자막으로 대신'이 켜져 있으면 자막 경로로 (시청 시간을 안 씀)
                 route, r = "subs", next((x for x in rows if x["via"] != "자막없음"
@@ -1212,7 +1214,7 @@ def process(r: dict) -> dict:
     """한 영상 요약 (일꾼 스레드)."""
     nid, vid = r["id"], r["video_id"]
     recheck = bool(r.get("recheck"))
-    _tl.prio = prio_rank(r.get("channel_ref")) < NO_RANK   # v47: 이 스레드의 Gemini 요청을 우선 채널 몫으로 셈
+    _tl.prio = prio_rank(r.get("channel_ref")) == 0   # v47 → v56: 맨 앞 채널(위폴)만 '아껴 둔 몫'으로 셈 — 김단테·모건스탠리·골드만삭스는 다른 일과 같이 상한(OTHERS_CALLS_CAP) 안에서
     try:
         return _process(r, nid, vid, recheck)
     finally:

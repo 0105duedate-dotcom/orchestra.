@@ -210,3 +210,10 @@
   끝낸 조각은 yt_meta 'pieces:<영상>' 에 남겨 다음 시도는 남은 조각부터, 이 영상은 다음부터 바로 나눔. '하루 요청' 한도면 나누지 않음(요청만 늘어서).
 - ③ 거절 원문: _post 가 600 → 1500자, quota_of() 로 'Quota exceeded for metric … limit …' 을 '분당 입력 토큰 250000' 처럼 읽어 오류 글에 [ ] 로 붙임.
   429 마다 yt_meta 'gemini_429' 에 최근 30건(시각·모델·영상·구간·한도·원문) — 다음에 어느 한도인지 바로 확인.
+- v56 덧붙임 — 같은 날 실제 원인 확인(고친 뒤 첫 재시도의 429 원문): 'Generate content requests **per day** limit exceeded on Free Tier — limit: 20 · retry in 5h22m'.
+  분당 토큰이 아니라 **모델마다 하루 20번**이 바닥난 것. 게다가 3.7-flash·flash-latest 는 3.8-flash 몫, 3.5-flash 는 3.6-flash 몫으로 세어 실제 하루 ≈ 40번.
+  누가 썼나: 우선 채널 전부가 '아껴 둔 몫(prio)'으로 세어 밤사이 상한 없이(김단테·모건스탠리·골드만삭스), 장표, 그리고 응답이 끊긴 요청(Google 은 셈 · orchestra 는 안 셈).
+  글 정리(Jev)가 쓴 Gemini 는 4번(모두 실패)뿐.
+  고침: _tl.prio = 맨 앞 채널(위폴)만 · 쉬는 동안(아침 길 비우기·내일 아침 몫 남겨 두기) claim_next 는 위폴만 · 끊긴 요청(timeout)도 셈 ·
+  OTHERS_CALLS_CAP 20 → 18 · quota_of 가 description 의 'per day' 로 하루/분당을 가름('하루 요청 20') → 그때는 30분 나눠 보기를 하지 않음.
+  11-19 위폴(#274)은 하루 한도가 풀리는 17시 뒤 맨 먼저 요약 → 오늘 호 방송면은 열 때 다시 세어 들어감.
