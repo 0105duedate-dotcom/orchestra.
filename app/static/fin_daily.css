@@ -334,3 +334,10 @@
 .ppcharts { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 10px; }
 .ppshowfig { margin: 0; }
 .ppshowfig figcaption { font-size: 11.5px; }
+
+/* v56 리포트 대결 — 검증된 의견 · 진영 종합 */
+.dl-op .dl-quote { margin: 4px 0; padding: 4px 10px; border-left: 3px solid var(--line); font-family: var(--serif); font-size: 13.5px; line-height: 1.6; font-style: italic; }
+.dl-col.g .dl-op .dl-quote { border-left-color: var(--clay); } .dl-col.b .dl-op .dl-quote { border-left-color: var(--indigo); }
+.dl-ko { font-size: 13px; line-height: 1.65; margin-bottom: 2px; }
+.dl-checks { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 10.5px; color: var(--pine); margin-top: 3px; }
+.dl-pillars { margin: 4px 0; padding-left: 20px; } .dl-pillars li { font-size: 13px; line-height: 1.65; padding: 4px 0; border-bottom: 1px dashed var(--line); }

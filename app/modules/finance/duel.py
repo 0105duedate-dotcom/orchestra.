@@ -1,5 +1,8 @@
 """리포트 대결 (v47, 병철 요청 2026-11-13 '내가 보유한 기업에 대한 매수리포트와 매도리포트끼리 대결하도록 하는 시스템도 만들면 좋겠어. 이거는 신문 말고 따로').
 
+※ v56(2026-11-19): 두 편 = 롱 편(매수 리포트 + 검증된 롱뷰 의견) · 숏 편(매도 리포트 + 검증된 숏뷰 의견). 의견은 opinions.py(여러 매체에서 사람이 직접 한 말,
+  프로그램이 일곱 가지로 검증). 여는 주장 앞에 진영 종합(camp). 화면 낱말 '매수 편·매도 편' → '롱 편·숏 편', 기울기 '매수 쪽·매도 쪽' → '롱 쪽·숏 쪽'.
+
 낱말부터:
   매수 리포트 = fin_views(애널리스트·기관 견해 — 증권사 보고서를 Claude 가 요약해 넣어 둔 것) 가운데 그 종목을 좋게 보는 것(관점 '긍정').
   매도 리포트 = 같은 표에서 나쁘게 보는 것(관점 '부정' — 매도·비중축소 의견, 적정 가치가 주가보다 낮다는 보고서 등).
@@ -31,7 +34,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from app.core.db import get_conn
-from app.modules.finance import narrative, news
+from app.modules.finance import narrative, news, opinions
 from app.modules.finance.collect import FinanceError
 
 # v49 (병철 2026-11-15 '대결의 질이 좋지 못함 — 팔란티어라면 주요 쟁점은 매출 성장이 지속될 수 있는가 · 중간선거 결과로 정부 매출이 감소할 가능성 · fwd PER 이 정당화 가능한가 이고,
@@ -39,6 +42,11 @@ from app.modules.finance.collect import FinanceError
 #   대결을 '쟁점 중심'으로 다시 짰다. ① 쟁점 정하기(병철이 적은 쟁점이 맨 앞, 그대로) → 쟁점마다 찾아 온 기사 → ② 두 편이 같은 쟁점에 답하고 '핵심 근거 하나'를 건다
 #   → ③ 서로 상대의 그 핵심 근거를 직접 논박(각자 할 말 금지) → ④ 논박당한 편이 자기 핵심 근거를 방어 → ⑤ 심판이 쟁점마다 두 핵심 근거가 버텼는지·흔들렸는지·무너졌는지 가림.
 #   글은 Claude(구독, textllm.claude_once)가 먼저 쓰고 안 되면 무료 통로. 한국어가 아닌 답은 버리고 다른 통로에 다시 묻는다(_ko_ok).
+# v56 (병철 2026-11-19 '리포트 뿐만 아니라 여러 매체에서 나오는 검증된 의견들도 종합해서 롱뷰 숏뷰 정리 — 롱 보고서와 롱뷰 의견들 종합,
+#   숏 보고서랑 숏뷰 의견들 종합해서 대결. 의견들은 정확히 검증된 것으로'):
+#   두 편을 '롱 편(매수 리포트 + 검증된 롱뷰 의견)' · '숏 편(매도 리포트 + 검증된 숏뷰 의견)' 으로. 의견은 opinions.py 가 모으고 프로그램이 일곱 가지로 검증한다
+#   (원문 그대로 · 말한 사람 · 소속 · 이 회사 얘기 · 방향 근거 · 번역 대조 · 날짜). 여는 주장에서 편마다 '진영 종합'(camp — 리포트·의견이 함께 미는 논지와 받치는 재료 번호)을 먼저 쓰고,
+#   받치는 번호가 정말 그 편 재료인지 프로그램이 본다. rounds.v = 3. 재료 번호 O = 검증된 의견.
 REPORT_DAYS = 240          # 이보다 오래된 리포트는 대결에 올리지 않는다
 REPORT_MAX = 6             # 편마다 리포트 수
 NEWS_DAYS = 30
@@ -47,11 +55,12 @@ AUTO_HOUR = 21
 AUTO_MAX = 2               # 자동으로 하루에 붙이는 종목 수 (무료 LLM 을 아낌)
 KEEP_DAYS = 400
 RETRY_WAIT_S = 40
-SIDES = {"bull": {"label": "매수 편", "stance": "긍정", "tone": "호재", "prefer": "claude", "alt": "mistral"},
-         "bear": {"label": "매도 편", "stance": "부정", "tone": "악재", "prefer": "claude", "alt": "gemma"}}
+SIDES = {"bull": {"label": "롱 편", "report": "매수 리포트", "view": "롱뷰", "stance": "긍정", "tone": "호재", "prefer": "claude", "alt": "mistral"},
+         "bear": {"label": "숏 편", "report": "매도 리포트", "view": "숏뷰", "stance": "부정", "tone": "악재", "prefer": "claude", "alt": "gemma"}}
 JUDGE_PREFER = "claude"    # 쟁점 정하기·심판. config finance.json "duel_prefer": {"bull": "mistral", "bear": "gemma", "judge": "openrouter"} 로 바꿀 수 있음 ("claude" = 구독 Claude)
 JUDGE_ALT = "openrouter"
-LEANS = ("매수 쪽", "매도 쪽", "팽팽", "아직 모름")
+LEANS = ("롱 쪽", "숏 쪽", "팽팽", "아직 모름")
+OLD_LEANS = {"매수 쪽": "롱 쪽", "매도 쪽": "숏 쪽"}   # v49 대결(rounds.v 2)의 낱말
 HOLDS = ("버팀", "흔들림", "무너짐")
 ISSUE_MAX = 5              # 한 대결의 쟁점 수 (병철이 적은 쟁점 포함)
 MY_ISSUE_MAX = 5
@@ -60,7 +69,8 @@ ISSUE_NEWS_DAYS = 45
 DOSSIER_KEYS = (("financials", "재무"), ("valuation", "가치평가"), ("risks", "위험"), ("business", "사업"), ("moat", "해자"), ("analysts", "애널리스트"))
 DOSSIER_CHARS = 1500       # 심층 분석 칸마다 주는 글자 수
 SEED_ISSUES = {"PLTR": ["매출 성장이 지속될 수 있는가", "중간선거 결과로 정부 매출이 감소할 가능성", "선행(forward) PER 이 정당화될 수 있는가"]}   # 병철이 2026-11-15 채팅에서 말한 쟁점 — 표가 비어 있을 때 한 번만 넣음
-NOTE = ("리포트 대결은 증권사·기관 리포트 요약(애널리스트 견해)과 최근 호재·악재를 무료 LLM 이 두 편으로 나눠 맞세운 것입니다. 한쪽 논리를 일부러 가장 강하게 세운 글이라 "
+NOTE = ("리포트 대결은 증권사·기관 리포트 요약(애널리스트 견해)과 여러 매체에 실린 검증된 의견(사람이 직접 한 말 — 원문 대조를 거침), 최근 호재·악재를 LLM 이 롱 편·숏 편으로 나눠 맞세운 것입니다. "
+        "의견의 '검증'은 그 말을 정말 그 사람이 그렇게 했는지에 대한 확인이지, 그 말이 맞다는 뜻이 아닙니다. 한쪽 논리를 일부러 가장 강하게 세운 글이라 "
         "그대로 믿으면 안 되고, 사거나 팔라는 뜻이 아닙니다 — 쟁점마다 '다음에 확인할 것'을 직접 확인하세요.")
 
 SCHEMA = """
@@ -249,10 +259,13 @@ def _issue_news(name: str, sym: str, queries: list[tuple[str, str]], seen: set) 
     return out[:ISSUE_NEWS]
 
 
-def material(sym: str, name: Optional[str] = None) -> dict:
+def material(sym: str, name: Optional[str] = None, ops: Optional[dict] = None) -> dict:
+    """ops = opinions.collect() 결과 (대결을 붙일 때만 모음 — 기사 본문·자막을 받아 오느라 오래 걸려서). 없으면 의견 칸은 비어 있다."""
     rep = _reports(sym)
+    ops = ops or {}
     m = {"symbol": sym, "name": name or sym, **rep, "news": {"bull": _news(sym, "호재"), "bear": _news(sym, "악재")}, "facts": _facts(sym),
-         "dossier": _dossier(sym), "my_issues": my_issues(sym), "issue_news": []}
+         "dossier": _dossier(sym), "my_issues": my_issues(sym), "issue_news": [],
+         "opinions": {k: list(ops.get(k) or []) for k in ("bull", "bear", "bench")}, "opinion_check": ops.get("check")}
     # 번호: R1.. 리포트(매수 → 매도 → 심판석) · N1.. 기사(호재 → 악재) · F1.. 사실 — 화면과 LLM 이 같은 번호를 쓴다
     i = 0
     for side in ("bull", "bear", "bench"):
@@ -268,7 +281,13 @@ def material(sym: str, name: Optional[str] = None) -> dict:
         f["ref"] = f"F{i}"
     for i, d in enumerate(m["dossier"], 1):
         d["ref"] = f"D{i}"
-    m["counts"] = {"bull": len(m["bull"]), "bear": len(m["bear"]), "bench": len(m["bench"]), "good": len(m["news"]["bull"]), "bad": len(m["news"]["bear"])}
+    i = 0
+    for side in ("bull", "bear", "bench"):
+        for o in m["opinions"][side]:
+            i += 1
+            o["ref"] = f"O{i}"
+    m["counts"] = {"bull": len(m["bull"]), "bear": len(m["bear"]), "bench": len(m["bench"]), "good": len(m["news"]["bull"]), "bad": len(m["news"]["bear"]),
+                   "op_bull": len(m["opinions"]["bull"]), "op_bear": len(m["opinions"]["bear"]), "op_bench": len(m["opinions"]["bench"])}
     m["latest_view_id"] = max([r["id"] for s in ("bull", "bear", "bench") for r in m[s]] or [0])
     return m
 
@@ -285,14 +304,23 @@ def _news_line(x: dict) -> str:
             + (f" ★그날 주가 {_pc(x['move'])} 에 기여했다고 평가" if x.get("key") and x.get("move") is not None else "") + (f" — {x['why']}" if x.get("why") else ""))
 
 
+def _op_line(o: dict) -> str:
+    who = o["who"] + (f"({', '.join(x for x in (o.get('org'), o.get('role')) if x)})" if o.get("org") or o.get("role") else "")
+    return (f"[{o['ref']}] {who} · {o.get('publisher') or ''} · {(o.get('published') or '')[:10]} · {o['kind']}" + (" · 회사 사람의 말" if o.get("insider") else "")
+            + (f" · 같은 말을 실은 매체 {len(o['outlets'])}곳" if len(o.get("outlets") or []) > 1 else "") + (" · 자동 자막" if o.get("auto_subs") else "")
+            + f"\n    원문: \"{o['quote']}\"" + (f"\n    번역: {o['ko']}" if o.get("ko") else "") + (f"\n    요지: {o['point']}" if o.get("point") else "")
+            + (f"\n    자리: {o['context']}" if o.get("context") else ""))
+
+
 def _facts_block(m: dict) -> str:
     return "\n".join(f"[{f['ref']}] {f['text']}" for f in m["facts"]) or "(사실 자료 없음)"
 
 
-RULES = ("규칙: ① 아래 재료에 없는 사실·숫자를 지어내지 마세요. 리포트의 말은 '○○(기관)은 …라고 본다'처럼 누구 말인지 밝혀 '주장'으로, 주가·실적 숫자는 사실로 씁니다. "
+RULES = ("규칙: ① 아래 재료에 없는 사실·숫자를 지어내지 마세요. 리포트·의견의 말은 '○○(기관)은 …라고 본다', '○○(소속)은 …라고 말했다'처럼 누구 말인지 밝혀 '주장'으로, 주가·실적 숫자는 사실로 씁니다. "
          "② 모든 글은 한국어로 씁니다 — 영어 문장을 쓰지 마세요(회사·사람·제품 이름과 RPO·PER 같은 약어만 원어 그대로, 약어는 처음 나올 때 괄호로 뜻을 풉니다). "
          "③ 읽는 사람(통계학과 대학생)에게 사거나 팔라고 권하지 않습니다 — 당신은 토론에서 한쪽 논리를 가장 잘 대변할 뿐입니다. "
-         "④ src 에는 근거로 쓴 재료 번호만 적습니다(R = 리포트, N = 종목 기사, X = 쟁점 기사, F = 사실, D = 심층 분석 — 예: [\"R1\", \"F2\"]).\n")
+         "④ src 에는 근거로 쓴 재료 번호만 적습니다(R = 리포트, O = 검증된 의견(사람이 직접 한 말), N = 종목 기사, X = 쟁점 기사, F = 사실, D = 심층 분석 — 예: [\"R1\", \"O2\", \"F2\"]). "
+         "⑤ 의견(O)은 '그 사람이 정말 그렇게 말했다'까지만 확인된 것입니다 — 말의 내용이 맞는지는 사실(F)·실적과 맞대 보세요.\n")
 
 
 def _block(title: str, lines: list[str], empty: str = "(없음)") -> str:
@@ -303,20 +331,24 @@ def _shared(m: dict) -> str:
     """두 편이 함께 보는 재료: 사실 · 쟁점마다 찾아 온 기사 · 심층 분석."""
     xs = [f"[{x['ref']}] (쟁점 {x['issue']}) {(x.get('published') or '')[:10]} {x.get('publisher') or ''} — {x['title']}" + (f" — {x['snippet']}" if x.get("snippet") else "") for x in m.get("issue_news") or []]
     ds = [f"[{d['ref']}] {d['label']}: {d['text']}" for d in m.get("dossier") or []]
+    bench = [_op_line(o) for o in (m.get("opinions") or {}).get("bench") or []]
     return (_block("사실 (orchestra 가 가진 주가·실적 숫자)", [f"[{f['ref']}] {f['text']}" for f in m["facts"]])
+            + (_block("심판석 참고 의견 (중립이거나 회사 사람의 말 — 어느 편도 아님, 검증된 말)", bench) if bench else "")
             + _block("쟁점마다 찾아 온 최근 기사 (제목·요약만 — 기사의 주장)", xs)
             + _block("기업 심층 분석 발췌 (orchestra 에 있는 글 — 숫자는 사실, 해석은 그 글의 견해)", ds))
 
 
 def _side_material(m: dict, side: str) -> str:
     s = SIDES[side]
-    return (_block(f"{s['label']} 리포트 ({len(m[side])}건)", [_rep_line(r) for r in m[side]], f"(리포트 없음 — 아래 {s['tone']} 기사와 함께 보는 재료만으로 세웁니다)")
+    ops = (m.get("opinions") or {}).get(side) or []
+    return (_block(f"{s['label']}의 {s['report']} ({len(m[side])}건)", [_rep_line(r) for r in m[side]], f"(리포트 없음 — 아래 {s['view']} 의견·{s['tone']} 기사와 함께 보는 재료로 세웁니다)")
+            + _block(f"{s['label']}의 검증된 {s['view']} 의견 ({len(ops)}건 — 여러 매체에서 사람이 직접 한 말, 원문 대조를 거침)", [_op_line(o) for o in ops], "(검증을 통과한 의견 없음)")
             + _block(f"최근 {s['tone']} 기사", [_news_line(x) for x in m["news"][side]]))
 
 
 def _frame_prompt(m: dict) -> str:
     mine = m.get("my_issues") or []
-    return (f"당신은 토론 대회의 진행자입니다. 종목: {m['name']} ({m['symbol']}). 매수 편과 매도 편이 맞붙을 '쟁점'을 정하세요.\n"
+    return (f"당신은 토론 대회의 진행자입니다. 종목: {m['name']} ({m['symbol']}). 롱 편(매수 리포트 + 롱뷰 의견)과 숏 편(매도 리포트 + 숏뷰 의견)이 맞붙을 '쟁점'을 정하세요.\n"
             "쟁점 = 두 편이 같은 물음에 서로 다른 답을 내는 지점. 주가에 중요한 것부터, 서로 겹치지 않게. 모든 글은 한국어로.\n"
             + (f"※ 이 종목의 주인이 직접 적은 쟁점 {len(mine)}개가 있습니다. 이것들을 순서와 뜻을 바꾸지 말고 맨 앞에 그대로 넣으세요(mine: true): " + " / ".join(f"({i}) {x}" for i, x in enumerate(mine, 1)) + "\n" if mine else "")
             + f"- issues: 모두 {max(3, min(ISSUE_MAX, len(mine) + 2))}개 안팎(최대 {ISSUE_MAX}) [{{q: 쟁점을 물음 한 문장으로, why: 왜 이 종목 주가에 중요한지 한 문장(낯선 말은 풀어서), "
@@ -333,14 +365,17 @@ def _issues_block(issues: list[dict]) -> str:
 def _open_prompt(m: dict, side: str, issues: list[dict]) -> str:
     s = SIDES[side]
     return (f"당신은 토론 대회에서 '{s['label']}'을 맡은 변호인입니다. 종목: {m['name']} ({m['symbol']}). "
-            f"{'이 회사를 좋게 보는 쪽' if side == 'bull' else '이 회사를 나쁘게 보는 쪽(주가가 비싸다·위험이 크다)'}의 논리를 가장 강하게 세우되, 아래 '쟁점'마다 하나씩 답해야 합니다(쟁점 밖의 얘기는 하지 않습니다).\n" + RULES +
+            f"{'이 회사를 좋게 보는 쪽' if side == 'bull' else '이 회사를 나쁘게 보는 쪽(주가가 비싸다·위험이 크다)'}의 논리를 가장 강하게 세우되, 아래 '쟁점'마다 하나씩 답해야 합니다(쟁점 밖의 얘기는 하지 않습니다).\n"
+            f"당신 편의 재료는 {s['report']}(R)와 여러 매체에서 모은 검증된 {s['view']} 의견(O)입니다. 먼저 이 둘을 '종합'해 진영 전체가 무엇을 미는지 정리한 뒤 쟁점에 답하세요.\n" + RULES +
+            f"- camp: 진영 종합 — {{view: 리포트와 의견들이 함께 그리는 그림 2~3문장, pillars: 진영의 핵심 논지 2~4개 [{{point: 논지 한 문장, backers: 이 논지를 미는 리포트·의견 번호(R·O — 이 편 재료만, 여럿이면 모두)}}], "
+            "split: 같은 편 안에서 엇갈리거나 정도가 다른 점 한 문장(없으면 빈 문자열)}\n"
             "- thesis: 이 편의 주장을 한 문장으로\n"
             "- answers: 쟁점마다 하나씩, 쟁점 번호 순서대로 [{issue: 쟁점 번호, claim: 이 쟁점에 대한 이 편의 답 한 문장, "
             "core: 그 답을 받치는 '핵심 근거 하나' — 가장 자신 있는 숫자·사실 하나를 출처와 함께 한 문장으로(상대가 바로 이 근거를 공격합니다. 여러 개를 늘어놓지 말고 하나만), "
             "because: 그 핵심 근거가 왜 이 답으로 이어지는지 2~3문장(개념을 풀어서), src: [재료 번호]}]. 재료가 없어 답할 수 없는 쟁점은 claim 에 '이 쟁점에는 재료가 없다'고 쓰고 core 는 빈 문자열.\n"
             "- weak: 이 편이 스스로 인정해야 할 약한 고리 1~2개 (각 한 문장)\n\n"
             + _issues_block(issues) + _side_material(m, side) + _shared(m)
-            + 'JSON 으로만: {"thesis": "", "answers": [{"issue": 1, "claim": "", "core": "", "because": "", "src": ["R1"]}], "weak": [""]}')
+            + 'JSON 으로만: {"camp": {"view": "", "pillars": [{"point": "", "backers": ["R1", "O1"]}], "split": ""}, "thesis": "", "answers": [{"issue": 1, "claim": "", "core": "", "because": "", "src": ["R1"]}], "weak": [""]}')
 
 
 def _attack_prompt(m: dict, side: str, issues: list[dict], mine: dict, theirs: dict) -> str:
@@ -383,15 +418,19 @@ def _judge_prompt(m: dict, issues: list[dict], R: dict) -> str:
                 f"    → 상대의 논박: {('(인정) ' if (t or {}).get('concede') else '') + (t or {}).get('attack', '(없음)')}\n"
                 f"    → 방어: {(d or {}).get('answer') or '(없음)'} 〔스스로 본 상태: {(d or {}).get('holds') or '?'}〕")
     body = "\n".join(f"쟁점 {i}. {x['q']}\n{ex('bull', i)}\n{ex('bear', i)}" for i, x in enumerate(issues, 1))
-    return (f"당신은 토론 대회의 심판입니다. 종목: {m['name']} ({m['symbol']}). 쟁점마다 두 편이 핵심 근거를 하나씩 걸고, 서로 그 근거를 논박하고, 방어했습니다.\n"
+    camps = "\n".join(f"[{SIDES[sd]['label']}] {((R['open'].get(sd) or {}).get('camp') or {}).get('view') or '(종합 없음)'}" for sd in ("bull", "bear"))
+    return (f"당신은 토론 대회의 심판입니다. 종목: {m['name']} ({m['symbol']}). 롱 편(매수 리포트 + 롱뷰 의견)과 숏 편(매도 리포트 + 숏뷰 의견)이 쟁점마다 핵심 근거를 하나씩 걸고, 서로 그 근거를 논박하고, 방어했습니다.\n"
+            f"두 진영의 종합:\n{camps}\n"
             "규칙: 어느 편이 '이겼다'거나 사라·팔라고 말하지 않습니다. 쟁점마다, 논박을 거친 뒤 두 편의 핵심 근거가 각각 버텼는지를 '재료의 사실'에 비춰 가립니다 — 말솜씨가 아니라 근거로. "
             "재료에 없는 사실·숫자를 지어내지 마세요. 모든 글은 한국어로(약어는 괄호로 풀기).\n"
-            "- issues: 쟁점마다 하나씩, 번호 순서대로 [{issue: 쟁점 번호, bull_core: 매수 편 핵심 근거의 상태 버팀 | 흔들림 | 무너짐, bear_core: 매도 편 핵심 근거의 상태, "
+            "- issues: 쟁점마다 하나씩, 번호 순서대로 [{issue: 쟁점 번호, bull_core: 롱 편 핵심 근거의 상태 버팀 | 흔들림 | 무너짐, bear_core: 숏 편 핵심 근거의 상태, "
             "clash: 3~4문장 — 두 편이 실제로 부딪친 지점이 무엇이었고, 어느 논박이 상대 근거에 먹혔고 어느 것은 빗나갔는지(누가 무엇을 답하지 못했는지 포함), "
-            "evidence: 사실([F..])·기사 가운데 무엇이 어느 편을 받치는지 1~2문장, lean: 매수 쪽 | 매도 쪽 | 팽팽 | 아직 모름, check: 이 쟁점을 판가름할 다음 숫자·일정 한 문장}]\n"
+            "evidence: 사실([F..])·기사 가운데 무엇이 어느 편을 받치는지 1~2문장 — 의견(O)은 말한 사람이 있다는 것일 뿐이니 사실과 맞을 때만 무게를 둡니다, lean: 롱 쪽 | 숏 쪽 | 팽팽 | 아직 모름, check: 이 쟁점을 판가름할 다음 숫자·일정 한 문장}]\n"
             "- summary: 5~7문장 — 이 대결이 결국 무엇을 두고 갈리는지 → 두 편이 같은 사실을 어떻게 다르게 읽는지(개념을 풀어서) → 논박을 거치고 남은 것 → 무엇이 나오면 어느 쪽으로 기우는지\n"
             "- blind: 두 편 모두 재료가 없어 제대로 다투지 못한 것 0~3개 (각 한 문장 — 어떤 자료가 있으면 다툴 수 있는지)\n\n"
             + _block("쟁점별 공방", [body]) + _shared(m)
+            + _block("두 편의 리포트·의견 목록 (번호 확인용)", [f"[{r['ref']}] {SIDES[sd]['label']} 리포트 · {r.get('house') or ''}" for sd in ("bull", "bear") for r in m[sd]]
+                     + [f"[{o['ref']}] {SIDES[sd]['label']} 의견 · {o['who']} — {o.get('point') or o.get('ko') or ''}" for sd in ("bull", "bear") for o in (m.get("opinions") or {}).get(sd) or []])
             + 'JSON 으로만: {"issues": [{"issue": 1, "bull_core": "흔들림", "bear_core": "버팀", "clash": "", "evidence": "", "lean": "팽팽", "check": ""}], "summary": "", "blind": [""]}')
 
 
@@ -399,7 +438,7 @@ def _strings(v) -> list[str]:
     if isinstance(v, str):
         return [v]
     if isinstance(v, dict):
-        return [s2 for k, x in v.items() if k not in ("src", "find_en") for s2 in _strings(x)]   # 영어 검색어는 일부러 영어
+        return [s2 for k, x in v.items() if k not in ("src", "find_en", "backers", "quote", "cue", "who", "org", "role") for s2 in _strings(x)]   # 영어 검색어·원문 인용은 일부러 영어
     if isinstance(v, list):
         return [s2 for x in v for s2 in _strings(x)]
     return []
@@ -465,13 +504,19 @@ def _ask(prompt: str, prefers: list[str], label: str, max_tokens: int = 6000):
 
 def _refs(m: dict) -> set:
     return ({r["ref"] for s in ("bull", "bear", "bench") for r in m[s]} | {x["ref"] for s in ("bull", "bear") for x in m["news"][s]} | {f["ref"] for f in m["facts"]}
-            | {d["ref"] for d in m.get("dossier") or []} | {x["ref"] for x in m.get("issue_news") or []})
+            | {d["ref"] for d in m.get("dossier") or []} | {x["ref"] for x in m.get("issue_news") or []}
+            | {o["ref"] for s in ("bull", "bear", "bench") for o in (m.get("opinions") or {}).get(s) or []})
+
+
+def _side_refs(m: dict, side: str) -> set:
+    """그 편의 리포트·의견 번호 — 진영 종합의 '받치는 재료'가 정말 그 편 것인지 볼 때."""
+    return {r["ref"] for r in m[side]} | {o["ref"] for o in (m.get("opinions") or {}).get(side) or []}
 
 
 def _src(v, ok: set) -> list[str]:
     out = []
     for x in (v if isinstance(v, list) else [v]):
-        for k in re.findall(r"[RNXFD]\d+", str(x or "").upper()):
+        for k in re.findall(r"[RNXFDO]\d+", str(x or "").upper()):
             if k in ok and k not in out:
                 out.append(k)
     return out[:6]
@@ -496,7 +541,24 @@ def _shape_frame(raw: dict, mine: list[str]) -> list[dict]:
     return out[:ISSUE_MAX]
 
 
-def _shape_open(raw: dict, ok: set, n: int) -> Optional[dict]:
+def _shape_camp(raw, side_ok: set) -> Optional[dict]:
+    """진영 종합 — 논지마다 받치는 번호를 그 편 재료(R·O)로만 남기고, 받치는 것이 없는 논지는 버림 (LLM 이 지어낸 '다들 그렇게 본다'를 거름)."""
+    if not isinstance(raw, dict):
+        return None
+    pillars = []
+    for p in (raw.get("pillars") or [])[:4]:
+        if not isinstance(p, dict) or not _txt(p.get("point"), 300):
+            continue
+        backers = [k for k in _src(p.get("backers"), side_ok)]
+        if backers:
+            pillars.append({"point": _txt(p["point"], 300), "backers": backers, "n_reports": sum(k.startswith("R") for k in backers), "n_opinions": sum(k.startswith("O") for k in backers)})
+    view = _txt(raw.get("view"), 700)
+    if not (view or pillars):
+        return None
+    return {"view": view, "pillars": pillars, "split": _txt(raw.get("split"), 300)}
+
+
+def _shape_open(raw: dict, ok: set, n: int, side_ok: Optional[set] = None) -> Optional[dict]:
     ans = []
     for a in raw.get("answers") or []:
         i = _num((a or {}).get("issue"), n) if isinstance(a, dict) else None
@@ -504,7 +566,8 @@ def _shape_open(raw: dict, ok: set, n: int) -> Optional[dict]:
             ans.append({"issue": i, "claim": _txt(a["claim"], 300), "core": _txt(a.get("core"), 400), "because": _txt(a.get("because"), 800), "src": _src(a.get("src"), ok)})
     if not ans:
         return None
-    return {"thesis": _txt(raw.get("thesis"), 300), "answers": sorted(ans, key=lambda x: x["issue"]), "weak": [w for w in (_txt(w, 240) for w in (raw.get("weak") or [])[:2]) if w]}
+    return {"camp": _shape_camp(raw.get("camp"), side_ok or set()), "thesis": _txt(raw.get("thesis"), 300), "answers": sorted(ans, key=lambda x: x["issue"]),
+            "weak": [w for w in (_txt(w, 240) for w in (raw.get("weak") or [])[:2]) if w]}
 
 
 def _shape_attack(raw: dict, ok: set, n: int) -> dict:
@@ -533,6 +596,7 @@ def _shape_judge(raw: dict, n: int) -> Optional[dict]:
         if not i or any(y["issue"] == i for y in issues):
             continue
         lean, bc, rc = (str(x.get(k) or "").strip() for k in ("lean", "bull_core", "bear_core"))
+        lean = OLD_LEANS.get(lean, lean)
         issues.append({"issue": i, "bull_core": bc if bc in HOLDS else "흔들림", "bear_core": rc if rc in HOLDS else "흔들림", "clash": _txt(x.get("clash"), 900),
                        "evidence": _txt(x.get("evidence"), 600), "lean": lean if lean in LEANS else "아직 모름", "check": _txt(x.get("check"), 300)})
     if not issues:
@@ -551,11 +615,18 @@ def run(symbol: str) -> dict:
         raise FinanceError("리포트 대결을 이미 붙이는 중입니다")
     try:
         STATE.update(running=True, error=None, symbol=sym, progress="재료 모으는 중")
-        m = material(sym, hs[sym]["name"])
-        if not (m["bull"] or m["bear"] or m["news"]["bull"] or m["news"]["bear"]):
-            raise FinanceError(f"{sym}: 맞세울 리포트도 호재·악재 기사도 없습니다")
-        models, errors = [], []
-        rounds = {"v": 2, "issues": [], "open": {}, "attack": {}, "defend": {}, "judge": None}
+        errors = []
+        # 0) 검증된 의견 모으기 (기사 본문 · 말말말 · 유튜브 자막 → 프로그램이 일곱 가지로 검증) — 막혀도 리포트만으로 대결은 붙인다
+        try:
+            ops = opinions.collect(sym, hs[sym]["name"], _ask, _prefer("judge"), progress=lambda s: STATE.__setitem__("progress", s))
+        except Exception as e:   # noqa: BLE001
+            ops = {"check": {"error": f"{type(e).__name__}: {str(e)[:160]}"}}
+            errors.append(f"의견 모으기: {str(e)[:120]}")
+        m = material(sym, hs[sym]["name"], ops)
+        if not (m["bull"] or m["bear"] or m["news"]["bull"] or m["news"]["bear"] or m["opinions"]["bull"] or m["opinions"]["bear"]):
+            raise FinanceError(f"{sym}: 맞세울 리포트도 의견도 호재·악재 기사도 없습니다")
+        models = list((ops.get("check") or {}).get("models") or [])
+        rounds = {"v": 3, "issues": [], "open": {}, "attack": {}, "defend": {}, "judge": None}
         # ① 쟁점 정하기 (병철이 적은 쟁점이 맨 앞)
         try:
             raw, model = _ask(_frame_prompt(m), _prefer("judge"), f"{sym} 1/5 쟁점 정하기", 3000)
@@ -587,9 +658,9 @@ def run(symbol: str) -> dict:
         for side, s in SIDES.items():
             try:
                 raw, model = _ask(_open_prompt(m, side, issues), _prefer(side), f"{sym} 2/5 여는 주장 — {s['label']}")
-                shaped = _shape_open(raw, ok, n)
+                shaped = _shape_open(raw, ok, n, _side_refs(m, side))
                 if shaped:
-                    rounds["open"][side] = {**shaped, "model": model, "no_reports": not m[side]}
+                    rounds["open"][side] = {**shaped, "model": model, "no_reports": not m[side], "n_opinions": len(m["opinions"][side])}
                     models.append(model)
                 else:
                     errors.append(f"{s['label']} 여는 주장: 쓸 수 있는 답이 아님")
@@ -648,7 +719,8 @@ def run(symbol: str) -> dict:
 
 
 def stale() -> list[str]:
-    """대결을 한 번도 안 붙였거나(리포트가 양쪽에 한 건씩은 있을 때), 마지막 대결 뒤 새 리포트가 들어온 보유 종목."""
+    """대결을 한 번도 안 붙였거나(리포트가 양쪽에 한 건씩은 있을 때), 마지막 대결 뒤 새 리포트가 들어온 보유 종목.
+    (v56: 의견은 붙일 때마다 새로 모으므로 '새 의견'으로는 고르지 않음 — 의견만 바뀐 종목은 화면의 [다시 붙이기]로)"""
     out = []
     for h in news.holdings():
         if h["etf"]:
@@ -704,9 +776,11 @@ def overview() -> dict:
         if h["etf"]:
             continue
         rep = _reports(h["symbol"])
-        last = _q("SELECT id, made_at, rounds, error FROM fin_duels WHERE symbol = ? ORDER BY id DESC LIMIT 1", (h["symbol"],))
+        last = _q("SELECT id, made_at, rounds, error, json_extract(material, '$.counts') AS counts FROM fin_duels WHERE symbol = ? ORDER BY id DESC LIMIT 1", (h["symbol"],))
         j = ((_j(last[0]["rounds"], {}) or {}).get("judge") or {}) if last else {}
+        lc = (_j(last[0]["counts"], {}) or {}) if last else {}
         out.append({"symbol": h["symbol"], "name": h["name"], "bull": len(rep["bull"]), "bear": len(rep["bear"]), "bench": len(rep["bench"]),
+                    "op_bull": lc.get("op_bull"), "op_bear": lc.get("op_bear"),
                     "last": {"id": last[0]["id"], "made_at": last[0]["made_at"], "tally": j.get("tally"), "error": last[0]["error"]} if last else None,
                     "stale": h["symbol"] in st})
     return {"holdings": out, "state": dict(STATE), "note": NOTE, "auto_hour": AUTO_HOUR, "auto_max": AUTO_MAX, "report_days": REPORT_DAYS,
