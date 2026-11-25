@@ -1582,7 +1582,7 @@ def get_guru_review(
 
 
 # ---- ③ 기업 분석 · 포트폴리오 구성 (v57, 병철 2026-11-25) — app/modules/finance/build.py
-BuildStep = Literal["moat", "paradigm", "catalysts", "dividend", "industry"]
+BuildStep = Literal["moat", "paradigm", "catalysts", "dividend", "industry", "stakes", "experts"]
 
 
 @mcp.tool()
@@ -1612,12 +1612,14 @@ def build_facts(ticker: Annotated[str, Field(description="티커 (기업 분석 
 @mcp.tool()
 def save_build_step(
     ticker: Annotated[str, Field(description="티커")],
-    step: Annotated[BuildStep, Field(description="moat 해자 · paradigm 패러다임 시나리오 · catalysts 장기 호재·악재 · dividend 배당·재무구조 · industry 업황·특성")],
+    step: Annotated[BuildStep, Field(description="moat 해자 · paradigm 패러다임 시나리오 · catalysts 장기 호재·악재 · dividend 배당·재무구조 · industry 업황·특성 · stakes 이해관계·지정학 · experts 전문가들의 배수·기대 수익률")],
     summary: Annotated[str, Field(min_length=8, description="한 줄 요약 (판단 아님)")],
     body: Annotated[str, Field(min_length=150, description="본문 마크다운 — 개념 → 근거 → 논리 → 큰 그림. 사라·팔라 금지")],
     data: Annotated[Optional[dict], Field(description="관점마다의 구조: paradigm {scenarios:[{name, prob(합 100), path, means, signposts, "
                                                      "voices:[{who, role, said, did, date, url}]}]} · catalysts {items:[{dir 호재|악재, what, when 1년 안|1~3년|3년 넘게, size 1~3, watch}]} · "
-                                                     "moat {kinds, strength 넓음|좁음|없음|?, trend 넓어짐|그대로|좁아짐|?} · industry {cycle 초입|확장|정점|수축|?, growth}")] = None,
+                                                     "moat {kinds, strength 넓음|좁음|없음|?, trend 넓어짐|그대로|좁아짐|?} · industry {cycle 초입|확장|정점|수축|?, growth} · "
+                                                     "stakes {actors:[{who, kind, interest, leverage 1~3, dir 유리|불리|양면}], geo:[{risk, region, prob 낮음|중간|높음, impact 1~3, watch}]} · "
+                                                     "experts {views:[{who, house, date, method, multiple, target, implied_return, horizon, stance 긍정|중립|부정, url}], consensus:{low, median, high, n, as_of}}")] = None,
     sources: Annotated[Optional[list[DossierSource]], Field(description="쓴 자료")] = None,
 ) -> dict:
     """1단계 관점 하나를 저장(다시 쓰면 바뀜). 배당·재무 칸은 쓸 때의 숫자 스냅숏이 함께 남는다. 화면 ③ 기업 분석에 바로 보임."""
@@ -1671,6 +1673,35 @@ def set_build_premise_status(
 ) -> dict:
     """글로 된 전제의 상태를 적는다 (실적·뉴스·발언으로 확인한 뒤). 약화·깨짐이면 화면 맨 위 신호에 뜬다. 비중은 병철이 정한다."""
     return _fin(fin_build.set_status, premise_id, status, why, authors.current())
+
+
+@mcp.tool()
+def build_today() -> dict:
+    """한 기업 4일 분석(평일 4일, 하루를 시간 블록으로)에서 오늘 할 블록. 진행 중인 일정이 없으면 '분석 중' 종목 가운데
+    가장 오래된 것으로 새 일정을 연다. how·rules 를 따라 블록을 시간 순서대로 하고, 블록마다 build_block_done 으로 남긴다."""
+    return _fin(fin_build.today_work)
+
+
+@mcp.tool()
+def build_block_done(
+    ticker: Annotated[str, Field(description="티커")],
+    day: Annotated[int, Field(description="1~4일차")],
+    block: Annotated[int, Field(description="그날 블록 번호 (0부터, build_today 의 block)")],
+    state: Annotated[Literal["진행", "끝", "건너뜀"], Field(description="상태")] = "끝",
+    note: Annotated[Optional[str], Field(description="무엇을 확인했고 무엇이 남았나 한두 문장")] = None,
+) -> dict:
+    """4일 일정의 블록 하나를 끝냄(화면 ③ 기업 분석 '4일 일정'에 바로 보임)."""
+    return _fin(fin_build.set_block, ticker, day, block, state, note, authors.current())
+
+
+@mcp.tool()
+def build_make_plan(
+    ticker: Annotated[str, Field(description="티커 (기업 분석 목록에 있어야 함)")],
+    start: Annotated[Optional[str], Field(description="시작일 YYYY-MM-DD (비우면 오늘, 주말이면 다음 월요일)")] = None,
+    overwrite: Annotated[bool, Field(description="이미 있으면 새로 짬")] = False,
+) -> dict:
+    """한 종목의 4일 분석 일정을 만든다."""
+    return _fin(fin_build.make_plan, ticker, start, overwrite)
 
 
 @mcp.tool()

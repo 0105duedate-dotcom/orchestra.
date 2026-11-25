@@ -807,3 +807,34 @@ def build_signals(drift: bool = True):
 @router.post("/build/check", status_code=202)
 def build_check():
     return build.check_background(force=True)
+
+
+# ---- v57.2 4일 분석 일정
+class PlanIn(BaseModel):
+    start: Optional[str] = None
+    overwrite: bool = False
+
+
+class BlockIn(BaseModel):
+    state: Literal["대기", "진행", "끝", "건너뜀"]
+    note: Optional[str] = Field(default=None, max_length=2000)
+
+
+@router.get("/build/picks/{ticker}/plan")
+def build_plan_get(ticker: str):
+    return {"plan": build.get_plan(build._sym(ticker))}
+
+
+@router.post("/build/picks/{ticker}/plan")
+def build_plan_make(ticker: str, r: PlanIn):
+    return _guard(build.make_plan, ticker, r.start, r.overwrite)
+
+
+@router.put("/build/picks/{ticker}/plan/{day}/{block}")
+def build_plan_block(ticker: str, day: int, block: int, r: BlockIn):
+    return _guard(build.set_block, ticker, day, block, r.state, r.note, "byeong")
+
+
+@router.get("/build/today")
+def build_today_view():
+    return build.today_work(start_next=False)

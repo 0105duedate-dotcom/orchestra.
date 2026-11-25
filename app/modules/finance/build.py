@@ -52,8 +52,20 @@ STEPS = [
     ("industry", "업종의 업황 및 특성",
      "이 업종이 돈을 버는 구조, 지금 사이클의 어디쯤인가(초입·확장·정점·수축), 경쟁 구도, 공급·수요 병목, 규제, 업종 성장률, "
      "이 회사가 업종 안에서 어디에 서 있나. data = {cycle:'초입|확장|정점|수축|?', growth:'업종 성장률 한 줄'}"),
+    # v57.2 (병철 2026-11-25 '각종 이해관계 및 지정학적 리스크부터 기업에 관한 많은 정보를 습득해서 정리해')
+    ("stakes", "이해관계·지정학 리스크",
+     "이 회사의 운명에 손을 대는 이해관계자 지도 — 고객(집중도)·공급사(병목)·경쟁사·제휴사·정부·규제당국·대주주·경영진·노동·지역사회. "
+     "각자 무엇을 원하고(interest), 회사에 얼마나 힘을 쓸 수 있으며(leverage 1~3), 회사에 유리한가 불리한가(dir). "
+     "그리고 지정학 리스크 — 미중 기술 패권·수출통제·관세·대만·중동·유럽 규제·데이터 주권·전력·환율 등, 리스크마다 지역·가능성(낮음|중간|높음)·영향(1~3)·볼 것. "
+     "data = {actors:[{who, kind, interest, leverage, dir:'유리|불리|양면'}], geo:[{risk, region, prob:'낮음|중간|높음', impact, watch}]}"),
+    ("experts", "전문가들이 보는 배수·기대 수익률",
+     "증권사 애널리스트(목표가·평가 방식·적용 배수·근거, 날짜), 유명 투자자(그들이 말한 기대 수익률·배수 기준·실제 매매), "
+     "시장이 지금 가격에 담고 있는 기대(역산), 컨센서스 분포(최저·가운데·최고). 우리 2단계 시나리오와 어디서 같고 다른지. "
+     "data = {views:[{who, house, date, method, multiple, target, implied_return, horizon, stance:'긍정|중립|부정', url}]}"),
 ]
+STEP_GROUP = {"moat": "s1", "paradigm": "s1", "catalysts": "s1", "dividend": "s1", "industry": "s1", "stakes": "s1", "experts": "s2"}
 STEP_KEYS = [k for k, _, _ in STEPS]
+S1_KEYS = [k for k in STEP_KEYS if STEP_GROUP[k] == "s1"]
 STEP_TITLE = {k: t for k, t, _ in STEPS}
 HORIZONS = (3, 6, 9, 12, 24)
 PICK_STAGES = ("분석 중", "매수 결정", "보류", "뺌")
@@ -145,6 +157,14 @@ CREATE TABLE IF NOT EXISTS fin_premise_log (
     at          TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 CREATE INDEX IF NOT EXISTS fin_premise_log_p ON fin_premise_log(premise_id, id);
+CREATE TABLE IF NOT EXISTS fin_pick_plans (       -- v57.2 한 기업 4일 분석 일정 (평일 4일, 하루를 시간 블록으로)
+    ticker      TEXT PRIMARY KEY,
+    start_date  TEXT NOT NULL,
+    days        TEXT NOT NULL,                        -- JSON [{day, date, title, blocks:[{start, end, title, steps, state, note, by, at}]}]
+    state       TEXT NOT NULL DEFAULT '진행',          -- 진행 | 끝
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
 """
 
 
@@ -294,6 +314,8 @@ def list_picks() -> list[dict]:
         e = exp.get(t) or {}
         st = prem.get(t, [])
         out.append({**p, "name": names.get(t, t), "steps_done": [k for k in STEP_KEYS if k in steps.get(t, {})],
+                    "s1_done": sum(1 for k in S1_KEYS if k in steps.get(t, {})), "s1_total": len(S1_KEYS),
+                    "plan": plan_brief(t),
                     "expected": e.get("expected_total"), "excess": e.get("excess"), "months": e.get("months"),
                     "premises": len(st), "weak": sum(1 for s in st if s in ("약화", "깨짐"))})
     out.sort(key=lambda x: (order.get(x["stage"], 9), x.get("horizon") or 99, x["ticker"]))
@@ -308,7 +330,7 @@ def get_pick(ticker: str) -> dict:
     p["steps"] = []
     for k, title, guide in STEPS:
         r = rows.get(k) or {}
-        p["steps"].append({"key": k, "title": title, "guide": guide, "summary": r.get("summary"), "body": r.get("body"),
+        p["steps"].append({"key": k, "title": title, "guide": guide, "group": STEP_GROUP[k], "summary": r.get("summary"), "body": r.get("body"),
                            "data": _j(r.get("data"), {}), "sources": _j(r.get("sources"), []), "facts": _j(r.get("facts"), None),
                            "created_by": r.get("created_by"), "my_note": r.get("my_note"), "updated_at": r.get("updated_at")})
     e = _q("SELECT * FROM fin_pick_expect WHERE ticker = ?", (t,))
@@ -318,6 +340,7 @@ def get_pick(ticker: str) -> dict:
     p["dossier"] = bool(_q("SELECT 1 FROM sqlite_master WHERE name = 'fin_dossiers'")) and bool(
         _q("SELECT 1 FROM fin_dossiers WHERE ticker = ?", (t,)))
     p["draft"] = dict(DRAFT.get(t) or {})
+    p["plan"] = get_plan(t)
     return p
 
 
@@ -425,11 +448,13 @@ def facts(ticker: str) -> dict:
 
 RULES = [
     "숫자는 facts 의 값을 쓰고, 그 밖의 숫자는 출처(문서·날짜·주소)를 sources 에 적는다. 추측으로 채우지 않는다.",
-    "사라·팔라·목표가 같은 판단은 쓰지 않는다. 근거·시나리오·확인할 것만 — 결정은 병철이 화면 버튼으로 한다.",
+    "사라·팔라·Claude 자신의 목표가 같은 판단은 쓰지 않는다(애널리스트·투자자의 목표가·배수는 누가·언제·어떤 방식인지와 함께 옮겨도 됨). 근거·시나리오·확인할 것만 — 결정은 병철이 화면 버튼으로 한다.",
     "패러다임의 voices 는 실제로 확인한 발언·행동만(누가·직함·날짜·출처 주소). 기업가(CEO·창업자)와 유명 투자자(13F·주주 서한·인터뷰)를 함께 보고, "
     "말과 행동이 어긋나면 그 어긋남을 적는다.",
     "쉬운 말로. 전문 용어는 처음 나올 때 한 번 풀어 쓴다. 병철은 낱낱의 개념 → 논리 절차 → 큰 그림 순서의 설명을 좋아한다.",
     "장기 호재·악재는 한두 주짜리 뉴스가 아니라 몇 분기~몇 년 동안 주가에 스며들 일만. facts.news 는 후보일 뿐 — 단기 소음은 버린다.",
+    "정확성과 지금의 유효성이 먼저다(병철 2026-11-25): 모든 숫자·발언은 날짜를 달고, 오래된 것은 그 뒤 바뀌었는지 다시 확인한다. "
+    "원 출처를 찾지 못한 기사는 쓰지 않거나 '확인 못 함'이라고 밝힌다. 13F 는 옵션·스왑을 다 담지 않으니 본인 해명이 있으면 함께 적는다.",
 ]
 
 
@@ -502,6 +527,38 @@ def _shape_data(step: str, d: dict) -> dict:
         return {"kinds": [str(k)[:40] for k in (d.get("kinds") or [])][:8],
                 "strength": d.get("strength") if d.get("strength") in ("넓음", "좁음", "없음", "?") else None,
                 "trend": d.get("trend") if d.get("trend") in ("넓어짐", "그대로", "좁아짐", "?") else None}
+    if step == "stakes":
+        actors = []
+        for a in (d.get("actors") or [])[:30]:
+            if not isinstance(a, dict) or not _clean(a.get("who")):
+                continue
+            try:
+                lev = int(a.get("leverage") or 2)
+            except (TypeError, ValueError):
+                lev = 2
+            actors.append({"who": _clean(a.get("who"), 80), "kind": _clean(a.get("kind"), 30), "interest": _clean(a.get("interest"), 400),
+                           "leverage": max(1, min(lev, 3)), "dir": a.get("dir") if a.get("dir") in ("유리", "불리", "양면") else "양면"})
+        geo = []
+        for g in (d.get("geo") or [])[:20]:
+            if not isinstance(g, dict) or not _clean(g.get("risk")):
+                continue
+            try:
+                imp = int(g.get("impact") or 2)
+            except (TypeError, ValueError):
+                imp = 2
+            geo.append({"risk": _clean(g.get("risk"), 300), "region": _clean(g.get("region"), 40),
+                        "prob": g.get("prob") if g.get("prob") in ("낮음", "중간", "높음") else "중간", "impact": max(1, min(imp, 3)),
+                        "watch": _clean(g.get("watch"), 300)})
+        return {"actors": actors, "geo": geo}
+    if step == "experts":
+        views = []
+        for v in (d.get("views") or [])[:40]:
+            if not isinstance(v, dict) or not _clean(v.get("who")):
+                continue
+            views.append({k: _clean(str(v.get(k)) if v.get(k) is not None else None, 400)
+                          for k in ("who", "house", "date", "method", "multiple", "target", "implied_return", "horizon", "url")}
+                         | {"stance": v.get("stance") if v.get("stance") in ("긍정", "중립", "부정") else None})
+        return {"views": views, "consensus": d.get("consensus") if isinstance(d.get("consensus"), dict) else None}
     if step == "industry":
         return {"cycle": d.get("cycle") if d.get("cycle") in ("초입", "확장", "정점", "수축", "?") else None,
                 "growth": _clean(d.get("growth"), 200)}
@@ -1122,6 +1179,159 @@ def draft_background(ticker: str, force: bool = False) -> dict:
 
 
 def meta() -> dict:
-    return {"steps": [{"key": k, "title": t, "guide": g} for k, t, g in STEPS], "horizons": list(HORIZONS), "stages": list(PICK_STAGES),
+    return {"steps": [{"key": k, "title": t, "guide": g, "group": STEP_GROUP[k]} for k, t, g in STEPS], "horizons": list(HORIZONS), "stages": list(PICK_STAGES),
+            "block_states": list(BLOCK_STATES),
             "decisions": list(DECISIONS), "bases": BASES, "mult_names": MULT_NAME, "premise_kinds": list(PREMISE_KINDS),
             "premise_status": list(PREMISE_STATUS), "metrics": {k: v["ko"] for k, v in METRICS.items()}, "anchor_reads": ANCHOR_READS}
+
+
+# ---------------------------------------------------------------- v57.2 한 기업 4일 분석 일정
+# 병철 2026-11-25 '앞으로 한 기업을 4일 분석한다고 생각하고, 매일 업무 시간을 구획해서 업무를 완료해'.
+# 평일 4일. 하루를 시간 블록으로 나누고, 블록마다 무엇을 하는지(steps = 채울 칸)를 정한다. 예약 작업(평일 아침)이
+# build_today 로 오늘 블록을 받아 차례로 하고 build_block_done 으로 남긴다. 한 기업이 끝나면 다음 '분석 중' 종목이 이어받는다.
+PLAN_TEMPLATE = [
+    {"title": "1일차 · 회사 자체", "blocks": [
+        ("09:00", "10:30", "자료 모으기 — 최근 10-K·10-Q·실적 발표·통화·주주 서한, 오케스트라 기업 보고서·유튜브 요약", []),
+        ("10:30", "12:00", "해자 — 바닥(지키는 힘)과 위층(더 받는 힘), 증거와 약해지는 신호", ["moat"]),
+        ("13:00", "14:30", "배당 및 재무구조 — 프로그램 숫자 읽기, 현금을 쓰는 순서", ["dividend"]),
+        ("14:30", "16:30", "이해관계자 지도 — 고객·공급사·경쟁사·정부·대주주·경영진, 각자의 이익과 힘", ["stakes"]),
+        ("16:30", "17:00", "출처 대조·일지 — 숫자·날짜를 원문과 맞추고 내일 넘길 질문 적기", []),
+    ]},
+    {"title": "2일차 · 세상과 위험", "blocks": [
+        ("09:00", "10:30", "지정학·정책 리스크 모으기 — 수출통제·관세·대만·유럽 규제·데이터 주권·전력·세제", []),
+        ("10:30", "12:30", "이해관계·지정학 칸 완성 — 리스크마다 가능성·영향·볼 것", ["stakes"]),
+        ("13:30", "15:30", "업종의 업황 및 특성 — 사이클 위치, 경쟁 구도, 병목", ["industry"]),
+        ("15:30", "17:00", "패러다임 시나리오 — 기업가·유명 투자자의 말과 행동(13F·서한·인터뷰)", ["paradigm"]),
+        ("17:00", "17:30", "출처 대조·일지", []),
+    ]},
+    {"title": "3일차 · 시간과 남의 눈", "blocks": [
+        ("09:00", "11:00", "장기 호재·악재 — 몇 분기~몇 년 동안 스며들 일만", ["catalysts"]),
+        ("11:00", "13:00", "전문가들의 배수·기대 수익률 — 애널리스트 목표가·평가 방식, 유명 투자자의 기준, 시장이 담은 기대", ["experts"]),
+        ("14:00", "16:00", "유튜브·말말말·검증된 의견을 칸들에 녹이고 엇갈림 정리", []),
+        ("16:00", "17:00", "출처 대조·일지", []),
+    ]},
+    {"title": "4일차 · 숫자와 결정 준비", "blocks": [
+        ("09:00", "11:00", "2단계 기대 수익 — 배수 기준 다섯 가지와 전문가 시각을 맞대 시나리오 계산", ["expect"]),
+        ("11:00", "12:30", "전제 초안 — 무엇이 깨지면 이 종목을 산 이유가 무너지나(숫자 전제 포함)", ["premises"]),
+        ("13:30", "15:30", "전 칸 사실 대조 — 지금도 유효한가(날짜·수정·철회)", []),
+        ("15:30", "16:30", "한눈에 요약·병철에게 물을 것 — 결정은 병철이 화면 버튼으로", []),
+    ]},
+]
+BLOCK_STATES = ("대기", "진행", "끝", "건너뜀")
+
+
+def _workdays(start: date, n: int) -> list[date]:
+    out, d = [], start
+    while len(out) < n:
+        if d.weekday() < 5:
+            out.append(d)
+        d += timedelta(days=1)
+    return out
+
+
+def _kst_today() -> date:
+    return (datetime.utcnow() + timedelta(hours=9)).date()
+
+
+def make_plan(ticker: str, start: Optional[str] = None, overwrite: bool = False) -> dict:
+    """4일(평일) 일정을 만든다. start 를 비우면 오늘(한국 날짜, 주말이면 다음 월요일)."""
+    t = _sym(ticker)
+    _pick(t)
+    if not overwrite and _q("SELECT 1 FROM fin_pick_plans WHERE ticker = ?", (t,)):
+        return get_plan(t)
+    d0 = date.fromisoformat(start) if start else _kst_today()
+    dates = _workdays(d0, len(PLAN_TEMPLATE))
+    days = [{"day": i + 1, "date": dt.isoformat(), "title": tp["title"],
+             "blocks": [{"start": a, "end": b, "title": ti, "steps": st, "state": "대기", "note": None, "by": None, "at": None}
+                        for a, b, ti, st in tp["blocks"]]}
+            for i, (tp, dt) in enumerate(zip(PLAN_TEMPLATE, dates))]
+    c = _conn()
+    try:
+        with c:
+            c.execute("INSERT INTO fin_pick_plans (ticker, start_date, days) VALUES (?,?,?) ON CONFLICT(ticker) DO UPDATE SET "
+                      "start_date=excluded.start_date, days=excluded.days, state='진행', updated_at=datetime('now','localtime')",
+                      (t, dates[0].isoformat(), json.dumps(days, ensure_ascii=False)))
+    finally:
+        c.close()
+    return get_plan(t)
+
+
+def get_plan(ticker: str) -> Optional[dict]:
+    r = _q("SELECT * FROM fin_pick_plans WHERE ticker = ?", (ticker,))
+    if not r:
+        return None
+    p = r[0]
+    p["days"] = _j(p["days"], [])
+    today = _kst_today().isoformat()
+    for d in p["days"]:
+        bs = d["blocks"]
+        d["done"] = sum(1 for b in bs if b["state"] in ("끝", "건너뜀"))
+        d["total"] = len(bs)
+        d["today"] = d["date"] == today
+        d["late"] = d["date"] < today and d["done"] < d["total"]
+    p["done"] = sum(d["done"] for d in p["days"])
+    p["total"] = sum(d["total"] for d in p["days"])
+    nxt = next(((d, b) for d in p["days"] for b in d["blocks"] if b["state"] in ("대기", "진행")), None)
+    p["next"] = {"day": nxt[0]["day"], "date": nxt[0]["date"], **nxt[1]} if nxt else None
+    return p
+
+
+def plan_brief(ticker: str) -> Optional[dict]:
+    p = get_plan(ticker)
+    if not p:
+        return None
+    return {"state": p["state"], "done": p["done"], "total": p["total"],
+            "days": [{"day": d["day"], "date": d["date"], "done": d["done"], "total": d["total"], "today": d["today"], "late": d["late"]} for d in p["days"]]}
+
+
+def set_block(ticker: str, day: int, block: int, state: str, note: Optional[str] = None, by: str = "claude") -> dict:
+    t = _sym(ticker)
+    if state not in BLOCK_STATES:
+        raise FinanceError(f"블록 상태는 {BLOCK_STATES} 중 하나")
+    p = get_plan(t)
+    if not p:
+        raise FinanceError(f"{t} 의 4일 일정이 없습니다 — make_plan 먼저")
+    try:
+        b = p["days"][int(day) - 1]["blocks"][int(block)]
+    except (IndexError, ValueError, TypeError):
+        raise FinanceError("day(1~4)·block(0부터) 번호를 확인해 주세요") from None
+    _no_banned(note)
+    b.update(state=state, note=_clean(note, 2000), by=by, at=_now())
+    days = [{k: v for k, v in d.items() if k not in ("done", "total", "today", "late")} for d in p["days"]]
+    finished = all(x["state"] in ("끝", "건너뜀") for d in days for x in d["blocks"])
+    _x("UPDATE fin_pick_plans SET days = ?, state = ?, updated_at = datetime('now','localtime') WHERE ticker = ?",
+       (json.dumps(days, ensure_ascii=False), "끝" if finished else "진행", t))
+    return get_plan(t)
+
+
+def today_work(start_next: bool = True) -> dict:
+    """예약 작업이 아침에 부르는 것: 진행 중인 일정 가운데 오늘(또는 밀린) 블록. 진행 중인 일정이 없으면
+    '분석 중'인 종목 가운데 일정이 없는 가장 오래된 것으로 새 4일 일정을 연다(start_next)."""
+    today = _kst_today().isoformat()
+    active = [r["ticker"] for r in _q("SELECT ticker FROM fin_pick_plans WHERE state = '진행' ORDER BY start_date, created_at")]
+    opened = None
+    if not active and start_next:
+        cand = _q("SELECT p.ticker FROM fin_picks p LEFT JOIN fin_pick_plans g ON g.ticker = p.ticker "
+                  "WHERE p.stage = '분석 중' AND g.ticker IS NULL ORDER BY p.created_at LIMIT 1")
+        if cand:
+            make_plan(cand[0]["ticker"])
+            opened = cand[0]["ticker"]
+            active = [opened]
+    if not active:
+        return {"today": today, "work": None, "note": "진행 중인 4일 일정도, 일정을 기다리는 '분석 중' 종목도 없습니다"}
+    t = active[0]
+    p = get_plan(t)
+    todo = []
+    for d in p["days"]:
+        if d["date"] > today:
+            continue
+        for i, b in enumerate(d["blocks"]):
+            if b["state"] in ("대기", "진행"):
+                todo.append({"day": d["day"], "date": d["date"], "block": i, **b})
+    names = store.company_names([t])
+    return {"today": today, "ticker": t, "name": names.get(t, t), "opened_today": opened == t, "plan_title": f"{t} 4일 분석",
+            "todo": todo, "done": p["done"], "total": p["total"],
+            "how": ("블록을 시간 순서대로 한다. 칸(steps)이 있는 블록은 build_facts 와 웹·공시·Bigdata.com 으로 확인한 뒤 save_build_step 으로 저장하고, "
+                    "expect 는 save_build_expect, premises 는 add_build_premise. 블록마다 build_block_done(ticker, day, block, '끝', note) — "
+                    "note 에 무엇을 확인했고 무엇이 남았는지 한두 문장. 미래 날짜의 블록은 하지 않는다(오늘 몫만)."),
+            "rules": RULES}
