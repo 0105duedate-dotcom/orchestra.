@@ -408,7 +408,8 @@
       }
       if (view === "paper") document.dispatchEvent(new CustomEvent("finpaper"));   // fin_paper.js (v44) 아침 신문
       if (view === "narrative") document.dispatchEvent(new CustomEvent("finnarrative"));   // fin_narrative.js (v44) 섹터 내러티브
-      if (view === "duel") document.dispatchEvent(new CustomEvent("finduel"));   // fin_duel.js (v47) 리포트 대결
+      if (view === "duel") document.dispatchEvent(new CustomEvent("finduel"));   // fin_duel.js (v47) 리포트 대결 → v57 ⑤ 보고서 대결
+      if (view === "build") document.dispatchEvent(new CustomEvent("finbuild"));   // fin_build.js (v57) ③ 기업 분석 · 포트폴리오 구성
       if (view === "sector") await loadSector();
       if (view === "company") await initCompany();
       if (view === "news") document.dispatchEvent(new CustomEvent("finnews"));   // fin_news.js (v43) 보유 종목 호재·악재
@@ -421,6 +422,8 @@
 
   function setView(v) {
     view = v;
+    const old = document.querySelector(`#f-oldviews button[data-view="${v}"]`);   // v57: 숨긴 화면으로 가면 접힌 칸을 펼쳐 둠
+    if (old) $("f-oldviews").open = true;
     for (const b of document.querySelectorAll("#f-views button[data-view]")) b.setAttribute("aria-selected", b.dataset.view === v);
     for (const s of document.querySelectorAll(".fview")) s.hidden = s.id !== `fv-${v}`;
     refreshView();

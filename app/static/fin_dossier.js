@@ -540,6 +540,7 @@
   }
 
   // v35: 다른 화면(유튜브 장표 카드)에서 그 회사 심층 분석 열기
+  window.finMd = (t) => md(t);   // v57: ③ 기업 분석(fin_build.js)도 같은 마크다운 그리기를 씀
   window.finDossier = { open: (t) => { if (!inited) init(); cur = String(t || "").toUpperCase(); curN = null; window.finUI?.setView("dossier"); } };
 
   document.addEventListener("findossier", () => {

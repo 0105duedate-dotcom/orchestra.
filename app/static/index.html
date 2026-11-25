@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/fin_markets.css">
 <link rel="stylesheet" href="/static/fin_daily.css?v=56a">
+<link rel="stylesheet" href="/static/fin_build.css?v=57a">
 <link rel="stylesheet" href="/static/ref_cardnews.css">
 <link rel="stylesheet" href="/static/chat_claude.css?v=50a">
 </head>
@@ -159,17 +160,17 @@
     </dialog>
   </section>
   <section class="tab" id="tab-finance" hidden>
-    <h2>01 · 금융 분석<small>지수 → 내 포트폴리오 → 산업 → 기업</small></h2>
-    <p class="sub">맨 위 지수 캔들 → 내 계좌와 종목 간 상관 → 섹터 상대강도 → 분기 실적 궤적 → 기업 관계 순서로 좁혀 내려갑니다. 기업 분석은 미국 공시 기업 한정 (FRED · 토스증권 · SEC 공개 자료).</p>
+    <h2>01 · 금융<small>아침 신문 → 히트맵 → 기업 분석 · 포트폴리오 구성 → 기업 보고서 → 보고서 대결</small></h2>
+    <p class="sub">매일 아침 신문으로 흐름을 읽고, 내 계좌를 히트맵으로 본 뒤, 종목을 다섯 관점으로 골라 기대 수익을 세우고, 기간별 상관과 전제로 포트폴리오를 짭니다. 보고서와 대결은 고른 종목을 깊게 파는 곳입니다.</p>
 
     <div class="ixbar" id="f-indices" aria-label="미국 주요 지수 종가"></div>
     <p class="tiny" id="f-indices-info" style="margin:-4px 0 12px"></p>
-    <div class="panel" data-fold="markets">
+    <div class="panel fin-old" data-fold="markets">
       <div class="row"><b class="ptitle">시장 지표</b><span class="seg pseg" id="mk-groups" role="group" aria-label="묶음"></span><span class="tiny" id="mk-info"></span></div>
       <div class="mkbar" id="mk-tiles"></div>
       <p class="tiny" id="mk-note" style="margin:4px 0 0"></p>
     </div>
-    <div class="panel" data-fold="ix-candle">
+    <div class="panel fin-old" data-fold="ix-candle">
       <div class="row" id="f-candle-head"></div>
       <div id="f-candle"></div>
     </div>
@@ -185,30 +186,31 @@
 
     <div class="rlayout">
     <nav class="rside" id="f-views" role="tablist" aria-orientation="vertical" aria-label="금융 화면">
-      <!-- 번호는 위에서 아래로 차례대로 (v44, 병철 2026-11-11). 화면을 더하거나 옮기면 번호도 함께 고친다 — docs/modules/finance.md '화면 번호' -->
-      <span class="rside-g">오늘</span>
+      <!-- v57 (병철 2026-11-25 '금융 탭 새로 구축하자 — 그동안의 기능들은 남겨두고, 보이는 것 부분만 가리자'): 메뉴 다섯 개.
+           옛 화면(호재·악재 · 섹터 상대강도 · 섹터 내러티브 · 거시경제 · 분기 실적 · 판단 사슬 · 유튜브)은 지우지 않고 맨 아래 '숨긴 화면'에 접어 둠.
+           화면을 더하거나 옮기면 번호도 함께 고친다 — docs/modules/finance.md '화면 번호' -->
       <button type="button" data-view="paper" aria-selected="false">① 아침 신문</button>
-      <span class="rside-g">내 돈</span>
-      <button type="button" data-view="portfolio" aria-selected="true">② 내 포트폴리오 · 바구니</button>
-      <button type="button" data-view="news" aria-selected="false">③ 보유 종목 호재 · 악재</button>
-      <span class="rside-g">시장 · 산업</span>
-      <button type="button" data-view="sector" aria-selected="false">④ 섹터 상대강도</button>
-      <button type="button" data-view="narrative" aria-selected="false">⑤ 섹터 내러티브</button>
-      <button type="button" data-view="macro" aria-selected="false">⑥ 거시경제 · 주간 정리 · 장표</button>
-      <span class="rside-g">기업</span>
-      <button type="button" data-view="company" aria-selected="false">⑦ 분기 실적 궤적</button>
-      <button type="button" data-view="dossier" aria-selected="false">⑧ 기업 심층 분석</button>
-      <button type="button" data-view="duel" aria-selected="false">⑨ 리포트 대결</button>
-      <span class="rside-g">기록</span>
-      <button type="button" data-view="judgment" aria-selected="false">⑩ 판단 사슬</button>
-      <span class="rside-g">자료</span>
-      <button type="button" data-view="youtube" aria-selected="false">⑪ 유튜브 요약</button>
+      <button type="button" data-view="portfolio" aria-selected="true">② 포트폴리오 히트맵</button>
+      <button type="button" data-view="build" aria-selected="false">③ 기업 분석 · 포트폴리오 구성</button>
+      <button type="button" data-view="dossier" aria-selected="false">④ 기업 보고서</button>
+      <button type="button" data-view="duel" aria-selected="false">⑤ 보고서 대결</button>
+      <details class="rside-old" id="f-oldviews">
+        <summary class="rside-g">숨긴 화면 (예전 메뉴)</summary>
+        <button type="button" data-view="news" aria-selected="false">보유 종목 호재 · 악재</button>
+        <button type="button" data-view="sector" aria-selected="false">섹터 상대강도</button>
+        <button type="button" data-view="narrative" aria-selected="false">섹터 내러티브</button>
+        <button type="button" data-view="macro" aria-selected="false">거시경제 · 주간 정리 · 장표</button>
+        <button type="button" data-view="company" aria-selected="false">분기 실적 궤적</button>
+        <button type="button" data-view="judgment" aria-selected="false">판단 사슬</button>
+        <button type="button" data-view="youtube" aria-selected="false">유튜브 요약</button>
+      </details>
     </nav>
     <div class="rmain">
 
     <div id="fv-paper" class="fview" hidden></div>
     <div id="fv-narrative" class="fview" hidden></div>
     <div id="fv-duel" class="fview" hidden></div>
+    <div id="fv-build" class="fview" hidden></div>
 
     <div id="fv-portfolio" class="fview">
       <div class="panel" data-fold="pf-account">
@@ -266,7 +268,7 @@
         <div id="pf-candle"></div>
       </div>
 
-      <div class="panel" data-fold="corr-lab">
+      <div class="panel fin-old" data-fold="corr-lab">
         <div class="row">
           <b class="ptitle">바구니 실험실 — 상관계수 · 비중 · S&amp;P 500 대비</b>
           <span class="tiny">계좌 총액을 적고, 왼쪽 목록에서 종목을 <b>바구니로 끌어 놓은 뒤</b> 주식 수를 올리고 내리면 금액·비율과 가격 그래프가 바로 바뀝니다. 기준 지수는 S&amp;P 500 그대로.</span>
@@ -840,8 +842,8 @@
 <script src="/static/fin_macro.js"></script>
 <script src="/static/yt_charts.js"></script>
 <script src="/static/youtube.js?v=47a"></script>
-<script src="/static/finance.js?v=47a"></script>
-<script src="/static/fin_dossier.js"></script>
+<script src="/static/finance.js?v=57a"></script>
+<script src="/static/fin_dossier.js?v=57a"></script>
 <script src="/static/fin_portfolio.js"></script>
 <script src="/static/fin_corrdaily.js"></script>
 <script src="/static/fin_perf.js"></script>
@@ -850,6 +852,7 @@
 <script src="/static/fin_narrative.js?v=48a"></script>
 <script src="/static/fin_duel.js?v=56a"></script>
 <script src="/static/fin_paper.js?v=55a"></script>
+<script src="/static/fin_build.js?v=57a"></script>
 <script src="/static/chat.js?v=51b"></script>
 </body>
 </html>

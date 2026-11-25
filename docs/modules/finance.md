@@ -520,3 +520,42 @@
   아침 길 비우기 중에는 여전히 쉼(위폴 요약에 Gemini 몫을 몰아줌) — 위폴 요약이 끝나면 풀리고 그날 위폴 장표부터 읽음.
 - 골드만삭스 유튜브(@GoldmanSachs, 채널 #10, 금융, 60분 넘는 영상 건너뜀) 구독 · 우선 채널 4순위(youtube/store.PRIORITY_DEFAULT: 위폴 → 김단테 → 모건스탠리 → 골드만삭스).
 - 화면 주소 fin_daily.css?v=55a · fin_paper.js?v=55a. 헤드리스 크롬으로 11-18 호(실제 DB 사본)를 그려 확인.
+
+## v57 금융 탭 새로 짬 — ③ 기업 분석 · 포트폴리오 구성 (2026-11-25)
+병철 요청: '금융 탭 새로 구축하자. 그동안의 기능들은 남겨두고, 보이는 것 부분만 가리자 — 1. 아침신문 2. 포트폴리오 히트맵 3. 기업 분석 및 포트폴리오 구성
+4. 기업 보고서(지금의 기업 심층 분석) 5. 보고서 대결'. 3번 = 기업 분석(1단계 종목 선택: 해자 · 패러다임(여러 시나리오, 기업가·유명 투자자의 언행) · 장기 호재·악재 ·
+배당 및 재무구조 · 업황 및 특성 / 2단계 합리적 기대 수익: 배수 · 기간 및 수익률 — 지수와 비교) + 포트폴리오 구성(1단계 3·6·9·12·24개월 매수 결정 종목 상관 /
+2단계 전제 — 투자 근거 약화·상관 약화 시 비중 조절 신호).
+- 화면 번호(새): ① 아침 신문(paper) ② 포트폴리오 히트맵(portfolio) ③ 기업 분석 · 포트폴리오 구성(build) ④ 기업 보고서(dossier) ⑤ 보고서 대결(duel).
+  옛 ③ 호재·악재 ④ 섹터 상대강도 ⑤ 섹터 내러티브 ⑥ 거시경제 ⑦ 분기 실적 ⑩ 판단 사슬 ⑪ 유튜브 요약 = index.html #f-oldviews '숨긴 화면 (예전 메뉴)'에 접어 둠(번호 없음, 누르면 그대로 열림).
+  화면에서만 가린 칸(class fin-old, fin_build.css): 시장 지표(markets) · 지수 캔들(ix-candle) · ② 안의 바구니 실험실(corr-lab — 상관은 ③ 포트폴리오 구성으로). 기능·API·MCP·정기 작업은 모두 그대로.
+  처음 열리는 화면은 그대로 ②. 맨 위 지수 띠 · 자료 칸은 남김. 옛 문서·코드 주석의 ①~⑪ 번호는 v44 번호(위 표로 읽음).
+- 서버 build.py (표 fin_picks · fin_pick_steps · fin_pick_expect · fin_premises · fin_premise_log — 모듈이 CREATE IF NOT EXISTS, 기존 표는 건드리지 않음):
+  - 종목 stage: 분석 중 | 매수 결정 | 보류 | 뺌. decide() 는 화면 버튼에서만(MCP 없음) — 근거 5자 이상, 매수 결정은 기간 3·6·9·12·24개월 필수, 계획 비중(선택),
+    기억 저장소 who=byeong kind=결정 stage=finance, 매수 결정 때 종가를 decided_price 로(초과 수익 전제의 출발점).
+  - 1단계 STEPS 다섯 칸: summary(8자+) · body(150자+, 마크다운) · data(관점마다 모양 — paradigm {scenarios[name, prob 합 100으로 맞춤, path, means, signposts, voices[who, role, said, did, date, url]]} ·
+    catalysts {items[dir 호재|악재, what, when, size 1~3, watch]} · moat {kinds, strength, trend} · industry {cycle, growth}) · sources. 사라·팔라 말(BANNED)은 거절.
+    dividend 칸의 숫자 dividend_facts(): 배당 수익률 · 배당 성향(순이익·FCF) · 주주 환원 수익률 · 환원÷FCF · 순현금 · 순부채/EBITDA · 주식 수 변화 · ROIC 근사 (gurus.scorecard + dossier.financials).
+    facts(): 배당·재무 + 심층 분석 칸 발췌 + 최근 6개월 호재·악재(fin_news) + 검증된 사람의 말(가장 최근 fin_duels 의 opinions) + rules.
+    my_note = 병철 메모(칸마다). 화면에서 본문을 직접 쓰면 created_by byeong.
+  - '있는 자료로 빈 관점 초안' draft(): textllm.text_llm(task='finance.build', prefer claude — conductor.TASKS 에 한 줄) · 웹 없음 · 패러다임 voices 는 O 번호로만 골라
+    프로그램이 검증된 말 원문으로 채움(지어낸 발언이 들어갈 길을 막음). 깊은 분석은 채팅에서 MCP(build_facts → save_build_step).
+  - 2단계 compute_expect(): 그때 주가 = 기준 값(eps_next_fy · eps_ttm · fcf_per_share · sales_per_share) × (1+연 성장)^(개월/12) × 그때 배수.
+    기간 수익 = 그때/지금 − 1 + 배당 수익률 × 기간, 확률 가중 기대, 지수 = (1+지수 연 기대)^(개월/12) − 1, 초과 = 기대 − 지수, 성장 몫·배수 몫을 나눠 보여 줌,
+    역산(hurdle_growth: 배수를 지금대로 두면 지수만큼 벌려면 연 몇 % 성장이 필요한가).
+    anchors(): ① 지금 배수 ② 자기 과거 PER·PSR 범위 ③ 동종 회사(심층 분석 peers, 버튼으로) ④ PEG 1(다음 FY EPS 성장 5~60% 일 때) ⑤ 역산. ANCHOR_READS = 화면의 개념 설명.
+    index_reference(months): SPY 일봉으로 같은 길이 보유 수익률 분포(25%·가운데·75%·최악·최고·장기 연평균) — 지수 연 기대 수익률을 정할 참고값.
+    화면 시작값: 과거 배수 범위(선행 PER 이면 지금 선행/후행 비율로 환산) 바닥·가운데·천장 × 컨센서스 EPS 성장(음수면 매출 성장). 패러다임 시나리오가 있으면 그 이름·확률로.
+  - 포트폴리오 1단계 build_corr(): 매수 결정 종목(+선택: 보유 종목)을 기간 순으로 portfolio.correlation → 기간 묶음 평균 상관 · 0.7 넘는 짝(같은 기간 묶음 표시).
+  - 2단계 전제 fin_premises: kind 투자 근거 | 상관, ticker NULL = 포트폴리오 전체. 숫자 전제 METRICS: rev_growth · op_margin · fcf_margin · fwd_pe · pe · div_yield · net_debt_ebitda ·
+    excess_since(결정한 날부터 SPY 대비 %p) · drawdown · corr_pair(arg 상대 종목, 3개월) · group_corr(arg 개월, 3개월 평균 상관). op >= | <= + threshold.
+    판정 _judge: 어기면 깨짐, 기준에 10%(WARN_BAND) 안쪽이면 약화, 아니면 유지. 화면을 열 때 6시간 지났으면 뒤에서 다시 잼(check_background), 버튼으로도.
+    글로 된 전제는 set_status(Claude MCP 또는 화면) — why 필수, fin_premise_log 에 이력.
+    signals(): 약화·깨짐 전제 → '비중 조절 검토 신호'(강 = 깨짐, 약 = 약화) + 자동 신호 corr_drift(매수 결정 종목 평균 상관이 1년보다 최근 3개월에 +0.15 이상).
+- API /api/finance/build/*: meta · picks(GET·POST) · picks/{t}(GET·DELETE) · decide · facts · steps/{step}(PUT) · steps/{step}/note · draft · anchors(?peers) · expect/preview · expect(PUT)
+  · index-ref · corr · premises(POST) · premises/{id}/status · premises/{id}/check · premises/{id}(DELETE) · signals · check.
+- MCP: build_plan · add_build_pick(늘 '분석 중') · build_facts · save_build_step · save_build_expect · add_build_premise · set_build_premise_status · build_signals. 결정 도구는 없음.
+- 화면 fin_build.js · fin_build.css(?v=57a): 위 띠 [기업 분석 | 포트폴리오 구성] + 신호 개수. 기업 분석 = 왼쪽 종목 목록(관점 점 다섯 · 기대 수익(지수 대비) · ⚠ 약화 수) /
+  오른쪽 결정 칸 → 1단계 다섯 칸(패러다임 시나리오 카드·확률 막대·발언, 호재|악재 두 단, 해자·업황 딱지, 배당·재무 표) → 2단계(개념 설명 → 배수 기준 표 → 입력 → 결과표·막대) → 이 종목의 전제.
+  fin_dossier.js 가 window.finMd(마크다운 그리기)를 내줌. window.finBuild.open(t).
+- 점검(2026-11-25, DB 사본): 종목 6개 결정·상관(기간 묶음)·숫자 전제 6종 판정·신호·초안 프롬프트 모양, 헤드리스 크롬으로 ③ 두 화면을 그려 확인. 구독 Claude 초안(draft)은 첫 실제 실행에서 처음.

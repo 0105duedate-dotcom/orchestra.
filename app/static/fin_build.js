@@ -1,0 +1,656 @@
+// 금융 탭 ③ 기업 분석 · 포트폴리오 구성 (v57, 병철 2026-11-25 '금융 탭 새로 구축하자').
+// 서버 app/modules/finance/build.py · API /api/finance/build/*.
+//   기업 분석   1단계 종목 선택(해자 · 패러다임 시나리오 · 장기 호재·악재 · 배당·재무구조 · 업황) → 2단계 합리적 기대 수익(배수 × 이익 × 기간, 지수와 비교)
+//   포트폴리오 구성 1단계 기간(3·6·9·12·24개월)별 상관 → 2단계 전제와 비중 조절 검토 신호
+// 결정(매수 결정·보류·뺌)은 이 화면의 버튼에서만 — 근거 필수, 기억 저장소에 병철의 '결정'으로 남는다.
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
+  const md = (t) => window.finMd ? window.finMd(t) : String(t || "").split(/\n+/).map(x => `<p>${esc(x)}</p>`).join("");
+  const num = (v, d = 1) => v == null || v === "" ? "–" : Number(v).toLocaleString(undefined, { maximumFractionDigits: d });
+  const sgn = (v, u = "%") => v == null ? "–" : `${v > 0 ? "+" : ""}${Number(v).toFixed(1)}${u}`;
+  const B = (v) => v == null ? "–" : `$${(v / 1e9).toLocaleString(undefined, { maximumFractionDigits: Math.abs(v) >= 1e10 ? 1 : 2 })}B`;
+  const cls = (v) => v == null ? "" : v > 0 ? "up" : v < 0 ? "down" : "";
+
+  let inited = false, meta = null, tab = "pick", list = [], cur = null, det = null, facts = null, anc = null, idxRef = null, poll = null, prevTimer = null;
+
+  async function api(path, opts = {}) {
+    const r = await fetch(`/api/finance${path}`, {
+      method: opts.method || "GET", headers: opts.body ? { "Content-Type": "application/json" } : {},
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+    if (r.status === 204) return null;
+    const b = await r.json().catch(() => null);
+    if (!r.ok) {
+      const d = b?.detail;
+      throw new Error(typeof d === "string" ? d : Array.isArray(d) ? d.map(x => `${x.loc?.at(-1)}: ${x.msg}`).join(" · ") : `오류 ${r.status}`);
+    }
+    return b;
+  }
+
+  // ---------------------------------------------------------------- 뼈대
+  function shell() {
+    $("fv-build").innerHTML = `
+      <div class="panel bd-top">
+        <div class="row">
+          <span class="seg pseg" id="bd-tabs" role="group" aria-label="기업 분석 또는 포트폴리오 구성">
+            <button type="button" data-t="pick" aria-pressed="true">기업 분석</button><button type="button" data-t="pf" aria-pressed="false">포트폴리오 구성</button>
+          </span>
+          <span id="bd-sig" class="tiny" style="margin-left:auto"></span>
+        </div>
+      </div>
+      <div id="bd-pick"></div>
+      <div id="bd-pf" hidden></div>`;
+    $("bd-tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-t]"); if (b) setTab(b.dataset.t); });
+    $("bd-sig").addEventListener("click", (e) => { if (e.target.closest("[data-gosig]")) setTab("pf"); });
+  }
+
+  function setTab(t) {
+    tab = t;
+    for (const b of $("bd-tabs").querySelectorAll("[data-t]")) b.setAttribute("aria-pressed", b.dataset.t === t);
+    $("bd-pick").hidden = t !== "pick";
+    $("bd-pf").hidden = t !== "pf";
+    if (t === "pick") renderPick(); else renderPf();
+  }
+
+  async function loadSignals() {
+    try {
+      const s = await api("/build/signals?drift=false");
+      const strong = s.signals.filter(x => x.level === "강").length, weak = s.signals.length - strong;
+      $("bd-sig").innerHTML = s.signals.length
+        ? `<button type="button" class="mini bd-sigbtn" data-gosig>비중 조절 검토 신호 <b class="bd-st 깨짐">강 ${strong}</b> <b class="bd-st 약화">약 ${weak}</b></button>`
+        : `<span class="tiny">비중 조절 검토 신호 없음${s.check?.at ? ` · 숫자 전제 확인 ${esc(s.check.at.slice(5, 16))}` : ""}</span>`;
+      return s;
+    } catch (e) { $("bd-sig").textContent = e.message; }
+  }
+
+  // ---------------------------------------------------------------- 기업 분석: 목록
+  async function renderPick() {
+    const box = $("bd-pick");
+    if (!box.dataset.ready) {
+      box.innerHTML = `
+        <div class="bd-layout">
+          <div class="panel bd-listpanel">
+            <div class="row"><b class="ptitle">고르는 중인 종목</b></div>
+            <form class="row bd-add" id="bd-addform">
+              <input id="bd-addt" placeholder="티커 (예 NVDA)" maxlength="12" style="width:110px" required>
+              <input id="bd-addn" placeholder="왜 관심이 생겼나 (선택)" maxlength="400" style="flex:1;min-width:120px">
+              <button type="submit" class="send">더하기</button>
+            </form>
+            <div id="bd-adderr" class="error"></div>
+            <div id="bd-list"></div>
+            <p class="tiny" style="margin-top:10px">점 다섯 개 = 1단계 다섯 관점(해자 · 패러다임 · 호재·악재 · 배당·재무 · 업황) 중 채운 것. 오른쪽 숫자 = 2단계 기대 수익(지수 대비).</p>
+          </div>
+          <div id="bd-detail" class="bd-detail"><div class="panel empty"><b>왼쪽에서 종목을 고르세요.</b>종목을 더하면 다섯 관점으로 분석하고, 기대 수익을 세운 뒤, [결정]으로 매수 기간(3·6·9·12·24개월)을 정합니다.</div></div>
+        </div>`;
+      box.dataset.ready = "1";
+      $("bd-addform").addEventListener("submit", addPick);
+      $("bd-list").addEventListener("click", (e) => { const b = e.target.closest("[data-pick]"); if (b) openPick(b.dataset.pick); });
+    }
+    await loadList();
+    if (cur) openPick(cur, true);
+  }
+
+  async function loadList() {
+    try { list = (await api("/build/picks")).picks; } catch (e) { $("bd-list").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    const keys = meta.steps.map(s => s.key);
+    $("bd-list").innerHTML = list.length ? list.map(p => `
+      <button type="button" class="bd-item${p.ticker === cur ? " on" : ""}" data-pick="${esc(p.ticker)}">
+        <span class="bd-it1"><b>${esc(p.ticker)}</b> <span class="tiny">${esc(p.name)}</span></span>
+        <span class="bd-it2">
+          <span class="badge bd-stage s${esc(p.stage.replace(" ", ""))}">${esc(p.stage)}${p.stage === "매수 결정" && p.horizon ? ` · ${p.horizon}개월` : ""}</span>
+          <span class="bd-dots">${keys.map(k => `<i class="${p.steps_done.includes(k) ? "on" : ""}"></i>`).join("")}</span>
+          ${p.expected != null ? `<span class="tiny ${cls(p.excess)}" title="기대 수익 (지수 대비)">${sgn(p.expected)} <small>(${sgn(p.excess, "%p")})</small></span>` : ""}
+          ${p.weak ? `<span class="bd-st 약화" title="약화·깨짐 전제">⚠${p.weak}</span>` : ""}
+        </span>
+      </button>`).join("") : `<p class="tiny">아직 없습니다. 위에 티커를 적어 더하세요.</p>`;
+  }
+
+  async function addPick(e) {
+    e.preventDefault();
+    $("bd-adderr").textContent = "";
+    try {
+      const p = await api("/build/picks", { method: "POST", body: { ticker: $("bd-addt").value.trim(), note: $("bd-addn").value.trim() || null } });
+      $("bd-addt").value = ""; $("bd-addn").value = "";
+      cur = p.ticker;
+      await loadList();
+      openPick(p.ticker);
+    } catch (er) { $("bd-adderr").textContent = er.message; }
+  }
+
+  // ---------------------------------------------------------------- 기업 분석: 한 종목
+  async function openPick(t, keep = false) {
+    cur = t;
+    for (const b of document.querySelectorAll("#bd-list .bd-item")) b.classList.toggle("on", b.dataset.pick === t);
+    if (!keep) $("bd-detail").innerHTML = `<div class="panel"><p class="tiny">불러오는 중…</p></div>`;
+    try {
+      [det, facts] = await Promise.all([api(`/build/picks/${encodeURIComponent(t)}`), api(`/build/picks/${encodeURIComponent(t)}/facts`).catch(() => null)]);
+    } catch (e) { $("bd-detail").innerHTML = `<div class="panel"><p class="error">${esc(e.message)}</p></div>`; return; }
+    drawDetail();
+    loadAnchors(false);
+    clearTimeout(poll);
+    if (det.draft?.running) poll = setTimeout(() => cur === t && openPick(t, true), 5000);
+  }
+
+  function drawDetail() {
+    const p = det, f = facts || {};
+    const dv = f.dividend || {};
+    $("bd-detail").innerHTML = `
+      <div class="panel bd-head">
+        <div class="row">
+          <b class="ptitle bd-name">${esc(p.ticker)} · ${esc(p.name)}</b>
+          <span class="badge bd-stage s${esc(p.stage.replace(" ", ""))}">${esc(p.stage)}${p.stage === "매수 결정" && p.horizon ? ` · ${p.horizon}개월` : ""}${p.weight ? ` · 계획 비중 ${num(p.weight)}%` : ""}</span>
+          ${f.sector ? `<span class="tiny">${esc(f.sector)}${f.sub_industry ? ` · ${esc(f.sub_industry)}` : ""}</span>` : ""}
+          ${dv.price ? `<span class="tiny">종가 ${num(dv.price, 2)} (${esc((dv.price_date || "").slice(5))})</span>` : ""}
+          <span class="row" style="margin-left:auto;gap:6px">
+            <button type="button" class="mini" id="bd-todz" title="④ 기업 보고서(심층 분석)로">④ 보고서${p.dossier ? "" : " (없음)"}</button>
+            <button type="button" class="mini" id="bd-toduel" title="⑤ 보고서 대결로">⑤ 대결</button>
+            <button type="button" class="mini" id="bd-del" title="목록에서 지움 (전제도 거둠)">목록에서 지우기</button>
+          </span>
+        </div>
+        ${p.note ? `<p class="tiny" style="margin:6px 0 0">관심 이유 — ${esc(p.note)}</p>` : ""}
+        <details class="bd-decide" id="bd-decide"${p.stage === "분석 중" ? "" : ""}>
+          <summary><b>결정</b> <span class="tiny">매수 결정 · 보류 · 뺌 — 근거와 함께 남고, 매수 결정한 종목만 '포트폴리오 구성'으로 갑니다</span></summary>
+          <form class="bd-decform" id="bd-decform">
+            <div class="row">
+              <span class="seg pseg" id="bd-dec" role="group">${meta.decisions.map(d => `<button type="button" data-d="${esc(d)}" aria-pressed="${d === (p.stage === "분석 중" ? "매수 결정" : p.stage)}">${esc(d)}</button>`).join("")}</span>
+              <label class="field" id="bd-hzbox">기간 <select id="bd-hz">${meta.horizons.map(h => `<option value="${h}"${h === (p.horizon || 12) ? " selected" : ""}>${h}개월</option>`).join("")}</select></label>
+              <label class="field">계획 비중 <input type="number" id="bd-w" min="0.1" max="100" step="0.1" style="width:70px" value="${p.weight ?? ""}">%</label>
+            </div>
+            <textarea id="bd-basis" placeholder="근거 — 무엇을 보고 이렇게 정했나 (다섯 관점·기대 수익·전제 중 무엇이 결정적이었나)" required></textarea>
+            <div class="row"><button type="submit" class="send">결정 남기기</button><span id="bd-decerr" class="error"></span></div>
+          </form>
+        </details>
+      </div>
+
+      <div class="panel">
+        <div class="row"><b class="ptitle">1단계 · 종목 선택 — 다섯 관점</b>
+          <span class="row" style="margin-left:auto;gap:6px">
+            <button type="button" class="mini" id="bd-draft" title="④ 기업 보고서 · 검증된 발언 · 뉴스 · 숫자만으로 빈 관점의 초안을 씁니다 (웹 검색 없음)">${p.draft?.running ? "초안 쓰는 중…" : "있는 자료로 빈 관점 초안"}</button>
+          </span>
+        </div>
+        <p class="tiny">깊은 분석은 채팅에서 <b>“${esc(p.ticker)} 기업 분석 1단계 해줘”</b> — Claude 가 공시·실적 통화·기업가와 유명 투자자의 발언과 행동(13F·주주 서한·인터뷰)을 찾아 다섯 관점을 씁니다.
+          ${p.draft?.error ? `<span class="error">초안 실패: ${esc(p.draft.error)}</span>` : ""}${p.draft?.saved?.length ? ` · 초안 ${p.draft.saved.length}칸 (${esc(p.draft.model || "")})` : ""}${p.draft?.errors?.length ? ` <span class="error">${esc(p.draft.errors.join(" / "))}</span>` : ""}</p>
+        <div id="bd-steps">${p.steps.map(stepCard).join("")}</div>
+      </div>
+
+      <div class="panel" id="bd-exp">${expectShell()}</div>
+
+      <div class="panel">
+        <div class="row"><b class="ptitle">이 종목의 전제</b><span class="tiny">포트폴리오 구성 2단계에서 더하고 관리 — 약해지면 비중 조절 검토 신호</span>
+          <button type="button" class="mini" id="bd-gopf" style="margin-left:auto">전제 더하기 →</button></div>
+        ${p.premises.length ? `<div class="bd-prems">${p.premises.map(premRow).join("")}</div>` : `<p class="tiny">아직 없습니다. 이 종목을 사는 이유가 무엇이 깨지면 무너지는지, 한 문장씩 적어 두면 확인합니다.</p>`}
+      </div>`;
+    $("bd-todz").onclick = () => window.finDossier?.open(p.ticker);
+    $("bd-toduel").onclick = () => window.finUI?.setView("duel");
+    $("bd-gopf").onclick = () => { setTab("pf"); setTimeout(() => { const s = $("pm-target"); if (s) s.value = p.ticker; }, 400); };
+    $("bd-del").onclick = async () => {
+      if (!confirm(`${p.ticker} 를 기업 분석 목록에서 지울까요? (관점·기대 수익이 지워지고 전제는 거둡니다)`)) return;
+      await api(`/build/picks/${encodeURIComponent(p.ticker)}`, { method: "DELETE" });
+      cur = null; det = null; renderPick();
+    };
+    $("bd-draft").onclick = async () => {
+      const force = det.steps.every(s => s.body) && confirm("다섯 관점이 모두 있습니다. 있는 자료로 모두 다시 쓸까요?");
+      if (det.steps.every(s => s.body) && !force) return;
+      try { await api(`/build/picks/${encodeURIComponent(p.ticker)}/draft${force ? "?force=true" : ""}`, { method: "POST" }); } catch (e) { alert(e.message); }
+      openPick(p.ticker, true);
+    };
+    // 결정
+    let dec = p.stage === "분석 중" ? "매수 결정" : p.stage;
+    const hzShow = () => { $("bd-hzbox").hidden = dec !== "매수 결정"; };
+    hzShow();
+    $("bd-dec").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-d]"); if (!b) return;
+      dec = b.dataset.d;
+      for (const x of $("bd-dec").querySelectorAll("[data-d]")) x.setAttribute("aria-pressed", x.dataset.d === dec);
+      hzShow();
+    });
+    $("bd-decform").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("bd-decerr").textContent = "";
+      try {
+        const w = $("bd-w").value;
+        await api(`/build/picks/${encodeURIComponent(p.ticker)}/decide`, { method: "POST",
+          body: { decision: dec, basis: $("bd-basis").value, horizon: dec === "매수 결정" ? Number($("bd-hz").value) : null, weight: w ? Number(w) : null } });
+        await loadList(); openPick(p.ticker);
+      } catch (er) { $("bd-decerr").textContent = er.message; }
+    });
+    // 관점 카드: 메모·직접 쓰기
+    $("bd-steps").addEventListener("click", stepClick);
+    bindExpect();
+  }
+
+  // ---- 1단계 관점 카드
+  function stepCard(s) {
+    const has = !!s.body;
+    const open = has || (s.key === "dividend" && (facts?.dividend?.market_cap || s.facts));   // 배당·재무는 숫자만으로도 펼침
+    return `<details class="bd-step" data-step="${s.key}"${open ? " open" : ""}>
+      <summary><b>${esc(s.title)}</b> ${has ? `<span class="tiny">— ${esc(s.summary || "")}</span>` : `<span class="tiny bd-empty">아직 비어 있음</span>`}</summary>
+      ${s.key === "dividend" ? divTable(s) : ""}
+      ${has ? `${stepData(s)}<div class="md bd-body">${md(s.body)}</div>
+        ${s.sources?.length ? `<p class="tiny">출처 — ${s.sources.map(x => x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)).join(" · ")}</p>` : ""}
+        <p class="tiny">${esc(who(s.created_by))} · ${esc((s.updated_at || "").slice(0, 16))}</p>`
+        : `<p class="tiny bd-guide">${esc(s.guide)}</p>`}
+      <div class="bd-mynote">
+        <textarea data-note="${s.key}" placeholder="내 메모 — 이 관점에서 내가 보는 것, 의심 가는 것">${esc(s.my_note || "")}</textarea>
+        <div class="row"><button type="button" class="mini" data-savenote="${s.key}">메모 저장</button>
+          <button type="button" class="mini" data-edit="${s.key}">${has ? "본문 직접 고치기" : "직접 쓰기"}</button><span class="tiny" data-msg="${s.key}"></span></div>
+        <form class="bd-editf" data-editf="${s.key}" hidden>
+          <input data-es="${s.key}" placeholder="한 줄 요약 (8자 이상)" value="${esc(s.summary || "")}">
+          <textarea data-eb="${s.key}" placeholder="본문 (150자 이상, 마크다운)">${esc(s.body || "")}</textarea>
+          <div class="row"><button type="submit" class="send">저장</button><span class="error" data-ee="${s.key}"></span></div>
+        </form>
+      </div>
+    </details>`;
+  }
+
+  const who = (w) => !w ? "" : w === "byeong" ? "병철" : w === "claude" ? "Claude" : w.startsWith("ai:") ? `초안 ${w.slice(3)}` : w;
+
+  function stepData(s) {
+    const d = s.data || {};
+    if (s.key === "paradigm" && d.scenarios?.length) {
+      return `<div class="bd-scen">${d.scenarios.map(x => `
+        <div class="bd-sc">
+          <div class="row"><b>${esc(x.name)}</b><span class="bd-prob"><i style="width:${Math.min(x.prob, 100)}%"></i></span><b class="tiny">${num(x.prob, 0)}%</b></div>
+          ${x.path ? `<p><span class="tiny">흐름</span> ${esc(x.path)}</p>` : ""}
+          ${x.means ? `<p><span class="tiny">이 회사에</span> ${esc(x.means)}</p>` : ""}
+          ${x.signposts ? `<p><span class="tiny">이 길이라는 신호</span> ${esc(x.signposts)}</p>` : ""}
+          ${x.voices?.length ? `<div class="bd-voices">${x.voices.map(v => `<div class="bd-v"><b>${esc(v.who)}</b> <span class="tiny">${esc(v.role || "")}${v.date ? ` · ${esc(v.date)}` : ""}</span>
+            ${v.said ? `<div>“${esc(v.said)}”</div>` : ""}${v.did ? `<div class="tiny">행동 — ${esc(v.did)}</div>` : ""}${v.url ? `<a class="tiny" href="${esc(v.url)}" target="_blank" rel="noopener">출처 ↗</a>` : ""}</div>`).join("")}</div>` : ""}
+        </div>`).join("")}</div>`;
+    }
+    if (s.key === "catalysts" && d.items?.length) {
+      const col = (dir) => d.items.filter(i => i.dir === dir).map(i => `<li><span class="bd-size">${"●".repeat(i.size || 1)}</span> ${esc(i.what)}
+        ${i.when ? `<span class="tiny">· ${esc(i.when)}</span>` : ""}${i.watch ? `<div class="tiny">볼 것 — ${esc(i.watch)}</div>` : ""}</li>`).join("") || `<li class="tiny">없음</li>`;
+      return `<div class="bd-cat"><div><h5 class="up">호재</h5><ul>${col("호재")}</ul></div><div><h5 class="down">악재</h5><ul>${col("악재")}</ul></div></div>`;
+    }
+    if (s.key === "moat" && (d.strength || d.kinds?.length)) {
+      return `<p class="row bd-chips">${d.strength ? `<span class="badge">해자 ${esc(d.strength)}</span>` : ""}${d.trend ? `<span class="badge">${esc(d.trend)}</span>` : ""}${(d.kinds || []).map(k => `<span class="badge">${esc(k)}</span>`).join("")}</p>`;
+    }
+    if (s.key === "industry" && (d.cycle || d.growth)) {
+      const C = ["초입", "확장", "정점", "수축"];
+      return `<p class="row bd-chips">${d.cycle ? `<span class="bd-cycle">${C.map(c => `<span class="${c === d.cycle ? "on" : ""}">${c}</span>`).join("→")}</span>` : ""}${d.growth ? `<span class="tiny">업종 성장 — ${esc(d.growth)}</span>` : ""}</p>`;
+    }
+    return "";
+  }
+
+  function divTable(s) {
+    const d = (facts && facts.dividend) || s.facts || {};
+    if (d.note) return `<p class="tiny">${esc(d.note)}</p>`;
+    if (!d.market_cap) return "";
+    const R = d.reads || {};
+    const row = (k, label, v) => `<tr><td>${esc(label)}</td><td class="num">${v}</td><td class="tiny">${esc(R[k] || "")}</td></tr>`;
+    return `<div class="tscroll"><table class="ftable bd-divt" data-nofold><tbody>
+      ${row("div_yield", "배당 수익률", d.div_yield == null ? "배당 없음" : `${num(d.div_yield, 2)}%`)}
+      ${row("payout_ni", "배당 성향 (순이익 대비)", d.payout_ni == null ? "–" : `${num(d.payout_ni)}%`)}
+      ${row("payout_fcf", "잉여현금흐름 대비 배당", d.payout_fcf == null ? "–" : `${num(d.payout_fcf)}%`)}
+      ${row("shareholder_yield", "주주 환원 수익률 (배당+자사주)", d.shareholder_yield == null ? "–" : `${num(d.shareholder_yield, 2)}%`)}
+      ${row("", "주주 환원 ÷ 잉여현금흐름", d.return_to_fcf == null ? "–" : `${num(d.return_to_fcf)}%`)}
+      ${row("", "잉여현금흐름 (최근 1년) · 마진", `${B(d.fcf_ttm)} · ${d.fcf_margin == null ? "–" : num(d.fcf_margin) + "%"}`)}
+      ${row("", "순현금 (현금·단기투자 − 부채)", B(d.net_cash))}
+      ${row("net_debt_to_ebitda", "순부채 ÷ EBITDA", d.net_debt_to_ebitda == null ? (d.net_cash >= 0 ? "순현금" : "–") : `${num(d.net_debt_to_ebitda, 2)}배`)}
+      ${row("shares_change_pct", `주식 수 변화 ${d.shares_change_span ? `(${d.shares_change_span})` : ""}`, d.shares_change_pct == null ? "–" : sgn(d.shares_change_pct))}
+      ${row("", "투하자본이익률 (근사)", d.roic_approx == null ? "–" : `${num(d.roic_approx)}%`)}
+    </tbody></table></div><p class="tiny">${esc(d.ttm_label || "")} 기준 · SEC 원본과 최근 종가로 계산 (프로그램)</p>`;
+  }
+
+  async function stepClick(e) {
+    const t = det.ticker;
+    let b;
+    if ((b = e.target.closest("[data-savenote]"))) {
+      const k = b.dataset.savenote, ta = $("bd-steps").querySelector(`[data-note="${k}"]`), msg = $("bd-steps").querySelector(`[data-msg="${k}"]`);
+      try { await api(`/build/picks/${encodeURIComponent(t)}/steps/${k}/note`, { method: "PUT", body: { text: ta.value } }); msg.textContent = "저장함"; }
+      catch (er) { msg.textContent = er.message; }
+    } else if ((b = e.target.closest("[data-edit]"))) {
+      const f = $("bd-steps").querySelector(`[data-editf="${b.dataset.edit}"]`);
+      f.hidden = !f.hidden;
+      if (!f.dataset.bound) {
+        f.dataset.bound = "1";
+        f.addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          const k = f.dataset.editf;
+          try {
+            const old = det.steps.find(s => s.key === k);
+            await api(`/build/picks/${encodeURIComponent(t)}/steps/${k}`, { method: "PUT",
+              body: { summary: f.querySelector(`[data-es="${k}"]`).value, body: f.querySelector(`[data-eb="${k}"]`).value, data: old?.data || null } });
+            openPick(t, true); loadList();
+          } catch (er) { f.querySelector(`[data-ee="${k}"]`).textContent = er.message; }
+        });
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- 2단계: 합리적 기대 수익
+  function expectShell() {
+    const R = meta.anchor_reads;
+    return `
+      <div class="row"><b class="ptitle">2단계 · 합리적 기대 수익</b><span class="tiny" id="ex-saved"></span></div>
+      <details class="howto bd-concept"><summary class="tiny"><b>배수는 어떻게 정하나 — 개념부터</b> (처음이면 펼쳐 읽기)</summary>
+        <p class="tiny"><b>① 주가를 두 조각으로 나누기</b> — ${esc(R.what)}</p>
+        <p class="tiny"><b>② 그래서 기대 수익은</b> = (그때 이익 ÷ 지금 이익) × (그때 배수 ÷ 지금 배수) − 1 + 배당. 이익이 크는 몫(<i>성장 몫</i>)과 시장이 값을 더 쳐주는 몫(<i>배수 몫</i>)으로 나뉩니다. 아래 결과표에 두 몫을 따로 보여 줍니다.</p>
+        <p class="tiny"><b>③ 배수를 고르는 다섯 기준</b> — 하나만 믿지 말고 서로 맞대 봅니다.</p>
+        <ul class="tiny"><li>${esc(R.current)}</li><li>${esc(R.history)}</li><li>${esc(R.peers)}</li><li>${esc(R.peg)}</li><li>${esc(R.hurdle)}</li></ul>
+        <p class="tiny"><b>④ 기간에 따라 무게가 달라진다</b> — ${esc(R.short)}</p>
+        <p class="tiny"><b>⑤ 시나리오와 잇기</b> — 1단계 패러다임 시나리오(확률)를 그대로 가져와, 시나리오마다 '그 세상이면 이익은 얼마나 크고 시장은 몇 배를 줄까'를 적습니다. 확률로 가중한 값이 기대 수익, 가장 나쁜 시나리오가 '틀렸을 때 잃는 크기'입니다.</p>
+        <p class="tiny"><b>⑥ 지수와 비교</b> — 같은 기간 S&amp;P 500 에 넣어 두면 얻을 수익(아래 '지수 연 기대 수익률')보다 높아야 이 종목을 고를 까닭이 생깁니다. 과거 SPY 의 같은 길이 수익률 분포를 참고값으로 보여 줍니다.</p>
+      </details>
+      <div id="ex-anchors" class="tiny">배수 기준 불러오는 중…</div>
+      <div class="row bd-exrow">
+        <label class="field">기준 값 <select id="ex-basis">${Object.entries(meta.bases).map(([k, v]) => `<option value="${k}">${esc(v)} → ${esc(meta.mult_names[k])}</option>`).join("")}</select></label>
+        <label class="field">기간 <select id="ex-months">${meta.horizons.map(h => `<option value="${h}">${h}개월</option>`).join("")}</select></label>
+        <label class="field">지수 연 기대 수익률 <input type="number" id="ex-idx" step="0.5" min="-30" max="40" style="width:64px" value="8">%</label>
+        <span class="tiny" id="ex-idxref"></span>
+      </div>
+      <div class="tscroll"><table class="ftable bd-exin" data-nofold>
+        <thead><tr><th>시나리오</th><th class="num">확률 %</th><th class="num">기준 값 (비우면 위)</th><th class="num">연 성장 %</th><th class="num">그때 배수</th><th>왜 (어느 기준에서 왔나)</th><th></th></tr></thead>
+        <tbody id="ex-rows"></tbody></table></div>
+      <div class="row"><button type="button" class="mini" id="ex-addrow">시나리오 더하기</button><button type="button" class="mini" id="ex-fromp" title="1단계 패러다임 시나리오가 있으면 그 이름·확률로, 없으면 비관·기본·낙관으로 다시 채움">시작값으로 다시 채우기</button>
+        <button type="button" class="send" id="ex-save" style="margin-left:auto">저장</button></div>
+      <div id="ex-err" class="error"></div>
+      <div id="ex-out"></div>`;
+  }
+
+  function scRow(s = {}) {
+    return `<tr class="ex-r">
+      <td><input data-k="name" value="${esc(s.name || "")}" style="width:90px"></td>
+      <td class="num"><input type="number" data-k="prob" value="${s.prob ?? ""}" step="1" min="0" max="100" style="width:56px"></td>
+      <td class="num"><input type="number" data-k="base" value="${s.base ?? ""}" step="0.01" style="width:76px"></td>
+      <td class="num"><input type="number" data-k="growth" value="${s.growth ?? ""}" step="0.5" style="width:62px"></td>
+      <td class="num"><input type="number" data-k="multiple" value="${s.multiple ?? ""}" step="0.5" style="width:62px"></td>
+      <td><input data-k="why" value="${esc(s.why || "")}" style="width:100%;min-width:160px"></td>
+      <td><button type="button" class="mini" data-delrow>×</button></td></tr>`;
+  }
+
+  function defaultScenarios() {
+    // 기준 배수: 기준 값에 맞는 배수의 '자기 과거 범위'(바닥·가운데·천장). 선행 PER 은 과거 PER 범위를 지금의 선행/후행 비율로 환산.
+    const basis = $("ex-basis")?.value || "eps_next_fy";
+    const cur = anc?.current?.[basis];
+    let rng = null, src = "";
+    if (basis === "sales_per_share" && anc?.history_ps) { rng = anc.history_ps; src = "과거 PSR"; }
+    else if ((basis === "eps_ttm" || basis === "eps_next_fy") && anc?.history_pe) {
+      const k = basis === "eps_next_fy" && anc.current?.eps_ttm && cur ? cur / anc.current.eps_ttm : 1;
+      rng = { min: anc.history_pe.min * k, median: anc.history_pe.median * k, max: anc.history_pe.max * k };
+      src = basis === "eps_next_fy" ? "과거 PER 범위를 선행 배수로 환산" : "과거 PER";
+    }
+    const r5 = (x) => Math.round(x * 2) / 2;
+    const mult = rng ? [rng.min, rng.median, rng.max].map(r5) : cur ? [cur * 0.8, cur, cur * 1.2].map(r5) : [15, 20, 25];
+    if (!rng) src = cur ? "지금 배수 ±20%" : "임시 값";
+    const gE = anc?.eps_growth_next, gR = anc?.revenue_growth;
+    const g = gE != null && gE > 0 ? Math.min(gE, 60) : gR != null && gR > 0 ? Math.min(gR, 60) : 5;
+    const gsrc = gE != null && gE > 0 ? "컨센서스 EPS 성장" : gR != null && gR > 0 ? "최근 1년 매출 성장" : "임시 5%";
+    const par = det.steps.find(s => s.key === "paradigm")?.data?.scenarios || [];
+    if (par.length >= 2) {   // 패러다임 시나리오 이름·확률을 그대로 — 숫자는 모두 '기본'에서 시작, 그 세상에 맞게 병철이 고침
+      return par.map(p => ({ name: p.name, prob: p.prob, growth: Math.round(g), multiple: mult[1],
+                             why: `패러다임 '${p.name}' — 시작값(${src} 가운데 · ${gsrc}), 이 세상에 맞게 고치세요` }));
+    }
+    return [
+      { name: "비관", prob: 25, growth: Math.round(g * 0.4), multiple: mult[0], why: `${src}의 바닥 · ${gsrc}의 40%` },
+      { name: "기본", prob: 50, growth: Math.round(g), multiple: mult[1], why: `${src}의 가운데 · ${gsrc}` },
+      { name: "낙관", prob: 25, growth: Math.round(g * 1.3), multiple: mult[2], why: `${src}의 천장 · ${gsrc}의 1.3배` },
+    ];
+  }
+
+  function bindExpect() {
+    const ex = det.expect?.inputs;
+    $("ex-basis").value = ex?.basis || "eps_next_fy";
+    $("ex-months").value = String(ex?.months || det.horizon || 12);
+    $("ex-idx").value = ex?.index_annual ?? 8;
+    $("ex-rows").innerHTML = (ex?.scenarios?.length ? ex.scenarios : []).map(scRow).join("");
+    if (det.expect) $("ex-saved").textContent = `저장됨 ${who(det.expect.created_by)} · ${(det.expect.updated_at || "").slice(0, 16)}`;
+    $("ex-addrow").onclick = () => { $("ex-rows").insertAdjacentHTML("beforeend", scRow({ name: "시나리오" })); preview(); };
+    $("ex-fromp").onclick = () => { $("ex-rows").innerHTML = defaultScenarios().map(scRow).join(""); preview(); };
+    $("ex-rows").addEventListener("click", (e) => { if (e.target.closest("[data-delrow]")) { e.target.closest("tr").remove(); preview(); } });
+    $("bd-exp").addEventListener("input", () => { clearTimeout(prevTimer); prevTimer = setTimeout(preview, 450); });
+    $("ex-months").addEventListener("change", loadIdxRef);
+    $("ex-save").onclick = async () => {
+      $("ex-err").textContent = "";
+      try { const r = await api(`/build/picks/${encodeURIComponent(det.ticker)}/expect`, { method: "PUT", body: inputs() }); drawResult(r); $("ex-saved").textContent = "저장함"; loadList(); }
+      catch (e) { $("ex-err").textContent = e.message; }
+    };
+    loadIdxRef();
+    if (ex?.scenarios?.length) preview();
+  }
+
+  function inputs() {
+    return {
+      basis: $("ex-basis").value, months: Number($("ex-months").value), index_annual: Number($("ex-idx").value),
+      scenarios: [...$("ex-rows").querySelectorAll("tr.ex-r")].map(tr => {
+        const o = {};
+        for (const i of tr.querySelectorAll("[data-k]")) o[i.dataset.k] = i.type === "number" ? (i.value === "" ? null : Number(i.value)) : i.value;
+        return o;
+      }),
+    };
+  }
+
+  async function preview() {
+    if (!$("ex-rows") || !$("ex-rows").children.length) { $("ex-out").innerHTML = ""; return; }
+    $("ex-err").textContent = "";
+    try { drawResult(await api(`/build/picks/${encodeURIComponent(det.ticker)}/expect/preview`, { method: "POST", body: inputs() })); }
+    catch (e) { $("ex-err").textContent = e.message; }
+  }
+
+  function drawResult(r) {
+    const mx = Math.max(10, ...r.scenarios.map(s => Math.abs(s.total)), Math.abs(r.index_total));
+    const bar = (v, c) => `<span class="bd-bar ${c}"><i style="width:${Math.min(Math.abs(v) / mx * 100, 100)}%;${v < 0 ? "margin-left:auto" : ""}"></i></span>`;
+    $("ex-out").innerHTML = `
+      <div class="tscroll"><table class="ftable bd-exres" data-nofold>
+        <thead><tr><th>시나리오</th><th class="num">확률</th><th class="num">그때 주가</th><th class="num">${r.months}개월 수익</th><th></th><th class="num">연환산</th><th class="num">성장 몫</th><th class="num">배수 몫</th></tr></thead>
+        <tbody>${r.scenarios.map(s => `<tr><td>${esc(s.name)}</td><td class="num">${num(s.prob, 0)}%</td><td class="num">${num(s.price_then, 2)}</td>
+          <td class="num ${cls(s.total)}">${sgn(s.total)}</td><td>${bar(s.total, s.total >= 0 ? "up" : "down")}</td><td class="num">${sgn(s.annual)}</td>
+          <td class="num">${sgn(s.from_growth)}</td><td class="num ${cls(s.from_multiple)}">${sgn(s.from_multiple)}</td></tr>`).join("")}
+          <tr class="bd-sum"><td><b>확률 가중 기대</b></td><td class="num">${num(r.prob_total, 0)}%</td><td class="num">${num(r.expected_price, 2)}</td>
+            <td class="num ${cls(r.expected_total)}"><b>${sgn(r.expected_total)}</b></td><td>${bar(r.expected_total, "mid")}</td><td class="num">${sgn(r.expected_annual)}</td><td></td><td></td></tr>
+          <tr><td>S&amp;P 500 (연 ${num(r.index_annual)}%)</td><td></td><td></td><td class="num">${sgn(r.index_total)}</td><td>${bar(r.index_total, "idx")}</td><td class="num">${sgn(r.index_annual)}</td><td></td><td></td></tr>
+        </tbody></table></div>
+      <p class="bd-verdict">지수 대비 <b class="${cls(r.excess)}">${sgn(r.excess, "%p")}</b> · 가장 나쁜 시나리오 '${esc(r.worst.name)}' ${sgn(r.worst.total)}
+        · 지금 ${esc(r.mult_name)} ${r.current_multiple ?? "–"}배 · 배당 ${num(r.div_yield, 2)}%/년</p>
+      ${r.hurdle_reads ? `<p class="tiny">역산 — ${esc(r.hurdle_reads)}</p>` : ""}
+      <p class="tiny">그때 주가 = 기준 값 ${num(r.base_default, 2)} × (1 + 연 성장)^(${r.months}/12) × 그때 배수 · 지금 주가 ${num(r.price, 2)} (${esc((r.price_date || "").slice(5))}) · 성장 몫 = 이익이 커서 생기는 수익, 배수 몫 = 시장이 값을 더(덜) 쳐줘서 생기는 수익</p>`;
+  }
+
+  async function loadAnchors(peers) {
+    try { anc = await api(`/build/picks/${encodeURIComponent(det.ticker)}/anchors${peers ? "?peers=true" : ""}`); }
+    catch (e) { if ($("ex-anchors")) $("ex-anchors").innerHTML = `<span class="tiny">${esc(e.message)}</span>`; anc = null; return; }
+    if (!$("ex-anchors")) return;
+    const a = anc, M = meta.mult_names;
+    const rng = (r, u = "배") => r ? `${num(r.min)} · <b>${num(r.median)}</b> · ${num(r.max)}${u} <span class="tiny">(${r.n}분기)</span>` : "–";
+    $("ex-anchors").innerHTML = `<div class="tscroll"><table class="ftable bd-anc" data-nofold><tbody>
+      <tr><td><b>① 지금 배수</b></td><td>${Object.keys(meta.bases).map(k => `${esc(M[k])} ${a.current[k] ?? "–"}배 <span class="tiny">(${esc(meta.bases[k])} ${num(a.bases[k], 2)})</span>`).join(" · ")}</td></tr>
+      <tr><td><b>② 자기 과거 범위</b></td><td>PER ${rng(a.history_pe)} · PSR ${rng(a.history_ps)} <span class="tiny">바닥 · 가운데 · 천장</span></td></tr>
+      <tr><td><b>③ 동종 회사</b></td><td>${a.peers ? (a.peers.rows.length ? a.peers.rows.map(p => p.error ? `${esc(p.ticker)} (못 받음)` : `${esc(p.ticker)} 선행 ${p.fwd_pe ?? "–"} · PER ${p.pe ?? "–"} · PSR ${p.ps ?? "–"} · 성장 ${sgn(p.revenue_growth)}`).join("<br>")
+        + (a.peers.fwd_pe_median ? `<br><b>선행 PER 가운데값 ${a.peers.fwd_pe_median}배</b>` : "") : esc(a.peers.note || "")) : `<button type="button" class="mini" id="ex-peers">동종 회사 배수 불러오기 (몇 초)</button>`}</td></tr>
+      <tr><td><b>④ 성장 대비 (PEG 1)</b></td><td>다음 회계연도 EPS 성장 ${sgn(a.eps_growth_next)} → ${a.peg_multiple ? `<b>${a.peg_multiple}배</b> 안팎` : "5~60% 밖이라 맞지 않음"} · 최근 1년 매출 성장 ${sgn(a.revenue_growth)}</td></tr>
+      <tr><td><b>⑤ 역산</b></td><td>아래 결과표 밑 '역산' 줄 (기간·지수 수익률에 따라 바뀜)</td></tr>
+    </tbody></table></div>`;
+    const pb = $("ex-peers");
+    if (pb) pb.onclick = () => { pb.textContent = "불러오는 중…"; loadAnchors(true); };
+    // 아직 저장한 기대 수익이 없으면 기준(과거 배수·컨센서스 성장)으로 세 시나리오를 미리 채워 둠 — 숫자는 병철이 고침
+    if ($("ex-rows") && !$("ex-rows").children.length) { $("ex-rows").innerHTML = defaultScenarios().map(scRow).join(""); preview(); }
+  }
+
+  async function loadIdxRef() {
+    const m = Number($("ex-months").value);
+    try { idxRef = await api(`/build/index-ref?months=${m}`); } catch { idxRef = null; }
+    if (!$("ex-idxref")) return;
+    if (!idxRef || idxRef.note) { $("ex-idxref").textContent = idxRef?.note || ""; return; }
+    const ann = (v) => Math.round((((1 + v / 100) ** (12 / m)) - 1) * 1000) / 10;
+    $("ex-idxref").innerHTML = `과거 SPY ${m}개월 수익: 가운데값 ${sgn(idxRef.median)} (연 ${ann(idxRef.median)}%) · 하위 25% ${sgn(idxRef.p25)} · 상위 25% ${sgn(idxRef.p75)} · ${esc(idxRef.from.slice(0, 4))}년부터 연평균 ${idxRef.cagr ?? "–"}%
+      <button type="button" class="mini" data-idx="${idxRef.cagr ?? 8}">장기 평균 쓰기</button>`;
+    $("ex-idxref").querySelector("[data-idx]").onclick = (e) => { $("ex-idx").value = e.target.dataset.idx; preview(); };
+  }
+
+  // ---------------------------------------------------------------- 포트폴리오 구성
+  async function renderPf() {
+    const box = $("bd-pf");
+    if (!box.dataset.ready) {
+      box.innerHTML = `
+        <div class="panel">
+          <div class="row"><b class="ptitle">1단계 · 기간별로 매수 결정한 종목들의 상관</b>
+            <label class="field">잴 기간 <select id="pc-period"><option value="3m">3개월</option><option value="6m">6개월</option><option value="1y" selected>1년</option><option value="3y">3년</option></select></label>
+            <label class="field">보정 <select id="pc-adj"><option value="raw">그대로</option><option value="excess">지수 빼고</option><option value="beta">베타 보정</option></select></label>
+            <label class="field"><input type="checkbox" id="pc-hold"> 지금 보유 종목도</label></div>
+          <div id="pc-out"><p class="tiny">불러오는 중…</p></div>
+        </div>
+        <div class="panel">
+          <div class="row"><b class="ptitle">2단계 · 전제와 비중 조절 검토 신호</b><span class="tiny" id="pm-check"></span>
+            <button type="button" class="mini" id="pm-run" style="margin-left:auto">숫자 전제 지금 다시 재기</button></div>
+          <details class="howto"><summary class="tiny"><b>전제·신호는 어떻게 움직이나</b></summary>
+            <p class="tiny"><b>① 전제란</b> — 이 종목(또는 포트폴리오)을 이렇게 짠 이유 중 '이것이 틀리면 짠 이유가 무너지는 것' 한 문장. 예: '클라우드 매출이 해마다 20% 넘게 큰다', 'NVDA 와 PLTR 은 3개월 상관이 0.6 아래다'.</p>
+            <p class="tiny"><b>② 두 종류</b> — <b>투자 근거</b>(종목을 사는 이유) · <b>상관</b>(종목들이 따로 움직여 위험이 나뉜다는 가정). 상관이 올라가면 분산 효과가 줄어 — 한 사건에 여러 종목이 함께 흔들립니다.</p>
+            <p class="tiny"><b>③ 숫자로 재는 전제</b>는 프로그램이 잽니다(화면을 열 때 6시간마다, 또는 버튼): 기준을 어기면 <b class="bd-st 깨짐">깨짐</b>, 기준에 10% 안쪽으로 다가오면 <b class="bd-st 약화">약화</b>. <b>글로 된 전제</b>는 Claude(실적·뉴스·발언을 보고) 또는 병철이 상태를 적습니다.</p>
+            <p class="tiny"><b>④ 신호</b> = 약화·깨짐 전제 + 자동 신호(매수 결정 종목들의 평균 상관이 1년보다 최근 3개월에 0.15 넘게 오르면). 신호는 '검토하라'는 알림이고, 비중은 병철이 정합니다.</p>
+          </details>
+          <div id="pm-sigs"></div>
+          <form class="bd-pmform" id="pm-form">
+            <div class="row">
+              <label class="field">대상 <select id="pm-target"></select></label>
+              <label class="field">종류 <select id="pm-kind">${meta.premise_kinds.map(k => `<option>${esc(k)}</option>`).join("")}</select></label>
+              <input id="pm-text" placeholder="전제 한 문장" maxlength="400" style="flex:1;min-width:220px" required>
+            </div>
+            <div class="row">
+              <input id="pm-watch" placeholder="무엇을 보면 아는가 (선택)" maxlength="400" style="flex:1;min-width:180px">
+              <label class="field">숫자로 재기 <select id="pm-metric"><option value="">— 글로만 (Claude·병철이 상태를 적음)</option>${Object.entries(meta.metrics).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select></label>
+              <input id="pm-arg" placeholder="상대 종목 / 개월" style="width:110px" hidden>
+              <select id="pm-op" hidden><option value=">=">이상이어야 (≥)</option><option value="<=">이하여야 (≤)</option></select>
+              <input type="number" id="pm-thr" step="any" placeholder="기준 값" style="width:80px" hidden>
+              <button type="submit" class="send">전제 더하기</button>
+            </div>
+            <div id="pm-err" class="error"></div>
+          </form>
+          <div id="pm-list"></div>
+        </div>`;
+      box.dataset.ready = "1";
+      for (const id of ["pc-period", "pc-adj", "pc-hold"]) $(id).addEventListener("change", loadCorr);
+      $("pm-metric").addEventListener("change", () => {
+        const m = $("pm-metric").value;
+        $("pm-op").hidden = $("pm-thr").hidden = !m;
+        $("pm-arg").hidden = !(m === "corr_pair" || m === "group_corr");
+        $("pm-arg").placeholder = m === "corr_pair" ? "상대 종목 티커" : "개월 (비우면 전체)";
+        if (m === "corr_pair" || m === "group_corr") { $("pm-kind").value = "상관"; $("pm-op").value = "<="; }
+        if (m === "drawdown" || m === "excess_since" || m === "rev_growth" || m === "op_margin" || m === "fcf_margin" || m === "div_yield") $("pm-op").value = ">=";
+        if (m === "fwd_pe" || m === "pe" || m === "net_debt_ebitda") $("pm-op").value = "<=";
+      });
+      $("pm-form").addEventListener("submit", addPremise);
+      $("pm-run").onclick = async () => { $("pm-run").textContent = "재는 중…"; await api("/build/check", { method: "POST" }); setTimeout(() => { $("pm-run").textContent = "숫자 전제 지금 다시 재기"; loadPremises(); }, 6000); };
+      $("pm-list").addEventListener("click", premClick);
+      $("pm-sigs").addEventListener("click", premClick);
+    }
+    await loadList();
+    $("pm-target").innerHTML = `<option value="">포트폴리오 전체</option>` + list.filter(p => p.stage !== "뺌").map(p => `<option value="${esc(p.ticker)}">${esc(p.ticker)} · ${esc(p.name)} (${esc(p.stage)}${p.horizon && p.stage === "매수 결정" ? ` ${p.horizon}개월` : ""})</option>`).join("");
+    if (cur && list.some(p => p.ticker === cur)) $("pm-target").value = cur;
+    loadCorr();
+    loadPremises();
+  }
+
+  async function loadCorr() {
+    $("pc-out").innerHTML = `<p class="tiny">상관 계산 중…</p>`;
+    let c;
+    try { c = await api(`/build/corr?period=${$("pc-period").value}&adjust=${$("pc-adj").value}&holdings=${$("pc-hold").checked}`); }
+    catch (e) { $("pc-out").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    if (!c.ok) { $("pc-out").innerHTML = `<p class="tiny">${esc(c.note)}</p>`; return; }
+    const color = (r) => r == null ? "" : r >= 0
+      ? `background:color-mix(in srgb, var(--clay) ${Math.round(r * 70)}%, transparent)`
+      : `background:color-mix(in srgb, var(--indigo) ${Math.round(-r * 70)}%, transparent)`;
+    const hz = (h) => h ? `${h}개월` : "보유";
+    $("pc-out").innerHTML = `
+      <div class="row bd-groups">${c.groups.map(g => `<span class="bd-grp"><b>${g.months}개월</b> ${g.symbols.map(esc).join(" · ")}${g.avg_corr != null ? ` <span class="tiny">평균 상관 ${num(g.avg_corr, 2)}</span>` : ""}</span>`).join("")}
+        ${c.held_only.length ? `<span class="bd-grp"><b>보유만</b> ${c.held_only.map(esc).join(" · ")}</span>` : ""}<span class="tiny">전체 평균 상관 <b>${num(c.avg_corr, 2)}</b></span></div>
+      <div class="tscroll"><table class="ftable bd-corr" data-nofold>
+        <thead><tr><th></th>${c.symbols.map((s, i) => `<th class="num" title="${esc(c.names[i])}">${esc(s)}<br><small>${hz(c.horizon[i])}</small></th>`).join("")}<th class="num">변동성</th><th class="num">계획 비중</th></tr></thead>
+        <tbody>${c.symbols.map((s, i) => `<tr><th title="${esc(c.names[i])}">${esc(s)} <small class="tiny">${hz(c.horizon[i])}</small></th>
+          ${c.matrix[i].map((r, j) => `<td class="num${c.horizon[i] && c.horizon[i] === c.horizon[j] && i !== j ? " same" : ""}" style="${i === j ? "" : color(r)}">${i === j ? "—" : num(r, 2)}</td>`).join("")}
+          <td class="num">${num(c.vol[i])}%</td><td class="num">${c.weights[s] != null ? num(c.weights[s]) + "%" : "–"}</td></tr>`).join("")}</tbody></table></div>
+      ${c.high.length ? `<p class="tiny"><b>같이 움직이는 짝 (0.7 이상)</b> — ${c.high.map(h => `${esc(h.a)}·${esc(h.b)} ${num(h.r, 2)}${h.same_horizon ? " <b>(같은 기간 묶음)</b>" : ""}`).join(" · ")}</p>` : `<p class="tiny">0.7 넘게 같이 움직이는 짝은 없습니다.</p>`}
+      <p class="tiny">${esc(c.reads)} · ${esc(c.period_label)} ${esc(c.start)}~${esc(c.end)} (${c.n_days}거래일) · ${esc(c.adjust_label)}${c.bench ? ` · 기준 ${esc(c.bench)}` : ""} · 굵은 테두리 칸 = 같은 기간 묶음끼리</p>`;
+  }
+
+  async function loadPremises() {
+    const [s, all] = await Promise.all([loadSignals(), api("/build/picks")]);
+    if (!$("pm-list")) return;
+    if (s) {
+      $("pm-check").textContent = s.check?.running ? "숫자 전제 재는 중…" : s.check?.at ? `숫자 전제 마지막 확인 ${s.check.at.slice(5, 16)}` : "";
+      $("pm-sigs").innerHTML = s.signals.length ? `<div class="bd-sigs">${s.signals.map(x => `
+        <div class="bd-sigc ${x.level === "강" ? "strong" : ""}">
+          <div class="row"><b class="bd-st ${esc(x.status)}">${x.level === "강" ? "강" : "약"} · ${esc(x.status)}</b><b>${esc(x.ticker || "")} ${esc(x.name)}</b>
+            ${x.horizon ? `<span class="tiny">${x.horizon}개월</span>` : ""}${x.weight ? `<span class="tiny">계획 비중 ${num(x.weight)}%</span>` : ""}<span class="badge">${esc(x.kind)}</span></div>
+          <div>${esc(x.premise)}</div><div class="tiny">${esc(x.why || "")}</div><div class="bd-act">→ ${esc(x.action)}</div>
+        </div>`).join("")}</div>` : `<p class="tiny">지금은 신호가 없습니다 — 전제가 모두 '유지'이거나 아직 재지 않았습니다.</p>`;
+      if (s.check?.running) setTimeout(loadPremises, 5000);
+    }
+    const byT = {};
+    const details = await Promise.all(all.picks.filter(p => p.premises).map(p => api(`/build/picks/${encodeURIComponent(p.ticker)}`).catch(() => null)));
+    for (const d of details.filter(Boolean)) byT[d.ticker] = d;
+    const sec = (title, rows) => rows.length ? `<h5 class="bd-ph">${title}</h5><div class="bd-prems">${rows.map(premRow).join("")}</div>` : "";
+    $("pm-list").innerHTML = sec("포트폴리오 전체", all.portfolio_premises || [])
+      + all.picks.filter(p => byT[p.ticker]).map(p => sec(`${esc(p.ticker)} · ${esc(p.name)} <span class="tiny">${esc(p.stage)}${p.horizon && p.stage === "매수 결정" ? ` ${p.horizon}개월` : ""}</span>`, byT[p.ticker].premises)).join("")
+      || `<p class="tiny">아직 전제가 없습니다. 위에서 대상(종목 또는 포트폴리오 전체)을 고르고 한 문장씩 적으세요.</p>`;
+  }
+
+  function premRow(r) {
+    const thr = r.metric ? `<span class="tiny">${esc(r.metric_ko || r.metric)}${r.arg ? ` (${esc(r.arg)})` : ""} ${esc(r.op)} ${num(r.threshold, 3)}${esc(r.unit || "")}${r.value != null ? ` · 지금 <b>${num(r.value, 3)}${esc(r.unit || "")}</b>` : ""}</span>` : `<span class="tiny">글로 된 전제</span>`;
+    return `<div class="bd-prem" data-pid="${r.id}">
+      <div class="row"><b class="bd-st ${esc(r.status)}">${esc(r.status)}</b><span class="badge">${esc(r.kind)}</span><span>${esc(r.text)}</span>
+        <span class="row" style="margin-left:auto;gap:4px">${r.metric ? `<button type="button" class="mini" data-pcheck="${r.id}">재기</button>` : ""}
+          <button type="button" class="mini" data-pstat="${r.id}">상태 적기</button><button type="button" class="mini" data-pdel="${r.id}" title="거두기">×</button></span></div>
+      <div class="row">${thr}${r.watch ? `<span class="tiny">볼 것 — ${esc(r.watch)}</span>` : ""}</div>
+      ${r.status_why ? `<div class="tiny">${esc(r.status_why)} <span>(${esc(who(r.checked_by))} ${esc((r.checked_at || "").slice(5, 16))})</span></div>` : ""}
+      ${r.log?.length > 1 ? `<details class="tiny"><summary>지난 상태 ${r.log.length}</summary>${r.log.map(l => `<div>${esc((l.at || "").slice(5, 16))} <b>${esc(l.status)}</b> ${esc(l.why || "")} (${esc(who(l.by_who))})</div>`).join("")}</details>` : ""}
+      <form class="row bd-pstat" data-pform="${r.id}" hidden>
+        <select data-ps>${meta.premise_status.map(s => `<option${s === r.status ? " selected" : ""}>${esc(s)}</option>`).join("")}</select>
+        <input data-pw placeholder="왜 — 날짜·숫자·출처" style="flex:1;min-width:200px" required><button type="submit" class="send">남기기</button><span class="error" data-perr></span>
+      </form>
+    </div>`;
+  }
+
+  async function premClick(e) {
+    let b;
+    const refresh = () => { if (tab === "pf") loadPremises(); else if (det) openPick(det.ticker, true); };
+    if ((b = e.target.closest("[data-pdel]"))) {
+      if (!confirm("이 전제를 거둘까요?")) return;
+      await api(`/build/premises/${b.dataset.pdel}`, { method: "DELETE" }); refresh();
+    } else if ((b = e.target.closest("[data-pcheck]"))) {
+      b.textContent = "…";
+      try { await api(`/build/premises/${b.dataset.pcheck}/check`, { method: "POST" }); } catch (er) { alert(er.message); }
+      refresh();
+    } else if ((b = e.target.closest("[data-pstat]"))) {
+      const f = b.closest(".bd-prem").querySelector("[data-pform]");
+      f.hidden = !f.hidden;
+      if (!f.dataset.bound) {
+        f.dataset.bound = "1";
+        f.addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          try { await api(`/build/premises/${f.dataset.pform}/status`, { method: "PUT", body: { status: f.querySelector("[data-ps]").value, why: f.querySelector("[data-pw]").value } }); refresh(); }
+          catch (er) { f.querySelector("[data-perr]").textContent = er.message; }
+        });
+      }
+    }
+  }
+
+  async function addPremise(e) {
+    e.preventDefault();
+    $("pm-err").textContent = "";
+    const m = $("pm-metric").value;
+    try {
+      await api("/build/premises", { method: "POST", body: {
+        ticker: $("pm-target").value || null, kind: $("pm-kind").value, text: $("pm-text").value, watch: $("pm-watch").value || null,
+        metric: m || null, arg: m ? ($("pm-arg").value || null) : null, op: m ? $("pm-op").value : null, threshold: m && $("pm-thr").value !== "" ? Number($("pm-thr").value) : null } });
+      $("pm-text").value = ""; $("pm-watch").value = ""; $("pm-thr").value = ""; $("pm-arg").value = "";
+      loadPremises();
+    } catch (er) { $("pm-err").textContent = er.message; }
+  }
+
+  // ---------------------------------------------------------------- 시작
+  async function init() {
+    inited = true;
+    shell();
+    try { meta = await api("/build/meta"); } catch (e) { $("fv-build").innerHTML = `<div class="panel"><p class="error">${esc(e.message)}</p></div>`; inited = false; return false; }
+    return true;
+  }
+
+  document.addEventListener("finbuild", async () => {
+    if (!inited && !(await init())) return;
+    loadSignals();
+    setTab(tab);
+  });
+  window.finBuild = { open: (t) => { cur = String(t || "").toUpperCase(); tab = "pick"; window.finUI?.setView("build"); } };
+})();

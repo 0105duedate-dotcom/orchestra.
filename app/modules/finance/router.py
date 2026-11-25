@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.core import memory
-from app.modules.finance import briefing, analysis, collect, corr_daily, dossier, duel, gurus, macro_brief, markets, narrative, news, optimizer, paper, perf, portfolio, scheduler, store
+from app.modules.finance import build, briefing, analysis, collect, corr_daily, dossier, duel, gurus, macro_brief, markets, narrative, news, optimizer, paper, perf, portfolio, scheduler, store
 
 router = APIRouter(prefix="/api/finance", tags=["금융"])
 
@@ -649,3 +649,161 @@ class DuelIssuesIn(BaseModel):
 def duel_set_issues(symbol: str, body: DuelIssuesIn):
     """v49: 병철이 직접 적는 쟁점 (한 줄에 하나) — 다음 대결의 맨 앞 쟁점이 된다. 결정 기록이 아니라 설정."""
     return {"symbol": symbol.upper(), "issues": _guard(duel.set_my_issues, symbol, body.issues)}
+
+
+# ---- ③ 기업 분석 · 포트폴리오 구성 (v57, build.py)
+
+class PickIn(BaseModel):
+    ticker: str = Field(min_length=1, max_length=12)
+    note: Optional[str] = Field(default=None, max_length=400)
+
+
+class DecideIn(BaseModel):
+    decision: Literal["매수 결정", "보류", "뺌", "분석 중"]
+    basis: str = Field(min_length=1, max_length=2000)
+    horizon: Optional[int] = None
+    weight: Optional[float] = None
+
+
+class MyNoteIn(BaseModel):
+    text: Optional[str] = Field(default=None, max_length=4000)
+
+
+class StepIn(BaseModel):
+    summary: str
+    body: str
+    data: Optional[dict] = None
+
+
+class ExpectIn(BaseModel):
+    basis: str = "eps_next_fy"
+    months: Optional[int] = None
+    index_annual: Optional[float] = 8
+    div_yield: Optional[float] = None
+    scenarios: list[dict] = []
+
+
+class PremiseIn(BaseModel):
+    ticker: Optional[str] = None
+    kind: Literal["투자 근거", "상관"]
+    text: str = Field(min_length=1, max_length=400)
+    watch: Optional[str] = Field(default=None, max_length=400)
+    metric: Optional[str] = None
+    arg: Optional[str] = None
+    op: Optional[Literal[">=", "<="]] = None
+    threshold: Optional[float] = None
+
+
+class PremiseStatusIn(BaseModel):
+    status: Literal["유지", "약화", "깨짐", "?"]
+    why: str = Field(min_length=1, max_length=1000)
+
+
+@router.get("/build/meta")
+def build_meta():
+    return build.meta()
+
+
+@router.get("/build/picks")
+def build_picks():
+    return {"picks": build.list_picks(), "portfolio_premises": build.list_premises(None)}
+
+
+@router.post("/build/picks", status_code=201)
+def build_add(r: PickIn):
+    return _guard(build.add_pick, r.ticker, r.note, "byeong")
+
+
+@router.get("/build/picks/{ticker}")
+def build_get(ticker: str):
+    return _guard(build.get_pick, ticker)
+
+
+@router.delete("/build/picks/{ticker}", status_code=204)
+def build_remove(ticker: str):
+    _guard(build.remove_pick, ticker)
+    return Response(status_code=204)
+
+
+@router.post("/build/picks/{ticker}/decide")
+def build_decide(ticker: str, r: DecideIn):
+    """병철의 결정 (화면 버튼에서만). 기억 저장소에 who=byeong kind=결정."""
+    return _guard(build.decide, ticker, r.decision, r.basis, r.horizon, r.weight)
+
+
+@router.get("/build/picks/{ticker}/facts")
+def build_facts(ticker: str):
+    return _guard(build.facts, ticker)
+
+
+@router.put("/build/picks/{ticker}/steps/{step}")
+def build_step(ticker: str, step: str, r: StepIn):
+    """병철이 화면에서 관점을 직접 쓸 때."""
+    return _guard(build.save_step, ticker, step, r.summary, r.body, r.data, [], "byeong")
+
+
+@router.put("/build/picks/{ticker}/steps/{step}/note")
+def build_note(ticker: str, step: str, r: MyNoteIn):
+    return _guard(build.save_my_note, ticker, step, r.text)
+
+
+@router.post("/build/picks/{ticker}/draft", status_code=202)
+def build_draft(ticker: str, force: bool = False):
+    return _guard(build.draft_background, ticker, force)
+
+
+@router.get("/build/picks/{ticker}/anchors")
+def build_anchors(ticker: str, peers: bool = False):
+    return _guard(build.anchors, ticker, peers)
+
+
+@router.post("/build/picks/{ticker}/expect/preview")
+def build_expect_preview(ticker: str, r: ExpectIn):
+    return _guard(build.compute_expect, ticker, r.model_dump())
+
+
+@router.put("/build/picks/{ticker}/expect")
+def build_expect_save(ticker: str, r: ExpectIn):
+    return _guard(build.save_expect, ticker, r.model_dump(), "byeong")
+
+
+@router.get("/build/index-ref")
+def build_index_ref(months: int = Query(12, ge=1, le=60)):
+    return build.index_reference(months)
+
+
+@router.get("/build/corr")
+def build_corr(period: Literal["3m", "6m", "1y", "3y"] = "1y", adjust: Literal["raw", "excess", "beta"] = "raw", holdings: bool = False):
+    return _guard(build.build_corr, period, adjust, holdings)
+
+
+@router.post("/build/premises", status_code=201)
+def build_premise_add(r: PremiseIn):
+    return _guard(build.add_premise, r.ticker, r.kind, r.text, r.watch, r.metric, r.arg, r.op, r.threshold, "byeong")
+
+
+@router.put("/build/premises/{pid}/status")
+def build_premise_status(pid: int, r: PremiseStatusIn):
+    return _guard(build.set_status, pid, r.status, r.why, "byeong")
+
+
+@router.post("/build/premises/{pid}/check")
+def build_premise_check(pid: int):
+    return _guard(build.check_one, pid, "byeong")
+
+
+@router.delete("/build/premises/{pid}", status_code=204)
+def build_premise_remove(pid: int):
+    build.remove_premise(pid)
+    return Response(status_code=204)
+
+
+@router.get("/build/signals")
+def build_signals(drift: bool = True):
+    build.check_background()
+    return build.signals(drift)
+
+
+@router.post("/build/check", status_code=202)
+def build_check():
+    return build.check_background(force=True)

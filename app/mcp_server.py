@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field  # noqa: E402
 
 from app.core import authors, memory  # noqa: E402
 from app.core.db import init_db  # noqa: E402
+from app.modules.finance import build as fin_build  # noqa: E402
 from app.modules.finance import collect as fin_collect  # noqa: E402
 from app.modules.finance import dossier as fin_dossier  # noqa: E402
 from app.modules.finance import gurus as fin_gurus  # noqa: E402
@@ -1578,6 +1579,104 @@ def get_guru_review(
 ) -> dict:
     """저장된 구루 평가 (가장 최근 판). 없으면 {review: null}."""
     return {"review": _fin(fin_gurus.get_review, ticker, guru)}
+
+
+# ---- ③ 기업 분석 · 포트폴리오 구성 (v57, 병철 2026-11-25) — app/modules/finance/build.py
+BuildStep = Literal["moat", "paradigm", "catalysts", "dividend", "industry"]
+
+
+@mcp.tool()
+def build_plan() -> dict:
+    """금융 탭 ③ 기업 분석 · 포트폴리오 구성에서 채울 곳: 종목마다 비어 있는 1단계 관점(missing_steps), 2단계 기대 수익이 있나,
+    일주일 넘게 확인하지 않은 글로 된 전제(premises_to_review). rules = 지킬 것."""
+    return _fin(fin_build.plan)
+
+
+@mcp.tool()
+def add_build_pick(
+    ticker: Annotated[str, Field(description="티커 (미국 예 NVDA, 국내 6자리)")],
+    note: Annotated[Optional[str], Field(description="왜 관심을 갖게 됐나 한 줄")] = None,
+) -> dict:
+    """기업 분석 목록에 종목을 더한다(늘 '분석 중'). 매수 결정·보류·뺌은 병철이 화면 버튼으로만 한다 — 이 도구로는 못 바꿈."""
+    return _fin(fin_build.add_pick, ticker, note, authors.current())
+
+
+@mcp.tool()
+def build_facts(ticker: Annotated[str, Field(description="티커 (기업 분석 목록에 있어야 함)")]) -> dict:
+    """1단계를 쓰기 전에 읽는 것: 배당·재무 숫자(프로그램 계산), ④ 기업 보고서(심층 분석) 칸 요약, 최근 6개월 호재·악재 후보,
+    원문 대조로 검증된 사람의 말(리포트 대결 재료), 이미 저장된 관점, 관점마다의 안내(steps.guide)와 data 모양, rules.
+    그 뒤 웹·Bigdata.com 에서 기업가(CEO·창업자)와 유명 투자자(13F·주주 서한·인터뷰)의 언행을 찾아 패러다임 시나리오를 세운다."""
+    return _fin(fin_build.facts, ticker)
+
+
+@mcp.tool()
+def save_build_step(
+    ticker: Annotated[str, Field(description="티커")],
+    step: Annotated[BuildStep, Field(description="moat 해자 · paradigm 패러다임 시나리오 · catalysts 장기 호재·악재 · dividend 배당·재무구조 · industry 업황·특성")],
+    summary: Annotated[str, Field(min_length=8, description="한 줄 요약 (판단 아님)")],
+    body: Annotated[str, Field(min_length=150, description="본문 마크다운 — 개념 → 근거 → 논리 → 큰 그림. 사라·팔라 금지")],
+    data: Annotated[Optional[dict], Field(description="관점마다의 구조: paradigm {scenarios:[{name, prob(합 100), path, means, signposts, "
+                                                     "voices:[{who, role, said, did, date, url}]}]} · catalysts {items:[{dir 호재|악재, what, when 1년 안|1~3년|3년 넘게, size 1~3, watch}]} · "
+                                                     "moat {kinds, strength 넓음|좁음|없음|?, trend 넓어짐|그대로|좁아짐|?} · industry {cycle 초입|확장|정점|수축|?, growth}")] = None,
+    sources: Annotated[Optional[list[DossierSource]], Field(description="쓴 자료")] = None,
+) -> dict:
+    """1단계 관점 하나를 저장(다시 쓰면 바뀜). 배당·재무 칸은 쓸 때의 숫자 스냅숏이 함께 남는다. 화면 ③ 기업 분석에 바로 보임."""
+    return _fin(fin_build.save_step, ticker, step, summary, body, data, [x.model_dump() for x in sources or []], authors.current())
+
+
+class BuildScenario(BaseModel):
+    name: str = Field(description="시나리오 이름 — 패러다임 시나리오 이름과 맞추면 좋음 (예: 비관·기본·낙관)")
+    prob: float = Field(description="확률 % (합 100)")
+    growth: float = Field(description="기준 값의 연 성장률 %")
+    multiple: float = Field(description="기간 끝에 받을 배수 (basis 에 맞는 배수: 선행 PER·PER·P/FCF·PSR)")
+    why: str = Field(min_length=20, description="그 성장률·배수를 고른 이유 (어떤 기준 — 과거 범위·동종 회사·PEG·역산 — 에서 왔나)")
+
+
+@mcp.tool()
+def save_build_expect(
+    ticker: Annotated[str, Field(description="티커")],
+    scenarios: Annotated[list[BuildScenario], Field(description="2~4개")],
+    basis: Annotated[Literal["eps_next_fy", "eps_ttm", "fcf_per_share", "sales_per_share"], Field(description="기준 값 (적자면 sales_per_share)")] = "eps_next_fy",
+    months: Annotated[Optional[int], Field(description="기간 3·6·9·12·24 개월 (비우면 매수 결정 때 정한 기간, 없으면 12)")] = None,
+    index_annual: Annotated[float, Field(description="같은 기간 지수(S&P 500) 연 기대 수익률 % — 계산 근거를 why 에")] = 8,
+) -> dict:
+    """2단계 합리적 기대 수익을 저장. 계산(그때 주가·기간 수익률·확률 가중 기대·지수 대비 초과·역산 성장률)은 프로그램이 한다.
+    먼저 화면이나 build_facts 로 배수 기준을 보고 가정의 이유를 적는다. 병철이 화면에서 고치면 그것이 남는다."""
+    return _fin(fin_build.save_expect, ticker, {"basis": basis, "months": months, "index_annual": index_annual,
+                                                "scenarios": [x.model_dump() for x in scenarios]}, authors.current())
+
+
+@mcp.tool()
+def add_build_premise(
+    kind: Annotated[Literal["투자 근거", "상관"], Field(description="투자 근거 = 종목을 사는 이유 / 상관 = 포트폴리오의 상관 구조")],
+    text: Annotated[str, Field(min_length=6, description="전제 한 문장")],
+    ticker: Annotated[Optional[str], Field(description="종목 전제면 티커, 포트폴리오 전체면 비움")] = None,
+    watch: Annotated[Optional[str], Field(description="무엇을 보면 아는가")] = None,
+    metric: Annotated[Optional[Literal["rev_growth", "op_margin", "fcf_margin", "fwd_pe", "pe", "div_yield", "net_debt_ebitda",
+                                       "excess_since", "drawdown", "corr_pair", "group_corr"]],
+                      Field(description="숫자로 확인할 수 있으면 — 프로그램이 자동으로 잰다")] = None,
+    arg: Annotated[Optional[str], Field(description="corr_pair = 상대 티커, group_corr = 개월 수")] = None,
+    op: Annotated[Optional[Literal[">=", "<="]], Field(description="전제가 맞으려면 값이 이 이상(>=)/이하(<=)")] = None,
+    threshold: Annotated[Optional[float], Field(description="기준 값")] = None,
+) -> dict:
+    """포트폴리오 2단계 전제를 더한다. 숫자 전제는 곧바로 한 번 재고, 약화(기준 10% 안쪽)·깨짐이면 '비중 조절 검토 신호'가 뜬다."""
+    return _fin(fin_build.add_premise, ticker, kind, text, watch, metric, arg, op, threshold, authors.current())
+
+
+@mcp.tool()
+def set_build_premise_status(
+    premise_id: Annotated[int, Field(description="전제 id (build_plan 의 premises_to_review)")],
+    status: Annotated[Literal["유지", "약화", "깨짐", "?"], Field(description="지금 상태")],
+    why: Annotated[str, Field(min_length=5, description="근거 — 날짜·숫자·출처")],
+) -> dict:
+    """글로 된 전제의 상태를 적는다 (실적·뉴스·발언으로 확인한 뒤). 약화·깨짐이면 화면 맨 위 신호에 뜬다. 비중은 병철이 정한다."""
+    return _fin(fin_build.set_status, premise_id, status, why, authors.current())
+
+
+@mcp.tool()
+def build_signals() -> dict:
+    """비중 조절 검토 신호 목록 (약화·깨짐 전제 + 상관 쏠림 자동 신호)."""
+    return _fin(fin_build.signals)
 
 
 # ---- 업데이트 적용 (병철 요청 2026-09-26): 커밋 → 서버 다시 켜기 → 데스크톱 앱 다시 켜기를 한 번에 (tools/apply_update.py)
