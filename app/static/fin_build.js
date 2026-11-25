@@ -69,6 +69,7 @@
     const box = $("bd-pick");
     if (!box.dataset.ready) {
       box.innerHTML = `
+        <div id="bd-flowbox"></div>
         <div class="bd-layout">
           <div class="panel bd-listpanel">
             <div class="row"><b class="ptitle">고르는 중인 종목</b></div>
@@ -85,6 +86,7 @@
         </div>`;
       box.dataset.ready = "1";
       $("bd-addform").addEventListener("submit", addPick);
+      $("bd-flowbox").addEventListener("click", flowClick);
       $("bd-list").addEventListener("click", (e) => { const b = e.target.closest("[data-pick]"); if (b) openPick(b.dataset.pick); });
     }
     await loadList();
@@ -163,7 +165,7 @@
         </details>
       </div>
 
-      <div class="panel">
+      <div class="panel" id="bd-s1">
         <div class="row"><b class="ptitle">1단계 · 종목 선택 — 다섯 관점</b>
           <span class="row" style="margin-left:auto;gap:6px">
             <button type="button" class="mini" id="bd-draft" title="④ 기업 보고서 · 검증된 발언 · 뉴스 · 숫자만으로 빈 관점의 초안을 씁니다 (웹 검색 없음)">${p.draft?.running ? "초안 쓰는 중…" : "있는 자료로 빈 관점 초안"}</button>
@@ -176,18 +178,19 @@
 
       <div class="panel" id="bd-exp">${expectShell()}</div>
 
-      <div class="panel">
+      <div class="panel" id="bd-prem">
         <div class="row"><b class="ptitle">이 종목의 전제</b><span class="tiny">포트폴리오 구성 2단계에서 더하고 관리 — 약해지면 비중 조절 검토 신호</span>
           <button type="button" class="mini" id="bd-gopf" style="margin-left:auto">전제 더하기 →</button></div>
         ${p.premises.length ? `<div class="bd-prems">${p.premises.map(premRow).join("")}</div>` : `<p class="tiny">아직 없습니다. 이 종목을 사는 이유가 무엇이 깨지면 무너지는지, 한 문장씩 적어 두면 확인합니다.</p>`}
       </div>`;
+    $("bd-flowbox").innerHTML = `<div class="panel bd-flowpanel">${flowBar(p)}</div>`;
     $("bd-todz").onclick = () => window.finDossier?.open(p.ticker);
     $("bd-toduel").onclick = () => window.finUI?.setView("duel");
     $("bd-gopf").onclick = () => { setTab("pf"); setTimeout(() => { const s = $("pm-target"); if (s) s.value = p.ticker; }, 400); };
     $("bd-del").onclick = async () => {
       if (!confirm(`${p.ticker} 를 기업 분석 목록에서 지울까요? (관점·기대 수익이 지워지고 전제는 거둡니다)`)) return;
       await api(`/build/picks/${encodeURIComponent(p.ticker)}`, { method: "DELETE" });
-      cur = null; det = null; renderPick();
+      cur = null; det = null; $("bd-flowbox").innerHTML = ""; renderPick();
     };
     $("bd-draft").onclick = async () => {
       const force = det.steps.every(s => s.body) && confirm("다섯 관점이 모두 있습니다. 있는 자료로 모두 다시 쓸까요?");
@@ -218,6 +221,54 @@
     // 관점 카드: 메모·직접 쓰기
     $("bd-steps").addEventListener("click", stepClick);
     bindExpect();
+  }
+
+  // ---- 가로 흐름도 (v57.1, 병철 2026-11-25 '종목 분석 작업을 도식화 — 지금 어느 단계에 있는지, 가로축으로 길게')
+  // 칸: 종목 추가 → 1단계 다섯 관점 → 2단계 기대 수익 → 결정 → 기간별 상관 → 전제·신호. 끝남 / 지금 여기(처음 끝나지 않은 칸) / 아직.
+  function flowSteps(p) {
+    const done5 = p.steps.filter(s => s.body).length;
+    const decided = p.stage === "매수 결정";
+    const nDecided = list.filter(x => x.stage === "매수 결정").length;
+    const weak = p.premises.filter(r => r.status === "약화" || r.status === "깨짐").length;
+    const st = [
+      { key: "add", group: "기업 분석", title: "종목 추가", sub: (p.created_at || "").slice(5, 10).replace("-", "/") || "", done: true, go: "bd-head" },
+      { key: "s1", group: "기업 분석", title: "1단계 · 다섯 관점", sub: `${done5}/5 채움`, done: done5 === 5, part: done5 > 0 && done5 < 5, pct: done5 / 5, go: "bd-s1" },
+      { key: "s2", group: "기업 분석", title: "2단계 · 기대 수익", sub: p.expect?.result ? `${sgn(p.expect.result.expected_total)} (지수 ${sgn(p.expect.result.excess, "%p")})` : "아직 없음", done: !!p.expect, go: "bd-exp" },
+      { key: "dec", group: "기업 분석", title: "결정",
+        sub: decided ? `매수 결정 · ${p.horizon}개월` : p.stage === "분석 중" ? "매수 결정 · 보류 · 뺌" : p.stage, done: p.stage !== "분석 중",
+        stop: p.stage === "보류" || p.stage === "뺌", go: "bd-decide" },
+      { key: "corr", group: "포트폴리오 구성", title: "1단계 · 기간별 상관", sub: !decided ? "매수 결정 뒤" : nDecided < 2 ? "결정 종목이 둘 이상이면" : `결정 종목 ${nDecided}개와`, done: decided && nDecided >= 2, wait: decided && nDecided < 2, go: "pf" },
+      { key: "prem", group: "포트폴리오 구성", title: "2단계 · 전제와 신호", sub: p.premises.length ? `전제 ${p.premises.length}개${weak ? ` · ⚠ ${weak}` : " · 모두 유지"}` : "전제 없음", done: p.premises.length > 0 && !weak, warn: weak > 0, go: "bd-prem" },
+    ];
+    let cur = st.findIndex(x => !x.done && !x.wait);
+    if (st[3].stop) cur = 3;   // 보류·뺌이면 결정 칸에서 멈춤
+    st.forEach((x, i) => { x.state = x.warn ? "warn" : i === cur ? "now" : x.done ? "done" : x.wait ? "wait" : "todo"; });
+    return { st, cur };
+  }
+
+  function flowBar(p) {
+    const { st, cur } = flowSteps(p);
+    const LBL = { done: "끝남", now: "지금 여기", todo: "아직", wait: "기다림", warn: "신호" };
+    const groups = [["기업 분석", st.filter(x => x.group === "기업 분석")], ["포트폴리오 구성", st.filter(x => x.group === "포트폴리오 구성")]];
+    const box = (x) => `<button type="button" class="bd-fs ${x.state}${x.stop ? " stop" : ""}" data-go="${x.go}" title="${esc(LBL[x.state])} — 눌러서 그 칸으로">
+        <span class="bd-fst">${esc(x.title)}</span><span class="bd-fss">${esc(x.sub)}</span>
+        ${x.key === "s1" ? `<span class="bd-fbar"><i style="width:${Math.round((x.pct || 0) * 100)}%"></i></span>` : ""}
+        <span class="bd-fsl">${esc(LBL[x.state])}</span></button>`;
+    const nowTxt = cur >= 0 ? (st[cur].stop ? `${p.stage} — 결정 칸에서 멈춤` : `지금: ${st[cur].title}`) : "모든 단계를 지났습니다 — 신호를 지켜보는 중";
+    return `<div class="row"><b class="ptitle">${esc(p.ticker)} 분석 흐름</b><span class="tiny">${esc(nowTxt)}</span></div>
+      <div class="bd-flow">${groups.map(([g, xs], gi) => `<div class="bd-fg${gi ? " pf" : ""}"><span class="bd-fgl">${esc(g)}</span><div class="bd-fgrow">${xs.map(box).join('<span class="bd-farr" aria-hidden="true">→</span>')}</div></div>`).join('<span class="bd-farr big" aria-hidden="true">→</span>')}
+        <span class="bd-fback" aria-hidden="true">↻ 신호가 뜨면 결정으로 돌아가 비중 재검토</span></div>`;
+  }
+
+  function flowClick(e) {
+    const b = e.target.closest("[data-go]");
+    if (!b) return;
+    const go = b.dataset.go;
+    if (go === "pf") { setTab("pf"); return; }
+    const el = go === "bd-head" ? $("bd-detail").querySelector(".bd-head") : $(go);
+    if (!el) return;
+    if (el.tagName === "DETAILS") el.open = true;
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   // ---- 1단계 관점 카드

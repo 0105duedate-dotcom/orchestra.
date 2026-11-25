@@ -104,3 +104,31 @@
 .bd-sigc { border: 1px solid var(--gold); border-radius: 4px; padding: 7px 9px; font-size: 12.5px; display: flex; flex-direction: column; gap: 3px; }
 .bd-sigc.strong { border-color: var(--clay); background: color-mix(in srgb, var(--clay) 6%, transparent); }
 .bd-act { font-weight: 600; }
+
+/* v57.1 가로 흐름도 — 끝남 = 초록, 지금 여기 = 금색 테두리 굵게, 아직 = 흐림, 신호 = 빨강 */
+.bd-flowpanel { padding-bottom: 12px; }
+.bd-flow { display: flex; align-items: stretch; gap: 6px; padding: 8px 2px 4px; flex-wrap: wrap; row-gap: 10px; }
+.bd-fg { display: flex; flex-direction: column; gap: 4px; border: 1px dashed var(--line); border-radius: 6px; padding: 6px 8px 8px; flex: 4 1 0; min-width: 0; }
+.bd-fg.pf { flex: 2 1 0; }
+.bd-fgl { font-size: 11px; color: var(--muted); }
+.bd-fgrow { display: flex; align-items: stretch; gap: 4px; }
+.bd-farr { align-self: center; color: var(--muted); font-size: 13px; flex: none; }
+.bd-farr.big { font-size: 16px; }
+.bd-fs { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; text-align: left; font: inherit; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; background: var(--card); color: var(--ink); }
+.bd-fs:hover { border-color: var(--pine); }
+.bd-fst { font-size: 12px; font-weight: 600; line-height: 1.3; }
+.bd-fss { font-size: 11px; color: var(--muted); line-height: 1.35; }
+.bd-fsl { font-size: 10.5px; margin-top: auto; color: var(--muted); }
+.bd-fs.done { border-color: var(--pine); background: color-mix(in srgb, var(--pine) 8%, var(--card)); }
+.bd-fs.done .bd-fsl { color: var(--pine); }
+.bd-fs.now { border: 2px solid var(--gold); background: color-mix(in srgb, var(--gold) 12%, var(--card)); }
+.bd-fs.now .bd-fsl { color: var(--gold); font-weight: 700; }
+.bd-fs.todo, .bd-fs.wait { opacity: .62; }
+.bd-fs.warn { border: 2px solid var(--clay); background: color-mix(in srgb, var(--clay) 8%, var(--card)); }
+.bd-fs.warn .bd-fsl { color: var(--clay); font-weight: 700; }
+.bd-fs.stop { border-color: var(--indigo); }
+.bd-fbar { height: 4px; background: var(--sunk); border-radius: 2px; overflow: hidden; margin-top: 2px; }
+.bd-fbar i { display: block; height: 100%; background: var(--pine); }
+.bd-fback { flex-basis: 100%; font-size: 11px; color: var(--muted); text-align: right; }
+@media (max-width: 900px) { .bd-fg, .bd-fg.pf { flex-basis: 100%; } .bd-farr.big { display: none; } }
