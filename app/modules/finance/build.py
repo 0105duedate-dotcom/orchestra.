@@ -157,7 +157,7 @@ CREATE TABLE IF NOT EXISTS fin_premise_log (
     at          TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 CREATE INDEX IF NOT EXISTS fin_premise_log_p ON fin_premise_log(premise_id, id);
-CREATE TABLE IF NOT EXISTS fin_pick_plans (       -- v57.2 한 기업 4일 분석 일정 (평일 4일, 하루를 시간 블록으로)
+CREATE TABLE IF NOT EXISTS fin_pick_plans (       -- v57.2 한 기업 4일 분석 일정 (v57.3: 주말 포함 4일, 여러 종목 병렬)
     ticker      TEXT PRIMARY KEY,
     start_date  TEXT NOT NULL,
     days        TEXT NOT NULL,                        -- JSON [{day, date, title, blocks:[{start, end, title, steps, state, note, by, at}]}]
@@ -1187,8 +1187,8 @@ def meta() -> dict:
 
 # ---------------------------------------------------------------- v57.2 한 기업 4일 분석 일정
 # 병철 2026-11-25 '앞으로 한 기업을 4일 분석한다고 생각하고, 매일 업무 시간을 구획해서 업무를 완료해'.
-# 평일 4일. 하루를 시간 블록으로 나누고, 블록마다 무엇을 하는지(steps = 채울 칸)를 정한다. 예약 작업(평일 아침)이
-# build_today 로 오늘 블록을 받아 차례로 하고 build_block_done 으로 남긴다. 한 기업이 끝나면 다음 '분석 중' 종목이 이어받는다.
+# 4일(v57.3 부터 주말 포함, 여러 종목 병렬). 하루를 시간 블록으로 나누고, 블록마다 무엇을 하는지(steps = 채울 칸)를 정한다. 예약 작업(매일)이
+# build_today 로 종목마다 오늘 블록을 받아 하고 build_block_done 으로 남긴다. '분석 중' 종목은 기다리지 않고 함께 열린다.
 PLAN_TEMPLATE = [
     {"title": "1일차 · 회사 자체", "blocks": [
         ("09:00", "10:30", "자료 모으기 — 최근 10-K·10-Q·실적 발표·통화·주주 서한, 오케스트라 기업 보고서·유튜브 요약", []),
@@ -1221,12 +1221,8 @@ BLOCK_STATES = ("대기", "진행", "끝", "건너뜀")
 
 
 def _workdays(start: date, n: int) -> list[date]:
-    out, d = [], start
-    while len(out) < n:
-        if d.weekday() < 5:
-            out.append(d)
-        d += timedelta(days=1)
-    return out
+    # v57.3 병철 2026-11-25 '주말도 상관없이' — 평일만 세지 않고 이어지는 n 일
+    return [start + timedelta(days=i) for i in range(n)]
 
 
 def _kst_today() -> date:
@@ -1234,7 +1230,7 @@ def _kst_today() -> date:
 
 
 def make_plan(ticker: str, start: Optional[str] = None, overwrite: bool = False) -> dict:
-    """4일(평일) 일정을 만든다. start 를 비우면 오늘(한국 날짜, 주말이면 다음 월요일)."""
+    """4일(주말 포함 이어지는 4일) 일정을 만든다. start 를 비우면 오늘(한국 날짜)."""
     t = _sym(ticker)
     _pick(t)
     if not overwrite and _q("SELECT 1 FROM fin_pick_plans WHERE ticker = ?", (t,)):
@@ -1304,34 +1300,59 @@ def set_block(ticker: str, day: int, block: int, state: str, note: Optional[str]
     return get_plan(t)
 
 
+def _redate(ticker: str, today: str) -> None:
+    r = _q("SELECT start_date, days FROM fin_pick_plans WHERE ticker = ?", (ticker,))
+    if not r:
+        return
+    d0 = date.fromisoformat(r[0]["start_date"])
+    days = _j(r[0]["days"], [])
+    changed = False
+    for i, d in enumerate(days):
+        want = (d0 + timedelta(days=i)).isoformat()
+        if d.get("date") != want and d.get("date", "") > today and want >= today:
+            d["date"] = want
+            changed = True
+    if changed:
+        _x("UPDATE fin_pick_plans SET days = ?, updated_at = datetime('now','localtime') WHERE ticker = ?",
+           (json.dumps(days, ensure_ascii=False), ticker))
+
+
 def today_work(start_next: bool = True) -> dict:
-    """예약 작업이 아침에 부르는 것: 진행 중인 일정 가운데 오늘(또는 밀린) 블록. 진행 중인 일정이 없으면
-    '분석 중'인 종목 가운데 일정이 없는 가장 오래된 것으로 새 4일 일정을 연다(start_next)."""
+    """예약 작업이 부르는 것: 진행 중인 모든 일정의 오늘(또는 밀린) 블록.
+    v57.3 병철 2026-11-25 '올려둔 종목을 병렬적으로, 주말도 상관없이' — start_next 면 '분석 중'인데 일정이 없는 종목마다
+    오늘부터 4일 일정을 한꺼번에 연다. todo 는 종목 섞어서 날짜·블록 순, works 는 종목별 요약."""
     today = _kst_today().isoformat()
-    active = [r["ticker"] for r in _q("SELECT ticker FROM fin_pick_plans WHERE state = '진행' ORDER BY start_date, created_at")]
-    opened = None
-    if not active and start_next:
+    opened = []
+    if start_next:
         cand = _q("SELECT p.ticker FROM fin_picks p LEFT JOIN fin_pick_plans g ON g.ticker = p.ticker "
-                  "WHERE p.stage = '분석 중' AND g.ticker IS NULL ORDER BY p.created_at LIMIT 1")
-        if cand:
-            make_plan(cand[0]["ticker"])
-            opened = cand[0]["ticker"]
-            active = [opened]
+                  "WHERE p.stage = '분석 중' AND g.ticker IS NULL ORDER BY p.created_at")
+        for r in cand:
+            make_plan(r["ticker"])
+            opened.append(r["ticker"])
+    active = [r["ticker"] for r in _q("SELECT ticker FROM fin_pick_plans WHERE state = '진행' ORDER BY start_date, created_at")]
+    for t in active:   # v57.3 평일만 세던 옛 일정: 아직 오지 않은 날을 시작일부터 이어지는 날로 당김(한 번, 상태는 그대로)
+        _redate(t, today)
     if not active:
-        return {"today": today, "work": None, "note": "진행 중인 4일 일정도, 일정을 기다리는 '분석 중' 종목도 없습니다"}
-    t = active[0]
-    p = get_plan(t)
-    todo = []
-    for d in p["days"]:
-        if d["date"] > today:
-            continue
-        for i, b in enumerate(d["blocks"]):
-            if b["state"] in ("대기", "진행"):
-                todo.append({"day": d["day"], "date": d["date"], "block": i, **b})
-    names = store.company_names([t])
-    return {"today": today, "ticker": t, "name": names.get(t, t), "opened_today": opened == t, "plan_title": f"{t} 4일 분석",
-            "todo": todo, "done": p["done"], "total": p["total"],
-            "how": ("블록을 시간 순서대로 한다. 칸(steps)이 있는 블록은 build_facts 와 웹·공시·Bigdata.com 으로 확인한 뒤 save_build_step 으로 저장하고, "
+        return {"today": today, "todo": [], "works": [], "note": "진행 중인 4일 일정도, 일정을 기다리는 '분석 중' 종목도 없습니다"}
+    names = store.company_names(active)
+    todo, works = [], []
+    for t in active:
+        p = get_plan(t)
+        mine = []
+        for d in p["days"]:
+            if d["date"] > today:
+                continue
+            for i, b in enumerate(d["blocks"]):
+                if b["state"] in ("대기", "진행"):
+                    mine.append({"ticker": t, "name": names.get(t, t), "day": d["day"], "date": d["date"], "block": i, **b})
+        todo += mine
+        works.append({"ticker": t, "name": names.get(t, t), "opened_today": t in opened, "start_date": p["start_date"],
+                      "end_date": p["days"][-1]["date"] if p["days"] else None, "done": p["done"], "total": p["total"],
+                      "todo_count": len(mine), "next": p["next"]})
+    todo.sort(key=lambda x: (x["date"], x["day"], x["start"], x["block"]))
+    return {"today": today, "parallel": True, "opened_today": opened, "works": works, "todo": todo,
+            "how": ("여러 종목을 함께 진행한다(병렬). 한 번 돌 때 종목마다 가장 이른 '대기' 블록을 하나씩 — 밀린 것 먼저. "
+                    "칸(steps)이 있는 블록은 build_facts 와 웹·공시·Bigdata.com 으로 확인한 뒤 save_build_step 으로 저장하고, "
                     "expect 는 save_build_expect, premises 는 add_build_premise. 블록마다 build_block_done(ticker, day, block, '끝', note) — "
                     "note 에 무엇을 확인했고 무엇이 남았는지 한두 문장. 미래 날짜의 블록은 하지 않는다(오늘 몫만)."),
             "rules": RULES}

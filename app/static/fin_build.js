@@ -166,7 +166,7 @@
 
       <div class="panel bd-sec" data-sec="s1" id="bd-s1" hidden>
         <div class="row"><b class="ptitle">1단계 · 종목 선택</b>
-          <span class="tiny">${s1.filter(x => x.body).length}/${s1.length} 채움 · 깊은 분석은 4일 일정이 평일 아침마다 이어 씀</span>
+          <span class="tiny">${s1.filter(x => x.body).length}/${s1.length} 채움 · 깊은 분석은 4일 일정이 매일 이어 씀(종목 병렬)</span>
           <button type="button" class="mini" id="bd-draft" style="margin-left:auto" title="④ 기업 보고서 · 검증된 발언 · 뉴스 · 숫자만으로 빈 칸의 초안 (웹 검색 없음)">${p.draft?.running ? "초안 쓰는 중…" : "있는 자료로 빈 칸 초안"}</button>
         </div>
         ${p.draft?.error ? `<p class="error">초안 실패: ${esc(p.draft.error)}</p>` : ""}
@@ -276,10 +276,10 @@
   function planHtml(p) {
     const g = p.plan;
     if (!g) return `<div class="row"><b class="ptitle">4일 분석 일정</b></div>
-      <p class="tiny">아직 일정이 없습니다. 평일 4일 동안 하루를 시간 블록으로 나눠 분석합니다 — 1일차 회사 자체, 2일차 세상과 위험, 3일차 시간과 남의 눈, 4일차 숫자와 결정 준비. 진행 중인 다른 종목이 끝나면 '분석 중' 종목 가운데 먼저 들어온 순서로 자동으로 열립니다.</p>
+      <p class="tiny">아직 일정이 없습니다. 주말 포함 이어지는 4일 동안 하루를 시간 블록으로 나눠 분석합니다 — 1일차 회사 자체, 2일차 세상과 위험, 3일차 시간과 남의 눈, 4일차 숫자와 결정 준비. '분석 중' 종목은 기다리지 않고 다음 예약 작업 때 모두 함께(병렬) 열립니다.</p>
       <button type="button" class="send" id="bd-mkplan">지금 일정 만들기</button>`;
     const ST = meta.block_states || ["대기", "진행", "끝", "건너뜀"];
-    return `<div class="row"><b class="ptitle">4일 분석 일정</b><span class="tiny">${esc(g.start_date)} 시작 · ${g.done}/${g.total} 블록 · ${esc(g.state)}${g.next ? ` · 다음: ${g.next.day}일차 ${esc(g.next.start)} ${esc(g.next.title.split(" — ")[0])}` : ""} · 평일 아침 예약 작업이 오늘 몫을 이어 함</span></div>
+    return `<div class="row"><b class="ptitle">4일 분석 일정</b><span class="tiny">${esc(g.start_date)} 시작 · ${g.done}/${g.total} 블록 · ${esc(g.state)}${g.next ? ` · 다음: ${g.next.day}일차 ${esc(g.next.start)} ${esc(g.next.title.split(" — ")[0])}` : ""} · 예약 작업이 매일(주말 포함) 종목마다 오늘 몫을 이어 함</span></div>
       <div class="bd-plan">${g.days.map(d => `
         <div class="bd-day${d.today ? " today" : ""}${d.late ? " late" : ""}">
           <div class="bd-dayh"><b>${esc(d.title)}</b><span class="tiny">${esc(d.date.slice(5).replace("-", "/"))} · ${d.done}/${d.total}${d.today ? " · 오늘" : d.late ? " · 밀림" : ""}</span></div>

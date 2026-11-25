@@ -1677,8 +1677,9 @@ def set_build_premise_status(
 
 @mcp.tool()
 def build_today() -> dict:
-    """한 기업 4일 분석(평일 4일, 하루를 시간 블록으로)에서 오늘 할 블록. 진행 중인 일정이 없으면 '분석 중' 종목 가운데
-    가장 오래된 것으로 새 일정을 연다. how·rules 를 따라 블록을 시간 순서대로 하고, 블록마다 build_block_done 으로 남긴다."""
+    """기업 4일 분석(주말 포함 이어지는 4일, 하루를 시간 블록으로)에서 오늘 할 블록 — 여러 종목 병렬.
+    '분석 중'인데 일정이 없는 종목은 모두 오늘부터 새 일정을 연다. todo = 종목 섞은 오늘·밀린 블록(각각 ticker 붙음),
+    works = 종목별 진행. 한 번 돌 때 종목마다 블록 하나씩, 블록마다 build_block_done 으로 남긴다."""
     return _fin(fin_build.today_work)
 
 
@@ -1697,7 +1698,7 @@ def build_block_done(
 @mcp.tool()
 def build_make_plan(
     ticker: Annotated[str, Field(description="티커 (기업 분석 목록에 있어야 함)")],
-    start: Annotated[Optional[str], Field(description="시작일 YYYY-MM-DD (비우면 오늘, 주말이면 다음 월요일)")] = None,
+    start: Annotated[Optional[str], Field(description="시작일 YYYY-MM-DD (비우면 오늘 — 주말도 그대로 시작, 이어지는 4일)")] = None,
     overwrite: Annotated[bool, Field(description="이미 있으면 새로 짬")] = False,
 ) -> dict:
     """한 종목의 4일 분석 일정을 만든다."""
