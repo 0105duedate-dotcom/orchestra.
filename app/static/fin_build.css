@@ -172,3 +172,9 @@
 .bd-pr { font-size: 11px; padding: 0 5px; border-radius: 2px; border: 1px solid var(--line); }
 .bd-pr.높음 { border-color: var(--clay); color: var(--clay); }
 .bd-pr.중간 { border-color: var(--gold); color: var(--gold); }
+
+/* v57.4 4일 분석 주문 */
+.bd-waitorder { color: var(--warn, #c98a00); border: 1px solid currentColor; border-radius: 8px; padding: 0 6px; }
+.bd-reserved { color: var(--accent, #3b82f6); border: 1px solid currentColor; border-radius: 8px; padding: 0 6px; }
+.bd-orderrow { gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+.bd-orderrow input[type=date] { padding: 2px 4px; }

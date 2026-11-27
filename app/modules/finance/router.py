@@ -838,3 +838,28 @@ def build_plan_block(ticker: str, day: int, block: int, r: BlockIn):
 @router.get("/build/today")
 def build_today_view():
     return build.today_work(start_next=False)
+
+
+# ---- v57.4 4일 분석 주문 (병철이 누르면 그날·고른 날부터)
+class OrderIn(BaseModel):
+    start: Optional[str] = None
+
+
+class OrderManyIn(BaseModel):
+    tickers: Optional[list[str]] = None
+    start: Optional[str] = None
+
+
+@router.post("/build/picks/{ticker}/order")
+def build_order(ticker: str, r: OrderIn):
+    return _guard(build.order_plan, ticker, r.start)
+
+
+@router.delete("/build/picks/{ticker}/plan")
+def build_order_cancel(ticker: str):
+    return _guard(build.cancel_plan, ticker)
+
+
+@router.post("/build/order")
+def build_order_many(r: OrderManyIn):
+    return _guard(build.order_many, r.tickers, r.start)

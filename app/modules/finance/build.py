@@ -1317,23 +1317,25 @@ def _redate(ticker: str, today: str) -> None:
            (json.dumps(days, ensure_ascii=False), ticker))
 
 
-def today_work(start_next: bool = True) -> dict:
+def today_work(start_next: bool = False) -> dict:
     """예약 작업이 부르는 것: 진행 중인 모든 일정의 오늘(또는 밀린) 블록.
     v57.3 병철 2026-11-25 '올려둔 종목을 병렬적으로, 주말도 상관없이' — start_next 면 '분석 중'인데 일정이 없는 종목마다
     오늘부터 4일 일정을 한꺼번에 연다. todo 는 종목 섞어서 날짜·블록 순, works 는 종목별 요약."""
     today = _kst_today().isoformat()
     opened = []
+    # v57.4 병철 2026-11-27 '새로 등록된 종목은 내가 주문을 하면 그때부터 4일 분량으로' — 종목을 더하기만 해서는 열리지 않는다.
+    # 일정은 병철이 화면의 [4일 분석 주문](order_plan)으로 연다. start_next 는 옛 호출을 깨지 않으려 남겨 둔 것(기본 False).
     if start_next:
-        cand = _q("SELECT p.ticker FROM fin_picks p LEFT JOIN fin_pick_plans g ON g.ticker = p.ticker "
-                  "WHERE p.stage = '분석 중' AND g.ticker IS NULL ORDER BY p.created_at")
-        for r in cand:
+        for r in waiting_orders():
             make_plan(r["ticker"])
             opened.append(r["ticker"])
+    waiting = [r["ticker"] for r in waiting_orders()]
     active = [r["ticker"] for r in _q("SELECT ticker FROM fin_pick_plans WHERE state = '진행' ORDER BY start_date, created_at")]
     for t in active:   # v57.3 평일만 세던 옛 일정: 아직 오지 않은 날을 시작일부터 이어지는 날로 당김(한 번, 상태는 그대로)
         _redate(t, today)
     if not active:
-        return {"today": today, "todo": [], "works": [], "note": "진행 중인 4일 일정도, 일정을 기다리는 '분석 중' 종목도 없습니다"}
+        return {"today": today, "todo": [], "works": [], "waiting_order": waiting,
+                "note": "진행 중인 4일 일정이 없습니다" + (f" — 주문을 기다리는 종목: {', '.join(waiting)} (병철이 화면에서 주문하면 열림)" if waiting else "")}
     names = store.company_names(active)
     todo, works = [], []
     for t in active:
@@ -1347,12 +1349,75 @@ def today_work(start_next: bool = True) -> dict:
                     mine.append({"ticker": t, "name": names.get(t, t), "day": d["day"], "date": d["date"], "block": i, **b})
         todo += mine
         works.append({"ticker": t, "name": names.get(t, t), "opened_today": t in opened, "start_date": p["start_date"],
+                      "reserved": p["start_date"] > today,
                       "end_date": p["days"][-1]["date"] if p["days"] else None, "done": p["done"], "total": p["total"],
                       "todo_count": len(mine), "next": p["next"]})
     todo.sort(key=lambda x: (x["date"], x["day"], x["start"], x["block"]))
-    return {"today": today, "parallel": True, "opened_today": opened, "works": works, "todo": todo,
+    return {"today": today, "parallel": True, "opened_today": opened, "waiting_order": waiting, "works": works, "todo": todo,
             "how": ("여러 종목을 함께 진행한다(병렬). 한 번 돌 때 종목마다 가장 이른 '대기' 블록을 하나씩 — 밀린 것 먼저. "
                     "칸(steps)이 있는 블록은 build_facts 와 웹·공시·Bigdata.com 으로 확인한 뒤 save_build_step 으로 저장하고, "
                     "expect 는 save_build_expect, premises 는 add_build_premise. 블록마다 build_block_done(ticker, day, block, '끝', note) — "
-                    "note 에 무엇을 확인했고 무엇이 남았는지 한두 문장. 미래 날짜의 블록은 하지 않는다(오늘 몫만)."),
+                    "note 에 무엇을 확인했고 무엇이 남았는지 한두 문장. 미래 날짜의 블록은 하지 않는다(오늘 몫만). "
+                    "waiting_order(주문을 기다리는 종목)는 일정을 열지 않는다 — 병철이 화면에서 주문한다."),
             "rules": RULES}
+
+
+# ---------------------------------------------------------------- v57.4 4일 분석 주문 (예약)
+# 병철 2026-11-27 '새로 등록된 종목이 있어서 내가 주문을 하면 그때부터 쭉 기업 분석하는 작업 4일 분량으로 작업하도록 예약기능'.
+# 종목을 더하면 '주문 기다림'. 병철이 화면에서 [4일 분석 주문]을 누르면 그날(또는 고른 날)부터 이어지는 4일 일정이 열리고,
+# 예약 작업(claude.ai, build_today)이 그때부터 날마다 블록을 이어 한다. 시작 전이면 [주문 취소]로 거둘 수 있다.
+
+def waiting_orders() -> list[dict]:
+    """'분석 중'인데 4일 일정이 없는 종목 = 병철의 주문을 기다리는 종목."""
+    return _q("SELECT p.ticker, p.created_at FROM fin_picks p LEFT JOIN fin_pick_plans g ON g.ticker = p.ticker "
+              "WHERE p.stage = '분석 중' AND g.ticker IS NULL ORDER BY p.created_at")
+
+
+def order_plan(ticker: str, start: Optional[str] = None) -> dict:
+    """4일 분석 주문 — start(YYYY-MM-DD)를 비우면 오늘(한국 날짜)부터, 미래 날짜면 그날부터(예약).
+    이미 진행 중이면 거절, 끝난 일정이면 새로 짠다(다시 분석)."""
+    t = _sym(ticker)
+    p = _pick(t)
+    if p["stage"] == "뺌":
+        raise FinanceError(f"{t} 는 '뺌' 상태입니다 — 결정을 '분석 중'으로 돌린 뒤 주문하세요")
+    today = _kst_today()
+    if start:
+        try:
+            d0 = date.fromisoformat(start)
+        except ValueError:
+            raise FinanceError("시작일은 YYYY-MM-DD") from None
+        if d0 < today:
+            raise FinanceError("시작일은 오늘이나 그 뒤로 골라 주세요")
+        if d0 > today + timedelta(days=60):
+            raise FinanceError("시작일은 60일 안으로 골라 주세요")
+    else:
+        d0 = today
+    g = get_plan(t)
+    if g and g["state"] == "진행":
+        raise FinanceError(f"{t} 는 이미 4일 분석이 진행 중입니다 ({g['start_date']} 시작, {g['done']}/{g['total']})")
+    return make_plan(t, d0.isoformat(), overwrite=True)
+
+
+def order_many(tickers: Optional[list[str]] = None, start: Optional[str] = None) -> dict:
+    """여러 종목을 한꺼번에 주문. tickers 를 비우면 주문을 기다리는 종목 전부."""
+    ts = [_sym(x) for x in tickers] if tickers else [r["ticker"] for r in waiting_orders()]
+    ok, err = [], []
+    for t in ts:
+        try:
+            order_plan(t, start)
+            ok.append(t)
+        except FinanceError as e:
+            err.append({"ticker": t, "error": str(e)})
+    return {"ordered": ok, "errors": err}
+
+
+def cancel_plan(ticker: str) -> dict:
+    """주문 취소 — 아직 한 블록도 손대지 않은 일정만. 이미 시작했으면 블록을 '건너뜀'으로."""
+    t = _sym(ticker)
+    g = get_plan(t)
+    if not g:
+        raise FinanceError(f"{t} 는 주문된 4일 일정이 없습니다")
+    if g["state"] == "끝" or any(b["state"] != "대기" for d in g["days"] for b in d["blocks"]):
+        raise FinanceError("이미 시작한 일정은 취소하지 않습니다 — 남은 블록을 '건너뜀'으로 바꿔 주세요")
+    _x("DELETE FROM fin_pick_plans WHERE ticker = ?", (t,))
+    return {"ticker": t, "cancelled": True}

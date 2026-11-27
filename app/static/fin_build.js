@@ -79,6 +79,7 @@
               <button type="submit" class="send">더하기</button>
             </form>
             <div id="bd-adderr" class="error"></div>
+            <div id="bd-orderall"></div>
             <div id="bd-list"></div>
             <p class="tiny" style="margin-top:10px">점 여섯 개 = 1단계 관점(해자 · 패러다임 · 호재·악재 · 배당·재무 · 업황 · 이해관계·지정학) 중 채운 것. 오른쪽 숫자 = 2단계 기대 수익(지수 대비).</p>
           </div>
@@ -88,6 +89,7 @@
       $("bd-addform").addEventListener("submit", addPick);
       $("bd-flowbox").addEventListener("click", flowClick);
       $("bd-list").addEventListener("click", (e) => { const b = e.target.closest("[data-pick]"); if (b) openPick(b.dataset.pick); });
+      $("bd-orderall").addEventListener("click", orderAll);
     }
     await loadList();
     if (cur) openPick(cur, true);
@@ -102,11 +104,34 @@
         <span class="bd-it2">
           <span class="badge bd-stage s${esc(p.stage.replace(" ", ""))}">${esc(p.stage)}${p.stage === "매수 결정" && p.horizon ? ` · ${p.horizon}개월` : ""}</span>
           <span class="bd-dots">${keys.map(k => `<i class="${p.steps_done.includes(k) ? "on" : ""}"></i>`).join("")}</span>
-          ${p.plan && p.plan.state === "진행" ? `<span class="tiny" title="4일 일정">일정 ${p.plan.done}/${p.plan.total}</span>` : ""}
+          ${p.plan && p.plan.state === "진행" ? (p.plan.days[0] && p.plan.days[0].date > today()
+            ? `<span class="tiny bd-reserved" title="4일 분석 예약">예약 ${esc(p.plan.days[0].date.slice(5).replace("-", "/"))}</span>`
+            : `<span class="tiny" title="4일 일정">일정 ${p.plan.done}/${p.plan.total}</span>`) : ""}
+          ${!p.plan && p.stage === "분석 중" ? `<span class="tiny bd-waitorder" title="[4일 분석 주문]을 누르면 그때부터 4일 일정이 열립니다">주문 기다림</span>` : ""}
           ${p.expected != null ? `<span class="tiny ${cls(p.excess)}" title="기대 수익 (지수 대비)">${sgn(p.expected)} <small>(${sgn(p.excess, "%p")})</small></span>` : ""}
           ${p.weak ? `<span class="bd-st 약화" title="약화·깨짐 전제">⚠${p.weak}</span>` : ""}
         </span>
       </button>`).join("") : `<p class="tiny">아직 없습니다. 위에 티커를 적어 더하세요.</p>`;
+    const wait = list.filter(p => !p.plan && p.stage === "분석 중");
+    $("bd-orderall").innerHTML = wait.length ? `<div class="row bd-orderrow">
+        <span class="tiny">주문 기다리는 종목 <b>${wait.length}</b> (${wait.map(p => esc(p.ticker)).join(" · ")})</span>
+        <input type="date" id="bd-orderall-d" value="${today()}" min="${today()}" title="시작일 (오늘이면 지금부터)">
+        <button type="button" class="send" data-orderall>모두 4일 분석 주문</button></div>` : "";
+  }
+
+  // v57.4 (병철 2026-11-27 '내가 주문을 하면 그때부터 쭉 4일 분량으로') — 주문한 종목만 4일 일정이 열린다
+  function today() {
+    const d = new Date(Date.now() + 9 * 3600 * 1000);   // 한국 날짜
+    return d.toISOString().slice(0, 10);
+  }
+  async function orderAll(e) {
+    if (!e.target.closest("[data-orderall]")) return;
+    const start = $("bd-orderall-d").value || null;
+    try {
+      const r = await api("/build/order", { method: "POST", body: { start } });
+      if (r.errors && r.errors.length) alert(r.errors.map(x => `${x.ticker}: ${x.error}`).join("\n"));
+      await loadList(); if (cur) openPick(cur, true);
+    } catch (er) { alert(er.message); }
   }
 
   async function addPick(e) {
@@ -231,7 +256,16 @@
       catch (er) { alert(er.message); }
     });
     const mk = $("bd-mkplan");
-    if (mk) mk.onclick = async () => { await api(`/build/picks/${encodeURIComponent(p.ticker)}/plan`, { method: "POST", body: {} }); openPick(p.ticker, true); loadList(); };
+    if (mk) mk.onclick = async () => {
+      try { await api(`/build/picks/${encodeURIComponent(p.ticker)}/order`, { method: "POST", body: { start: $("bd-orderd").value || null } }); openPick(p.ticker, true); loadList(); }
+      catch (er) { alert(er.message); }
+    };
+    const cx = $("bd-cancelplan");
+    if (cx) cx.onclick = async () => {
+      if (!confirm(`${p.ticker} 4일 분석 주문을 취소할까요?`)) return;
+      try { await api(`/build/picks/${encodeURIComponent(p.ticker)}/plan`, { method: "DELETE" }); openPick(p.ticker, true); loadList(); }
+      catch (er) { alert(er.message); }
+    };
     // 결정
     let dec = p.stage === "분석 중" ? "매수 결정" : p.stage;
     const hzShow = () => { $("bd-hzbox").hidden = dec !== "매수 결정"; };
@@ -275,11 +309,18 @@
   // ---- 4일 일정 (v57.2 '한 기업을 4일 분석 — 매일 업무 시간을 구획')
   function planHtml(p) {
     const g = p.plan;
-    if (!g) return `<div class="row"><b class="ptitle">4일 분석 일정</b></div>
-      <p class="tiny">아직 일정이 없습니다. 주말 포함 이어지는 4일 동안 하루를 시간 블록으로 나눠 분석합니다 — 1일차 회사 자체, 2일차 세상과 위험, 3일차 시간과 남의 눈, 4일차 숫자와 결정 준비. '분석 중' 종목은 기다리지 않고 다음 예약 작업 때 모두 함께(병렬) 열립니다.</p>
-      <button type="button" class="send" id="bd-mkplan">지금 일정 만들기</button>`;
+    const orderBox = (label) => `<div class="row bd-orderrow">
+        <label class="tiny">시작일 <input type="date" id="bd-orderd" value="${today()}" min="${today()}"></label>
+        <button type="button" class="send" id="bd-mkplan">${label}</button></div>`;
+    if (!g) return `<div class="row"><b class="ptitle">4일 분석 일정</b><span class="tiny bd-waitorder">주문 기다림</span></div>
+      <p class="tiny">주문하면 그날부터 주말 포함 이어지는 4일 동안 하루를 시간 블록으로 나눠 분석합니다 — 1일차 회사 자체, 2일차 세상과 위험, 3일차 시간과 남의 눈, 4일차 숫자와 결정 준비. 시작일을 오늘로 두면 지금부터(오늘 몫은 다음 예약 작업 때 바로), 뒷날로 고르면 그날 아침부터 시작하는 예약입니다. 여러 종목을 주문하면 함께(병렬) 진행합니다.</p>
+      ${orderBox("4일 분석 주문")}`;
     const ST = meta.block_states || ["대기", "진행", "끝", "건너뜀"];
-    return `<div class="row"><b class="ptitle">4일 분석 일정</b><span class="tiny">${esc(g.start_date)} 시작 · ${g.done}/${g.total} 블록 · ${esc(g.state)}${g.next ? ` · 다음: ${g.next.day}일차 ${esc(g.next.start)} ${esc(g.next.title.split(" — ")[0])}` : ""} · 예약 작업이 매일(주말 포함) 종목마다 오늘 몫을 이어 함</span></div>
+    const untouched = g.days.every(d => d.blocks.every(b => b.state === "대기"));
+    const reserved = g.start_date > today();
+    return `<div class="row"><b class="ptitle">4일 분석 일정</b>${reserved ? `<span class="tiny bd-reserved">예약 · ${esc(g.start_date)} 시작</span>` : ""}<span class="tiny">${esc(g.start_date)} 시작 · ${g.done}/${g.total} 블록 · ${esc(g.state)}${g.next ? ` · 다음: ${g.next.day}일차 ${esc(g.next.start)} ${esc(g.next.title.split(" — ")[0])}` : ""} · 예약 작업이 매일(주말 포함) 종목마다 오늘 몫을 이어 함</span>
+        ${untouched && g.state === "진행" ? `<button type="button" class="mini" id="bd-cancelplan" title="아직 손대지 않은 일정만 거둘 수 있음">주문 취소</button>` : ""}</div>
+      ${g.state === "끝" ? orderBox("다시 4일 분석 주문") : ""}
       <div class="bd-plan">${g.days.map(d => `
         <div class="bd-day${d.today ? " today" : ""}${d.late ? " late" : ""}">
           <div class="bd-dayh"><b>${esc(d.title)}</b><span class="tiny">${esc(d.date.slice(5).replace("-", "/"))} · ${d.done}/${d.total}${d.today ? " · 오늘" : d.late ? " · 밀림" : ""}</span></div>
@@ -299,7 +340,7 @@
     const nDecided = list.filter(x => x.stage === "매수 결정").length;
     const weak = p.premises.filter(r => r.status === "약화" || r.status === "깨짐").length;
     const st = [
-      { key: "add", group: "기업 분석", title: "종목 추가 · 일정", sub: p.plan ? `4일 일정 ${p.plan.done}/${p.plan.total}` : "일정 없음", done: !p.plan || p.plan.state === "끝" || done1 > 0, go: "plan" },
+      { key: "add", group: "기업 분석", title: "종목 추가 · 일정", sub: p.plan ? `4일 일정 ${p.plan.done}/${p.plan.total}` : "주문 기다림", done: !p.plan || p.plan.state === "끝" || done1 > 0, go: "plan" },
       { key: "s1", group: "기업 분석", title: "1단계 · 종목 선택", sub: `${done1}/${s1.length} 채움`, done: done1 === s1.length, pct: done1 / s1.length, go: "s1" },
       { key: "s2", group: "기업 분석", title: "2단계 · 기대 수익", sub: p.expect?.result ? `${sgn(p.expect.result.expected_total)} (지수 ${sgn(p.expect.result.excess, "%p")})` : "아직 없음", done: !!p.expect, go: "s2" },
       { key: "dec", group: "기업 분석", title: "결정",
