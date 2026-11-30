@@ -179,6 +179,25 @@ def generate(prompt: str, rule: str = "", *, max_tokens: int = 16000, json_mode:
     raise last or VertexError("VERTEX_MODELS 에 쓸 모델이 없음")
 
 
+def list_models() -> list[str]:
+    """이 프로젝트에서 부를 수 있는 Google 게시 모델 이름 (gemini 만). 404 가 날 때 무엇이 있는지 보려고."""
+    import httpx
+    loc = location()
+    host = "aiplatform.googleapis.com" if loc == "global" else f"{loc}-aiplatform.googleapis.com"
+    out, token = [], None
+    for _ in range(5):
+        r = httpx.get(f"https://{host}/v1beta1/publishers/google/models", params={"pageSize": 200, **({"pageToken": token} if token else {})},
+                      headers={"Authorization": f"Bearer {_token()}", "x-goog-user-project": project()}, timeout=30)
+        if r.status_code >= 400:
+            raise VertexError(f"모델 목록 {r.status_code}: {r.text[:300]}", r.status_code)
+        j = r.json()
+        out += [m.get("name", "").rsplit("/", 1)[-1] for m in j.get("publisherModels") or []]
+        token = j.get("nextPageToken")
+        if not token:
+            break
+    return sorted({m for m in out if m.startswith("gemini")})
+
+
 def status(probe: bool = False) -> dict:
     """화면·점검용. probe=True 면 아주 짧게 실제로 불러 봄 (몇 원)."""
     ok, why = ready()
@@ -191,4 +210,9 @@ def status(probe: bool = False) -> dict:
             out["probe"] = {"ok": True, "s": round(time.time() - t0, 1), "answer": body, "use": use}
         except VertexError as e:
             out["probe"] = {"ok": False, "error": str(e)[:400]}
+    if probe and enabled() and project():
+        try:
+            out["available"] = list_models()
+        except Exception as e:   # noqa: BLE001
+            out["available_error"] = str(e)[:300]
     return out
