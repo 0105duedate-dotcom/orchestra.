@@ -206,7 +206,7 @@ def status(probe: bool = False) -> dict:
     if probe and ok:
         t0 = time.time()
         try:
-            body, use = generate('{"ok": true} 를 그대로 JSON 으로 답하세요.', "JSON 하나로만 답하세요.", max_tokens=64, what="점검")
+            body, use = generate('{"ok": true} 를 그대로 JSON 으로 답하세요.', "JSON 하나로만 답하세요.", max_tokens=2048, what="점검")
             out["probe"] = {"ok": True, "s": round(time.time() - t0, 1), "answer": body, "use": use}
         except VertexError as e:
             out["probe"] = {"ok": False, "error": str(e)[:400]}
