@@ -139,6 +139,12 @@ def status() -> list[dict]:
     out = []
     ok, why = claude_usable()
     out.append({"name": "claude", "usable": ok, "why": why, "note": "구독 Claude — 리포트 대결처럼 '먼저 Claude'라고 정한 일에만 (구독 사용량을 씀)"})
+    try:   # v58
+        from app.modules.chat import vertex as V
+        ok, why = V.ready()
+        out.append({"name": "vertex", "usable": ok, "why": why, "note": f"Vertex AI {', '.join(V.models())} — 크레딧으로 무거운 추론만 (ENABLE_VERTEX 스위치)"})
+    except Exception:   # noqa: BLE001
+        pass
     for name in _order():
         if name == "gemini":
             from app.modules.youtube import store as S
@@ -194,6 +200,20 @@ def _text_llm_jev(prompt: str, *, max_tokens: int, published: Optional[str], use
                 return body, {**use, "unit": u["id"]}
             except TextError as e:
                 errors.append(f"claude: {str(e)[:160]}")
+                C.record(task, u["id"], False, None, str(e)[:120])
+            continue
+        if ch == "vertex":   # v58: Vertex AI (90일 크레딧) — 스위치·상한은 vertex.ready() 가 봄
+            from app.modules.chat import vertex as V
+            try:
+                body, use = V.generate(prompt, rule, max_tokens=max(max_tokens, 16000), what=task or "")
+                if isinstance(body, dict) and body:
+                    C.record(task, u["id"], True, _t.time() - t0)
+                    return body, {**use, "unit": u["id"]}
+                errors.append(f"vertex:{mid}: 빈 답")
+                C.record(task, u["id"], False, None, "빈 답")
+            except V.VertexError as e:
+                errors.append(f"vertex:{mid}: {str(e)[:160]}")
+                resting += int(e.status == 429)
                 C.record(task, u["id"], False, None, str(e)[:120])
             continue
         if ch == "gemini":

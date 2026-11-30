@@ -1,0 +1,194 @@
+"""Vertex AI 통로 (v58, 병철 2026-11-30 — 90일 클라우드 크레딧 ₩402,977 을 '4일 기업 분석'·무거운 글 추론에).
+
+왜 Vertex 인가: AI Studio 키(generativelanguage) 요금은 90일 체험 크레딧에서 빠지지 않고, Vertex AI(aiplatform) 호출은 빠진다.
+그래서 유튜브 영상 보기는 그대로 AI Studio 키(무료 → 우선 채널만 유료 키), 무거운 글 일은 Jev 배차표의 'vertex' 통로가 맡는다.
+
+인증 = 키가 아니라 Google 계정 로그인(ADC). 노트북에서 한 번:
+    gcloud auth application-default login
+    gcloud auth application-default set-quota-project <VERTEX_PROJECT>
+→ %APPDATA%\\gcloud\\application_default_credentials.json (refresh_token) 이 생기고, 여기서 그것으로 1시간짜리 접근 토큰을 받아 쓴다.
+  (추가 패키지 없이 httpx 만. 서비스 계정 파일(GOOGLE_APPLICATION_CREDENTIALS)이면 google-auth 가 깔려 있을 때만.)
+
+.env:
+    ENABLE_VERTEX=true|false        원클릭 스위치 — false 면 배차표에서 빠지고 다른 통로(구독 Claude·무료 LLM)로 자동 복귀
+    VERTEX_PROJECT=finance-0105     크레딧이 걸린 Google Cloud 프로젝트 ID
+    VERTEX_LOCATION=global          global(한도 여유) 또는 us-central1 등
+    VERTEX_MODELS=gemini-2.5-pro    쉼표로 여러 개 — 앞에서부터, 없어진 모델(404)이면 다음
+    VERTEX_BUDGET_USD · VERTEX_DAY_USD · VERTEX_UNTIL  → core/google_spend.py
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+TOKEN_URL = "https://oauth2.googleapis.com/token"
+_TOK: dict = {"token": None, "exp": 0.0}
+_LOCK = threading.Lock()
+_GONE: dict[str, float] = {}     # 없어진 모델 → 다시 볼 때 (time)
+
+
+class VertexError(Exception):
+    def __init__(self, msg: str, status: int = 0):
+        super().__init__(msg)
+        self.status = status
+
+
+# ---------------------------------------------------------------- 설정
+def enabled() -> bool:
+    return (os.environ.get("ENABLE_VERTEX") or "false").strip().lower() in ("1", "true", "yes", "on")
+
+
+def project() -> str:
+    return (os.environ.get("VERTEX_PROJECT") or "").strip()
+
+
+def location() -> str:
+    return (os.environ.get("VERTEX_LOCATION") or "global").strip()
+
+
+def models() -> list[str]:
+    raw = os.environ.get("VERTEX_MODELS") or "gemini-2.5-pro"
+    return [m.strip() for m in raw.split(",") if m.strip()]
+
+
+def live_models() -> list[str]:
+    now = time.time()
+    return [m for m in models() if _GONE.get(m, 0) < now]
+
+
+def _adc_path() -> Optional[Path]:
+    p = (os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") or "").strip()
+    if p:
+        return Path(p)
+    base = os.environ.get("APPDATA")   # 윈도우
+    cands = [Path(base) / "gcloud" / "application_default_credentials.json"] if base else []
+    cands.append(Path.home() / ".config" / "gcloud" / "application_default_credentials.json")
+    return next((c for c in cands if c.exists()), cands[0] if cands else None)
+
+
+def ready() -> tuple[bool, str]:
+    """스위치·프로젝트·로그인·금액 상한을 모두 보고 → (쓸 수 있다, 안 되는 까닭)."""
+    if not enabled():
+        return False, "ENABLE_VERTEX=false (꺼 둠)"
+    if not project():
+        return False, ".env 에 VERTEX_PROJECT 가 없음"
+    p = _adc_path()
+    if not p or not p.exists():
+        return False, "Google 로그인(ADC)이 없음 — 노트북에서 'gcloud auth application-default login' 을 한 번 실행"
+    if not live_models():
+        return False, "VERTEX_MODELS 의 모델이 모두 없어졌다고 나옴(404) — 모델 이름을 바꿔 주세요"
+    from app.core import google_spend as GS
+    return GS.allow("vertex")
+
+
+# ---------------------------------------------------------------- 토큰
+def _token() -> str:
+    with _LOCK:
+        if _TOK["token"] and _TOK["exp"] - 120 > time.time():
+            return _TOK["token"]
+        p = _adc_path()
+        try:
+            cred = json.loads(Path(p).read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError) as e:
+            raise VertexError(f"Google 로그인 파일을 읽지 못함 ({type(e).__name__}) — gcloud auth application-default login") from None
+        if cred.get("type") == "authorized_user":
+            import httpx
+            r = httpx.post(TOKEN_URL, data={"grant_type": "refresh_token", "client_id": cred.get("client_id"),
+                                            "client_secret": cred.get("client_secret"), "refresh_token": cred.get("refresh_token")}, timeout=30)
+            if r.status_code >= 400:
+                raise VertexError(f"Google 접근 토큰을 받지 못함 {r.status_code}: {r.text[:200]} — 로그인을 다시 하세요", r.status_code)
+            j = r.json()
+            _TOK.update(token=j["access_token"], exp=time.time() + float(j.get("expires_in") or 3600))
+            return _TOK["token"]
+        try:   # 서비스 계정 등 — google-auth 가 있을 때만
+            import google.auth  # type: ignore
+            import google.auth.transport.requests  # type: ignore
+            creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+            creds.refresh(google.auth.transport.requests.Request())
+            _TOK.update(token=creds.token, exp=time.time() + 3000)
+            return _TOK["token"]
+        except ImportError:
+            raise VertexError(f"로그인 파일 종류({cred.get('type')})는 google-auth 패키지가 필요 — 'gcloud auth application-default login'(사용자 로그인)을 쓰세요") from None
+
+
+def _url(model: str) -> str:
+    loc = location()
+    host = "aiplatform.googleapis.com" if loc == "global" else f"{loc}-aiplatform.googleapis.com"
+    return f"https://{host}/v1/projects/{project()}/locations/{loc}/publishers/google/models/{model}:generateContent"
+
+
+# ---------------------------------------------------------------- 부르기
+def generate(prompt: str, rule: str = "", *, max_tokens: int = 16000, json_mode: bool = True, timeout: float = 420,
+             what: str = "") -> tuple[Any, dict]:
+    """글 → (JSON dict 또는 글, {in, out, model, usd}). 모델이 없어졌으면(404) 다음 모델, 금액 상한·스위치는 ready() 가 막음."""
+    import httpx
+    from app.core import google_spend as GS
+    ok, why = ready()
+    if not ok:
+        raise VertexError(f"Vertex 를 쓸 수 없음 — {why}")
+    cfg: dict = {"maxOutputTokens": max_tokens, "temperature": 0.3}
+    if json_mode:
+        cfg["responseMimeType"] = "application/json"
+    body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": cfg}
+    if rule:
+        body["systemInstruction"] = {"parts": [{"text": rule}]}
+    last = None
+    for model in live_models():
+        try:
+            r = httpx.post(_url(model), json=body, timeout=httpx.Timeout(timeout, connect=20),
+                           headers={"Authorization": f"Bearer {_token()}", "x-goog-user-project": project(),
+                                    "Content-Type": "application/json"})
+        except httpx.HTTPError as e:
+            raise VertexError(f"Vertex 에 연결하지 못함: {type(e).__name__}: {e}") from None
+        if r.status_code == 401:
+            _TOK.update(token=None, exp=0)
+        if r.status_code >= 400:
+            try:
+                msg = (r.json().get("error") or {}).get("message") or r.text
+            except ValueError:
+                msg = r.text
+            last = VertexError(f"Vertex {model} {r.status_code}: {str(msg)[:400]}", r.status_code)
+            if r.status_code == 404:
+                _GONE[model] = time.time() + 86400
+                continue
+            raise last
+        j = r.json()
+        cands = j.get("candidates") or []
+        if not cands:
+            raise VertexError(f"Vertex {model} 가 답하지 않음 ({(j.get('promptFeedback') or {}).get('blockReason')})")
+        parts = (cands[0].get("content") or {}).get("parts") or []
+        text = "".join(p.get("text") or "" for p in parts if not p.get("thought"))
+        u = j.get("usageMetadata") or {}
+        tin = int(u.get("promptTokenCount") or 0)
+        tout = int(u.get("candidatesTokenCount") or 0) + int(u.get("thoughtsTokenCount") or 0)
+        cost = GS.add("vertex", model, tin, tout, what)
+        use = {"in": tin, "out": tout, "model": f"vertex:google/{model}", "usd": cost, "finish": cands[0].get("finishReason")}
+        if not text.strip():
+            raise VertexError(f"Vertex {model} 답이 비었음 (끝난 이유 {use['finish']})")
+        if not json_mode:
+            return text.strip(), use
+        from app.modules.reference import free_llm as FL
+        try:
+            return FL._json_from(text), use
+        except ValueError:
+            raise VertexError(f"Vertex {model} 답이 JSON 이 아님 (끝난 이유 {use['finish']})") from None
+    raise last or VertexError("VERTEX_MODELS 에 쓸 모델이 없음")
+
+
+def status(probe: bool = False) -> dict:
+    """화면·점검용. probe=True 면 아주 짧게 실제로 불러 봄 (몇 원)."""
+    ok, why = ready()
+    out = {"enabled": enabled(), "project": project() or None, "location": location(), "models": models(),
+           "live_models": live_models(), "adc": str(_adc_path() or ""), "ready": ok, "why": why}
+    if probe and ok:
+        t0 = time.time()
+        try:
+            body, use = generate('{"ok": true} 를 그대로 JSON 으로 답하세요.', "JSON 하나로만 답하세요.", max_tokens=64, what="점검")
+            out["probe"] = {"ok": True, "s": round(time.time() - t0, 1), "answer": body, "use": use}
+        except VertexError as e:
+            out["probe"] = {"ok": False, "error": str(e)[:400]}
+    return out

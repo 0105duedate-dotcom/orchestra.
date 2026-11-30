@@ -217,3 +217,11 @@
   고침: _tl.prio = 맨 앞 채널(위폴)만 · 쉬는 동안(아침 길 비우기·내일 아침 몫 남겨 두기) claim_next 는 위폴만 · 끊긴 요청(timeout)도 셈 ·
   OTHERS_CALLS_CAP 20 → 18 · quota_of 가 description 의 'per day' 로 하루/분당을 가름('하루 요청 20') → 그때는 30분 나눠 보기를 하지 않음.
   11-19 위폴(#274)은 하루 한도가 풀리는 17시 뒤 맨 먼저 요약 → 오늘 호 방송면은 열 때 다시 세어 들어감.
+
+## v58 우선 채널 유료 키 (병철 2026-11-30 'Gemini Pro 구독으로 유튜브 요약·금융 시스템 개선')
+- 까닭: 무료 키 하나를 영상·장표·렌즈가 나눠 써서 위폴 2시간 방송(≈60만 토큰)이 아침 내내 429. Google AI Pro 구독에 매달 $10(₩13,433) 클라우드 크레딧이 딸려 와 AI Studio 유료 키(.env GEMINI_PAID_API_KEY)에 씀.
+- store.gemini → _gemini_lane(paid): 스레드 표시 _tl.paid(= paid_lane()) 가 켜진 일만 유료 키 후보. process(우선 채널 전부 — 위폴·김단테·모건스탠리·골드만삭스), charts.process_scan·process_chart(우선 채널 영상의 장표).
+- YT_PAID_MODE: fallback(기본) = 무료 키 먼저, '한도·쉬는 중·바쁨·세 번 실패'면 같은 자리에서 유료 키로 한 번 / first = 유료 먼저 / off.
+- 유료 키 요청은 무료 한도 세기(gemini_calls)에 넣지 않고, 쉬게 하는 표시는 'paid:<모델>' 로 따로. 모델 고정은 ORCHESTRA_YT_PAID_MODEL.
+- 금액: core/google_spend.py 장부(표 google_spend, lane yt_paid) — 토큰 × 단가 어림(3.6~3.8 Flash 소개가 $0.75/$3.75, 2026-12-31 뒤 $1.5/$9 로 어림). 상한 YT_PAID_MONTH_USD 10 · YT_PAID_DAY_USD 0.8(한 번 몫 여유 0.15). 넘으면 유료 키를 안 씀(무료 키 길만).
+- 점검: GET /api/youtube/paid · MCP google_spend_status. 실제 청구는 Google Cloud 콘솔.

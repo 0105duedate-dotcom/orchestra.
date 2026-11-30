@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from contextlib import contextmanager
 import threading
 import time
 import urllib.parse
@@ -238,7 +239,26 @@ def oembed(vid: str) -> dict:
 
 # ---------------------------------------------------------------- Gemini (원래 API generateContent — 유튜브 주소를 직접 받음)
 
-def _key() -> Optional[str]:
+PAID_KEY_ENV = "GEMINI_PAID_API_KEY"   # v58: AI Studio 유료 키 (Google AI Pro 구독의 매달 $10 크레딧) — 우선 채널 영상·장표만
+
+
+def _paid_key() -> Optional[str]:
+    return (os.environ.get(PAID_KEY_ENV) or "").strip() or None
+
+
+def paid_ok() -> tuple[bool, str]:
+    """v58: 유료 키를 지금 써도 되나 (키가 있고, 끄지 않았고, 금액 상한 안)."""
+    if not _paid_key():
+        return False, f".env 에 {PAID_KEY_ENV} 가 없음"
+    if (os.environ.get("YT_PAID_MODE") or "fallback").strip().lower() == "off":
+        return False, "YT_PAID_MODE=off"
+    from app.core import google_spend as GS
+    return GS.allow("yt_paid")
+
+
+def _key(paid: bool = False) -> Optional[str]:
+    if paid:
+        return _paid_key()
     try:
         from app.modules.chat import providers as P
         k = P.api_key("gemini")
@@ -268,16 +288,25 @@ def _ranked() -> list[str]:
     return out
 
 
-def _model() -> str:
-    """가장 좋은 Gemini 모델 중 쉬지 않는 것. 모두 쉬면 '쉬는 중' (일꾼이 풀릴 때까지 기다림). 목록을 못 받으면 기본값."""
+def _ck(model: str, paid: bool = False) -> str:
+    """쉬게 하는 표시의 이름 — v58: 유료 키는 한도가 따로라 'paid:' 를 붙여 무료 키와 따로 쉰다."""
+    return f"paid:{model}" if paid else model
+
+
+def _model(paid: bool = False) -> str:
+    """가장 좋은 Gemini 모델 중 쉬지 않는 것. 모두 쉬면 '쉬는 중' (일꾼이 풀릴 때까지 기다림). 목록을 못 받으면 기본값.
+    v58: 유료 키는 .env ORCHESTRA_YT_PAID_MODEL 이 있으면 그것을 먼저."""
     try:
         from app.modules.chat import models as M
         ranked = _ranked()
+        pin = (os.environ.get("ORCHESTRA_YT_PAID_MODEL") or "").strip() if paid else ""
+        if pin:
+            ranked = [pin] + [x for x in ranked if x != pin]
         for mid in ranked:
-            if not M.cooling(mid):
+            if not M.cooling(_ck(mid, paid)):
                 return mid
         if ranked:
-            raise YtError(f"Gemini({ranked[0]} 외 {len(ranked) - 1}개) 가 모두 잠시 쉬는 중입니다 — {M.cooling(ranked[0])}")
+            raise YtError(f"Gemini{'(유료 키)' if paid else ''}({ranked[0]} 외 {len(ranked) - 1}개) 가 모두 잠시 쉬는 중입니다 — {M.cooling(_ck(ranked[0], paid))}")
     except YtError:
         raise
     except Exception:   # noqa: BLE001
@@ -291,11 +320,11 @@ class _HttpErr(Exception):
         self.status = status
 
 
-def _post(model: str, body: dict, timeout: float) -> dict:
+def _post(model: str, body: dict, timeout: float, paid: bool = False) -> dict:
     import httpx
     url = f"{GEMINI_BASE}/models/{model}:generateContent"
     try:
-        r = httpx.post(url, headers={"x-goog-api-key": _key() or "", "Content-Type": "application/json"}, json=body,
+        r = httpx.post(url, headers={"x-goog-api-key": _key(paid) or "", "Content-Type": "application/json"}, json=body,
                        timeout=httpx.Timeout(timeout, connect=20))
     except httpx.HTTPError as e:
         raise _HttpErr(0, f"Gemini 에 연결하지 못함: {type(e).__name__}: {e}") from None
@@ -340,15 +369,66 @@ def time_rule(published: Optional[str] = None) -> str:
             "영상 안에서 스스로 밝힌 연출(예: '이건 AI 로 만든 영상입니다')만 씁니다.\n\n")
 
 
+@contextmanager
+def paid_lane(on: bool = True):
+    """v58: 이 스레드의 Gemini 요청이 막히면 유료 키로 넘어가도 되는가 (우선 채널 영상 요약·장표 찾기·장표 읽기가 켬)."""
+    before = getattr(_tl, "paid", False)
+    _tl.paid = bool(on)
+    try:
+        yield
+    finally:
+        _tl.paid = before
+
+
+def _paid_mode() -> Optional[str]:
+    """None = 유료 키 안 씀 | 'fallback' = 무료 먼저, 한도·쉬는 중·바쁨이면 유료 | 'first' = 유료 먼저 (.env YT_PAID_MODE)."""
+    if not getattr(_tl, "paid", False):
+        return None
+    mode = (os.environ.get("YT_PAID_MODE") or "fallback").strip().lower()
+    if mode not in ("fallback", "first") or not paid_ok()[0]:
+        return None
+    return mode
+
+
+def _paid_worth(msg: str) -> bool:
+    return "한도에 걸렸" in msg or "쉬는 중" in msg or "바쁩니다" in msg or "exceeded your current quota" in msg.lower() or "세 번 물었지만" in msg
+
+
 def gemini(parts: list[dict], *, json_mode: bool = True, max_tokens: int = 24000, low_res: bool = True,
            timeout: float = 900, model: Optional[str] = None, published: Optional[str] = None) -> tuple[Any, dict]:
-    """Gemini 한 번 → (JSON 이면 dict, 아니면 글, {in, out, model}). v37: 맨 앞에 시점 규칙(오늘 날짜·영상 올린 날)을 늘 붙임."""
-    ok, why = ready()
-    if not ok:
-        raise YtError(why)
+    """Gemini 한 번 → (JSON 이면 dict, 아니면 글, {in, out, model}). v37: 맨 앞에 시점 규칙(오늘 날짜·영상 올린 날)을 늘 붙임.
+    v58: 우선 채널 일(paid_lane)이면 무료 키가 막힐 때 유료 키(GEMINI_PAID_API_KEY)로 한 번 더 — 금액은 core/google_spend 장부, 상한을 넘으면 안 씀."""
+    kw = dict(json_mode=json_mode, max_tokens=max_tokens, low_res=low_res, timeout=timeout, model=model, published=published)
+    mode = _paid_mode()
+    if mode == "first":
+        try:
+            return _gemini_lane(parts, paid=True, **kw)
+        except YtError as e:
+            if not _paid_worth(str(e)):
+                raise
+    try:
+        return _gemini_lane(parts, paid=False, **kw)
+    except YtError as e:
+        if mode == "fallback" and _paid_worth(str(e)) and paid_ok()[0]:
+            try:
+                return _gemini_lane(parts, paid=True, **kw)
+            except YtError as e2:
+                raise YtError(f"{e} / 유료 키로도 못 함: {str(e2)[:300]}") from None
+        raise
+
+
+def _gemini_lane(parts: list[dict], *, paid: bool, json_mode: bool, max_tokens: int, low_res: bool,
+                 timeout: float, model: Optional[str], published: Optional[str]) -> tuple[Any, dict]:
+    if paid:
+        if not _paid_key():
+            raise YtError(f".env 에 {PAID_KEY_ENV} 가 없습니다")
+    else:
+        ok, why = ready()
+        if not ok:
+            raise YtError(why)
     parts = [{"text": time_rule(published)}] + list(parts)
     fixed = model is not None
-    model = model or _model()
+    model = model or _model(paid)
     cfg: dict = {"maxOutputTokens": max_tokens, "temperature": 0.3}
     if json_mode:
         cfg["responseMimeType"] = "application/json"
@@ -357,36 +437,43 @@ def gemini(parts: list[dict], *, json_mode: bool = True, max_tokens: int = 24000
     body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": cfg}
     for attempt in (1, 2, 3):
         try:
-            resp = _post(model, body, timeout)
-            _count_call(model)
+            resp = _post(model, body, timeout, paid)
+            if not paid:
+                _count_call(model)
             break
         except _HttpErr as e:
             low = str(e).lower()
             if e.status == 429:
-                _count_call(model, hit=True)
-                _log_429(model, str(e), parts)
-            elif e.status == 0 and "timeout" in str(e).lower():
+                if not paid:
+                    _count_call(model, hit=True)
+                _log_429(("paid:" if paid else "") + model, str(e), parts)
+            elif e.status == 0 and "timeout" in str(e).lower() and not paid:
                 _count_call(model)   # v56: 응답을 기다리다 끊긴 요청도 Google 쪽 하루 한도에서는 한 번 — 예전엔 안 세서 남은 몫을 많게 봤음
             if "mediaResolution" in cfg and e.status == 400 and "mediaresolution" in low.replace("_", ""):
                 cfg.pop("mediaResolution", None)        # 그 모델이 낮은 화질 설정을 모르면 빼고 다시
                 continue
             if e.status == 404 and ("no longer available" in low or "not found" in low):
-                _gone(model)          # v32.8: 없어진 모델(2.5-flash 404) — 하루 동안 고르지 않음
+                _gone(_ck(model, paid))          # v32.8: 없어진 모델(2.5-flash 404) — 하루 동안 고르지 않음
             elif e.status == 429 or e.status >= 500:   # 너무 긴 영상(400) 등은 모델 탓이 아니라 쉬게 하지 않음
-                _cool(model, e)
+                _cool(_ck(model, paid), e)
             if not fixed and attempt < 3 and (e.status in (404, 429) or e.status >= 500):   # v47: 한도(429)에 걸린 모델도 쉬게 하고 다음 모델로 (모델마다 무료 한도가 따로)
                 try:                  # v32.8: 바쁨·없어진 모델이면 실패로 끝내지 말고 다음 모델로 한 번 더 (예전엔 3.8 이 바쁘면 2.5 로 가서 404)
-                    nxt = _model()
+                    nxt = _model(paid)
                 except YtError:
                     nxt = None
                 if nxt and nxt != model:
                     model = nxt
                     continue
-            raise YtError(_friendly(e)) from None
+            raise YtError(("[유료 키] " if paid else "") + _friendly(e)) from None
     else:
         raise YtError("Gemini 에 세 번 물었지만 답을 받지 못했습니다 — 조금 뒤 다시 합니다")
     text, use = _text_of(resp)
     use["model"] = model
+    if paid:
+        from app.core import google_spend as GS
+        use["paid_usd"] = GS.add("yt_paid", model, use.get("in", 0), use.get("out", 0),
+                                 next((p["file_data"]["file_uri"] for p in parts if isinstance(p, dict) and p.get("file_data")), "글·그림"))
+        use["paid"] = True
     if not json_mode:
         return text.strip(), use
     try:
@@ -1214,11 +1301,13 @@ def process(r: dict) -> dict:
     """한 영상 요약 (일꾼 스레드)."""
     nid, vid = r["id"], r["video_id"]
     recheck = bool(r.get("recheck"))
+    _tl.paid = prio_rank(r.get("channel_ref")) < NO_RANK   # v58: 우선 채널(위폴·김단테·모건스탠리·골드만삭스) 영상은 무료 키가 막히면 유료 키로
     _tl.prio = prio_rank(r.get("channel_ref")) == 0   # v47 → v56: 맨 앞 채널(위폴)만 '아껴 둔 몫'으로 셈 — 김단테·모건스탠리·골드만삭스는 다른 일과 같이 상한(OTHERS_CALLS_CAP) 안에서
     try:
         return _process(r, nid, vid, recheck)
     finally:
         _tl.prio = False
+        _tl.paid = False
 
 
 def _process(r: dict, nid: int, vid: str, recheck: bool) -> dict:

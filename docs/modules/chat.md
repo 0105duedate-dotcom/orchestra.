@@ -170,3 +170,12 @@
   _json_from = 통째로 → ```json 블록(마지막부터) → 글 안의 온전한 {…} 중 가장 긴 것(raw_decode). textllm._try: 본문이 비면 생각 칸(providers._stream 이 이제 reasoning_content·reasoning 을 thinking 으로 모음)의 JSON.
   빈 답 오류에 끝난 이유·글/생각 길이·쓴 토큰·앞부분이 남음. 같은 때 Nemotron 3 Ultra(NVIDIA, 19~20초)·GLM 5.3(90초)은 호재·악재 일에 실제로 성공 —
   아까의 빈 답은 이 해석 버그 탓으로 보고, 실적 장부의 'JSON 이 아닌 답' 실패 줄을 지움(모델 탓이 아님). 시험 창구 conductor/try 에 only(모델 하나만).
+
+## v58 Vertex AI 통로 + ENABLE_VERTEX 스위치 (병철 2026-11-30, 90일 클라우드 크레딧 ₩402,977 ≈ $300, 2027-03-01 만료)
+- 까닭: AI Studio 키 요금은 체험 크레딧에서 빠지지 않고 Vertex(aiplatform) 호출은 빠짐 → 무거운 글 추론을 Vertex Pro 로.
+- app/modules/chat/vertex.py: 인증 = ADC(노트북에서 'gcloud auth application-default login' + 'set-quota-project'), %APPDATA%\gcloud\application_default_credentials.json 의 refresh_token 으로 접근 토큰(httpx 만, 새 패키지 없음). 머리말 x-goog-user-project.
+  REST generateContent(global 이면 aiplatform.googleapis.com). VERTEX_MODELS 앞에서부터, 404 면 하루 빼고 다음. 답은 JSON(responseMimeType), systemInstruction = 시점 규칙.
+- 배차: conductor PROFILES '^vertex:' 체급 5, TASKS 에 "vertex": True 인 일만 명단에 — finance.build(기업 분석 1단계 초안)·finance.duel·finance.paper·finance.narrative·youtube.lens. textllm._text_llm_jev 의 ch == "vertex" 가 부름. 이름표 ai:google/<모델>.
+- 스위치·상한: ENABLE_VERTEX=false 면 ready() 가 막아 명단에서 빠짐 → 구독 Claude·무료 통로로 자동 복귀. core/google_spend lane vertex — VERTEX_BUDGET_USD 270 · VERTEX_DAY_USD 6 · VERTEX_UNTIL 2027-02-28 지나면 꺼짐.
+- 4일 기업 분석 본체(build_plan·save_build_step)는 Cowork 예약 작업의 Claude 가 하므로 이 통로를 쓰지 않음 — 서버 안 LLM 일만.
+- 점검: GET /api/youtube/paid?probe=true · MCP google_spend_status(probe_vertex) · /api/youtube/text-models 에 vertex 줄.

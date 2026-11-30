@@ -34,6 +34,8 @@ MAX_OPTIONS = 14
 
 # 체급·특징 — 위에서부터 처음 맞는 것. 'id' = 통로:모델 (예: nvidia:z-ai/glm-5.3-flash, claude:sonnet, gemma:gemma-4-31b-it)
 PROFILES = [
+    (r"^vertex:", 5, "Google Gemini Pro on Vertex AI, paid from the user's prepaid 90-day cloud credit: deep reasoning, reads up to 1M tokens of source material, "
+                     "very good Korean, reliable JSON; spends credit, so it is meant for heavy, quality-first analysis"),
     (r"^claude(:opus)?$", 5, "Anthropic Claude Opus via the user's subscription: the best Korean writing and the deepest reasoning; slow (1-3 min) and spends limited subscription quota"),
     (r"^claude:sonnet$", 4, "Anthropic Claude Sonnet via the user's subscription: excellent Korean writing and careful analysis; slower and spends subscription quota"),
     (r"^claude:haiku$", 3, "Anthropic Claude Haiku via the user's subscription: fast, good Korean, light reasoning; spends a little subscription quota"),
@@ -58,22 +60,23 @@ PROFILES = [
 DEFAULT_TIER = (2, "Free model with unknown strengths")
 
 # 일 목록 — desc 는 Jev 가 읽는 영어 설명. weight: quality(품질 우선) | balanced | cheap(가볍고 빠르게). claude: 구독 Claude 를 후보에 넣을지
+# vertex: Vertex AI(크레딧, v58)를 후보에 넣을지 — 무거운 추론 일만. .env ENABLE_VERTEX=false 면 어느 일에서도 빠짐(원클릭 스위치)
 TASKS: dict[str, dict] = {
     "finance.news": {"ko": "보유 종목 호재·악재 정리", "weight": "balanced", "claude": False,
                      "desc": "Read many news snippets about one stock and write a structured Korean JSON summary of good/bad news with sources. Accuracy and natural Korean matter; runs often."},
     "finance.news_key": {"ko": "주가를 움직인 핵심 호재·악재", "weight": "balanced", "claude": False,
                          "desc": "Pick the few news items that actually moved a stock and explain why, in Korean JSON."},
-    "finance.narrative": {"ko": "섹터 내러티브", "weight": "balanced", "claude": False,
+    "finance.narrative": {"vertex": True, "ko": "섹터 내러티브", "weight": "balanced", "claude": False,
                           "desc": "Summarise the market narratives of one sector from news, in Korean JSON, tracking which stories persist."},
     "finance.briefing": {"ko": "아침 사전 정리", "weight": "balanced", "claude": False,
                          "desc": "Before 9am, condense overnight US market news, expert comments or Korean morning broadcasts into Korean JSON notes for a newspaper. Several of these run at once — spread them over different models."},
-    "finance.paper": {"ko": "아침 신문 면 쓰기", "weight": "quality", "claude": False,
+    "finance.paper": {"vertex": True, "ko": "아침 신문 면 쓰기", "weight": "quality", "claude": False,
                       "desc": "Write one page of a Korean morning newspaper (long, well-structured Korean articles in JSON) from prepared notes. Long, fluent Korean output matters most."},
-    "finance.duel": {"ko": "리포트 대결 (매수·매도·심판)", "weight": "quality", "claude": True,
+    "finance.duel": {"vertex": True, "ko": "리포트 대결 (매수·매도·심판)", "weight": "quality", "claude": True,
                      "desc": "Debate a stock: build the strongest case for one side on given issues, attack the opponent's core evidence, defend, or judge. Must be precise, cite sources, and be written entirely in Korean. Quality matters most; runs a few times a day."},
-    "finance.build": {"ko": "기업 분석 1단계 초안 (해자·패러다임·호재악재·배당·업황)", "weight": "quality", "claude": True,
+    "finance.build": {"vertex": True, "ko": "기업 분석 1단계 초안 (해자·패러다임·호재악재·배당·업황)", "weight": "quality", "claude": True,
                       "desc": "From given research material only (no web), write a Korean JSON draft of five stock-selection angles: moat, paradigm scenarios with probabilities, long-term catalysts and risks, dividend and balance sheet, industry cycle. Never invent facts or quotes; cite given ids. Quality matters most; runs on demand."},
-    "youtube.lens": {"ko": "유튜브 분야 렌즈 (가장 중요)", "weight": "quality", "claude": True,
+    "youtube.lens": {"vertex": True, "ko": "유튜브 분야 렌즈 (가장 중요)", "weight": "quality", "claude": True,
                      "desc": "Think through a YouTube video summary with a subject lens (finance: thesis, causal chain, second-order effects, counter-arguments, "
                              "what to check; also insurance, social problems, culture) and write long, precise Korean JSON. This is the user's most "
                              "important feature: it feeds the morning newspaper and company research reports, and runs only on demand — quality first."},
@@ -242,6 +245,14 @@ def text_pool(task: str, prompt_len: int = 0) -> list[dict]:
         if ok:
             sub = (P.config().get(T.CLAUDE_MODEL_KEY) or "").strip().lower()
             out.append(_unit(f"claude:{sub}" if sub else "claude", f"Claude {sub.title() or '구독 기본'}", channel="claude", model=sub))
+    if spec.get("vertex"):   # v58: 크레딧으로 쓰는 Vertex Pro — 스위치·로그인·금액 상한이 모두 될 때만 명단에
+        try:
+            from app.modules.chat import vertex as V
+            if V.ready()[0]:
+                for mid in V.live_models()[:2]:
+                    out.append(_unit(f"vertex:{mid}", f"{mid} (Vertex·크레딧)", channel="vertex", model=mid))
+        except Exception:   # noqa: BLE001
+            pass
     for ch in T._order():
         if ch == "gemini":
             try:

@@ -1757,6 +1757,17 @@ def update_status() -> dict:
     return out
 
 
+@mcp.tool()
+def google_spend_status(probe_vertex: bool = False) -> dict:
+    """v58 구글 유료 사용 점검 — 유튜브 유료 키(우선 채널, 매달 $10 크레딧)와 Vertex AI(90일 크레딧)의 쓴 금액(토큰×단가 어림)·상한·스위치(ENABLE_VERTEX)·로그인 상태.
+    probe_vertex=True 면 Vertex 를 아주 짧게 실제로 불러 봄. 실제 청구는 Google Cloud 콘솔이 정답."""
+    from app.core import google_spend as GS
+    from app.modules.chat import vertex as V
+    from app.modules.youtube import store as YS
+    ok, why = YS.paid_ok()
+    return {"spend": GS.summary(), "yt_paid": {"ready": ok, "why": why}, "vertex": V.status(probe_vertex)}
+
+
 # ---- 오케스트라 대화창 ↔ Cowork 우편함 (v17): 오래 걸리는 조사는 대화창의 Claude 가 넘기고, Cowork 정기 작업이 같은 대화에 답을 단다
 
 def _chat(fn, *args, **kwargs):

@@ -86,6 +86,16 @@ def text_models(probe: bool = False):
     return out
 
 
+@router.get("/paid")
+def paid_status(probe: bool = False):
+    """v58 구글 유료 사용 — 유튜브 유료 키(우선 채널)·Vertex(크레딧)의 쓴 금액(어림)·상한·스위치. probe=true 면 Vertex 를 아주 짧게 불러 봄."""
+    from app.core import google_spend as GS
+    from app.modules.chat import vertex as V
+    ok, why = store.paid_ok()
+    return {"spend": GS.summary(), "yt_paid": {"ready": ok, "why": why, "mode": __import__("os").environ.get("YT_PAID_MODE") or "fallback"},
+            "vertex": V.status(probe)}
+
+
 @router.get("")
 def list_notes(area: str = "", q: str = "", ticker: str = "", limit: int = Query(60, ge=1, le=300), channel: str = ""):
     out = _g(store.listing, area or None, q or None, ticker or None, limit, channel or None)

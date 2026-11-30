@@ -247,8 +247,9 @@ def process_scan(sc: dict) -> dict:
         chunks = [(None, None)] if secs <= S.LONG_S else [(a, min(a + S.CHUNK_S, secs + 60)) for a in range(0, secs, S.CHUNK_S)][:S.MAX_CHUNKS]
         for a, b in chunks:
             part = f"의 {S._hms(a)}~{S._hms(min(b, secs))} 구간" if a is not None else ""
-            out, use = S.gemini([S._video_part(note["video_id"], a, b), {"text": SCAN_PROMPT.format(part=part, maxn=MAX_PER_VIDEO, **meta)}],
-                                max_tokens=6000)
+            with S.paid_lane(S.prio_rank(note.get("channel_ref")) < S.NO_RANK):   # v58: 우선 채널 영상이면 무료 키가 막힐 때 유료 키로
+                out, use = S.gemini([S._video_part(note["video_id"], a, b), {"text": SCAN_PROMPT.format(part=part, maxn=MAX_PER_VIDEO, **meta)}],
+                                    max_tokens=6000)
             model = use.get("model")
             found += [x for x in (out.get("charts") if isinstance(out, dict) else []) or [] if isinstance(x, dict)]
         n = _insert(nid, note["video_id"], found)
@@ -440,7 +441,8 @@ def process_chart(c: dict) -> dict:
             sectors=", ".join(cat["sectors"]) or "정보기술, 커뮤니케이션, 경기소비재, 필수소비재, 에너지, 금융, 헬스케어, 산업재, 소재, 부동산, 유틸리티",
             dossiers=json.dumps([[x["ticker"], x.get("name"), x.get("sector")] for x in cat["dossiers"]], ensure_ascii=False) or "없음")
         parts = [{"inline_data": {"mime_type": "image/jpeg", "data": _b64(f)}} for f in frames] + [{"text": prompt}]
-        raw, use = S.gemini(parts, low_res=False, max_tokens=12000, timeout=300)
+        with S.paid_lane(S.prio_rank(note.get("channel_ref")) < S.NO_RANK):   # v58
+            raw, use = S.gemini(parts, low_res=False, max_tokens=12000, timeout=300)
         r = _clean_read(raw, len(frames))
         span = SPAN_S if not c.get("t_end") else max(4, min(SPAN_S + 4, int(c["t_end"]) - t))
         frame_t = max(0, t - 1) + (span + 1) * (r["best"] + 0.5) / len(frames)
