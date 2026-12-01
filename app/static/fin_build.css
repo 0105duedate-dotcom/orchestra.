@@ -186,3 +186,14 @@
 .ev-claim { margin-top: 2px; }
 .ev-st { font-size: 12px; font-weight: 700; }
 .ev-st.bull { color: var(--clay); } .ev-st.bear { color: var(--indigo); } .ev-st.neutral, .ev-st.mixed { color: var(--muted); }
+
+/* v61 비중 찾기 · 상관 전제 · 확인 날짜 */
+.bd-st.확인 { color: var(--indigo); border-color: var(--indigo); }
+.bd-st.참고 { color: var(--muted); border-style: dashed; }
+.bd-sigc.due { border-color: var(--indigo); }
+.bd-sigc.info { border-color: var(--line); border-style: dashed; }
+.bd-cpre { margin: 6px 0; }
+tr.bd-cp.up td { background: color-mix(in srgb, var(--clay) 12%, transparent); }
+tr.bd-cp.dn td { background: color-mix(in srgb, var(--indigo) 10%, transparent); }
+.bd-opt tr.sum th, .bd-opt tr.sum td { border-top: 1px solid var(--line); font-weight: 600; }
+.bd-optchart { position: relative; height: 260px; margin: 8px 0; }

@@ -1708,8 +1708,32 @@ def build_make_plan(
 
 @mcp.tool()
 def build_signals() -> dict:
-    """비중 조절 검토 신호 목록 (약화·깨짐 전제 + 상관 쏠림 자동 신호)."""
+    """비중 조절 검토 신호 목록 (v61): 강·약 = 투자 근거 전제 깨짐·약화, 상관 = 전제한 상관(매수 결정 때 1년 베타 보정, 짝마다) vs 최근 3개월
+    (차이 0.15 이상이고 표본 오차의 2배 넘으면), 확인 = 글로 된 전제에 적힌 날짜가 지났는데 상태를 안 적음, 참고 = 시장 동조화(종목 관계는 그대로).
+    upcoming = 14일 안에 확인 날짜가 오는 전제. 신호는 검토 알림일 뿐 — 비중은 병철이 정한다."""
     return _fin(fin_build.signals)
+
+
+@mcp.tool()
+def build_optimize(
+    window: Annotated[Literal["1y", "mix", "3m"], Field(description="위험(공분산)을 잴 기간: 1y · mix(1년과 최근 3개월 반씩) · 3m")] = "1y",
+    trust: Annotated[float, Field(ge=0, le=1, description="병철의 기대 수익을 얼마나 믿나 (0 = 시장 값만, 1 = 병철 값만)")] = 0.5,
+    cap: Annotated[float, Field(ge=0.05, le=1.0, description="한 종목 최대 비중")] = 0.35,
+    with_index: Annotated[bool, Field(description="S&P 500 지수 펀드(SPY, 최대 60%)도 후보로")] = True,
+    include_watch: Annotated[bool, Field(description="기대 수익을 적은 '분석 중' 종목도 넣어 보기")] = False,
+) -> dict:
+    """포트폴리오 3단계 비중 찾기 (v61): 기대 수익(시장 값 + 믿음 × (병철의 2단계 값 − 시장 값), 투자 근거 약화 → 믿음 절반, 깨짐 → 0 + 비중 상한)과
+    상관으로 만든 위험으로 효율적 투자선을 그리고 샤프 최대 · S&P 500 위험 안 · 최소 분산 · 같은 비중 · 계획 비중을 비교한다.
+    계산일 뿐 사라·팔라는 판단이 아니다 — 답할 때도 추천으로 쓰지 말 것. 계좌 비중은 쓰지 않는다."""
+    from app.modules.finance import rebalance
+    return _fin(rebalance.optimize, window, trust, cap, with_index, include_watch)
+
+
+@mcp.tool()
+def build_corr_premise() -> dict:
+    """전제한 상관(짝마다 매수 결정 때의 1년 베타 보정 상관) vs 최근 3개월 — 짝 표(차이·표본 오차 배수), 시장 동조화, 전제 없는 새 짝."""
+    from app.modules.finance import rebalance
+    return _fin(rebalance.corr_status)
 
 
 # ---- 업데이트 적용 (병철 요청 2026-09-26): 커밋 → 서버 다시 켜기 → 데스크톱 앱 다시 켜기를 한 번에 (tools/apply_update.py)

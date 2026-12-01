@@ -56,9 +56,10 @@
   async function loadSignals() {
     try {
       const s = await api("/build/signals?drift=false");
-      const strong = s.signals.filter(x => x.level === "강").length, weak = s.signals.length - strong;
+      const cnt = (l) => s.signals.filter(x => x.level === l).length;
+      const strong = cnt("강"), weak = cnt("약"), due = cnt("확인");
       $("bd-sig").innerHTML = s.signals.length
-        ? `<button type="button" class="mini bd-sigbtn" data-gosig>비중 조절 검토 신호 <b class="bd-st 깨짐">강 ${strong}</b> <b class="bd-st 약화">약 ${weak}</b></button>`
+        ? `<button type="button" class="mini bd-sigbtn" data-gosig>비중 조절 검토 신호 <b class="bd-st 깨짐">강 ${strong}</b> <b class="bd-st 약화">약 ${weak}</b>${due ? ` <b class="bd-st 확인">확인 ${due}</b>` : ""}</button>`
         : `<span class="tiny">비중 조절 검토 신호 없음${s.check?.at ? ` · 숫자 전제 확인 ${esc(s.check.at.slice(5, 16))}` : ""}</span>`;
       return s;
     } catch (e) { $("bd-sig").textContent = e.message; }
@@ -670,7 +671,7 @@
     const box = $("bd-pf");
     if (!box.dataset.ready) {
       box.innerHTML = `
-        <div class="bd-subnav bd-pfnav" id="bd-pfnav"><button type="button" data-pf="corr" aria-pressed="true">1단계 · 기간별 상관</button><button type="button" data-pf="prem" aria-pressed="false">2단계 · 전제와 신호</button></div>
+        <div class="bd-subnav bd-pfnav" id="bd-pfnav"><button type="button" data-pf="corr" aria-pressed="true">1단계 · 기간별 상관</button><button type="button" data-pf="prem" aria-pressed="false">2단계 · 전제와 신호</button><button type="button" data-pf="opt" aria-pressed="false">3단계 · 비중 찾기</button></div>
         <div class="panel" data-pfsub="corr">
           <div class="row"><b class="ptitle">1단계 · 기간별로 매수 결정한 종목들의 상관</b>
             <label class="field">잴 기간 <select id="pc-period"><option value="3m">3개월</option><option value="6m">6개월</option><option value="1y" selected>1년</option><option value="3y">3년</option></select></label>
@@ -685,9 +686,14 @@
             <p class="tiny"><b>① 전제란</b> — 이 종목(또는 포트폴리오)을 이렇게 짠 이유 중 '이것이 틀리면 짠 이유가 무너지는 것' 한 문장. 예: '클라우드 매출이 해마다 20% 넘게 큰다', 'NVDA 와 PLTR 은 3개월 상관이 0.6 아래다'.</p>
             <p class="tiny"><b>② 두 종류</b> — <b>투자 근거</b>(종목을 사는 이유) · <b>상관</b>(종목들이 따로 움직여 위험이 나뉜다는 가정). 상관이 올라가면 분산 효과가 줄어 — 한 사건에 여러 종목이 함께 흔들립니다.</p>
             <p class="tiny"><b>③ 숫자로 재는 전제</b>는 프로그램이 잽니다(화면을 열 때 6시간마다, 또는 버튼): 기준을 어기면 <b class="bd-st 깨짐">깨짐</b>, 기준에 10% 안쪽으로 다가오면 <b class="bd-st 약화">약화</b>. <b>글로 된 전제</b>는 Claude(실적·뉴스·발언을 보고) 또는 병철이 상태를 적습니다.</p>
-            <p class="tiny"><b>④ 신호</b> = 약화·깨짐 전제 + 자동 신호(매수 결정 종목들의 평균 상관이 1년보다 최근 3개월에 0.15 넘게 오르면). 신호는 '검토하라'는 알림이고, 비중은 병철이 정합니다.</p>
+            <p class="tiny"><b>④ 상관 전제</b> — 매수 결정을 누를 때 그때의 1년 상관을 짝마다 '전제한 상관'으로 남깁니다. <b>베타 보정</b>(시장과 함께 움직이는 몫을 뺀, 종목끼리의 고유한 관계)으로 잽니다. 매일 최근 3개월 상관과 견줘, 차이가 0.15 이상이면서 <b>표본 오차</b>(63일로 잰 상관이 우연만으로도 흔들리는 폭)의 2배를 넘으면 약, 3배를 넘으면 강.</p>
+            <p class="tiny"><b>⑤ 시장 동조화(참고)</b> — 원래 수익률 상관만 오르고 베타 보정 상관은 그대로면, 종목들이 서로 닮아진 게 아니라 시장 전체가 함께 흔들리는 중입니다. 종목 비중으로는 못 막는 위험이라 주식 전체 노출(지수·현금)의 문제로 따로 표시합니다.</p>
+            <p class="tiny"><b>⑥ 확인할 때(확인)</b> — 글로 된 전제의 '무엇을 보면 아는가'에 적은 날짜(예: 2027-01 말 실적)가 지났는데 그 뒤로 상태를 적지 않았으면 뜹니다. 14일 안에 올 날짜는 '다가오는 확인'에.</p>
+            <p class="tiny"><b>⑦ 큰 그림</b> — 투자 근거의 상태는 3단계 비중 찾기의 기대 수익을 바꾸고(약화 → 내 값을 절반만 믿음, 깨짐 → 내 값을 쓰지 않고 비중 상한), 상관 경보는 위험 계산을 '최근 섞기'로 볼 이유가 됩니다. 신호는 '검토하라'는 알림이고, 비중은 병철이 정합니다.</p>
           </details>
           <div id="pm-sigs"></div>
+          <div id="pm-due"></div>
+          <details class="bd-cpre" id="pm-cpre"><summary class="tiny"><b>전제한 상관 vs 최근 3개월 — 짝마다</b></summary><div id="pm-cpre-out"><p class="tiny">펼치면 계산합니다…</p></div></details>
           <form class="bd-pmform" id="pm-form">
             <div class="row">
               <label class="field">대상 <select id="pm-target"></select></label>
@@ -705,6 +711,27 @@
             <div id="pm-err" class="error"></div>
           </form>
           <div id="pm-list"></div>
+        </div>
+        <div class="panel" data-pfsub="opt" hidden>
+          <div class="row"><b class="ptitle">3단계 · 비중 찾기 — 상관으로 본 손실 위험과 기대 수익의 최적해</b></div>
+          <details class="howto"><summary class="tiny"><b>어떻게 계산하나 (낱낱의 개념 → 절차 → 큰 그림)</b></summary>
+            <p class="tiny"><b>① 기대 수익</b> — 종목마다 1년에 얼마 벌 것으로 보나. 두 값을 섞습니다. <b>시장 값</b> = 무위험 수익률 + β × 시장 위험 프리미엄(5%p). β 는 S&P 500 이 1% 움직일 때 이 종목이 평균 몇 % 움직이나 — 많이 흔들리는 종목일수록 시장이 더 높은 수익을 요구한다는 생각입니다. <b>내 값</b> = 기업 분석 2단계의 기대 수익(연).</p>
+            <p class="tiny"><b>② 믿음</b> — 쓴 기대 수익 = 시장 값 + 믿음 × (내 값 − 시장 값). 믿음 1 이면 내 값 그대로, 0 이면 시장 값만. 기대 수익 몇 %p 차이에 비중이 한 종목으로 쏠리는 걸 막는 장치입니다(블랙–리터만의 생각을 쉽게 줄인 것).</p>
+            <p class="tiny"><b>③ 투자 근거가 기대 수익을 바꿈</b> — 그 종목의 '투자 근거' 전제 중 가장 나쁜 상태가 약화면 믿음 절반, 깨짐이면 믿음 0 + 비중 상한(계획 비중, 없으면 같은 비중 몫) — '늘리지 않는다'.</p>
+            <p class="tiny"><b>④ 위험</b> — 종목 변동성과 종목끼리 상관으로 만든 공분산. 상관이 낮은 종목끼리 섞을수록 바구니 전체의 흔들림이 줄어듭니다. 기간: 1년 · 1년+최근 3개월 섞기(상관 경보가 울렸을 때) · 최근 3개월.</p>
+            <p class="tiny"><b>⑤ 효율적 투자선</b> — '기대 수익 − 위험 싫어하는 정도 × 분산'이 가장 큰 비중을, 위험 싫어하는 정도를 바꿔 가며 구한 점들. 선 위의 점은 '같은 위험에서 기대 수익이 가장 큰 조합'입니다.</p>
+            <p class="tiny"><b>⑥ 고르는 점</b> — 샤프 최대(위험 한 단위당 무위험을 넘는 수익이 가장 큼) · S&P 500 위험 안(연 변동성이 S&P 500 이하인 점 중 기대 수익 최대) · 최소 분산. 같은 비중·내 계획 비중과 나란히 보고, 점마다 지난 1년 S&P 500 과 견준 낙폭 판정을 붙입니다.</p>
+            <p class="tiny"><b>⑦ 큰 그림</b> — 상관(기준 1)은 위험 쪽으로, 투자 근거(기준 2)는 기대 수익 쪽으로 들어가 한 계산에서 만납니다. 결과는 '어느 쪽으로 기우나'를 보는 지도이고, 비중은 병철이 정합니다.</p>
+          </details>
+          <div class="row">
+            <label class="field">위험 기간 <select id="po-win"><option value="1y">1년</option><option value="mix">1년+최근 3개월 섞기</option><option value="3m">최근 3개월</option></select></label>
+            <label class="field">내 기대 수익 믿음 <input type="range" id="po-trust" min="0" max="1" step="0.1" value="0.5"> <b id="po-trust-v">0.5</b></label>
+            <label class="field">한 종목 최대 <select id="po-cap"><option value="0.25">25%</option><option value="0.35" selected>35%</option><option value="0.5">50%</option><option value="1">제한 없음</option></select></label>
+            <label class="field"><input type="checkbox" id="po-idx" checked> S&P 500 지수 펀드도 후보로</label>
+            <label class="field"><input type="checkbox" id="po-watch"> 기대 수익을 적은 '분석 중'도</label>
+            <button type="button" class="send" id="po-run">계산</button>
+          </div>
+          <div id="po-out"><p class="tiny">[계산]을 누르면 매수 결정 종목으로 비중을 찾습니다.</p></div>
         </div>`;
       box.dataset.ready = "1";
       $("bd-pfnav").addEventListener("click", (e) => { const b = e.target.closest("[data-pf]"); if (b) pfSub(b.dataset.pf); });
@@ -722,6 +749,9 @@
       $("pm-run").onclick = async () => { $("pm-run").textContent = "재는 중…"; await api("/build/check", { method: "POST" }); setTimeout(() => { $("pm-run").textContent = "숫자 전제 지금 다시 재기"; loadPremises(); }, 6000); };
       $("pm-list").addEventListener("click", premClick);
       $("pm-sigs").addEventListener("click", premClick);
+      $("pm-cpre").addEventListener("toggle", () => { if ($("pm-cpre").open) loadCorrPremise(); });
+      $("po-trust").addEventListener("input", () => { $("po-trust-v").textContent = $("po-trust").value; });
+      $("po-run").addEventListener("click", loadOpt);
     }
     await loadList();
     $("pm-target").innerHTML = `<option value="">포트폴리오 전체</option>` + list.filter(p => p.stage !== "뺌").map(p => `<option value="${esc(p.ticker)}">${esc(p.ticker)} · ${esc(p.name)} (${esc(p.stage)}${p.horizon && p.stage === "매수 결정" ? ` ${p.horizon}개월` : ""})</option>`).join("");
@@ -763,11 +793,12 @@
     if (s) {
       $("pm-check").textContent = s.check?.running ? "숫자 전제 재는 중…" : s.check?.at ? `숫자 전제 마지막 확인 ${s.check.at.slice(5, 16)}` : "";
       $("pm-sigs").innerHTML = s.signals.length ? `<div class="bd-sigs">${s.signals.map(x => `
-        <div class="bd-sigc ${x.level === "강" ? "strong" : ""}">
-          <div class="row"><b class="bd-st ${esc(x.status)}">${x.level === "강" ? "강" : "약"} · ${esc(x.status)}</b><b>${esc(x.ticker || "")} ${esc(x.name)}</b>
+        <div class="bd-sigc ${x.level === "강" ? "strong" : x.level === "확인" ? "due" : x.level === "참고" ? "info" : ""}">
+          <div class="row"><b class="bd-st ${esc(x.level === "확인" || x.level === "참고" ? x.level : x.status)}">${esc(x.level)}${x.level === "강" || x.level === "약" ? ` · ${esc(x.status)}` : x.level === "확인" ? ` · 지금 ${esc(x.status)}` : ""}</b><b>${esc(x.ticker || "")} ${esc(x.name)}</b>
             ${x.horizon ? `<span class="tiny">${x.horizon}개월</span>` : ""}${x.weight ? `<span class="tiny">계획 비중 ${num(x.weight)}%</span>` : ""}<span class="badge">${esc(x.kind)}</span></div>
           <div>${esc(x.premise)}</div><div class="tiny">${esc(x.why || "")}</div><div class="bd-act">→ ${esc(x.action)}</div>
         </div>`).join("")}</div>` : `<p class="tiny">지금은 신호가 없습니다 — 전제가 모두 '유지'이거나 아직 재지 않았습니다.</p>`;
+      $("pm-due").innerHTML = (s.upcoming || []).length ? `<p class="tiny"><b>다가오는 확인 (14일 안)</b> — ${s.upcoming.map(u => `${esc(u.due)}(${u.in_days}일 뒤) ${esc(u.ticker || "전체")}: ${esc(u.premise.slice(0, 60))}…`).join(" · ")}</p>` : "";
       if (s.check?.running) setTimeout(loadPremises, 5000);
     }
     const byT = {};
@@ -781,6 +812,72 @@
       || `<p class="tiny">아직 전제가 없습니다. 위에서 대상(종목 또는 포트폴리오 전체)을 고르고 한 문장씩 적으세요.</p>`;
     for (const dEl of $("pm-list").querySelectorAll("details[data-evt]"))
       dEl.addEventListener("toggle", () => { if (dEl.open && !dEl.dataset.done) { dEl.dataset.done = "1"; window.finEvidence?.mount(dEl.querySelector("div"), dEl.dataset.evt); } });
+  }
+
+  async function loadCorrPremise() {
+    const box = $("pm-cpre-out");
+    box.innerHTML = `<p class="tiny">상관 계산 중…</p>`;
+    let c;
+    try { c = await api("/build/corr-premise"); } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    if (!c.ok) { box.innerHTML = `<p class="tiny">${esc(c.note || "")}</p>`; return; }
+    const m = c.market;
+    const flag = (p) => Math.abs(p.diff) >= 0.15 && Math.abs(p.z) >= 2 ? (p.diff > 0 ? " up" : " dn") : "";
+    box.innerHTML = `
+      ${m ? `<p class="tiny">평균 상관 — 원래 수익률 ${num(m.avg_raw_pre, 2)} → 최근 ${num(m.avg_raw_now, 2)} · 시장 몫을 뺀 고유 상관 ${num(m.avg_pre, 2)} → ${num(m.avg_now, 2)}
+        (기준: ${esc(c.baseline?.end || "")} 1년, ${esc(c.baseline?.reason || "")})</p>` : ""}
+      <div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>짝</th><th class="num">전제(1년)</th><th class="num">최근 3개월</th><th class="num">차이</th><th class="num">우연 폭의 몇 배</th><th class="num">원래 수익률 전제 → 최근</th><th>전제를 남긴 때</th></tr></thead>
+      <tbody>${c.pairs.map(p => `<tr class="bd-cp${flag(p)}"><td>${esc(p.a)} · ${esc(p.b)}</td><td class="num">${num(p.pre, 2)}</td><td class="num">${num(p.now, 2)}</td>
+        <td class="num ${cls(p.diff)}">${p.diff > 0 ? "+" : ""}${num(p.diff, 2)}</td><td class="num">${num(Math.abs(p.z), 1)}</td>
+        <td class="num">${num(p.pre_raw, 2)} → ${num(p.now_raw, 2)}</td><td class="tiny">${esc(p.since)} · ${esc(p.reason)}</td></tr>`).join("")}</tbody></table></div>
+      ${c.missing.length ? `<p class="tiny">전제가 없는 새 짝: ${c.missing.map(esc).join(" · ")} — 매수 결정 때 자동으로 남습니다.</p>` : ""}
+      <p class="tiny">${esc(c.reads)}</p>
+      <button type="button" class="mini" id="pm-cpre-reset">지금 1년 상관을 모든 짝의 새 전제로</button>`;
+    $("pm-cpre-reset").onclick = async () => {
+      if (!confirm("모든 짝의 전제한 상관을 지금 1년 값으로 바꿉니다. 지난 전제는 기록으로 남습니다.")) return;
+      try { await api("/build/corr-premise", { method: "POST" }); loadCorrPremise(); loadPremises(); } catch (e) { alert(e.message); }
+    };
+  }
+
+  let optChart = null;
+  async function loadOpt() {
+    const out = $("po-out");
+    out.innerHTML = `<p class="tiny">일봉을 모아 계산 중… (처음엔 30초쯤)</p>`;
+    const q = new URLSearchParams({ window: $("po-win").value, trust: $("po-trust").value, cap: $("po-cap").value, index: $("po-idx").checked, watch: $("po-watch").checked });
+    let o;
+    try { o = await api(`/build/optimize?${q}`); } catch (e) { out.innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    if (!o.ok) { out.innerHTML = `<p class="tiny">${esc(o.note)}</p>`; return; }
+    const keys = Object.keys(o.sets);
+    const short = { sharpe: "샤프 최대", spyrisk: "S&P 500 위험 안", minvar: "최소 분산", equal: "같은 비중", plan: "내 계획" };
+    const st = (a) => a.status ? `<b class="bd-st ${esc(a.status)}">${esc(a.status)}</b>` : "";
+    out.innerHTML = `
+      ${o.hint ? `<p class="bd-act">⚠ ${esc(o.hint)}</p>` : ""}
+      <h5 class="bd-ph">종목마다 쓴 기대 수익 (연 %)</h5>
+      <div class="tscroll"><table class="ftable" data-nofold><thead><tr><th>종목</th><th>투자 근거</th><th class="num">β</th><th class="num">변동성</th><th class="num">시장 값</th><th class="num">내 값</th><th class="num">믿음</th><th class="num">쓴 값</th><th class="num">상한</th><th>왜</th></tr></thead>
+      <tbody>${o.assets.map(a => `<tr><td title="${esc(a.name)}"><b>${esc(a.ticker)}</b> <small class="tiny">${esc(a.name)}</small></td><td>${st(a)}${a.premises.map(p => `<div class="tiny">#${p.id} ${esc(p.text.slice(0, 50))}…</div>`).join("")}</td>
+        <td class="num">${num(a.beta, 2)}</td><td class="num">${num(a.vol)}%</td><td class="num">${num(a.prior)}%</td><td class="num">${a.view == null ? "–" : num(a.view) + "%"}</td>
+        <td class="num">${num(a.trust, 2)}</td><td class="num"><b>${num(a.mu)}%</b></td><td class="num">${num(a.cap)}%</td><td class="tiny">${a.why.map(esc).join(" · ")}</td></tr>`).join("")}</tbody></table></div>
+      <h5 class="bd-ph">비중 비교 (%)</h5>
+      <div class="tscroll"><table class="ftable bd-opt" data-nofold><thead><tr><th>종목</th>${keys.map(k => `<th class="num" title="${esc(o.sets[k].label)}">${esc(short[k] || k)}</th>`).join("")}</tr></thead>
+      <tbody>${o.assets.map((a, i) => `<tr><td>${esc(a.ticker)}</td>${keys.map(k => `<td class="num">${num(o.sets[k].w[i])}</td>`).join("")}</tr>`).join("")}
+        <tr class="sum"><th>기대 수익(연)</th>${keys.map(k => `<td class="num">${num(o.sets[k].exp)}%</td>`).join("")}</tr>
+        <tr class="sum"><th>예상 변동성(연)</th>${keys.map(k => `<td class="num">${num(o.sets[k].vol)}%</td>`).join("")}</tr>
+        <tr class="sum"><th>샤프</th>${keys.map(k => `<td class="num">${num(o.sets[k].sharpe, 2)}</td>`).join("")}</tr>
+        <tr class="sum"><th>지난 1년 S&P 500 대비</th>${keys.map(k => { const t = o.sets[k].tolerance || {}; return `<td class="num" title="${esc(t.verdict_text || "")}">${esc(t.verdict || "–")}${t.mdd != null ? `<br><small>낙폭 ${num(t.mdd)}%</small>` : ""}</td>`; }).join("")}</tr>
+      </tbody></table></div>
+      <div class="bd-optchart"><canvas id="po-chart"></canvas></div>
+      <p class="tiny">${esc(o.reads)} · ${esc(o.rf_note)} · 위험 프리미엄 ${o.erp}%p · S&P 500 연 변동성 ${num(o.spy_vol)}% · ${esc(o.start)}~${esc(o.end)}${Object.keys(o.errors || {}).length ? ` · 일봉 받기 오류(저장된 일봉으로 계산): ${Object.entries(o.errors).map(([k, v]) => `${esc(k)} ${esc(String(v).slice(-20))}`).join(", ")}` : ""}</p>
+      <p class="tiny"><b>${esc(o.not_advice)}</b></p>`;
+    if (window.Chart) {
+      if (optChart) optChart.destroy();
+      const pts = keys.map(k => ({ label: short[k] || k, data: [{ x: o.sets[k].vol, y: o.sets[k].exp }], pointRadius: 6, showLine: false }));
+      optChart = new Chart($("po-chart"), {
+        type: "scatter",
+        data: { datasets: [{ label: "효율적 투자선", data: o.frontier.map(p => ({ x: p.vol, y: p.exp })), showLine: true, pointRadius: 2, borderWidth: 1.5 }, ...pts,
+          { label: "S&P 500 변동성", data: [{ x: o.spy_vol, y: Math.min(...o.frontier.map(p => p.exp)) }, { x: o.spy_vol, y: Math.max(...o.frontier.map(p => p.exp)) }], showLine: true, pointRadius: 0, borderDash: [4, 4], borderWidth: 1 }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { boxWidth: 10, font: { size: 11 } } } },
+          scales: { x: { title: { display: true, text: "예상 변동성 (연 %)" } }, y: { title: { display: true, text: "기대 수익 (연 %)" } } } },
+      });
+    }
   }
 
   function premRow(r) {

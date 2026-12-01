@@ -591,3 +591,14 @@
 그 종목 근거 카드(출처·날짜·입장·확신도·원문 링크)를 본다. 화면 공용 파일 `static/fin_evidence.js`(window.finEvidence), API 는 `/api/evidence/ticker/{t}` 재사용.
 `duel.detail` 응답에 새 필드 `evidence`({long, short, other, counts}) — 기존 필드는 그대로. 카드는 대결 글(LLM)에 넣지 않는다(참고 자료만, 결정은 화면 버튼).
 자세히는 docs/modules/evidence.md v59 Step 5.
+
+
+## v61 (2026-12-01) 포트폴리오 비중 조절 — rebalance.py (병철: 기준 ① 상관 ② 투자 근거 약화)
+- ③ 포트폴리오 구성에 **3단계 · 비중 찾기** (/api/finance/build/optimize, MCP build_optimize): 기대 수익 μ = 시장 값(무위험 + β×ERP 5%p) + 믿음(기본 0.5) × (2단계 기대 수익(연) − 시장 값).
+  투자 근거 전제 중 가장 나쁜 상태가 약화 → 믿음 절반, 깨짐 → 믿음 0 + 비중 상한(계획 비중 또는 같은 비중 몫). 위험 = 일간 로그 공분산×252, 대각으로 10% 수축, 기간 1y | mix(1y·3m 반씩) | 3m.
+  optimizer._solve 로 γ 를 바꿔 효율적 투자선 → 샤프 최대 · S&P 500 위험 안(연 변동성 ≤ SPY) · 최소 분산 · 같은 비중 · 계획 비중, 점마다 portfolio._tolerance. SPY 후보(최대 60%) 선택.
+- **상관 전제** 표 fin_corr_premise(짝 a<b, 1년 베타 보정 r·원래 r_raw, active) + fin_corr_premise_avg(평균). decide('매수 결정') 때 뒤에서 새 짝만 더함(있는 짝은 그대로), 화면 버튼은 모든 짝을 지금 값으로(옛 줄 active=0).
+  전제가 하나도 없으면 첫 신호 계산 때 '처음 기준(자동)'. 최근 3개월 베타 보정과 견줘 |차이| ≥ 0.15 이고 SE=√((1−r₀²)²/252+(1−r₁²)²/63) 의 2배↑ 약 · 3배↑(오름) 강.
+  평균: 베타 보정 평균 +0.10↑ → 상관 신호, 원래 평균만 +0.15↑ → '시장 동조화'(참고). 옛 corr_drift(원래 수익률 1y vs 3m) 신호는 signals 에서 뺌(함수는 남김) — 시장 하락에도 울렸음.
+- **확인할 때**: 글로 된 전제의 text·watch 날짜(YYYY-MM-DD / YYYY-MM = 그 달 말 / YYYY년 M월) 중 만든 뒤 ~ 오늘 지났는데 그 뒤 상태를 안 적은 것 → level '확인'. 14일 안 = signals.upcoming.
+- signals 응답: level 강·약·확인·참고, drift 키 대신 corr{market, missing, baseline} · upcoming. 테스트 tests/test_rebalance.py.

@@ -804,6 +804,27 @@ def build_signals(drift: bool = True):
     return build.signals(drift)
 
 
+# ---- v61 포트폴리오 3단계 비중 찾기 · 상관 전제 (rebalance.py)
+@router.get("/build/optimize")
+def build_optimize(window: Literal["1y", "mix", "3m"] = "1y", trust: float = Query(0.5, ge=0, le=1), cap: float = Query(0.35, ge=0.05, le=1),
+                   index: bool = True, watch: bool = False):
+    from app.modules.finance import rebalance
+    return _guard(rebalance.optimize, window, trust, cap, index, watch)
+
+
+@router.get("/build/corr-premise")
+def build_corr_premise():
+    from app.modules.finance import rebalance
+    return _guard(rebalance.corr_status)
+
+
+@router.post("/build/corr-premise")
+def build_corr_premise_reset():
+    """병철이 버튼으로: 지금 1년 상관을 모든 짝의 새 전제로."""
+    from app.modules.finance import rebalance
+    return _guard(rebalance.save_snapshot, "병철이 새 기준", "byeong", True)
+
+
 @router.post("/build/check", status_code=202)
 def build_check():
     return build.check_background(force=True)

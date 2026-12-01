@@ -295,6 +295,9 @@ def decide(ticker: str, decision: str, basis: str, horizon: Optional[int] = None
        "updated_at = datetime('now','localtime') WHERE ticker = ?",
        (decision, horizon if decision == "매수 결정" else p.get("horizon"), weight if weight is not None else p.get("weight"),
         _now(), price, note["id"], t))
+    if decision == "매수 결정" and p["stage"] != "매수 결정":   # v61: 이때의 상관을 '전제한 상관'으로 (새 짝만)
+        from app.modules.finance import rebalance
+        rebalance.snapshot_background(f"매수 결정 {t}", "byeong")
     return get_pick(t)
 
 
@@ -1067,15 +1070,24 @@ def signals(with_drift: bool = True) -> dict:
                     "horizon": p.get("horizon") if p else None, "weight": p.get("weight") if p else None,
                     "premise_id": pr["id"], "premise": pr["text"], "status": pr["status"], "why": pr.get("status_why"),
                     "checked_at": pr.get("checked_at"), "action": act})
-    drift = corr_drift() if with_drift else None
-    if drift and drift["fired"]:
-        out.append({"level": "약", "kind": "상관", "ticker": None, "name": "포트폴리오 전체", "premise_id": None,
-                    "premise": "(자동) 종목들이 따로 움직여 위험이 나뉜다",
-                    "status": "약화", "why": f"평균 상관 1년 {drift['avg_1y']} → 최근 3개월 {drift['avg_3m']} (+{drift['diff']})",
-                    "checked_at": _now(), "action": "분산 효과가 줄어듦 — 같이 움직이기 시작한 종목들의 합친 비중을 검토"})
-    out.sort(key=lambda s: (s["level"] != "강", s["ticker"] or ""))
-    return {"signals": out, "drift": drift, "check": dict(CHECK),
-            "reads": "신호는 '검토하라'는 알림입니다. 강 = 전제가 깨짐, 약 = 기준에 10% 안쪽으로 다가옴(또는 글로 '약화'라고 적음). 비중은 병철이 정합니다."}
+    # v61: 옛 자동 신호(원래 수익률 평균 상관 1년 vs 3개월)는 시장 전체 하락에도 울려서 빼고,
+    # 전제한 상관(짝마다, 베타 보정) vs 최근 3개월 + 시장 동조화(참고)로 바꿈 → rebalance.corr_signals
+    from app.modules.finance import rebalance
+    corr = None
+    if with_drift:
+        try:
+            corr = rebalance.corr_signals()
+            out += corr["signals"]
+        except Exception as e:   # noqa: BLE001 — 가격을 못 받아도 다른 신호는 보여 줌
+            corr = {"error": str(e)[:200]}
+    due = rebalance.due_scan()
+    out += due["signals"]
+    rank = {"강": 0, "약": 1, "확인": 2, "참고": 3}
+    out.sort(key=lambda s: (rank.get(s["level"], 9), s["ticker"] or ""))
+    return {"signals": out, "corr": {k: corr.get(k) for k in ("market", "missing", "baseline", "error") if k in corr} if corr else None,
+            "upcoming": due["upcoming"], "check": dict(CHECK),
+            "reads": ("신호는 '검토하라'는 알림입니다. 강 = 전제가 깨짐, 약 = 기준에 10% 안쪽으로 다가옴(또는 글로 '약화'라고 적음), "
+                      "확인 = 글로 된 전제의 확인 날짜가 지남, 참고 = 시장 전체가 함께 흔들림(종목 비중 문제가 아님). 비중은 병철이 정합니다.")}
 
 
 # ---------------------------------------------------------------- 계획 (Claude 가 MCP 로 채울 곳)
