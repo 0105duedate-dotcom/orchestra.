@@ -14,3 +14,5 @@ scripts/build_state.json
 scripts/build_state.tmp
 scripts/supervisor.stop
 scripts/tg_diag.*
+scripts/supervisor_announce.txt
+scripts/build_tasks.tmp

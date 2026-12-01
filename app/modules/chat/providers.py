@@ -61,9 +61,34 @@ def api_key(name: str) -> Optional[str]:
     return v or None
 
 
+GEMINI_KINDS = ("vertex", "gemini_fast", "gemini_cli")   # v60: AI 대화창의 Gemini 통로 (chat/gemini_chat.py) — 키 대신 Vertex 로그인·유료 키·CLI
+
+
+def kind(name: str) -> Optional[str]:
+    try:
+        k = get(name).get("kind")
+    except ProviderError:
+        return None
+    return k if k in GEMINI_KINDS else None
+
+
 def has_key(name: str) -> bool:
     try:
+        k = kind(name)
+        if k:
+            from app.modules.chat import gemini_chat as G
+            return G.kind_ready(k)[0]
         return bool(api_key(name))
+    except ProviderError:
+        return False
+    except Exception:   # noqa: BLE001 — Gemini 준비 확인이 실패하면 '키 없음'으로
+        return False
+
+
+def auto_ok(name: str) -> bool:
+    """v60: Jev 자동 고르기 후보에 넣어도 되는 통로인가 — Gemini 통로(크레딧·유료 키)는 병철이 드롭다운에서 고를 때만."""
+    try:
+        return not get(name).get("manual_only")
     except ProviderError:
         return False
 
@@ -182,6 +207,11 @@ def stream(name: str, model: str, messages: list[dict], tools: Optional[list[dic
            body_override: Optional[dict] = None, _probe: bool = False, _no_tool_choice: bool = False) -> dict:
     """v22: 도구를 줬는데 404(조건에 맞는 제공사 없음)면 tool_choice 를 빼고 한 번 더 — 되면 그 모델은 앞으로 늘 빼고(probe 'loose'),
     그래도 안 되면 probe 'bad' 로 적어 자동 고르기·후보에서 드러낸다."""
+    k = kind(name)
+    if k:   # v60: Gemini 통로 — 같은 약속(text·tool_calls·usage·finish)으로 돌려줌
+        from app.modules.chat import gemini_chat as G
+        return G.stream(k, model, messages, tools, on_text=on_text, stop_check=stop_check, max_tokens=max_tokens,
+                        timeout_s=max(timeout_s, 300.0), tool_choice=tool_choice)
     from app.modules.chat import probe as PR
     no_tc = _no_tool_choice or (bool(tools) and PR.loose(model))
     try:

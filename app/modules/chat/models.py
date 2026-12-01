@@ -486,10 +486,40 @@ def heal_app_only() -> list[str]:
     return done
 
 
+GEMINI_MODELS = [   # v60 (병철 2026-12-01): AI 대화 드롭다운의 Gemini — (키, 이름, 가격 in/out 100만 토큰당 $, 도구)
+    ("google_vertex:google/gemini-3.1-pro-preview", "Gemini 3.1 Pro (Vertex)", 2.0, 12.0, 1),
+    ("google_fast:google/gemini-3.8-flash", "Gemini 3.8 Flash (Vertex / Paid)", 0.75, 3.75, 1),   # 2.5 Flash 는 2026-12 새 사용자에게 닫힘(404)
+    ("gemini_cli:google/gemini-cli", "Gemini CLI (Pro 구독)", 0.0, 0.0, 0),
+]
+
+
+def seed_gemini(force: bool = False) -> list[str]:
+    """v60: Gemini 세 모델을 '내 모델'에 한 번만 넣는다 (병철이 빼면 다시 넣지 않음 — data/ai_seeded.json 'ai_models:gemini').
+    가격은 화면 표시용 — 실제 돈은 google_spend 장부가 세고 막는다. 통로가 아직 안 되면(ENABLE_VERTEX 꺼짐 등) 드롭다운에 '키 없음'으로 보임."""
+    if seeded("ai_models:gemini") and not force:
+        return []
+    added = []
+    for key, label, pin, pout, tools in GEMINI_MODELS:
+        prov, mid = split_key(key)
+        if not P.providers().get(prov):
+            continue
+        n = (_q("SELECT COALESCE(MAX(sort), 0) AS s FROM ai_models")[0]["s"] or 0) + 10
+        _x("INSERT INTO ai_models (key, provider, model_id, label, company, sort, context_length, price_in, price_out, tools) "
+           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO NOTHING",
+           (key, prov, mid, label, authors.company_of(mid), n, 1_000_000, pin, pout, tools))
+        added.append(key)
+    mark_seeded("ai_models:gemini")
+    return added
+
+
 def overview() -> dict:
     try:
         heal_app_only()
     except Exception:   # 고치기에 실패해도 목록은 보여 줌
+        pass
+    try:
+        seed_gemini()
+    except Exception:   # noqa: BLE001
         pass
     provs = []
     for name, p in P.providers().items():

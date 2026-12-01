@@ -297,6 +297,8 @@ def chat_pool(allow: list[str]) -> list[dict]:
         mid = m["model_id"]
         if not (m.get("tools") and P.has_key(M.split_key(m["key"])[0])) or M.cooling(mid) or M.unusable(mid):
             continue
+        if not P.auto_ok(M.split_key(m["key"])[0]):   # v60: Gemini 드롭다운 모델은 병철이 고를 때만 (크레딧은 Jev 의 vertex 통로가 따로)
+            continue
         free = (m.get("price_in") or 0) == 0 and (m.get("price_out") or 0) == 0
         if (free and "free" not in allow) or (not free and "paid" not in allow):
             continue

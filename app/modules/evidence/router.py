@@ -40,4 +40,12 @@ def ib_status():
     from app.modules.evidence import ib_collect
     s = ib_collect.state
     return {"running": s["running"], "last_at": s["last_at"], "last": s["last"],
-            "inbox": [p.name for p in ib_collect.inbox_files()], "inbox_dir": "inbox/ib_reports"}
+            "inbox": [p.name for p in ib_collect.inbox_files()], "inbox_dir": "inbox/ib_reports",
+            "inbox_last": s.get("inbox_last"), "inbox_last_at": s.get("inbox_last_at")}   # v60: /ingest 결과 (새 필드)
+
+
+@router.post("/ib/inbox")
+def ib_inbox():
+    """v60 (텔레그램 /ingest): inbox/ib_reports 의 PDF·장표만 지금 뒤에서 읽는다. 다른 IB 수집이 돌고 있으면 started=false."""
+    from app.modules.evidence import ib_collect
+    return {"started": ib_collect.run_inbox_background()}

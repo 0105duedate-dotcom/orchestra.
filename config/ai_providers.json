@@ -127,6 +127,30 @@
           "include_usage": true
         }
       }
+    },
+    "google_vertex": {
+      "label": "Google Vertex (Gemini)",
+      "kind": "vertex",
+      "vendor": "google",
+      "manual_only": true,
+      "max_tokens": 16384,
+      "_메모": "v60(2026-12-01): AI 대화 드롭다운의 'Gemini 3.1 Pro (Vertex)'. 키 대신 Vertex 로그인(ADC)·ENABLE_VERTEX 스위치. 돈은 core/google_spend 'vertex' 장부(하루 $6·전체 $270·2027-02-28). 404면 VERTEX_MODELS 순서로. Jev 자동 고르기에는 안 들어감(manual_only)."
+    },
+    "google_fast": {
+      "label": "Google Gemini Flash (Vertex / 유료 키)",
+      "kind": "gemini_fast",
+      "vendor": "google",
+      "manual_only": true,
+      "max_tokens": 8192,
+      "_메모": "v60: 'Gemini 3.8 Flash (Vertex / Paid)' (요청은 2.5 Flash 였으나 새 사용자에게 닫혀 404 — 3.8 → 3.5 → 2.5 순서로) — Vertex 가 되면 Vertex, 아니면 AI Studio 유료 키 GEMINI_PAID_API_KEY(google_spend 'yt_paid' 매달 $10)."
+    },
+    "gemini_cli": {
+      "label": "Gemini CLI (Pro 구독)",
+      "kind": "gemini_cli",
+      "vendor": "google",
+      "manual_only": true,
+      "max_tokens": 8192,
+      "_메모": "v60: 노트북의 gemini -p (Google AI Pro 구독). 도구 없이 글만 — 지시문·앞 대화·orchestra 압축본은 그대로 붙임."
     }
   },
   "free_channels": {

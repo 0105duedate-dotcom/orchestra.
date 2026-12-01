@@ -6,8 +6,9 @@
 - 화면 공통(명암·스크롤바·접기)·dashboard(v50: = AI 대화 하나, claude.ai 모양 chat_claude.css) → docs/modules/ui.md
 - reference(카드뉴스 자료 — 영화·인디음악에서 시작해 애니·책·시·소설·산문을 엮는 자료, AI 는 자료만·글은 병철이 씀 · 카드뉴스 그림 · 이미지 모음 · 단상 · 인스타 두 겹 · 화면 배치) → docs/modules/reference.md
 - 영어 에세이 공장 — v32(2026-10-14)부터 멈추고 자료함에 보관만 → docs/modules/essay_factory.md
-- chat / AI 대화(Claude 구독 엔진 + 다른 회사 모델(OpenRouter · v50 NVIDIA NIM 무료), Jev 자동 고르기) → docs/modules/chat.md
+- chat / AI 대화(Claude 구독 엔진 + 다른 회사 모델(OpenRouter · v50 NVIDIA NIM 무료 · v60 Gemini 3.1 Pro/Flash(Vertex)·CLI 드롭다운, gemini_chat.py), Jev 자동 고르기) → docs/modules/chat.md
 - Jev 배차(v51, app/modules/chat/conductor.py): 모든 LLM 일(글 정리 text_llm(task=)·free_llm.ask_json(task=)·대화 자동 고르기)을 Jev 가 모델 명단·체급·실적(표 conductor_calls)을 보고 맡김. 새 LLM 일은 task 이름을 달고 conductor.TASKS 에 한 줄 → docs/modules/chat.md v51
+- 자율 감독·텔레그램 리모컨(v60): scripts/auto_supervisor.py(빌드 단계 Claude 구현 → Gemini 검수) + supervisor_ops.py(/news /ask /ingest /health /ticker, 자연어 의도 분류) → docs/COLLAB_PROTOCOL.md
 - 구글 유료 사용(v58): 유튜브 우선 채널은 무료 키가 막히면 유료 키(GEMINI_PAID_API_KEY, 매달 $10) · 무거운 글 추론은 Jev 의 Vertex 통로(90일 크레딧, ENABLE_VERTEX 스위치) · 금액 장부·상한 app/core/google_spend.py → docs/modules/youtube.md v58 · chat.md v58
 - judgment 판단 사슬 → docs/modules/judgment.md
 - evidence(v59): 근거 카드 evidence_cards(유튜브·IB 리포트·장표·뉴스 주장을 한 모양, dedup_key 로 중복 막음)·health_log(수집 성공·오류·폐기 원인)·retry_queue(지수 백오프, 5회면 dead) · API /api/evidence/* · 테스트는 tests/ pytest(임시 DB) · Step 3 ib_collect.py: 공개 IB 피드·뉴스 속 IB 인용·inbox\ib_reports PDF·장표 → 카드(소스 목록 config/ib_sources.json, 원본은 _done 으로 옮김) · Step 4 공용 MCP 도구 get_pipeline_health·get_evidence_by_ticker·ingest_ib_inbox·retry_failed_jobs(Gemini CLI 도 같은 서버, 역할 분담 docs/COLLAB_PROTOCOL.md) · Step 5 종목 근거 카드를 ③ 기업 분석·④ 보고서·⑤ 대결(롱=bull/숏=bear) 화면에 참고 자료로(static/fin_evidence.js, 결정은 버튼만) · 통합 dry-run scripts/evidence_dryrun.py(가짜 소스, 한 소스 고장 내도 끝까지) → docs/modules/evidence.md

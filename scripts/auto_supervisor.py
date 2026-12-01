@@ -50,8 +50,12 @@ LOG_DIR = ROOT / "logs"
 LOG_FILE = LOG_DIR / "supervisor.log"
 CHECK_FILE = LOG_DIR / "supervisor_check.json"
 STOP_FILE = SCRIPTS / "supervisor.stop"
+ANNOUNCE_FILE = SCRIPTS / "supervisor_announce.txt"   # 있으면 켤 때 그 글을 텔레그램으로 한 번 보내고 지움
+WATCH_FILES = (Path(__file__).resolve(), SCRIPTS / "supervisor_ops.py")   # 바뀌면 쉬는 틈에 스스로 다시 켬
+_LOCK_SOCK = None
 WIN = os.name == "nt"
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(SCRIPTS))
 
 
 def _load_env() -> None:
@@ -552,6 +556,77 @@ class Supervisor:
         self.st = State()
         self.tg = tg
         self.busy = False      # Claude/검수 중
+        self.ops: dict[str, float] = {}   # v60 운영 명령 중 돌고 있는 것 → 시작 시각
+        self.ops_lock = threading.Lock()
+        self.mtimes = {p: p.stat().st_mtime for p in WATCH_FILES if p.exists()}
+
+    # ----- v60 운영 모드: 즉시 실행 명령은 따로 도는 일꾼에서 (텔레그램 받기를 막지 않게)
+    def spawn(self, name: str, fn, *args) -> None:
+        with self.ops_lock:
+            if name in self.ops:
+                self.say(f"ⓘ {name} 이(가) 이미 돌고 있습니다 ({int(time.time() - self.ops[name])}초째). 끝나면 결과를 보냅니다.")
+                return
+            self.ops[name] = time.time()
+
+        def go():
+            try:
+                out = fn(*args)
+                if out:
+                    self.say(out)
+            except Exception as e:   # noqa: BLE001
+                log(f"{name} 오류: " + traceback.format_exc())
+                self.say(f"⚠ {name} 실패: {type(e).__name__}: {str(e)[:400]}")
+            finally:
+                with self.ops_lock:
+                    self.ops.pop(name, None)
+        threading.Thread(target=go, daemon=True, name=f"op-{name}").start()
+
+    def route_text(self, text: str) -> None:
+        """빌드가 끝난 뒤(DONE) 일반 글 → Gemini 의도 분류 → 즉시 실행, 코드 작업만 Claude(+Gemini 검수)에게."""
+        import supervisor_ops as OPS
+        d = OPS.classify(text)
+        it = d.get("intent")
+        log(f"의도 {it} ({d.get('by')}) ← {text[:80]}")
+        if it == "RUN_NEWS":
+            return self.cmd_news()
+        if it == "INGEST_IB":
+            return self.spawn("/ingest", OPS.run_ingest, self.say)
+        if it == "CHECK_HEALTH":
+            return self.spawn("/health", OPS.health_report)
+        if it == "QUERY_TICKER" and d.get("ticker"):
+            return self.spawn(f"/ticker {d['ticker']}", OPS.ticker_report, str(d["ticker"]))
+        if it == "CODE_TASK":
+            return self.queue_code_task(str(d.get("task") or text), text)
+        return self.spawn("/ask", OPS.ask, str(d.get("question") or text))
+
+    def cmd_news(self) -> None:
+        import supervisor_ops as OPS
+        if "/news" in self.ops:
+            return self.say("ⓘ 신문을 이미 만들고 있습니다. 끝나면 1면을 보내 드립니다.")
+        self.say("📰 오늘자 신문 생성(수집 → 근거 카드 추출 → 2단계 조판)을 시작합니다.")
+        self.spawn("/news", OPS.run_news, self.say)
+
+    def queue_code_task(self, task_text: str, original: str) -> None:
+        import supervisor_ops as OPS
+        if self.st["status"] not in ("DONE",) or self.busy:
+            fb = list(self.st["feedback"] or [])
+            fb.append({"from": "user", "text": original, "at": now_s()})
+            self.st.set(feedback=fb)
+            return self.say("📝 지금 다른 빌드 단계가 진행 중이라, 이 요청은 그 단계의 최우선 지시로 붙였습니다.")
+        data = json.loads(TASKS_FILE.read_text(encoding="utf-8"))
+        tasks = data["tasks"] if isinstance(data, dict) else data
+        task = OPS.code_task(task_text)
+        tasks.append(task)
+        tmp = TASKS_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, TASKS_FILE)
+        try:
+            head = git("rev-parse", "HEAD").strip()
+        except RuntimeError:
+            head = None
+        self.st.set(step=len(tasks) - 1, status="RUNNING", revise=0, fails=0, feedback=[], pending=None, base_head=head)
+        self.say(f"🛠 코드 작업으로 접수했습니다 — {task['title']}\nClaude 가 구현 → Gemini 검수(최대 3번 재작업) → 통과하면 로컬 커밋 후 보고합니다."
+                 " 멈추려면 /pause.")
 
     # ----- 알림
     def say(self, text: str) -> None:
@@ -601,8 +676,23 @@ class Supervisor:
         if cmd in ("pong", "/pong"):
             return self.say("pong 받았습니다 — 연결 정상입니다.")
         if cmd in ("/help", "/start"):
-            return self.say("/status 현재 상태 · /pause 일시 정지 · /resume 재개(처음엔 Step 1 시작) · /approve 대기 사안 승인 후 다음 단계"
-                            " · /skip 이번 단계 건너뛰기 · 그 밖의 글 = 다음 Claude 실행의 최우선 지시")
+            return self.say("즉시 실행: /news 오늘 신문 생성 · /ask <질문> · /ingest inbox 리포트 판독 · /health 파이프라인·지출 · /ticker <티커>\n"
+                            "빌드 관리: /status · /pause · /resume · /approve · /skip\n"
+                            "일반 글: 빌드가 끝난 상태면 Gemini 가 의도를 나눠 바로 실행(코드 수정 요청만 Claude 에게), 빌드 중이면 그 단계의 최우선 지시")
+        import supervisor_ops as OPS
+        arg = text.split(maxsplit=1)[1].strip() if len(text.split(maxsplit=1)) > 1 else ""
+        if cmd == "/ask":
+            return self.spawn("/ask", OPS.ask, arg)
+        if cmd == "/news":
+            return self.cmd_news()
+        if cmd == "/ingest":
+            return self.spawn("/ingest", OPS.run_ingest, self.say)
+        if cmd == "/health":
+            return self.spawn("/health", OPS.health_report)
+        if cmd == "/ticker":
+            if not arg:
+                return self.say("티커를 함께 보내 주세요. 예: /ticker MRK")
+            return self.spawn(f"/ticker {arg.split()[0].upper()}", OPS.ticker_report, arg.split()[0])
         if cmd == "/status":
             return self.say(self.status_text())
         if cmd == "/pause":
@@ -642,7 +732,13 @@ class Supervisor:
             self.advance("건너뜀")
             return self.say(f"⏭ {name} 건너뜀." + (" (커밋하지 않은 변경이 남아 다음 단계 diff 에 함께 보입니다)" if dirty else "")
                             + f"\n다음: {self.task_name()}")
-        # 일반 글 = 병철 지시
+        # v60: 빌드가 다 끝났으면(DONE) 일반 글도 바로 실행 — 의도 분류는 Gemini 를 부르므로 일꾼에서
+        if d["status"] == "DONE" and not cmd.startswith("/"):
+            if d["feedback"]:
+                self.st.set(feedback=[])
+            threading.Thread(target=self._route_safe, args=(text,), daemon=True, name="route").start()
+            return None
+        # 빌드 중: 일반 글 = 이번 단계의 병철 지시
         fb = list(d["feedback"] or [])
         fb.append({"from": "user", "text": text, "at": now_s()})
         if d["status"] in ("WAITING_FOR_USER", "PAUSED"):
@@ -651,6 +747,13 @@ class Supervisor:
         self.st.set(feedback=fb)
         return self.say("📝 지시를 저장했습니다. " + ("지금 작업이 끝나면 다음 실행에 최우선으로 반영합니다." if self.busy
                                                     else "다음 실행에 최우선으로 반영합니다."))
+
+    def _route_safe(self, text: str) -> None:
+        try:
+            self.route_text(text)
+        except Exception as e:   # noqa: BLE001
+            log("라우팅 오류: " + traceback.format_exc())
+            self.say(f"⚠ 메시지를 처리하지 못했습니다: {type(e).__name__}: {str(e)[:300]}")
 
     def poll_loop(self) -> None:
         while True:
@@ -692,7 +795,10 @@ class Supervisor:
             head = None
         self.st.set(step=nxt, revise=0, fails=0, feedback=[], pending=None, base_head=head, history=hist[-50:],
                     status="DONE" if done else ("PAUSED" if d["status"] == "PAUSED" else "RUNNING"))
-        if done:
+        tasks_now = load_tasks()
+        if done and 0 <= d["step"] < len(tasks_now) and tasks_now[d["step"]].get("adhoc"):
+            self.say("🟢 운영 모드로 돌아왔습니다. /news /ask /ingest /health /ticker 를 쓸 수 있습니다.")
+        elif done:
             self.say("🎉 build_tasks.json 의 모든 단계를 마쳤습니다.\n" + "\n".join(
                 f"Step {h['step']}: {h['result']}" for h in hist[-len(load_tasks()):]) + "\n\n" + self.spend_text())
 
@@ -770,7 +876,10 @@ class Supervisor:
         log(f"판정 {v} ({reviewer})")
 
         if v == "PASS":
+            touched_app = any(l.split()[-1].startswith(("app/", "config/")) for l in status.splitlines() if l.strip())
             sha = self.commit(f"자동 감독 {self.task_name()}", summary)
+            if task.get("adhoc") and touched_app and sha:
+                restart_server()
             name = self.task_name()
             self.advance("PASS")
             self.say(f"✅ {name} 통과 — 커밋 {sha[:8] if sha else '(바뀐 것 없음)'}\n{summary}\n검수: {reviewer}"
@@ -808,12 +917,27 @@ class Supervisor:
     def main_loop(self) -> None:
         if self.tg:
             threading.Thread(target=self.poll_loop, daemon=True, name="telegram").start()
-        self.say(f"🤖 orchestra 감독 켜짐 ({socket.gethostname()})\n상태 {self.st['status']} · {self.task_name()}\n"
-                 + ("/resume 을 누르면 시작합니다." if self.st["status"] == "PAUSED" else "이어서 진행합니다."))
+        if ANNOUNCE_FILE.exists():
+            try:
+                self.say(ANNOUNCE_FILE.read_text(encoding="utf-8").strip())
+                ANNOUNCE_FILE.unlink()
+            except OSError:
+                pass
+        if self.st["status"] == "DONE":
+            if self.st["feedback"]:
+                self.st.set(feedback=[])   # 빌드 때 쌓였던 지시는 운영 모드에서 쓰지 않음
+            self.say(f"🤖 orchestra 감독 켜짐 ({socket.gethostname()}) — 운영 모드\n/news · /ask <질문> · /ingest · /health · /ticker <티커> · 일반 글도 됩니다 (/help)")
+        else:
+            self.say(f"🤖 orchestra 감독 켜짐 ({socket.gethostname()})\n상태 {self.st['status']} · {self.task_name()}\n"
+                     + ("/resume 을 누르면 시작합니다." if self.st["status"] == "PAUSED" else "이어서 진행합니다."))
         while True:
             if STOP_FILE.exists():
                 STOP_FILE.unlink(missing_ok=True)
                 self.say("🛑 감독을 끕니다 (stop). 다시 켜면 이어서 진행합니다.")
+                return
+            if self.code_changed() and not self.busy and not self.ops:
+                self.say("🔄 감독 코드가 바뀌어 다시 켭니다 (상태는 그대로 이어감).")
+                relaunch()
                 return
             s = self.st["status"]
             try:
@@ -831,6 +955,39 @@ class Supervisor:
             except Exception as e:   # noqa: BLE001
                 log("감독 루프 오류: " + traceback.format_exc())
                 self.wait_user("감독 오류", f"감독 스크립트 오류: {type(e).__name__}: {str(e)[:800]}")
+
+
+    def code_changed(self) -> bool:
+        for p, m in self.mtimes.items():
+            try:
+                if p.stat().st_mtime != m:
+                    time.sleep(2)   # 다 쓰기를 기다림
+                    return True
+            except OSError:
+                pass
+        return False
+
+
+def relaunch() -> None:
+    """같은 파이썬으로 새 감독을 따로 띄우고 이 프로세스는 끝냄 (한 번에 하나 — 잠금 포트를 먼저 놓음)."""
+    global _LOCK_SOCK
+    if _LOCK_SOCK is not None:
+        _LOCK_SOCK.close()
+        _LOCK_SOCK = None
+    flags = (0x00000008 | 0x00000200 | NO_WINDOW) if WIN else 0   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve())], cwd=str(ROOT), creationflags=flags, close_fds=True)
+    log("새 감독 프로세스를 띄우고 끝냄")
+    os._exit(0)
+
+
+def restart_server() -> None:
+    """코드 작업이 app/ 을 바꿨으면 웹 서버만 다시 켬 (커밋은 감독이 이미 함, Claude 앱은 그대로)."""
+    try:
+        flags = (0x00000008 | 0x00000200 | 0x01000000 | NO_WINDOW) if WIN else 0
+        subprocess.Popen([venv_python(), str(ROOT / "tools" / "apply_update.py"), "--server"], cwd=str(ROOT), creationflags=flags, close_fds=True)
+        log("웹 서버 다시 켜기 요청 (tools/apply_update.py --server)")
+    except Exception as e:   # noqa: BLE001
+        log(f"웹 서버 다시 켜기 실패: {e}")
 
 
 # ---------------------------------------------------------------- 점검 모드 (--check)
@@ -912,7 +1069,9 @@ def main() -> int:
         STOP_FILE.write_text(now_s(), encoding="utf-8")
         print("감독에게 끄기 신호를 남겼습니다 (지금 단계를 마친 뒤 꺼짐).")
         return 0
+    global _LOCK_SOCK
     lock = single_instance()
+    _LOCK_SOCK = lock
     if lock is None:
         print("감독이 이미 돌고 있습니다 (포트 47831). 두 번 켤 수 없습니다.")
         return 2

@@ -84,6 +84,11 @@ def _finance() -> str:
                    + ", ".join(f"{r['t']} {r['n']}" for r in hubs))
     if vw:
         out.append("최근 견해: " + " / ".join(f"{r['target'] or r['scope']} {r['house'] or ''} {r['stance']} ({r['as_of']})" for r in vw))
+    ev = _q("SELECT COUNT(*) AS n, MAX(collected_at) AS last FROM evidence_cards")
+    if ev and ev[0]["n"]:   # v60: 근거 카드 (유튜브·IB 리포트·뉴스 속 IB 인용) — 모든 대화 모델이 같은 압축본을 봄
+        st = _q("SELECT source_type, COUNT(*) AS n FROM evidence_cards GROUP BY source_type ORDER BY n DESC")
+        out.append(f"근거 카드 {ev[0]['n']}장 (" + ", ".join(f"{r['source_type']} {r['n']}" for r in st) + f", 마지막 수집 {ev[0]['last']})"
+                   " — get_evidence_by_ticker(티커)·get_pipeline_health")
     out.append("자세히: company_reports(실적)·company_quarters·company_relations(관계)·get_dossier(심층 분석)·list_market_views·"
                "us_index_quotes·price_correlation(상관, adjust=beta 면 지수 몫을 뺌)·price_candles. 내 계좌는 도구로 볼 수 없음")
     return "\n".join(out)

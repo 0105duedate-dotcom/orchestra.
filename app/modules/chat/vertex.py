@@ -147,9 +147,11 @@ def vertex_parts(parts: list) -> list[dict]:
 
 
 def generate(prompt: str, rule: str = "", *, max_tokens: int = 16000, json_mode: bool = True, timeout: float = 420,
-             what: str = "", parts: Optional[list] = None, low_res: bool = False) -> tuple[Any, dict]:
+             what: str = "", parts: Optional[list] = None, low_res: bool = False,
+             models_first: Optional[list[str]] = None) -> tuple[Any, dict]:
     """글 → (JSON dict 또는 글, {in, out, model, usd}). 모델이 없어졌으면(404) 다음 모델, 금액 상한·스위치는 ready() 가 막음.
-    v59: parts(유튜브 영상 등 AI Studio 모양)를 주면 그것을 보내고 prompt 는 뒤에 덧붙임 · low_res = 영상 낮은 화질(토큰 1/3)."""
+    v59: parts(유튜브 영상 등 AI Studio 모양)를 주면 그것을 보내고 prompt 는 뒤에 덧붙임 · low_res = 영상 낮은 화질(토큰 1/3).
+    v60: models_first = 이 모델들을 먼저 (가벼운 분류는 gemini-2.5-flash) — 안 되면 VERTEX_MODELS 순서 그대로."""
     import httpx
     from app.core import google_spend as GS
     ok, why = ready()
@@ -167,7 +169,9 @@ def generate(prompt: str, rule: str = "", *, max_tokens: int = 16000, json_mode:
     if rule:
         body["systemInstruction"] = {"parts": [{"text": rule}]}
     last = None
-    for model in live_models():
+    order = [m for m in (models_first or []) if _GONE.get(m, 0) < time.time()]
+    order += [m for m in live_models() if m not in order]
+    for model in order:
         try:
             r = httpx.post(_url(model), json=body, timeout=httpx.Timeout(timeout, connect=20),
                            headers={"Authorization": f"Bearer {_token()}", "x-goog-user-project": project(),

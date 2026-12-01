@@ -48,7 +48,23 @@ v59 Step 4 (2026-12-01). 금융 근거 파이프라인을 셋이 나눠 맡는 �
 | `/approve` | 기다리던 사안을 승인 → 지금 변경을 커밋하고 다음 단계 |
 | `/skip` | 이번 단계 건너뛰기 |
 | `/help` · `ping` | 도움말 · 연결 확인 (pong) |
-| 그 밖의 글 | 병철 지시 — 다음 Claude 실행의 **최우선 지시**로 붙는다 |
+| 그 밖의 글 (빌드 중) | 병철 지시 — 이번 단계 Claude 실행의 **최우선 지시**로 붙는다 |
+
+### 3-1. 운영 모드 (v60, 2026-12-01) — build_tasks.json 이 모두 끝난(DONE) 뒤
+
+즉시 실행 명령 (scripts/supervisor_ops.py, 빌드 중에도 쓸 수 있음). 무거운 일은 웹 서버(127.0.0.1:8000) 안에서 돈다.
+
+| 명령 | 하는 일 |
+|---|---|
+| `/news` | 알림 → IB 수집(`POST /api/evidence/ib/run`, 근거 카드) → 아침 신문 다시 만들기(`POST /api/finance/paper/run?force=true`) → 1면 머리기사·요약·수집/실패 건수 회신. 화면 금융 ① 아침 신문에 바로 보임 |
+| `/ask <질문>` | Gemini(Vertex 3.1 Pro → 3 → 2.5, 불가 시 `gemini -p`)가 최근 신문·근거 카드·헬스 로그를 보고 답 |
+| `/ingest` | `inbox/ib_reports` 의 PDF·장표만 판독(`POST /api/evidence/ib/inbox`) → 근거 카드 · 추출한 주장 회신 |
+| `/health` | 소스별 성공·실패·폐기 · 재시도 큐 · 최근 실패 · 카드 수 · inbox 대기 · 오늘 구글 지출 |
+| `/ticker <티커>` | 그 종목 근거 카드(입장·출처·날짜·주장) |
+| 일반 글 (DONE) | Gemini(3.8 Flash 우선, 안 되면 낱말 규칙)가 의도 분류 RUN_NEWS · INGEST_IB · QUERY_TICKER · ASK_GEMINI · CHECK_HEALTH · CODE_TASK → 앞의 다섯은 바로 실행, **CODE_TASK 만** build_tasks.json 에 `adhoc` 단계로 붙여 Claude 구현 → Gemini 검수 → 로컬 커밋(push 없음) → app/·config/ 를 바꿨으면 웹 서버만 다시 켬 |
+
+- 감독 코드(auto_supervisor.py · supervisor_ops.py)가 바뀌면 쉬는 틈에 스스로 다시 켠다 (상태는 build_state.json 에서 이어감).
+- `scripts/supervisor_announce.txt` 가 있으면 켤 때 그 글을 한 번 보내고 지운다.
 
 ## 4. 돈 안전장치 (바꾸지 않는다)
 

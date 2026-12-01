@@ -183,3 +183,19 @@
 ## v59 Step 2 (2026-12-01)
 - Jev 일 youtube.evidence(유튜브 요약 → 근거 카드, cheap · 구독 Claude·Vertex 안 씀) 추가. vertex.generate 에 parts·low_res(유튜브 영상을 Vertex 가 직접 봄 — 우선 채널 워터폴 ①, docs/modules/youtube.md v59).
 - v59 Step 3: Jev 일 evidence.ib_quote(IB 의견 기사 제목 → 종목·목표가, cheap · Gemini 안 씀) 추가 — docs/modules/evidence.md Step 3.
+
+## v60 (2026-12-01) — AI 대화 드롭다운에 Gemini (별도 챗봇 없음)
+- 병철 요청: '00 AI 대화' 의 다중 모델 목록에 Gemini 를 추가 모델로. 같은 대화·앞 내용·지시문·orchestra 압축본(digest)·도구를 그대로 씀.
+- 통로 3개 (config/ai_providers.json providers, kind 로 구분 · 키 대신 준비 확인 gemini_chat.kind_ready):
+  - google_vertex · `Gemini 3.1 Pro (Vertex)` — ENABLE_VERTEX 켜짐 + 로그인(ADC) + 금액 상한 안일 때만 '키 있음'. 404 면 VERTEX_MODELS 순서(3 Pro → 2.5 Pro).
+  - google_fast · `Gemini 3.8 Flash (Vertex / Paid)` — 요청은 2.5 Flash 였으나 2026-12 새 사용자에게 닫혀(404) 3.8 → 3.5 → 2.5 순서. Vertex 먼저, 안 되면 AI Studio 유료 키.
+    (2026-12-01 점검: 유료 키 단독 경로는 429 '무료 등급 한도' — 키의 결제 설정 문제, 코드는 정상 도달)
+  - gemini_cli · `Gemini CLI (Pro 구독)` — 노트북의 `gemini -p`, 도구 없이 글만. 지금은 CLI 가 설치돼 있지 않아 '키 없음'.
+- 코드: app/modules/chat/gemini_chat.py — OpenAI 모양(messages·tools·tool_calls) ↔ Gemini(contents·functionDeclarations·functionCall), 스트리밍(streamGenerateContent?alt=sse),
+  JSON Schema → Gemini Schema($ref 풀기·anyOf → nullable), Gemini 3 생각 서명(thoughtSignature) 이어 붙이기, 답 길이 최소 8192.
+  providers.stream/has_key 가 kind 를 보고 여기로 보냄. 처음 한 번 models.seed_gemini() 가 '내 모델'에 세 줄을 넣음(병철이 빼면 다시 안 넣음).
+- 돈: google_spend.allow → add (Vertex 'vertex' 하루 $6·전체 $270·2027-02-28 / 유료 키 'yt_paid' 매달 $10). 대화창 '다른 모델 월 한도'(OpenRouter 달러)에는 0 으로 넣음 (cost 0, usage.google_usd 에 실제 어림).
+- Jev 자동 고르기에는 안 들어감 (providers manual_only → conductor 후보에서 뺌) — 크레딧은 병철이 드롭다운에서 고를 때만.
+- 모든 대화 모델 공통: digest 금융 칸에 근거 카드 한 줄, 바로 보이는 도구에 get_evidence_by_ticker · get_pipeline_health.
+- vertex.generate(models_first=[...]) 추가 — 가벼운 일(텔레그램 의도 분류)은 Flash 먼저.
+

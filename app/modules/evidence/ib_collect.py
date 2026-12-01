@@ -627,7 +627,7 @@ def run_retries(now: Optional[datetime] = None, limit: Optional[int] = None) -> 
 
 
 _LOCK = threading.Lock()
-state: dict = {"running": False, "last": None, "last_at": None}
+state: dict = {"running": False, "last": None, "last_at": None, "inbox_last": None, "inbox_last_at": None}
 
 
 def run_all() -> dict:
@@ -656,6 +656,31 @@ def run_background() -> bool:
     if state["running"]:
         return False
     threading.Thread(target=run_all, daemon=True, name="ib-collect").start()
+    return True
+
+
+def run_inbox_now() -> dict:
+    """v60 (텔레그램 /ingest): inbox 만 지금 — 다른 IB 수집이 돌고 있으면 {'busy': True}. 결과는 state['inbox_last']."""
+    if not _LOCK.acquire(blocking=False):
+        return {"busy": True}
+    state["running"] = True
+    try:
+        try:
+            out = run_inbox()
+        except Exception as e:   # noqa: BLE001
+            E.log_health(SRC_INBOX, "error", f"{type(e).__name__}: {str(e)[:300]}")
+            out = {"ok": [], "errors": [{"file": "*", "error": str(e)[:300]}]}
+        state.update(inbox_last=out, inbox_last_at=E._now())
+        return out
+    finally:
+        state["running"] = False
+        _LOCK.release()
+
+
+def run_inbox_background() -> bool:
+    if state["running"]:
+        return False
+    threading.Thread(target=run_inbox_now, daemon=True, name="ib-inbox").start()
     return True
 
 
