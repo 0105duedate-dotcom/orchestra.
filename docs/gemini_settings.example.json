@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "orchestra-memory": {
+      "command": "C:\\orchestra\\.venv\\Scripts\\python.exe",
+      "args": ["C:\\orchestra\\app\\mcp_server.py"],
+      "cwd": "C:\\orchestra",
+      "timeout": 600000,
+      "trust": false,
+      "excludeTools": ["apply_update", "record_my_decision"]
+    }
+  }
+}

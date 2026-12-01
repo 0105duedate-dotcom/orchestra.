@@ -596,12 +596,14 @@ def run_inbox(folder: Optional[Path] = None, run_id: Optional[str] = None) -> di
 
 # ---------------------------------------------------------------- 다시 돌리기 · 전체
 
-def run_retries(now: Optional[datetime] = None) -> dict:
-    """retry_queue 에서 차례가 된 IB 일을 다시 돌린다."""
+def run_retries(now: Optional[datetime] = None, limit: Optional[int] = None) -> dict:
+    """retry_queue 에서 차례가 된 IB 일을 다시 돌린다. limit = 이번에 다시 돌릴 최대 개수 (None = 전부, v59 Step 4 MCP)."""
     done = failed = 0
     feeds = {f.get("name"): f for f in config().get("public_feeds") or []}
     for src in (SRC_PUBLIC, SRC_QUOTE, SRC_INBOX):
-        for r in E.due_retries(now=now, source=src):
+        if limit is not None and done + failed >= limit:
+            break
+        for r in E.due_retries(now=now, source=src, limit=50 if limit is None else max(1, limit - done - failed)):
             job = r["job"] if isinstance(r["job"], dict) else {}
             try:
                 if src == SRC_PUBLIC:

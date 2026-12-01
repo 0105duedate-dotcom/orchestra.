@@ -1,0 +1,93 @@
+# 협업 프로토콜 — Claude(구현) · Gemini(검수) · 병철(결정)
+
+v59 Step 4 (2026-12-01). 금융 근거 파이프라인을 셋이 나눠 맡는 규칙. 감독 코드는 `scripts/auto_supervisor.py`, 단계 목록은 `scripts/build_tasks.json`.
+
+## 1. 누가 무엇을 하나
+
+| 누구 | 하는 일 | 하지 않는 일 |
+|---|---|---|
+| **Claude** (Worker — 로컬 `claude -p`, 구독 로그인) | build_tasks.json 의 단계를 코드로 구현 · tests/ 에 pytest 추가 · docs/modules/*.md 에 기록 | 커밋·push · 파일 삭제 · .env 읽기/고치기 · 결정(kind=결정) 기록 · apply_update |
+| **Gemini** (Supervisor — Vertex AI, 안 되면 `gemini -p` CLI) | 변경(diff)·테스트 결과·안전 점검을 읽고 PASS / REVISE / NEED_USER 판정 · 수정 지시 쓰기 | 코드 고치기 · 결정 · 돈 쓰는 설정 바꾸기 |
+| **병철** (사람) | 텔레그램으로 시작·멈춤·승인 · 막힌 질문에 답 · 투자·채택 결정은 화면 버튼으로 | — |
+
+- **결정은 병철만.** 근거 카드·IB 의견·Gemini 판정은 모두 *자료*일 뿐 "사라·팔라"가 아니다. MCP 에는 결정 도구(문제 채택 등)를 만들지 않는다.
+- Claude 와 Gemini 는 **같은 MCP 서버**(`app/mcp_server.py`, 이름 `orchestra-memory`)를 쓴다 → 같은 데이터를 보고 같은 말로 이야기한다.
+
+## 2. 감독 흐름 (단계 하나)
+
+```
+병철 /resume
+  → Claude 가 단계 구현 (한도에 걸리면 WAITING_RATE_LIMIT — 풀리면 같은 단계부터 자동 재개)
+  → 자동 안전 점검 + 테스트 (pytest -q tests · compileall · import app.main)
+  → Gemini 판정
+       PASS      → 로컬 git 커밋 (push 없음) → 텔레그램 요약 → 다음 단계
+       REVISE    → 수정 지시를 붙여 Claude 다시 (단계당 3번까지, 넘으면 NEED_USER)
+       NEED_USER → 텔레그램으로 질문 → WAITING_FOR_USER (병철 답을 기다림)
+```
+
+- 상태는 `scripts/build_state.json` 에 매번 저장 → 컴퓨터를 껐다 켜도 이어서 한다.
+- Claude 실행이 3번 연속 실패하면 멈추고 병철에게 묻는다.
+- 기록: `logs/supervisor.log`. 점검만: `scripts\run_supervisor.bat check` (CLI·Vertex 점검 + 텔레그램 ping).
+
+자동 안전 점검 (하나라도 실패하면 Gemini 가 REVISE):
+- `.env` 가 그대로인가 (파일 지문 비교)
+- 돈 상한 기본값이 코드에 그대로인가 (아래 4절)
+- `ENABLE_VERTEX` 스위치 · `VERTEX_MODELS` 순서
+- git 이 추적하는 파일이 지워지지 않았나
+- Worker 가 직접 커밋하지 않았나
+
+## 3. 텔레그램 명령
+
+`.env` 의 `TELEGRAM_CHAT_ID` 에서 온 글만 받는다 (외부 서버·웹훅 없이 Long-Polling).
+
+| 명령 | 뜻 |
+|---|---|
+| `/status` | 지금 상태 · 몇 단계 · 재작업 횟수 · 구글 지출(오늘/누적/상한) |
+| `/pause` | 일시 정지 (돌고 있는 일은 끝까지 마치고 멈춤) |
+| `/resume` | 재개 (처음엔 Step 1 부터) · 대기 중이면 같은 단계를 다시 · 한도 대기면 바로 다시 떠봄 |
+| `/approve` | 기다리던 사안을 승인 → 지금 변경을 커밋하고 다음 단계 |
+| `/skip` | 이번 단계 건너뛰기 |
+| `/help` · `ping` | 도움말 · 연결 확인 (pong) |
+| 그 밖의 글 | 병철 지시 — 다음 Claude 실행의 **최우선 지시**로 붙는다 |
+
+## 4. 돈 안전장치 (바꾸지 않는다)
+
+| 무엇 | 상한 | 어디서 |
+|---|---|---|
+| Vertex AI (90일 크레딧) | 스위치 `ENABLE_VERTEX` 가 켜져야만 · 하루 $6 · 전체 $270 · 2027-02-28 자동 종료 | `app/core/google_spend.py` · `app/modules/chat/vertex.py` |
+| Gemini 유료 키 `GEMINI_PAID_API_KEY` | 매달 $10 | `app/core/google_spend.py` (`yt_paid`) |
+| Vertex 모델 순서 | 3.1 Pro Preview → 3 Pro Preview → 2.5 Pro (`VERTEX_MODELS`) | `.env` |
+
+- 돈이 드는 새 호출은 **반드시** `google_spend.allow()` 로 먼저 묻고, 끝나면 `google_spend.add()` 로 적는다.
+- 상한을 바꾸는 MCP 도구·화면 버튼은 만들지 않는다. 바꾸려면 병철이 `.env` 를 직접 고친다.
+- 지금 얼마 썼나: MCP `google_spend_status` · 텔레그램 `/status`. 실제 청구는 Google Cloud 콘솔이 정답(장부는 토큰×단가 어림).
+
+## 5. 금지 사항
+
+- **.env** 읽기·고치기 금지 (Worker 의 도구 허용 목록에서 막아 둠). 새 설정은 코드 기본값 + `docs/modules/<모듈>.md` 에 적는다.
+- **git push** 금지 (감독도 하지 않음 — 커밋은 로컬만). Worker 는 git commit·reset·checkout·clean·rm·restore 도 금지.
+- **파일 삭제** 금지 (rm·del·Remove-Item 막음). 옛 코드·화면도 지우지 않고 숨긴다. inbox 원본은 `_done` 으로 옮길 뿐.
+- 비밀값(키·토큰)은 코드·로그·health_log·화면·문서에 넣지 않는다.
+- 결정(kind=결정)을 자동 코드나 AI 가 병철 이름으로 기록하지 않는다.
+- `apply_update`(서버·앱 다시 켜기)는 무인 Worker 가 부르지 않는다.
+- 스키마는 `CREATE TABLE IF NOT EXISTS` · `ALTER TABLE ... ADD COLUMN` 으로만 바꾼다(기존 데이터 보존).
+- 테스트는 네트워크·유료 API 없이(가짜 응답·임시 DB) 돈다.
+
+## 6. 공용 MCP 도구 — 근거 파이프라인
+
+Claude 데스크톱 앱은 이미 `orchestra-memory` 를 쓴다. Gemini CLI 에서도 쓰려면 `docs/gemini_settings.example.json` 의
+`mcpServers` 부분을 `%USERPROFILE%\.gemini\settings.json` 에 붙여 넣는다 (비밀값은 넣지 않음 — 서버가 시작할 때 `C:\orchestra\.env` 를 스스로 읽는다).
+예시는 `apply_update`·`record_my_decision` 을 Gemini 쪽에서 빼 두었고(`excludeTools`), `trust: false` 라 도구를 쓸 때마다 확인을 받는다.
+
+| 도구 | 하는 일 | 돈 |
+|---|---|---|
+| `get_pipeline_health(hours=24, detail=False)` | 수집기별 성공·경고·실패·폐기 개수, 최근 오류(요약 5건/자세히 20건), 다시 돌릴 일 줄(pending·done·dead), 카드 수, inbox 에 남은 파일 | 없음 |
+| `get_evidence_by_ticker(ticker, limit=20, detail=False)` | 그 종목의 근거 카드(새것부터) + 입장(bull/bear…)별 개수. 요약은 주장 200자·출처·날짜, detail 이면 숫자·원문 발췌까지 | 없음 |
+| `ingest_ib_inbox()` | `inbox\ib_reports` 의 PDF·그림을 지금 읽어 카드로. 파일 하나가 실패해도 계속 | 통로가 `IB_INBOX_LANES` 에 따라 Vertex 를 쓸 수 있음 → 스위치·google_spend 상한을 거침 |
+| `retry_failed_jobs(limit=10)` | 실패해서 줄 선 일 중 차례가 된 것을 limit 개까지 다시 돌림 (또 실패하면 1분→2분→4분… 뒤로, 5번이면 포기 dead) | inbox 파일이면 위와 같음 |
+
+- 결과는 `_compact_convert` 규칙(들여쓰기·null 없는 한 덩어리 JSON)이고 기본은 요약, 자세히는 `detail`/`limit`.
+- IB 수집이 이미 돌고 있으면 `ingest_ib_inbox`·`retry_failed_jobs` 는 기다리지 않고 `{"busy": true}` 로 바로 돌아온다.
+- 도구가 통째로 실패하면 health_log 에 `mcp.<도구 이름>` 소스로 error 를 남긴다.
+
+권장 순서 (Gemini 검수·Claude 점검 공통): `get_pipeline_health` 로 상태 → 실패가 쌓였으면 `retry_failed_jobs` → inbox 에 파일이 남았으면 `ingest_ib_inbox` → 종목을 볼 때 `get_evidence_by_ticker`.

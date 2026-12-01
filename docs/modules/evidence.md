@@ -93,3 +93,16 @@ health_log 소스 이름: `ib.public` · `ib.quote` · `ib.inbox` (+ 갈래 통�
 코드 상수: `PER_FEED=15` · `MAX_FILE_MB=18` · 인용 검색어마다 `quote_radar.per_query`(40).
 
 남은 한계: 구글 뉴스 검색 결과는 제목만 있어 공개 피드 카드가 얕다(본문은 안 읽음) · 인용 레이더는 영어 제목 규칙 위주라 한국어 기사·특이한 문장은 놓칠 수 있음 · 회사 이름→티커 표(`company_tickers`)는 손으로 늘려야 함 · 화면은 아직 없음(API 만).
+
+## v59 Step 4 — 공용 MCP 도구 & 협업 프로토콜 (2026-12-01)
+Claude 와 Gemini CLI 가 같은 MCP 서버(`app/mcp_server.py`)로 파이프라인을 보고 돌린다. 역할·감독 흐름·텔레그램 명령·금지 사항·돈 안전장치는 `docs/COLLAB_PROTOCOL.md`.
+
+- MCP 도구 4개 (결과는 `_compact_convert` 한 덩어리 JSON, 기본 요약):
+  - `get_pipeline_health(hours=24, detail=False)` — `store.pipeline_health` + `card_stats` + IB 수집 상태·inbox 에 남은 파일. 요약은 최근 오류 5건·많이 나온 티커 5개.
+  - `get_evidence_by_ticker(ticker, limit=20, detail=False)` — `cards_by_ticker` + 입장별 개수. 요약 카드 = id·날짜·종류·출처·입장·확신도·주장 200자·주소.
+  - `ingest_ib_inbox()` — `ib_collect.run_inbox()` 를 바로. `ib_collect._LOCK` 을 기다리지 않고 잡아 보고, 정기 수집이 돌고 있으면 `{"busy": true}`.
+  - `retry_failed_jobs(limit=10)` — `ib_collect.run_retries(limit=)` (limit 인자를 새로 붙임, 기본 None = 예전처럼 전부). 결과에 줄 상태(`queue`)·아직 차례인 일 수(`still_due`).
+- 도구가 통째로 실패하면 health_log 소스 `mcp.<도구 이름>` 에 error 를 남기고 ToolError.
+- 결정·돈 쓰는 설정 변경 도구는 없다. 돈이 드는 경로(inbox 판독의 Vertex·유료 키)는 기존처럼 `read_document` 안에서 스위치·google_spend 를 거친다.
+- Gemini CLI 설정 예시 `docs/gemini_settings.example.json` (비밀값 없음 — 서버가 .env 를 스스로 읽음, `apply_update`·`record_my_decision` 은 `excludeTools`).
+- 테스트 `tests/test_mcp_evidence.py` — 4개 도구를 함수로 직접 부름 · 기존 도구 140개의 이름·인자가 `tests/mcp_tools_snapshot.json`(Step 4 직전) 그대로인지 · 예시 설정에 비밀값이 없는지. **새 MCP 도구를 더할 때는 이 스냅숏 파일에도 한 줄 넣어야 테스트가 통과한다** (도구가 몰래 생기거나 인자가 바뀌는 것을 막는 장치).

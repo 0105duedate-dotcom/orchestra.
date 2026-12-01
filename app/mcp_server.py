@@ -1768,6 +1768,113 @@ def google_spend_status(probe_vertex: bool = False) -> dict:
     return {"spend": GS.summary(), "yt_paid": {"ready": ok, "why": why}, "vertex": V.status(probe_vertex)}
 
 
+# ---- 근거 파이프라인 (v59 Step 4): Claude·Gemini CLI 가 같은 도구로 보고 돌린다. 결정·돈 쓰는 설정 변경 도구는 두지 않는다.
+# 돈이 드는 호출(inbox 판독의 Vertex·유료 키 통로)은 ib_collect.read_document 안에서 google_spend.allow()/add() 를 거친다.
+
+def _ev_fail(tool: str, e: BaseException):
+    from app.modules.evidence import store as EV
+    EV.log_health(f"mcp.{tool}", "error", f"{type(e).__name__}: {str(e)[:300]}")
+    raise ToolError(f"{tool} 실패: {type(e).__name__}: {str(e)[:300]}") from None
+
+
+def _ev_card(c: dict, detail: bool) -> dict:
+    if detail:
+        return c
+    claim = c.get("claim") or ""
+    return {"id": c["id"], "date": (c.get("published_at") or c.get("collected_at") or "")[:10], "type": c["source_type"],
+            "source": c.get("source_name"), "stance": c["stance"], "conf": c.get("confidence"),
+            "claim": claim[:200] + ("…" if len(claim) > 200 else ""), "url": c.get("source_url_or_path")}
+
+
+@mcp.tool()
+def get_pipeline_health(
+    hours: Annotated[int, Field(ge=1, le=720, description="최근 몇 시간")] = 24,
+    detail: Annotated[bool, Field(description="True 면 최근 오류 20건 · 카드 통계 전부, False 면 오류 5건 · 요약")] = False,
+) -> dict:
+    """[근거 파이프라인 v59] 수집기(youtube.* · ib.*)별 성공(ok)·경고·실패(error)·폐기(discard) 개수, 최근 오류, 다시 돌릴 일 줄(retry: pending·done·dead), 근거 카드 수.
+    실패가 쌓였으면 retry_failed_jobs, inbox 에 파일이 남았으면 ingest_ib_inbox."""
+    from app.modules.evidence import ib_collect as IB
+    from app.modules.evidence import store as EV
+    try:
+        h = EV.pipeline_health(hours)
+        st = EV.card_stats()
+        if not detail:
+            h["recent_errors"] = [{**e, "reason": (e.get("reason") or "")[:160]} for e in h["recent_errors"][:5]]
+            st = {"total": st["total"], "by_source": st["by_source"], "last_collected_at": st["last_collected_at"],
+                  "top_tickers": st["top_tickers"][:5]}
+        h["cards"] = st
+        h["ib"] = {"running": IB.state["running"], "last_at": IB.state["last_at"],
+                   "inbox_waiting": [p.name for p in IB.inbox_files()][:20]}
+        return h
+    except Exception as e:  # noqa: BLE001
+        _ev_fail("get_pipeline_health", e)
+
+
+@mcp.tool()
+def get_evidence_by_ticker(
+    ticker: Annotated[str, Field(min_length=1, max_length=20, description="티커 (예: NVDA) — 대소문자 상관없음")],
+    limit: Annotated[int, Field(ge=1, le=100, description="몇 장까지 (새것부터)")] = 20,
+    detail: Annotated[bool, Field(description="True 면 숫자(metrics)·원문 발췌·dedup_key 까지 전부")] = False,
+) -> dict:
+    """[근거 파이프라인 v59] 그 종목이 들어간 근거 카드(유튜브·IB 리포트·공개 리서치·뉴스 속 IB 인용·장표) — 새것부터.
+    카드는 '누가 그렇게 말했다'는 자료일 뿐, 사라·팔라가 아니다. 결정은 병철이 화면에서."""
+    from app.modules.evidence import store as EV
+    try:
+        cards = EV.cards_by_ticker(ticker, limit=limit)
+        stance: dict[str, int] = {}
+        for c in cards:
+            stance[c["stance"]] = stance.get(c["stance"], 0) + 1
+        return {"ticker": ticker.strip().upper(), "count": len(cards), "stance": stance,
+                "cards": [_ev_card(c, detail) for c in cards]}
+    except Exception as e:  # noqa: BLE001
+        _ev_fail("get_evidence_by_ticker", e)
+
+
+@mcp.tool()
+def ingest_ib_inbox() -> dict:
+    """[근거 파이프라인 v59] C:\\orchestra\\inbox\\ib_reports 의 IB 리포트 PDF·장표 그림을 지금 읽어 근거 카드로 만든다.
+    원본은 지우지 않고 _done 으로 옮긴다. 파일 하나가 실패해도 나머지는 계속(실패는 health_log + retry_queue).
+    통로는 IB_INBOX_LANES(기본 무료 키 → Vertex) — 돈이 드는 통로는 ENABLE_VERTEX 스위치와 google_spend 상한을 거친다. 파일마다 몇십 초~몇 분."""
+    from app.modules.evidence import ib_collect as IB
+    try:
+        waiting = IB.inbox_files()
+        if not waiting:
+            return {"files": 0, "note": f"inbox 가 비었습니다 — {IB.INBOX_DIR} 에 PDF·PNG·JPG 를 넣으세요."}
+        if not IB._LOCK.acquire(blocking=False):
+            return {"busy": True, "note": "IB 수집이 이미 돌고 있습니다. 잠시 뒤 get_pipeline_health 로 확인하세요."}
+        try:
+            res = IB.run_inbox()
+        finally:
+            IB._LOCK.release()
+        ok = [{k: r.get(k) for k in ("file", "status", "doc_type", "made", "existed", "lane")} for r in res["ok"]]
+        return {"files": len(waiting), "ok": ok, "errors": res["errors"],
+                "cards_made": sum(r.get("made") or 0 for r in res["ok"])}
+    except Exception as e:  # noqa: BLE001
+        _ev_fail("ingest_ib_inbox", e)
+
+
+@mcp.tool()
+def retry_failed_jobs(
+    limit: Annotated[int, Field(ge=1, le=50, description="이번에 다시 돌릴 최대 개수")] = 10,
+) -> dict:
+    """[근거 파이프라인 v59] retry_queue 에서 다시 돌릴 차례가 된 실패 일(IB 공개 피드·인용 검색·inbox 파일)을 limit 개까지 다시 돌린다.
+    성공하면 done, 또 실패하면 1분→2분→4분… 뒤로 미루고 5번이면 dead. 차례가 아직 안 된 일은 건드리지 않는다."""
+    from app.modules.evidence import ib_collect as IB
+    from app.modules.evidence import store as EV
+    try:
+        if not IB._LOCK.acquire(blocking=False):
+            return {"busy": True, "note": "IB 수집이 이미 돌고 있습니다(그 안에서 다시 돌리기도 함)."}
+        try:
+            res = IB.run_retries(limit=limit)
+        finally:
+            IB._LOCK.release()
+        res["queue"] = EV.pipeline_health(1)["retry"]
+        res["still_due"] = len(EV.due_retries(limit=100))
+        return res
+    except Exception as e:  # noqa: BLE001
+        _ev_fail("retry_failed_jobs", e)
+
+
 # ---- 오케스트라 대화창 ↔ Cowork 우편함 (v17): 오래 걸리는 조사는 대화창의 Claude 가 넘기고, Cowork 정기 작업이 같은 대화에 답을 단다
 
 def _chat(fn, *args, **kwargs):

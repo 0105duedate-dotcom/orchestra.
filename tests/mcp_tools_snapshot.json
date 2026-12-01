@@ -1,0 +1,689 @@
+{
+ "add_build_pick": [
+  "note",
+  "ticker"
+ ],
+ "add_build_premise": [
+  "arg",
+  "kind",
+  "metric",
+  "op",
+  "text",
+  "threshold",
+  "ticker",
+  "watch"
+ ],
+ "add_dossier": [
+  "note",
+  "peers",
+  "ticker"
+ ],
+ "add_edge_candidate": [
+  "as_of",
+  "confidence",
+  "dst",
+  "dst_name",
+  "item",
+  "kind",
+  "note",
+  "section",
+  "source_url",
+  "src",
+  "src_name",
+  "why"
+ ],
+ "add_finance_company": [
+  "sector",
+  "ticker"
+ ],
+ "add_guidance": [
+  "high",
+  "low",
+  "metric",
+  "period_end",
+  "period_label",
+  "text",
+  "ticker"
+ ],
+ "add_insight_link": [
+  "a",
+  "b",
+  "judgment",
+  "reason",
+  "strength"
+ ],
+ "add_judgment_rule": [
+  "category",
+  "domain",
+  "examples",
+  "rule",
+  "source",
+  "subject_type"
+ ],
+ "add_macro_item": [
+  "image_url",
+  "kind",
+  "numbers",
+  "points",
+  "published",
+  "source",
+  "theme",
+  "title",
+  "url"
+ ],
+ "add_market_view": [
+  "analyst",
+  "as_of",
+  "horizon",
+  "house",
+  "judgment",
+  "key_numbers",
+  "scope",
+  "source",
+  "stance",
+  "summary",
+  "target",
+  "url"
+ ],
+ "add_note": [
+  "basis",
+  "body",
+  "kind",
+  "replies_to",
+  "stage"
+ ],
+ "add_problem_candidate": [
+  "cost_bearer",
+  "freq_severity",
+  "judgment",
+  "loss",
+  "sources",
+  "title",
+  "victim",
+  "why_unsolved"
+ ],
+ "add_style_rule": [
+  "category",
+  "examples",
+  "form",
+  "rule",
+  "source"
+ ],
+ "add_youtube_channel": [
+  "area",
+  "backfill",
+  "channel",
+  "keywords",
+  "max_min",
+  "note",
+  "per_check",
+  "playlist",
+  "skip_shorts",
+  "source"
+ ],
+ "add_youtube_chart": [
+  "at",
+  "note",
+  "note_id",
+  "wait_s"
+ ],
+ "add_youtube_lens": [
+  "area",
+  "note_id"
+ ],
+ "add_youtube_video": [
+  "area",
+  "note",
+  "url",
+  "wait_s"
+ ],
+ "amend_judgment": [
+  "confidence",
+  "note",
+  "recommendation",
+  "round_id",
+  "steps",
+  "summary"
+ ],
+ "answer_filmpost": [
+  "answer",
+  "chat_id",
+  "filmpost_id"
+ ],
+ "answer_mailbox": [
+  "answer",
+  "mailbox_id",
+  "sources"
+ ],
+ "apply_update": [
+  "commit",
+  "install_deps",
+  "message",
+  "restart_app",
+  "restart_server"
+ ],
+ "ask_filmpost": [
+  "filmpost_id",
+  "question"
+ ],
+ "ask_youtube_note": [
+  "note_id",
+  "question",
+  "rewatch"
+ ],
+ "build_block_done": [
+  "block",
+  "day",
+  "note",
+  "state",
+  "ticker"
+ ],
+ "build_facts": [
+  "ticker"
+ ],
+ "build_make_plan": [
+  "overwrite",
+  "start",
+  "ticker"
+ ],
+ "build_plan": [],
+ "build_signals": [],
+ "build_today": [],
+ "check_quote": [
+  "author",
+  "original",
+  "title"
+ ],
+ "claim_mailbox": [
+  "mailbox_id"
+ ],
+ "combine_references": [
+  "max_per",
+  "min_topics",
+  "mode",
+  "n",
+  "query",
+  "seed",
+  "start_id",
+  "topics"
+ ],
+ "company_quarters": [
+  "n",
+  "ticker"
+ ],
+ "company_relations": [
+  "ticker"
+ ],
+ "company_reports": [
+  "n",
+  "ticker"
+ ],
+ "corr_daily_history": [
+  "adjust",
+  "basket",
+  "period"
+ ],
+ "deepen_youtube_lens": [
+  "area",
+  "focus",
+  "note_id"
+ ],
+ "describe_combination": [
+  "angle",
+  "combo_id",
+  "roles",
+  "synthesis",
+  "themes",
+  "title"
+ ],
+ "describe_reference": [
+  "axes",
+  "content",
+  "description",
+  "design",
+  "keywords",
+  "reference_id"
+ ],
+ "dossier_facts": [
+  "ticker"
+ ],
+ "dossier_plan": [],
+ "draft_plan": [],
+ "edge_research_plan": [
+  "limit"
+ ],
+ "essay_reclassify": [
+  "essay_ids"
+ ],
+ "essay_review_plan": [
+  "limit"
+ ],
+ "fetch_meta_links": [
+  "batch",
+  "import_now",
+  "urls"
+ ],
+ "fetch_web_text": [
+  "max_chars",
+  "url"
+ ],
+ "filmpost_rules": [],
+ "finance_status": [],
+ "finish_dossier_version": [
+  "changes",
+  "summary",
+  "ticker"
+ ],
+ "get_dossier": [
+  "n",
+  "ticker"
+ ],
+ "get_draft": [
+  "piece_id"
+ ],
+ "get_filmpost": [
+  "filmpost_id"
+ ],
+ "get_guru_review": [
+  "guru",
+  "ticker"
+ ],
+ "get_thread": [
+  "note_id"
+ ],
+ "get_youtube_chart": [
+  "chart_id"
+ ],
+ "get_youtube_note": [
+  "note_id"
+ ],
+ "google_spend_status": [
+  "probe_vertex"
+ ],
+ "guru_facts": [
+  "guru",
+  "ticker"
+ ],
+ "guru_plan": [
+  "guru"
+ ],
+ "import_reference_inbox": [
+  "download_images",
+  "name"
+ ],
+ "import_reference_json": [
+  "batch",
+  "content",
+  "content_base64",
+  "file_name",
+  "image_urls",
+  "topic"
+ ],
+ "index_reference": [
+  "reference_id",
+  "replace",
+  "themes"
+ ],
+ "instagram_collect_now": [],
+ "judgment_chain": [
+  "subject_id",
+  "subject_type"
+ ],
+ "judgment_plan": [
+  "domain"
+ ],
+ "list_batch_references": [
+  "batch",
+  "topic"
+ ],
+ "list_content_links": [
+  "batch",
+  "kind",
+  "limit"
+ ],
+ "list_dossiers": [],
+ "list_edges": [
+  "detail",
+  "limit",
+  "status",
+  "ticker"
+ ],
+ "list_filmposts": [
+  "state"
+ ],
+ "list_finance_series": [
+  "kind"
+ ],
+ "list_market_views": [
+  "limit",
+  "scope",
+  "target"
+ ],
+ "list_problems": [
+  "keyword",
+  "status"
+ ],
+ "list_reference_axes": [],
+ "list_reference_batches": [],
+ "list_reference_inbox": [],
+ "list_references": [
+  "limit",
+  "status",
+  "topic"
+ ],
+ "list_saved_combinations": [
+  "status"
+ ],
+ "list_themes": [],
+ "list_unindexed_references": [
+  "limit",
+  "medium"
+ ],
+ "list_youtube_channels": [
+  "area"
+ ],
+ "list_youtube_charts": [
+  "limit",
+  "query",
+  "scope",
+  "sector",
+  "theme",
+  "ticker"
+ ],
+ "list_youtube_playlists": [
+  "channel"
+ ],
+ "log_edge_research": [
+  "found",
+  "sources",
+  "summary",
+  "ticker"
+ ],
+ "macro_brief_plan": [
+  "theme"
+ ],
+ "macro_lead_lag": [
+  "a",
+  "b",
+  "mode",
+  "mode_b",
+  "since"
+ ],
+ "macro_lead_lag_table": [
+  "mode"
+ ],
+ "mailbox_plan": [
+  "limit"
+ ],
+ "make_reel": [
+  "bot_body",
+  "end",
+  "filmpost_id",
+  "mute",
+  "start",
+  "top_head",
+  "video_id",
+  "wait"
+ ],
+ "mark_judgment_reviewed": [
+  "lesson",
+  "round_id"
+ ],
+ "mark_style_reviewed": [
+  "summary",
+  "version_id"
+ ],
+ "market_indicators": [
+  "group"
+ ],
+ "merge_themes": [
+  "into",
+  "source"
+ ],
+ "more_filmpost_videos": [
+  "filmpost_id"
+ ],
+ "musing_style": [
+  "query"
+ ],
+ "pair_review_plan": [
+  "limit"
+ ],
+ "price_candles": [
+  "n",
+  "symbol",
+  "tf"
+ ],
+ "price_correlation": [
+  "adjust",
+  "bench",
+  "cap",
+  "period",
+  "symbols"
+ ],
+ "propose_relation_review": [
+  "a",
+  "b",
+  "confidence",
+  "overall",
+  "slots",
+  "steps"
+ ],
+ "queue_for_cowork": [
+  "request",
+  "thread_id"
+ ],
+ "reading_plan": [],
+ "record_judgment": [
+  "judgment",
+  "subject_id",
+  "subject_type"
+ ],
+ "record_my_decision": [
+  "basis",
+  "body",
+  "stage"
+ ],
+ "redo_filmpost": [
+  "filmpost_id",
+  "step"
+ ],
+ "reel_hints": [
+  "filmpost_id",
+  "video_id"
+ ],
+ "reference_design_groups": [
+  "threshold"
+ ],
+ "refresh_finance": [
+  "part"
+ ],
+ "reinforce_judgment_rule": [
+  "round_id",
+  "rule_id",
+  "text"
+ ],
+ "reinforce_style_rule": [
+  "after",
+  "before",
+  "piece_id",
+  "rule_id"
+ ],
+ "related_references": [
+  "limit",
+  "reference_id"
+ ],
+ "render_cardnews": [
+  "filmpost_id"
+ ],
+ "save_build_expect": [
+  "basis",
+  "index_annual",
+  "months",
+  "scenarios",
+  "ticker"
+ ],
+ "save_build_step": [
+  "body",
+  "data",
+  "sources",
+  "step",
+  "summary",
+  "ticker"
+ ],
+ "save_combination": [
+  "angle",
+  "judgment",
+  "parts",
+  "synthesis",
+  "themes",
+  "title"
+ ],
+ "save_dossier_section": [
+  "body",
+  "delta",
+  "key",
+  "sources",
+  "ticker"
+ ],
+ "save_draft": [
+  "body",
+  "combo_id",
+  "form",
+  "note",
+  "parent_id",
+  "piece_id",
+  "title"
+ ],
+ "save_filmpost_part": [
+  "filmpost_id",
+  "part",
+  "value"
+ ],
+ "save_guru_review": [
+  "actual",
+  "body",
+  "checklist",
+  "guru",
+  "headline",
+  "holding",
+  "scenarios",
+  "sources",
+  "ticker"
+ ],
+ "save_macro_brief": [
+  "body",
+  "chart_ids",
+  "headline",
+  "item_ids",
+  "signals",
+  "sources",
+  "theme",
+  "watch"
+ ],
+ "save_reading": [
+  "author",
+  "excerpt",
+  "judgment",
+  "keywords",
+  "site",
+  "summary",
+  "themes",
+  "title",
+  "topic",
+  "url"
+ ],
+ "search_notes": [
+  "keyword",
+  "kind",
+  "limit",
+  "stage",
+  "who"
+ ],
+ "search_references": [
+  "limit",
+  "query"
+ ],
+ "search_youtube_notes": [
+  "area",
+  "limit",
+  "query",
+  "ticker"
+ ],
+ "sector_strength": [
+  "months"
+ ],
+ "set_build_premise_status": [
+  "premise_id",
+  "status",
+  "why"
+ ],
+ "set_dossier": [
+  "peers",
+  "status",
+  "ticker"
+ ],
+ "set_insurability": [
+  "affordable",
+  "affordable_memo",
+  "fortuitous",
+  "fortuitous_memo",
+  "homogeneous",
+  "homogeneous_memo",
+  "measurable",
+  "measurable_memo",
+  "non_catastrophic",
+  "non_catastrophic_memo",
+  "problem_id"
+ ],
+ "set_pair_summary": [
+  "a",
+  "b",
+  "summary"
+ ],
+ "set_theme": [
+  "description",
+  "name",
+  "new_name",
+  "parent"
+ ],
+ "start_dossier_version": [
+  "ticker",
+  "trigger"
+ ],
+ "start_filmpost": [
+  "artist",
+  "film",
+  "note",
+  "seed_kind",
+  "year"
+ ],
+ "style_diff": [
+  "piece_id",
+  "version_id"
+ ],
+ "style_profile": [
+  "form"
+ ],
+ "update_edge_candidate": [
+  "as_of",
+  "confidence",
+  "edge_id",
+  "item",
+  "note",
+  "section",
+  "source_url",
+  "why"
+ ],
+ "update_status": [],
+ "us_index_quotes": [],
+ "verify_company": [
+  "ticker"
+ ],
+ "view_reference": [
+  "reference_id"
+ ],
+ "view_theme": [
+  "theme"
+ ]
+}
