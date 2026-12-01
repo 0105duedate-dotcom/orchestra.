@@ -1,0 +1,95 @@
+{
+  "name": "orchestra 금융 근거 파이프라인 (2026-12-01)",
+  "note": "auto_supervisor.py 가 위에서부터 차례로 Claude 에게 맡기고 Gemini 가 검수한다. 단계를 더하려면 tasks 끝에 같은 모양으로 붙이면 된다.",
+  "tasks": [
+    {
+      "id": "step1_evidence_db",
+      "title": "근거 카드 DB & 헬스 로그",
+      "goal": "유튜브·IB 리포트·장표·뉴스에서 나온 주장을 한 모양(Evidence Card)으로 모아 두는 SQLite 저장소와, 실행마다 오류·폐기 원인을 남기는 health_log, 실패한 일을 다시 돌릴 retry_queue 를 만든다. 이후 단계가 모두 이 위에 올라간다.",
+      "spec": [
+        "새 모듈 app/modules/evidence/ (store.py 로직 · router.py API) — main.py 에는 include 한 줄만. 저장은 app/core/db.py 의 get_conn() 을 쓰고 CREATE TABLE IF NOT EXISTS 로 기존 데이터 보존",
+        "표 evidence_cards: id, ticker_list(JSON 배열 문자열), source_type(youtube|ib_report|ib_public|news_quote|chart|manual), source_name, published_at, collected_at, claim(한 문장 주장), metrics(JSON: 숫자·목표가·배수 등), stance(bull|bear|neutral|mixed), source_url_or_path, confidence(0~1), dedup_key(UNIQUE — 같은 출처·주장 중복 방지), raw_excerpt(짧은 원문 발췌)",
+        "store 함수: add_card(...)(dedup 이면 기존 id 반환), cards_by_ticker(ticker, since=None, limit=50), recent_cards(source_type=None, limit), card_stats()",
+        "표 health_log: id, at, source(어느 수집기), run_id, level(info|warn|error|discard), reason(오류·폐기 원인), detail(JSON) — log_health(...), pipeline_health(hours=24)(소스별 성공·실패·폐기 개수와 최근 오류)",
+        "표 retry_queue: id, source, job(JSON — 다시 돌릴 때 필요한 인자), attempts, next_at, last_error, status(pending|done|dead) — enqueue_retry, due_retries(now), mark_retry(ok/err, 지수 백오프, 5회 넘으면 dead)",
+        "router.py: GET /api/evidence/ticker/{ticker}, GET /api/evidence/recent, GET /api/evidence/health — 기존 API 는 건드리지 않음",
+        "tests/ 폴더와 pytest 도입(requirements.txt 에 pytest 추가) — tests/conftest.py 에서 임시 SQLite 파일로 db 경로를 바꿔 실제 data/ DB 를 건드리지 않게",
+        "docs/modules/evidence.md 새로 쓰고 CLAUDE.md 모듈 목록에 한 줄 요약만 추가"
+      ],
+      "acceptance": [
+        "tests/test_evidence_store.py: 카드 넣기·중복 스킵·티커별 조회·health_log 집계·retry 백오프·dead 처리 테스트 통과",
+        "실제 data/ DB 를 테스트가 건드리지 않음",
+        "import app.main 이 성공하고 기존 라우터·API 그대로"
+      ]
+    },
+    {
+      "id": "step2_youtube_waterfall",
+      "title": "유튜브 한도 우회 & 신선도 게이트",
+      "goal": "우선 채널(위폴·김단테·모건스탠리·골드만삭스) 영상 요약이 무료 키 한도에 막혀도 끊기지 않게 '돈 드는 순서' 워터폴을 두고, 오래된 영상·이미 본 영상은 건너뛴다. 결과 요약에서 주장을 뽑아 근거 카드로 저장한다.",
+      "spec": [
+        "워터폴 순서(우선 채널만): Vertex AI(ENABLE_VERTEX 켜져 있고 google_spend.allow('vertex') 통과 시, 모델 순서는 VERTEX_MODELS 그대로) → GEMINI_PAID_API_KEY(google_spend.allow('yt_paid')) → 무료 키 → 자막만 받아 무료 LLM 요약 폴백. 각 단계가 막힌 까닭을 health_log 에 기록",
+        "유료 키 하루 상한 환경변수 YT_PAID_DAY_USD 의 코드 기본값을 1.5 로 (매달 YT_PAID_MONTH_USD 10 은 그대로). .env 는 건드리지 않고 docs 에만 적기",
+        "신선도 게이트: 게시 24시간 이내만 (월요일에는 72시간 — 주말 영상), 이미 처리한 video_id 는 스킵 — 스킵 사유도 health_log(discard)",
+        "요약 → 근거 카드: 종목·주장·숫자·입장(stance)·확신도를 뽑아 evidence store.add_card(source_type='youtube', source_url_or_path=영상 URL)",
+        "기존 app/modules/youtube/ 의 우선 채널 순서(v47·v55)·paid_lane(v58) 흐름을 재사용하고 깨지 않기. 골드만삭스 채널이 우선 채널 목록에 없으면 추가하는 코드 경로(이미 구독됨)",
+        "docs/modules/youtube.md 에 변경 기록"
+      ],
+      "acceptance": [
+        "가짜 응답으로 워터폴 각 단계(Vertex 거부 → 유료 키 → 무료 → 자막) 전환 테스트 통과",
+        "신선도 게이트(평일 24h / 월요일 72h / 중복 스킵) 테스트 통과",
+        "google_spend 의 Vertex $6/$270/2027-02-28·유료 키 월 $10 기본값과 allow()/add() 경유가 그대로"
+      ]
+    },
+    {
+      "id": "step3_ib_research_inbox",
+      "title": "글로벌 IB 리서치 & 장표 Inbox",
+      "goal": "공개 IB 리서치 피드, 뉴스 속 비공개 IB 리포트 인용, 병철이 직접 넣는 PDF·장표 이미지를 모두 근거 카드로 바꾸는 수집 파이프라인을 만든다.",
+      "spec": [
+        "공개 피드 수집기: Goldman Sachs Insights, Morgan Stanley Thoughts on the Market, BlackRock Weekly Commentary 등 (RSS/페이지) — 소스 목록은 config 파일로 분리해 추가·삭제 쉽게",
+        "Google News RSS 비공개 IB 인용 레이더: '(Goldman Sachs OR Morgan Stanley OR JPMorgan ...) (target price OR upgrade OR downgrade) when:1d' 같은 질의 → 기사에서 IB 이름·종목·목표가·의견 추출 → source_type='news_quote'",
+        "로컬 inbox/ib_reports/ 폴더(없으면 만듦)의 PDF·PNG·JPG 를 Gemini 멀티모달로 판독 → 종목·주장·숫자 추출 → source_type='ib_report' 또는 'chart'. 처리한 파일은 지우지 않고 inbox/ib_reports/_done/ 로 옮기거나 처리 기록 표로 중복 방지",
+        "Gemini 호출은 기존 통로 재사용 (Vertex 는 vertex.generate — 금액 장부·상한 자동, 무료 키 우선 가능하면 무료). 돈이 드는 호출은 반드시 google_spend 경유",
+        "소스마다 격리: 한 소스가 실패해도 나머지는 계속, 실패는 health_log + retry_queue",
+        "docs/modules/finance.md (또는 evidence.md) 에 기록"
+      ],
+      "acceptance": [
+        "가짜 RSS·가짜 Gemini 응답으로 공개 피드·인용 레이더·inbox 판독 각각 카드 생성 테스트 통과",
+        "한 소스 예외가 다른 소스 수집을 막지 않는 테스트 통과",
+        "inbox 원본 파일을 삭제하지 않음"
+      ]
+    },
+    {
+      "id": "step4_mcp_protocol",
+      "title": "공용 MCP 확장 & 협업 프로토콜",
+      "goal": "Claude 와 Gemini CLI 가 같은 MCP 도구로 근거 파이프라인을 보고 돌릴 수 있게 하고, 둘의 역할 분담을 문서로 정한다.",
+      "spec": [
+        "app/mcp_server.py 에 MCP 도구 추가: get_pipeline_health(hours=24), get_evidence_by_ticker(ticker, limit=20, detail=False), ingest_ib_inbox(), retry_failed_jobs(limit=10) — 결과는 기존 _compact_convert 규칙(요약·개수 제한, detail/limit 인자)",
+        "결정(kind=결정)·돈 쓰는 설정 변경 도구는 만들지 않음",
+        "docs/gemini_settings.example.json — ~/.gemini/settings.json 에 넣을 mcpServers 예시 (.venv 파이썬으로 app/mcp_server.py 실행, 비밀값 없이)",
+        "docs/COLLAB_PROTOCOL.md — Claude(구현)·Gemini(검수)·병철(결정) 역할, auto_supervisor 흐름, 텔레그램 명령, 금지 사항(.env·push·삭제), 비용 안전장치"
+      ],
+      "acceptance": [
+        "새 MCP 도구 4개를 함수로 직접 불러 보는 테스트 통과 (임시 DB)",
+        "기존 MCP 도구 이름·인자 그대로",
+        "예시 설정 파일에 비밀값 없음"
+      ]
+    },
+    {
+      "id": "step5_link_dryrun",
+      "title": "종목 근거 연동 & 통합 Dry-run 테스트",
+      "goal": "금융 탭의 기업 분석과 보고서·대결 화면에서 종목별 근거 카드를 볼 수 있게 잇고, 전체 파이프라인을 격리 실행하는 통합 테스트로 마무리한다.",
+      "spec": [
+        "③ 기업 분석·포트폴리오 구성(build.py 의 2단계 전제 '투자 근거' 칸)에 종목별 근거 카드 목록(출처·날짜·입장·확신도·링크) 표시 — API 는 /api/evidence/ticker/{ticker} 재사용, 화면은 static 의 fin_build.js 등 기존 파일에 덧붙임 (옛 화면 지우지 않음)",
+        "④ 기업 보고서(심층 분석)·⑤ 보고서 대결에서 그 종목 근거 카드를 참고 자료로 볼 수 있게 (대결의 롱/숏 진영에 stance 로 나눠 붙이기)",
+        "결정은 여전히 화면 버튼에서만 — 근거 카드는 자료일 뿐",
+        "scripts/evidence_dryrun.py (또는 pytest 통합 테스트): 모든 수집기를 가짜 소스로 한 번씩 돌리고, 일부러 한 소스를 실패시켜도 전체가 끝까지 돌며 health_log 에 실패가 남는지 확인 — 실제 네트워크·유료 호출 없음",
+        "docs 정리 + CLAUDE.md 요약 한 줄"
+      ],
+      "acceptance": [
+        "통합 dry-run 테스트 통과 (한 소스 실패 시 전체 중단 없음)",
+        "전체 pytest 통과, import app.main 성공",
+        "기존 기업 분석·보고서·대결 API 응답 모양 유지 (근거는 새 필드로만 추가)"
+      ]
+    }
+  ]
+}

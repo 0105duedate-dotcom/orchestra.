@@ -8,3 +8,9 @@ inbox/
 글모음/
 .claude/settings.local.json
 exports/
+
+# auto_supervisor 실행 상태 (2026-12-01)
+scripts/build_state.json
+scripts/build_state.tmp
+scripts/supervisor.stop
+scripts/tg_diag.*

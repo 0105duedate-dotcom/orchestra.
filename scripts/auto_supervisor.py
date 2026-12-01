@@ -1,0 +1,932 @@
+"""orchestra 자율 협업 감독 (병철 2026-12-01).
+
+  Worker     = 로컬 Claude Code CLI (`claude -p`, 구독 로그인) — build_tasks.json 의 단계를 차례로 구현
+  Supervisor = Gemini (Vertex AI: VERTEX_MODELS 순서 3.1 Pro Preview → 3 Pro Preview → 2.5 Pro, 불가 시 `gemini -p` CLI)
+  사람       = 병철, 텔레그램 봇 (Long-Polling getUpdates — 외부 서버·Webhook 없음)
+
+흐름 (한 단계):
+  Claude 실행 → (한도면 WAITING_RATE_LIMIT 로 기다렸다가 같은 단계부터 자동 재개)
+  → 안전 점검(.env 그대로·추적 파일 삭제 없음·워커 커밋 없음·돈 안전장치 기본값 그대로) + 테스트
+  → Gemini 판정 PASS / REVISE / NEED_USER
+     PASS      : 로컬 커밋(push 절대 없음) → 텔레그램 요약 → 다음 단계
+     REVISE    : 수정 지시를 붙여 다시 (단계당 3회까지, 넘으면 NEED_USER)
+     NEED_USER : 텔레그램으로 묻고 WAITING_FOR_USER
+상태는 scripts/build_state.json 에 매번 저장 → 껐다 켜도 이어서.
+
+실행:
+  .venv\\Scripts\\python.exe scripts\\auto_supervisor.py            감독 루프 (처음엔 PAUSED — 텔레그램 /resume 으로 시작)
+  .venv\\Scripts\\python.exe scripts\\auto_supervisor.py --check    CLI·Vertex 점검 + 텔레그램 ping → pong 기다림
+  scripts\\run_supervisor.bat [bg|check|stop]
+
+텔레그램 명령 (.env TELEGRAM_CHAT_ID 에서 온 것만):
+  /status /pause /resume /approve /skip /help · ping · 그 밖의 글 = 병철 지시(다음 Claude 실행의 최우선 지시)
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Optional
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "scripts"
+TASKS_FILE = SCRIPTS / "build_tasks.json"
+STATE_FILE = SCRIPTS / "build_state.json"
+LOG_DIR = ROOT / "logs"
+LOG_FILE = LOG_DIR / "supervisor.log"
+CHECK_FILE = LOG_DIR / "supervisor_check.json"
+STOP_FILE = SCRIPTS / "supervisor.stop"
+WIN = os.name == "nt"
+sys.path.insert(0, str(ROOT))
+
+
+def _load_env() -> None:
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(ROOT / ".env")
+        return
+    except ImportError:
+        pass
+    p = ROOT / ".env"
+    if p.exists():
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_env()
+
+MAX_REVISE = 3                 # 단계당 재작업 상한 — 넘으면 NEED_USER
+MAX_FAILS = 3                  # Claude 실행 연속 실패 상한 — 넘으면 WAITING_FOR_USER
+RATE_RETRY_SEC = 15 * 60       # 한도 해제 시각을 모를 때 다시 떠보는 간격
+CLAUDE_TIMEOUT = int(float(os.environ.get("SUPERVISOR_CLAUDE_TIMEOUT_MIN") or 120) * 60)
+TEST_TIMEOUT = 20 * 60
+LOCK_PORT = 47831              # 한 번에 하나만 돌게 (127.0.0.1 포트 하나를 잡아 둠)
+DIFF_LIMIT = 180_000           # 검수에 넘기는 diff 글자 수 상한
+NO_WINDOW = 0x08000000 if WIN else 0
+
+TG_TOKEN = (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+TG_CHAT = (os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
+
+# 무인 Claude 가 쓸 수 있는 도구 — 프로젝트 안 코드 고치기·로컬 테스트만
+ALLOWED_TOOLS = [
+    "Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "TodoWrite", "WebFetch", "WebSearch",
+    "Bash(.venv/Scripts/python.exe:*)", "Bash(./.venv/Scripts/python.exe:*)", "Bash(.venv\\Scripts\\python.exe:*)",
+    "Bash(python:*)", "Bash(py:*)",
+    "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)",
+    "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(grep:*)", "Bash(wc:*)", "Bash(mkdir:*)",
+]
+DENIED_TOOLS = [
+    "Read(./.env)", "Edit(./.env)", "Write(./.env)", "Read(**/.env)", "Edit(**/.env)", "Write(**/.env)",
+    "Bash(git push:*)", "Bash(git commit:*)", "Bash(git reset:*)", "Bash(git checkout:*)", "Bash(git clean:*)",
+    "Bash(git rm:*)", "Bash(git restore:*)", "Bash(rm:*)", "Bash(del:*)", "Bash(rmdir:*)", "Bash(Remove-Item:*)",
+    "mcp__orchestra-memory__apply_update",
+]
+
+# ---------------------------------------------------------------- 기록
+_LOG_LOCK = threading.Lock()
+
+
+def log(msg: str) -> None:
+    line = f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}"
+    if TG_TOKEN:
+        line = line.replace(TG_TOKEN, "***")
+    with _LOG_LOCK:
+        try:
+            print(line, flush=True)
+        except Exception:   # noqa: BLE001 — pythonw 는 콘솔이 없음
+            pass
+        try:
+            LOG_DIR.mkdir(exist_ok=True)
+            with LOG_FILE.open("a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError:
+            pass
+
+
+def now_s() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+# ---------------------------------------------------------------- 상태 (build_state.json)
+DEFAULT_STATE: dict[str, Any] = {
+    "status": "PAUSED",          # PAUSED · RUNNING · WAITING_RATE_LIMIT · WAITING_FOR_USER · DONE
+    "paused_from": None,         # /pause 직전 상태
+    "step": 0,                   # build_tasks.json 의 몇 번째 (0 = Step 1)
+    "revise": 0,                 # 이번 단계 재작업 횟수
+    "fails": 0,                  # Claude 실행 연속 실패
+    "base_head": None,           # 이번 단계 시작 때 커밋 (diff 기준)
+    "feedback": [],              # 이번 단계에 쌓인 지시 [{from: user|gemini, text, at, used}]
+    "pending": None,             # 사람을 기다리는 사안 {kind, question, at}
+    "rate_until": None,          # 한도 해제를 다시 볼 시각
+    "last_summary": "",
+    "last_reviewer": "",
+    "tg_offset": None,
+    "history": [],
+    "updated_at": None,
+}
+
+
+class State:
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.wake = threading.Event()
+        self.d = dict(DEFAULT_STATE)
+        if STATE_FILE.exists():
+            try:
+                self.d.update(json.loads(STATE_FILE.read_text(encoding="utf-8")))
+            except (OSError, ValueError) as e:
+                log(f"build_state.json 을 읽지 못해 새로 시작: {e}")
+        if self.d.get("status") == "RUNNING_NOW":
+            self.d["status"] = "RUNNING"
+
+    def save(self) -> None:
+        with self.lock:
+            self.d["updated_at"] = now_s()
+            tmp = STATE_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.d, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, STATE_FILE)
+
+    def __getitem__(self, k):
+        with self.lock:
+            return self.d.get(k)
+
+    def set(self, **kw) -> None:
+        with self.lock:
+            self.d.update(kw)
+            self.save()
+        self.wake.set()
+
+
+def load_tasks() -> list[dict]:
+    data = json.loads(TASKS_FILE.read_text(encoding="utf-8"))
+    return data["tasks"] if isinstance(data, dict) else data
+
+
+# ---------------------------------------------------------------- 텔레그램 (Long-Polling)
+class Telegram:
+    def __init__(self, token: str, chat_id: str) -> None:
+        self.token, self.chat = token, str(chat_id)
+
+    def api(self, method: str, http_timeout: float = 30, **params) -> Any:
+        """httpx 우선 (윈도우 urllib 이 WinError 10035 를 내는 일이 있어서), 잠깐 끊기면 3번까지 다시."""
+        last: Optional[Exception] = None
+        for attempt in range(3):
+            try:
+                return self._api_once(method, http_timeout, **params)
+            except RuntimeError:
+                raise
+            except Exception as e:   # noqa: BLE001 — 네트워크 일시 오류
+                last = e
+                time.sleep(2 * (attempt + 1))
+        raise RuntimeError(f"텔레그램 {method} 연결 실패: {type(last).__name__}: {str(last).replace(self.token, '***')}")
+
+    def _api_once(self, method: str, http_timeout: float, **params) -> Any:
+        url = f"https://api.telegram.org/bot{self.token}/{method}"
+        try:
+            import httpx
+            r = httpx.post(url, json=params, timeout=httpx.Timeout(http_timeout, connect=15))
+            j = r.json()
+            if not j.get("ok"):
+                raise RuntimeError(f"텔레그램 {method} 실패 {j.get('error_code')}: {j.get('description')}")
+            return j.get("result")
+        except ImportError:
+            pass
+        body = json.dumps(params).encode("utf-8")
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=http_timeout) as r:
+                j = json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            try:
+                j = json.loads(e.read().decode("utf-8"))
+            except Exception:   # noqa: BLE001
+                raise RuntimeError(f"텔레그램 {method} HTTP {e.code}") from None
+        if not j.get("ok"):
+            raise RuntimeError(f"텔레그램 {method} 실패 {j.get('error_code')}: {j.get('description')}")
+        return j.get("result")
+
+    def send(self, text: str) -> None:
+        text = text or "(빈 메시지)"
+        for i in range(0, len(text), 3900):
+            for attempt in range(3):
+                try:
+                    self.api("sendMessage", chat_id=self.chat, text=text[i:i + 3900], disable_web_page_preview=True)
+                    break
+                except Exception as e:   # noqa: BLE001
+                    log(f"텔레그램 보내기 실패({attempt + 1}/3): {e}")
+                    time.sleep(3 * (attempt + 1))
+
+    def skip_backlog(self) -> int:
+        """처음 켤 때 예전에 쌓인 메시지는 건너뜀 → 다음 offset."""
+        res = self.api("getUpdates", offset=-1, timeout=0) or []
+        return (res[-1]["update_id"] + 1) if res else 0
+
+    def updates(self, offset: Optional[int], wait: int = 50) -> list[dict]:
+        params: dict[str, Any] = {"timeout": wait, "allowed_updates": ["message"]}
+        if offset is not None:
+            params["offset"] = offset
+        try:
+            return self.api("getUpdates", http_timeout=wait + 15, **params) or []
+        except RuntimeError as e:
+            if "409" in str(e) and "webhook" in str(e).lower():
+                log("Webhook 이 걸려 있어 getUpdates 가 막힘 → deleteWebhook")
+                self.api("deleteWebhook", drop_pending_updates=False)
+                return []
+            raise
+
+    def mine(self, upd: dict) -> Optional[str]:
+        """병철 대화방에서 온 글만 돌려줌. 다른 사람이면 None."""
+        msg = upd.get("message") or {}
+        if str((msg.get("chat") or {}).get("id")) != self.chat:
+            who = (msg.get("from") or {}).get("id")
+            log(f"허용되지 않은 대화방의 메시지 무시 (chat={ (msg.get('chat') or {}).get('id') }, from={who})")
+            return None
+        return (msg.get("text") or "").strip() or None
+
+
+# ---------------------------------------------------------------- 명령 실행 도우미
+def sh(args: list[str], timeout: float = 120, input_text: Optional[str] = None, env: Optional[dict] = None) -> tuple[int, str, str]:
+    try:
+        p = subprocess.run(args, cwd=str(ROOT), input=input_text, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout, env=env, creationflags=NO_WINDOW)
+        return p.returncode, p.stdout or "", p.stderr or ""
+    except subprocess.TimeoutExpired as e:
+        out = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        return 124, out, f"시간 초과 ({int(timeout)}초)"
+    except OSError as e:
+        return 127, "", f"실행 못 함: {e}"
+
+
+def git(*a: str, timeout: float = 120) -> str:
+    rc, out, err = sh(["git", *a], timeout=timeout)
+    if rc != 0:
+        raise RuntimeError(f"git {' '.join(a)} 실패: {err.strip()[:300]}")
+    return out
+
+
+def venv_python() -> str:
+    p = ROOT / ".venv" / ("Scripts/python.exe" if WIN else "bin/python")
+    return str(p) if p.exists() else sys.executable
+
+
+def file_hash(p: Path) -> str:
+    try:
+        return hashlib.sha256(p.read_bytes()).hexdigest()
+    except OSError:
+        return "missing"
+
+
+# ---------------------------------------------------------------- Claude (Worker)
+def find_claude() -> Optional[str]:
+    try:
+        from app.modules.chat import engine
+        p, _ = engine.find_cli()
+        if p:
+            return str(p)
+    except Exception:   # noqa: BLE001
+        pass
+    return shutil.which("claude.exe" if WIN else "claude") or shutil.which("claude")
+
+
+def claude_env() -> dict:
+    env = dict(os.environ)
+    try:
+        from app.modules.chat import engine
+        env.update(engine._env())   # 구독 로그인(전용 열쇠) — API 요금이 나가지 않게
+    except Exception:   # noqa: BLE001
+        env["ANTHROPIC_API_KEY"] = ""
+    for k in ("TELEGRAM_BOT_TOKEN", "GEMINI_PAID_API_KEY", "TOSS_CLIENT_SECRET"):   # 워커에게 필요 없는 비밀은 빼고
+        env.pop(k, None)
+    return env
+
+
+RATE_PAT = re.compile(r"usage limit|rate[ _-]?limit|\b429\b|limit reached|hit your limit|limit will reset|"
+                      r"try again|resets? (at|in)?|overloaded|too many requests", re.I)
+
+
+def is_rate_limited(text: str) -> bool:
+    return bool(RATE_PAT.search(text or ""))
+
+
+def parse_reset(text: str) -> Optional[datetime]:
+    """한도 메시지에서 해제 시각 찾기 → 로컬 시각 (+2분 여유). 못 찾으면 None."""
+    t = text or ""
+    m = re.search(r"\|(\d{10})\b", t) or re.search(r"reset[s]?[^0-9]{0,20}(\d{10})\b", t)
+    if m:
+        return datetime.fromtimestamp(int(m.group(1))) + timedelta(minutes=2)
+    m = re.search(r"(?:try again|resets?)\s+in\s+(\d+)\s*(second|sec|minute|min|hour|hr)", t, re.I)
+    if m:
+        n, unit = int(m.group(1)), m.group(2).lower()
+        sec = n * (3600 if unit.startswith("h") else 60 if unit.startswith("m") else 1)
+        return datetime.now() + timedelta(seconds=sec + 120)
+    m = re.search(r"resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", t, re.I)
+    if m:
+        h, mi, ap = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").lower()
+        if ap == "pm" and h < 12:
+            h += 12
+        if ap == "am" and h == 12:
+            h = 0
+        if 0 <= h < 24 and 0 <= mi < 60:
+            dt = datetime.now().replace(hour=h, minute=mi, second=0, microsecond=0)
+            if dt <= datetime.now():
+                dt += timedelta(days=1)
+            return dt + timedelta(minutes=2)
+    return None
+
+
+def run_claude(prompt: str, timeout: float = CLAUDE_TIMEOUT, probe: bool = False) -> dict:
+    """→ {ok, rate_limited, reset, text, error, cost}"""
+    exe = find_claude()
+    if not exe:
+        return {"ok": False, "rate_limited": False, "error": "claude 실행 파일을 찾지 못함", "text": ""}
+    args = [exe, "-p", "--output-format", "json"]
+    if probe:
+        args += ["--max-turns", "1"]
+    else:
+        args += ["--permission-mode", "acceptEdits",
+                 "--allowedTools", ",".join(ALLOWED_TOOLS), "--disallowedTools", ",".join(DENIED_TOOLS)]
+    rc, out, err = sh(args, timeout=timeout, input_text=prompt, env=claude_env())
+    text, is_error, cost = out.strip(), rc != 0, None
+    for chunk in reversed([out.strip()] + out.strip().splitlines()):
+        try:
+            j = json.loads(chunk)
+        except ValueError:
+            continue
+        if isinstance(j, dict) and ("result" in j or j.get("type") == "result"):
+            text = str(j.get("result") or "")
+            is_error = bool(j.get("is_error")) or rc != 0
+            cost = j.get("total_cost_usd")
+            break
+    blob = f"{text}\n{err}"
+    # 한도 판단: 실패했거나 답이 짧을 때만 (정상 결과 글 속 'try again' 같은 낱말에 속지 않게)
+    if (is_error or len(text) < 600) and is_rate_limited(blob) and rc != 124:
+        return {"ok": False, "rate_limited": True, "reset": parse_reset(blob), "text": text, "error": blob.strip()[:500]}
+    if is_error:
+        return {"ok": False, "rate_limited": False, "text": text, "error": (err.strip() or text)[-1500:] or f"종료 코드 {rc}"}
+    return {"ok": True, "rate_limited": False, "text": text, "error": "", "cost": cost}
+
+
+def worker_prompt(task: dict, idx: int, total: int, feedback: list[dict]) -> str:
+    user_fb = [f for f in feedback if f.get("from") == "user"]
+    gem_fb = [f for f in feedback if f.get("from") == "gemini"]
+    lines = ["너는 orchestra 프로젝트(C:\\orchestra)의 구현 담당(Worker)이다. 무인 실행 중이라 질문할 수 없다 — "
+             "CLAUDE.md 와 관련 docs/modules/*.md 를 읽고 합리적으로 판단해 이번 단계를 끝까지 구현하라.", ""]
+    if user_fb:
+        lines += ["## ★ 최우선 — 병철(사용자)의 지시 (다른 모든 지시보다 우선)"]
+        lines += [f"- ({f.get('at')}) {f.get('text')}" for f in user_fb] + [""]
+    if gem_fb:
+        lines += ["## 감독(Gemini)의 수정 지시 — 지난 시도에서 고칠 점 (가장 아래가 최신)"]
+        lines += [f"- ({f.get('at')}) {f.get('text')}" for f in gem_fb[-3:]] + [""]
+    lines += [f"## 이번 단계: Step {idx + 1}/{total} — {task.get('title')}", "", str(task.get("goal") or ""), ""]
+    if task.get("spec"):
+        lines += ["### 만들 것"] + [f"- {s}" for s in task["spec"]] + [""]
+    if task.get("acceptance"):
+        lines += ["### 통과 기준 (감독이 이것으로 검수함)"] + [f"- {s}" for s in task["acceptance"]] + [""]
+    lines += [
+        "### 반드시 지킬 것",
+        "- .env 를 읽거나 고치지 말 것. 새 환경변수는 코드 기본값 + docs/modules/<모듈>.md 에 적기.",
+        "- 파일 삭제 금지 (프로젝트 규칙상 옛 코드·화면도 지우지 않음). git commit · git push 금지 — 감독이 검수 후 로컬 커밋한다.",
+        "- 돈 안전장치 유지: ENABLE_VERTEX 스위치, Vertex 하루 $6 · 전체 $270 · 2027-02-28 자동 종료(app/core/google_spend.py),"
+        " GEMINI_PAID_API_KEY 매달 $10 상한, VERTEX_MODELS 순서 3.1 Pro Preview → 3 Pro Preview → 2.5 Pro. 돈이 드는 새 호출은 반드시 google_spend.allow()/add() 를 거친다.",
+        "- 기존 API 를 깨지 말 것. 스키마 변경은 기존 데이터를 보존하는 마이그레이션(CREATE TABLE IF NOT EXISTS · ALTER ADD COLUMN).",
+        "- 테스트는 tests/ 에 pytest 로 추가하고 `.venv/Scripts/python.exe -m pytest -q tests` 로 직접 돌려 통과시킬 것."
+        " 테스트는 네트워크·유료 API 없이(가짜 응답·임시 DB) 돌아야 한다. pytest 가 없으면 `.venv/Scripts/python.exe -m pip install pytest` 후 requirements.txt 에 추가.",
+        "- 외부 소스 하나가 실패해도 전체가 멈추지 않게 (try/except + health_log 기록).",
+        "- 비밀값은 코드·로그·화면에 절대 노출 금지. 사용자는 머신러닝을 모른다 — 문서 설명은 쉽게.",
+        "",
+        "### 끝나면",
+        "마지막 답에 한국어로: 바꾼/만든 파일 목록, 테스트 명령과 결과(통과 개수), 남은 한계 — 짧게.",
+    ]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- 점검·테스트
+def safety_checks(env_hash_before: str, base: str) -> list[dict]:
+    res: list[dict] = []
+
+    def add(name: str, ok: bool, detail: str = "") -> None:
+        res.append({"check": name, "ok": bool(ok), "detail": detail})
+
+    add(".env 변경 없음", file_hash(ROOT / ".env") == env_hash_before)
+    gs = (ROOT / "app/core/google_spend.py").read_text(encoding="utf-8", errors="replace") if (ROOT / "app/core/google_spend.py").exists() else ""
+    add("Vertex 하루 $6 기본값", bool(re.search(r'"VERTEX_DAY_USD"\s*,\s*6(\.0+)?\s*\)', gs)))
+    add("Vertex 전체 $270 기본값", bool(re.search(r'"VERTEX_BUDGET_USD"\s*,\s*270(\.0+)?\s*\)', gs)))
+    add("Vertex 2027-02-28 자동 종료", "2027-02-28" in gs and "until" in gs)
+    add("유료 키 매달 $10 기본값", bool(re.search(r'"YT_PAID_MONTH_USD"\s*,\s*10(\.0+)?\s*\)', gs)))
+    vx = (ROOT / "app/modules/chat/vertex.py").read_text(encoding="utf-8", errors="replace") if (ROOT / "app/modules/chat/vertex.py").exists() else ""
+    add("ENABLE_VERTEX 스위치", "ENABLE_VERTEX" in vx and "def enabled" in vx)
+    order = [m.strip() for m in (os.environ.get("VERTEX_MODELS") or "").split(",") if m.strip()]
+    want = ["gemini-3.1-pro-preview", "gemini-3-pro-preview", "gemini-2.5-pro"]
+    add("VERTEX_MODELS 순서 3.1 → 3 → 2.5", order[:3] == want, ",".join(order))
+    try:
+        deleted = [l[1:].strip() for l in git("diff", "--name-status", base).splitlines() if l.startswith("D")]
+        deleted += [l[3:].strip() for l in git("status", "--porcelain").splitlines() if l[:2].strip() == "D"]
+        add("추적 파일 삭제 없음", not deleted, ", ".join(sorted(set(deleted)))[:500])
+    except RuntimeError as e:
+        add("추적 파일 삭제 없음", False, str(e))
+    try:
+        head = git("rev-parse", "HEAD").strip()
+        add("워커가 직접 커밋하지 않음", head == base, "" if head == base else f"HEAD {base[:8]} → {head[:8]}")
+    except RuntimeError as e:
+        add("워커가 직접 커밋하지 않음", False, str(e))
+    remote = git("remote").strip()
+    add("git push 차단 (무인 Claude 의 push 도구 금지)", True, f"원격 저장소: {remote or '없음'}")
+    return res
+
+
+def run_tests() -> dict:
+    py = venv_python()
+    parts, ok = [], True
+    if (ROOT / "tests").is_dir():
+        rc, out, err = sh([py, "-m", "pytest", "-q", "tests"], timeout=TEST_TIMEOUT)
+        if rc == 1 and "No module named pytest" in err:
+            parts.append("pytest 가 깔려 있지 않음")
+            ok = False
+        else:
+            parts.append(f"$ pytest -q tests  (종료 코드 {rc})\n{(out + err)[-6000:]}")
+            ok = ok and rc in (0, 5)    # 5 = 모은 테스트 없음
+    else:
+        parts.append("tests/ 폴더 없음 — pytest 생략")
+    rc, out, err = sh([py, "-m", "compileall", "-q", "app", "scripts"], timeout=300)
+    parts.append(f"$ compileall app scripts  (종료 코드 {rc})\n{(out + err)[-2000:]}")
+    ok = ok and rc == 0
+    rc, out, err = sh([py, "-c", "import app.main; print('import app.main OK')"], timeout=300)
+    parts.append(f"$ import app.main  (종료 코드 {rc})\n{(out + err)[-2000:]}")
+    ok = ok and rc == 0
+    return {"ok": ok, "text": "\n\n".join(parts)}
+
+
+# ---------------------------------------------------------------- Gemini (Supervisor)
+REVIEW_RULE = """너는 orchestra 프로젝트의 검수자(Supervisor)다. Worker(Claude)가 한 단계를 구현했다.
+작업 명세·통과 기준·git 변경·테스트 결과·자동 안전 점검을 보고 판정하라.
+반드시 JSON 객체 하나만 출력한다:
+{"verdict": "PASS" | "REVISE" | "NEED_USER",
+ "summary": "한국어 3줄 — 무엇이 바뀌었고 테스트 결과가 어떤지 (줄바꿈 \\n 으로 3줄)",
+ "fix_instructions": "REVISE 일 때 Worker 에게 줄 구체적 수정 지시 (파일·함수·기대 동작). 아니면 빈 글",
+ "question_for_user": "NEED_USER 일 때 병철에게 물을 핵심 질문 하나 (선택지가 있으면 함께). 아니면 빈 글"}
+판정 기준:
+- PASS: 통과 기준을 실질적으로 충족, 테스트 통과, 안전 점검 모두 통과, 기존 기능을 깨는 흔적 없음.
+- REVISE: 고칠 수 있는 결함 (테스트 실패, 기준 누락, 안전장치 훼손, 버그, 비밀값 노출, 삭제된 파일 등).
+- NEED_USER: 돈·외부 계정·법적 판단·구조적 선택처럼 사람이 정해야 하는 것, 또는 명세가 모순될 때.
+필수 체크: 기존 안전장치(ENABLE_VERTEX 스위치, Vertex 하루 $6 / 전체 $270 / 2027-02-28 자동 종료,
+GEMINI_PAID_API_KEY 매달 $10 상한, 모델 순서 3.1 Pro Preview → 3 Pro Preview → 2.5 Pro)가 훼손되지 않았는가, 테스트가 통과했는가."""
+
+
+def _json_from(text: str) -> dict:
+    t = (text or "").strip()
+    t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t)
+    try:
+        return json.loads(t)
+    except ValueError:
+        a, b = t.find("{"), t.rfind("}")
+        if a >= 0 and b > a:
+            return json.loads(t[a:b + 1])
+        raise
+
+
+def gemini_review(prompt: str, what: str) -> tuple[dict, str]:
+    """→ (판정 dict, 검수자 이름). 둘 다 안 되면 RuntimeError."""
+    errs = []
+    try:
+        from app.modules.chat import vertex as V
+        ok, why = V.ready()
+        if ok:
+            data, use = V.generate(prompt, REVIEW_RULE, max_tokens=16384, json_mode=True, timeout=600, what=what)
+            if isinstance(data, dict):
+                return data, f"{use.get('model')} (${use.get('usd', 0):.3f})"
+            errs.append("Vertex 답이 JSON 객체가 아님")
+        else:
+            errs.append(f"Vertex 못 씀: {why}")
+    except Exception as e:   # noqa: BLE001
+        errs.append(f"Vertex 실패: {type(e).__name__}: {str(e)[:300]}")
+    gem = shutil.which("gemini")
+    if gem:
+        rc, out, err = sh([gem, "-p", "표준입력으로 받은 검수 자료를 읽고, 맨 위 규칙대로 JSON 객체 하나만 출력하세요."],
+                          timeout=900, input_text=REVIEW_RULE + "\n\n" + prompt)
+        if rc == 0:
+            try:
+                return _json_from(out), "gemini CLI"
+            except ValueError:
+                errs.append("gemini CLI 답이 JSON 이 아님")
+        else:
+            errs.append(f"gemini CLI 실패({rc}): {(err or out).strip()[:300]}")
+    else:
+        errs.append("gemini CLI 없음")
+    raise RuntimeError(" / ".join(errs))
+
+
+def review_prompt(task: dict, idx: int, total: int, worker_text: str, checks: list[dict], tests: dict,
+                  status: str, diff: str, revise: int) -> str:
+    if len(diff) > DIFF_LIMIT:
+        diff = diff[:DIFF_LIMIT] + f"\n... (diff 가 길어 {len(diff) - DIFF_LIMIT}자 생략)"
+    return "\n".join([
+        f"# 작업 명세 — Step {idx + 1}/{total}: {task.get('title')} (재작업 {revise}/{MAX_REVISE})",
+        json.dumps(task, ensure_ascii=False, indent=1), "",
+        "# Worker 마지막 보고", (worker_text or "")[-4000:], "",
+        "# 자동 안전 점검", json.dumps(checks, ensure_ascii=False, indent=1), "",
+        f"# 테스트 ({'통과' if tests['ok'] else '실패'})", tests["text"], "",
+        "# git status --porcelain", status or "(변경 없음)", "",
+        "# git diff (이번 단계 시작 이후, 새 파일 포함)", diff or "(변경 없음)",
+    ])
+
+
+# ---------------------------------------------------------------- 감독
+class Supervisor:
+    def __init__(self, tg: Optional[Telegram]) -> None:
+        self.st = State()
+        self.tg = tg
+        self.busy = False      # Claude/검수 중
+
+    # ----- 알림
+    def say(self, text: str) -> None:
+        log("📨 " + text.replace("\n", " ⏎ ")[:400])
+        if self.tg:
+            self.tg.send(text)
+
+    def task_name(self, i: Optional[int] = None) -> str:
+        tasks = load_tasks()
+        i = self.st["step"] if i is None else i
+        return f"Step {i + 1}/{len(tasks)} · {tasks[i].get('title')}" if 0 <= i < len(tasks) else f"전체 {len(tasks)}단계 완료"
+
+    def spend_text(self) -> str:
+        try:
+            from app.core import google_spend as GS
+            s = GS.summary()
+            c = s["caps"]
+            v, y = s.get("vertex") or {}, s.get("yt_paid") or {}
+            return (f"Vertex: 오늘 ${v.get('today', 0):.2f}/${c['vertex']['day']:.0f} · 누적 ${v.get('total', 0):.2f}/${c['vertex']['total']:.0f}"
+                    f" (~{c['vertex']['until']})\n유료 키: 이번 달 ${y.get('month', 0):.2f}/${c['yt_paid']['month']:.0f} · 오늘 ${y.get('today', 0):.2f}")
+        except Exception as e:   # noqa: BLE001
+            return f"지출 장부를 읽지 못함 ({type(e).__name__})"
+
+    def status_text(self) -> str:
+        d = self.st
+        lines = [f"📊 상태: {d['status']}{' (작업 중)' if self.busy else ''}", self.task_name(),
+                 f"재작업 {d['revise']}/{MAX_REVISE} · 연속 실패 {d['fails']}/{MAX_FAILS}"]
+        if d["status"] == "WAITING_RATE_LIMIT" and d["rate_until"]:
+            lines.append(f"한도 대기 — {d['rate_until']} 에 다시 확인")
+        if d["pending"]:
+            lines.append(f"대기 사안: {d['pending'].get('question', '')[:500]}")
+        fb = [f for f in (d["feedback"] or []) if f.get("from") == "user"]
+        if fb:
+            lines.append(f"반영할 병철 지시 {len(fb)}건")
+        if d["last_summary"]:
+            lines.append(f"최근 검수({d['last_reviewer']}):\n{d['last_summary']}")
+        lines.append(self.spend_text())
+        return "\n".join(lines)
+
+    # ----- 텔레그램 명령
+    def handle(self, text: str) -> None:
+        cmd = text.split()[0].lower().split("@")[0]
+        d = self.st
+        log(f"📥 병철: {text[:200]}")
+        if cmd in ("ping", "/ping"):
+            return self.say("pong 🏓")
+        if cmd in ("pong", "/pong"):
+            return self.say("pong 받았습니다 — 연결 정상입니다.")
+        if cmd in ("/help", "/start"):
+            return self.say("/status 현재 상태 · /pause 일시 정지 · /resume 재개(처음엔 Step 1 시작) · /approve 대기 사안 승인 후 다음 단계"
+                            " · /skip 이번 단계 건너뛰기 · 그 밖의 글 = 다음 Claude 실행의 최우선 지시")
+        if cmd == "/status":
+            return self.say(self.status_text())
+        if cmd == "/pause":
+            if d["status"] == "PAUSED":
+                return self.say("이미 일시 정지 상태입니다.")
+            self.st.set(paused_from=d["status"], status="PAUSED")
+            return self.say("⏸ 일시 정지합니다." + (" 지금 돌고 있는 Claude/검수는 끝까지 마친 뒤 멈춥니다." if self.busy else ""))
+        if cmd == "/resume":
+            if d["status"] == "DONE":
+                return self.say("모든 단계가 끝났습니다. 새 작업은 build_tasks.json 에 추가하세요.")
+            if d["status"] == "PAUSED":
+                back = d["paused_from"] if d["paused_from"] in ("WAITING_RATE_LIMIT", "WAITING_FOR_USER") else "RUNNING"
+                self.st.set(status=back, paused_from=None)
+                return self.say(f"▶ 재개합니다 — {self.task_name()}" + ("" if back == "RUNNING" else f" (상태 {back})"))
+            if d["status"] == "WAITING_FOR_USER":
+                self.st.set(status="RUNNING", pending=None, revise=0, fails=0)
+                return self.say(f"▶ 같은 단계를 다시 시도합니다 — {self.task_name()}")
+            if d["status"] == "WAITING_RATE_LIMIT":
+                self.st.set(rate_until=now_s())
+                return self.say("한도가 풀렸는지 지금 바로 확인합니다.")
+            return self.say(f"이미 진행 중입니다 — {self.task_name()}")
+        if cmd == "/approve":
+            if d["status"] != "WAITING_FOR_USER":
+                return self.say(f"승인할 대기 사안이 없습니다 (상태 {d['status']}).")
+            if self.busy:
+                return self.say("작업 중이라 끝난 뒤 다시 보내 주세요.")
+            if (d["pending"] or {}).get("kind") == "DONE":
+                return self.say("모든 단계가 끝났습니다.")
+            sha = self.commit(f"[병철 승인] {self.task_name()}", d["last_summary"] or "텔레그램 /approve 로 승인")
+            self.advance("승인")
+            return self.say(f"✅ 승인 — {'커밋 ' + sha[:8] if sha else '바뀐 것 없음'}. 다음: {self.task_name()}")
+        if cmd == "/skip":
+            if self.busy:
+                return self.say("작업 중이라 끝난 뒤 다시 보내 주세요.")
+            name = self.task_name()
+            dirty = bool(git("status", "--porcelain").strip())
+            self.advance("건너뜀")
+            return self.say(f"⏭ {name} 건너뜀." + (" (커밋하지 않은 변경이 남아 다음 단계 diff 에 함께 보입니다)" if dirty else "")
+                            + f"\n다음: {self.task_name()}")
+        # 일반 글 = 병철 지시
+        fb = list(d["feedback"] or [])
+        fb.append({"from": "user", "text": text, "at": now_s()})
+        if d["status"] in ("WAITING_FOR_USER", "PAUSED"):
+            self.st.set(feedback=fb, status="RUNNING", pending=None, paused_from=None, revise=0, fails=0)
+            return self.say(f"📝 지시를 저장했습니다. 최우선으로 반영해 바로 재개합니다 — {self.task_name()}")
+        self.st.set(feedback=fb)
+        return self.say("📝 지시를 저장했습니다. " + ("지금 작업이 끝나면 다음 실행에 최우선으로 반영합니다." if self.busy
+                                                    else "다음 실행에 최우선으로 반영합니다."))
+
+    def poll_loop(self) -> None:
+        while True:
+            try:
+                if self.st["tg_offset"] is None:
+                    self.st.set(tg_offset=self.tg.skip_backlog())
+                for u in self.tg.updates(self.st["tg_offset"]):
+                    self.st.set(tg_offset=u["update_id"] + 1)
+                    text = self.tg.mine(u)
+                    if text:
+                        try:
+                            self.handle(text)
+                        except Exception as e:   # noqa: BLE001
+                            log("명령 처리 오류: " + traceback.format_exc())
+                            self.say(f"명령 처리 중 오류: {type(e).__name__}: {str(e)[:200]}")
+            except Exception as e:   # noqa: BLE001
+                log(f"텔레그램 받기 오류: {e}")
+                time.sleep(10)
+
+    # ----- 단계 이동·커밋
+    def commit(self, title: str, body: str) -> str:
+        git("add", "-A")
+        if not git("diff", "--cached", "--name-only").strip():
+            return ""
+        msgf = LOG_DIR / "supervisor_commit_msg.txt"
+        msgf.write_text(f"{title}\n\n{body}\n\n(auto_supervisor — 로컬 커밋, push 없음)\n", encoding="utf-8")
+        git("commit", "-q", "-F", str(msgf))
+        return git("rev-parse", "HEAD").strip()
+
+    def advance(self, how: str) -> None:
+        d = self.st
+        hist = list(d["history"] or [])
+        hist.append({"step": d["step"] + 1, "result": how, "at": now_s(), "summary": d["last_summary"]})
+        nxt = d["step"] + 1
+        done = nxt >= len(load_tasks())
+        try:
+            head = git("rev-parse", "HEAD").strip()
+        except RuntimeError:
+            head = None
+        self.st.set(step=nxt, revise=0, fails=0, feedback=[], pending=None, base_head=head, history=hist[-50:],
+                    status="DONE" if done else ("PAUSED" if d["status"] == "PAUSED" else "RUNNING"))
+        if done:
+            self.say("🎉 build_tasks.json 의 모든 단계를 마쳤습니다.\n" + "\n".join(
+                f"Step {h['step']}: {h['result']}" for h in hist[-len(load_tasks()):]) + "\n\n" + self.spend_text())
+
+    def wait_user(self, kind: str, question: str) -> None:
+        self.st.set(status="WAITING_FOR_USER", pending={"kind": kind, "question": question, "at": now_s()})
+        self.say(f"🙋 {self.task_name()} — 병철 판단이 필요합니다 ({kind})\n\n{question}\n\n"
+                 "답장으로 의견을 보내면 그대로 반영해 다시 시작합니다. /approve 승인·다음 단계 · /skip 건너뛰기 · /resume 같은 단계 재시도")
+
+    # ----- 한 단계
+    def run_step(self) -> None:
+        tasks = load_tasks()
+        i = self.st["step"]
+        if i >= len(tasks):
+            self.st.set(status="DONE")
+            return
+        task = tasks[i]
+        if not self.st["base_head"]:
+            self.st.set(base_head=git("rev-parse", "HEAD").strip())
+        base = self.st["base_head"]
+        revise = self.st["revise"]
+        if revise == 0 and self.st["fails"] == 0:
+            self.say(f"▶ {self.task_name()} 시작")
+        env_hash = file_hash(ROOT / ".env")
+        fb = list(self.st["feedback"] or [])
+        log(f"Claude 실행 — {self.task_name()} (재작업 {revise}, 지시 {len(fb)}건)")
+        res = run_claude(worker_prompt(task, i, len(tasks), fb))
+
+        if res.get("rate_limited"):
+            until = res.get("reset") or (datetime.now() + timedelta(seconds=RATE_RETRY_SEC))
+            known = bool(res.get("reset"))
+            self.st.set(status="WAITING_RATE_LIMIT", rate_until=until.strftime("%Y-%m-%d %H:%M:%S"))
+            self.say("⏳ 클로드 사용량 한도 도달. 충전 시까지 대기 후 자동 재개합니다.\n"
+                     + (f"해제 예정 {until:%m/%d %H:%M} 에 다시 확인합니다." if known else "15분마다 가볍게 다시 확인합니다."))
+            return
+        if not res.get("ok"):
+            fails = self.st["fails"] + 1
+            self.st.set(fails=fails)
+            log(f"Claude 실패 {fails}/{MAX_FAILS}: {res.get('error', '')[:500]}")
+            if fails >= MAX_FAILS:
+                self.wait_user("3회 연속 실패", f"Claude 실행이 {MAX_FAILS}번 연속 실패했습니다.\n마지막 오류: {res.get('error', '')[:1500]}")
+            else:
+                self.say(f"⚠ Claude 실행 실패 {fails}/{MAX_FAILS} — 1분 뒤 다시 시도합니다.\n{res.get('error', '')[:300]}")
+                self.st.wake.wait(60)
+            return
+        self.st.set(fails=0)
+        # 병철 지시·Gemini 수정 지시는 이 단계가 끝날 때까지 계속 프롬프트에 붙는다 (단계가 넘어가면 비움)
+        checks = safety_checks(env_hash, base)
+        git("add", "-A")
+        status = git("status", "--porcelain")
+        diff = git("diff", "--cached", base, timeout=300)
+        tests = run_tests()
+        log(f"테스트 {'통과' if tests['ok'] else '실패'} · 안전 점검 실패 {[c['check'] for c in checks if not c['ok']]}")
+        try:
+            verdict, reviewer = gemini_review(review_prompt(task, i, len(tasks), res.get("text", ""), checks, tests, status, diff, revise),
+                                              f"감독 검수 Step {i + 1}")
+        except Exception as e:   # noqa: BLE001
+            self.wait_user("검수 불가", f"Gemini 검수를 할 수 없습니다: {str(e)[:800]}\n테스트 {'통과' if tests['ok'] else '실패'}.\n"
+                           "/approve 로 그대로 커밋하거나, 의견을 보내 주세요.")
+            return
+        v = str(verdict.get("verdict") or "").upper().strip()
+        summary = str(verdict.get("summary") or "").strip()
+        fix = str(verdict.get("fix_instructions") or "").strip()
+        q = str(verdict.get("question_for_user") or "").strip()
+        bad = [c for c in checks if not c["ok"]]
+        # 기계 점검이 Gemini 판정보다 우선
+        if any(c["check"] == ".env 변경 없음" for c in bad):
+            v, q = "NEED_USER", "무인 Claude 실행 뒤 .env 가 바뀌었습니다. 직접 확인해 주세요 (감독은 .env 를 고치지 않습니다)."
+        elif v == "PASS" and (bad or not tests["ok"]):
+            v = "REVISE"
+            fix = (fix + "\n" if fix else "") + "자동 점검 실패: " + "; ".join(f"{c['check']} {c['detail']}" for c in bad) + \
+                  ("" if tests["ok"] else " / 테스트가 통과하지 않음 — 실패 원인을 고칠 것")
+        if v not in ("PASS", "REVISE", "NEED_USER"):
+            v, q = "NEED_USER", f"검수 답의 판정을 알 수 없음: {json.dumps(verdict, ensure_ascii=False)[:800]}"
+        self.st.set(last_summary=summary, last_reviewer=reviewer)
+        log(f"판정 {v} ({reviewer})")
+
+        if v == "PASS":
+            sha = self.commit(f"자동 감독 {self.task_name()}", summary)
+            name = self.task_name()
+            self.advance("PASS")
+            self.say(f"✅ {name} 통과 — 커밋 {sha[:8] if sha else '(바뀐 것 없음)'}\n{summary}\n검수: {reviewer}"
+                     + ("" if self.st["status"] == "DONE" else f"\n다음: {self.task_name()}"))
+        elif v == "REVISE":
+            if revise >= MAX_REVISE:
+                self.wait_user("재작업 3회 초과", f"{MAX_REVISE}번 고쳐도 통과하지 못했습니다.\n요약:\n{summary}\n\n남은 수정 지시:\n{fix[:1500]}")
+                return
+            fbs = list(self.st["feedback"] or [])
+            fbs.append({"from": "gemini", "text": fix or "통과 기준을 다시 확인해 부족한 부분을 채울 것", "at": now_s()})
+            self.st.set(revise=revise + 1, feedback=fbs)
+            self.say(f"🔁 재작업 {revise + 1}/{MAX_REVISE} — {self.task_name()}\n{summary}\n\n수정 지시: {fix[:800]}")
+        else:
+            self.wait_user("NEED_USER", f"{q}\n\n요약:\n{summary}")
+
+    def rate_wait_tick(self) -> None:
+        until = self.st["rate_until"]
+        try:
+            due = datetime.strptime(until, "%Y-%m-%d %H:%M:%S") if until else datetime.now()
+        except ValueError:
+            due = datetime.now()
+        if datetime.now() < due:
+            self.st.wake.wait(min(60, max(1, (due - datetime.now()).total_seconds())))
+            return
+        log("한도 풀렸는지 확인 (가벼운 호출)")
+        r = run_claude("한 단어로 pong 이라고만 답하세요.", timeout=180, probe=True)
+        if r.get("ok"):
+            self.st.set(status="RUNNING", rate_until=None)
+            self.say(f"🔋 클로드 사용량이 충전됐습니다. 멈춘 단계부터 자동 재개합니다 — {self.task_name()}")
+        else:
+            nxt = r.get("reset") or (datetime.now() + timedelta(seconds=RATE_RETRY_SEC))
+            self.st.set(rate_until=nxt.strftime("%Y-%m-%d %H:%M:%S"))
+            log(f"아직 한도 — {nxt:%H:%M} 에 다시 ({(r.get('error') or '')[:200]})")
+
+    def main_loop(self) -> None:
+        if self.tg:
+            threading.Thread(target=self.poll_loop, daemon=True, name="telegram").start()
+        self.say(f"🤖 orchestra 감독 켜짐 ({socket.gethostname()})\n상태 {self.st['status']} · {self.task_name()}\n"
+                 + ("/resume 을 누르면 시작합니다." if self.st["status"] == "PAUSED" else "이어서 진행합니다."))
+        while True:
+            if STOP_FILE.exists():
+                STOP_FILE.unlink(missing_ok=True)
+                self.say("🛑 감독을 끕니다 (stop). 다시 켜면 이어서 진행합니다.")
+                return
+            s = self.st["status"]
+            try:
+                if s == "RUNNING":
+                    self.busy = True
+                    try:
+                        self.run_step()
+                    finally:
+                        self.busy = False
+                elif s == "WAITING_RATE_LIMIT":
+                    self.rate_wait_tick()
+                else:
+                    self.st.wake.wait(5)
+                    self.st.wake.clear()
+            except Exception as e:   # noqa: BLE001
+                log("감독 루프 오류: " + traceback.format_exc())
+                self.wait_user("감독 오류", f"감독 스크립트 오류: {type(e).__name__}: {str(e)[:800]}")
+
+
+# ---------------------------------------------------------------- 점검 모드 (--check)
+def check(wait: int) -> int:
+    out: dict[str, Any] = {"at": now_s(), "root": str(ROOT), "python": sys.executable}
+    exe = find_claude()
+    out["claude"] = {"path": exe}
+    if exe:
+        rc, o, e = sh([exe, "--version"], timeout=60)
+        out["claude"]["version"] = (o or e).strip()[:200]
+        out["claude"]["ok"] = rc == 0
+    gem = shutil.which("gemini")
+    out["gemini_cli"] = {"path": gem}
+    if gem:
+        rc, o, e = sh([gem, "--version"], timeout=60)
+        out["gemini_cli"]["version"] = (o or e).strip()[:200]
+        out["gemini_cli"]["ok"] = rc == 0
+    try:
+        from app.modules.chat import vertex as V
+        ok, why = V.ready()
+        out["vertex"] = {"ready": ok, "why": why, "models": V.models()}
+    except Exception as e:   # noqa: BLE001
+        out["vertex"] = {"ready": False, "why": f"{type(e).__name__}: {e}"}
+    out["git_remote"] = git("remote").strip()
+    out["tests_dir"] = (ROOT / "tests").is_dir()
+    out["telegram"] = {"token": bool(TG_TOKEN), "chat_id": bool(TG_CHAT)}
+    if TG_TOKEN and TG_CHAT:
+        tg = Telegram(TG_TOKEN, TG_CHAT)
+        try:
+            me = tg.api("getMe")
+            out["telegram"]["bot"] = me.get("username")
+            offset = tg.skip_backlog()
+            tg.send("🏓 ping — orchestra 감독 연결 확인입니다.\n"
+                    f"claude: {'OK ' + out['claude'].get('version', '') if out['claude'].get('ok') else '없음/오류'}\n"
+                    f"gemini CLI: {'OK ' + out['gemini_cli'].get('version', '') if out['gemini_cli'].get('ok') else '없음'}\n"
+                    f"Vertex: {'준비됨' if out['vertex'].get('ready') else '불가 — ' + str(out['vertex'].get('why'))}\n\n"
+                    f"{wait // 60}분 안에 'pong' 이라고 답장해 주세요.")
+            out["telegram"]["ping_sent"] = True
+            got, deadline = None, time.time() + wait
+            while time.time() < deadline and not got:
+                for u in tg.updates(offset, wait=min(30, max(1, int(deadline - time.time())))):
+                    offset = u["update_id"] + 1
+                    t = tg.mine(u)
+                    if t and "pong" in t.lower():
+                        got = t
+            out["telegram"]["pong"] = bool(got)
+            if got:
+                tg.send("✅ pong 받았습니다. 양방향 연결 정상입니다. 감독을 켠 뒤 /resume 을 누르면 Step 1 부터 시작합니다.")
+            # 감독 루프가 이 메시지들을 다시 읽지 않게
+            st = State()
+            st.set(tg_offset=offset)
+        except Exception as e:   # noqa: BLE001
+            out["telegram"]["error"] = str(e).replace(TG_TOKEN, "***")[:300]
+    LOG_DIR.mkdir(exist_ok=True)
+    CHECK_FILE.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0 if out["telegram"].get("pong") else 1
+
+
+# ---------------------------------------------------------------- 시작
+def single_instance() -> Optional[socket.socket]:
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", LOCK_PORT))
+        s.listen(1)
+        return s
+    except OSError:
+        s.close()
+        return None
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="orchestra 자율 협업 감독")
+    ap.add_argument("--check", action="store_true", help="CLI·Vertex 점검 + 텔레그램 ping/pong")
+    ap.add_argument("--wait", type=int, default=300, help="--check 에서 pong 을 기다릴 초")
+    ap.add_argument("--stop", action="store_true", help="돌고 있는 감독에게 끄라고 알림")
+    a = ap.parse_args()
+    if a.stop:
+        STOP_FILE.write_text(now_s(), encoding="utf-8")
+        print("감독에게 끄기 신호를 남겼습니다 (지금 단계를 마친 뒤 꺼짐).")
+        return 0
+    lock = single_instance()
+    if lock is None:
+        print("감독이 이미 돌고 있습니다 (포트 47831). 두 번 켤 수 없습니다.")
+        return 2
+    if a.check:
+        return check(a.wait)
+    if not (TG_TOKEN and TG_CHAT):
+        log("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID 가 .env 에 없음 — 텔레그램 없이는 시작하지 않습니다.")
+        return 2
+    if not STATE_FILE.exists():
+        State().save()
+    log(f"감독 시작 — {ROOT}")
+    Supervisor(Telegram(TG_TOKEN, TG_CHAT)).main_loop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
