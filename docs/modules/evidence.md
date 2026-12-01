@@ -60,3 +60,7 @@ except Exception as e:
 프로젝트 첫 pytest. `.venv/Scripts/python.exe -m pytest -q tests`
 - `tests/conftest.py` 가 app 을 import 하기 전에 `ORCHESTRA_DB` 를 임시 파일로 바꾸고, 테스트마다 `db.DB_PATH` 를 새 임시 DB 로 바꾼다 → 실제 `data/orchestra.db` 는 안 건드림.
 - 네트워크·유료 API 를 부르지 않는다.
+
+## v59 Step 2 — 유튜브가 채우는 카드 · 헬스 로그 소스 이름
+- `source_type='youtube'` 카드는 app/modules/youtube/evidence_link.py 가 만든다 (우선 채널 영상 · 금융 영상의 요약이 끝날 때). 자세히는 docs/modules/youtube.md v59.
+- health_log 소스: `youtube.waterfall`(워터폴 단계마다 성공 info · 막힘 warn · 자막도 못 함 error) · `youtube.freshness`(건너뛴 영상 discard) · `youtube.evidence`(카드 몇 장 · 실패).

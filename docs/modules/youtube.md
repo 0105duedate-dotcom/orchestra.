@@ -225,3 +225,25 @@
 - 유료 키 요청은 무료 한도 세기(gemini_calls)에 넣지 않고, 쉬게 하는 표시는 'paid:<모델>' 로 따로. 모델 고정은 ORCHESTRA_YT_PAID_MODEL.
 - 금액: core/google_spend.py 장부(표 google_spend, lane yt_paid) — 토큰 × 단가 어림(3.6~3.8 Flash 소개가 $0.75/$3.75, 2026-12-31 뒤 $1.5/$9 로 어림). 상한 YT_PAID_MONTH_USD 10 · YT_PAID_DAY_USD 0.8(한 번 몫 여유 0.15). 넘으면 유료 키를 안 씀(무료 키 길만).
 - 점검: GET /api/youtube/paid · MCP google_spend_status. 실제 청구는 Google Cloud 콘솔.
+
+## v59 Step 2 (2026-12-01) 우선 채널 워터폴 · 신선도 게이트 · 근거 카드
+자동 감독 Step 2/5 '유튜브 한도 우회 & 신선도 게이트'.
+- **워터폴(우선 채널 영상 요약만 — 위폴·김단테·모건스탠리·골드만삭스)**: 무료 키 한도에 막혀도 요약이 끊기지 않게 '돈 드는 순서'로 한 단계씩 내려감.
+  ① Vertex AI — ENABLE_VERTEX 켬 + google_spend.allow('vertex') 통과일 때만(chat/vertex.ready()), 모델은 VERTEX_MODELS 순서 그대로(없어진 모델 404 면 다음).
+     vertex.generate 에 parts(유튜브 주소 fileData·videoMetadata)·low_res 를 더함 — Vertex 도 유튜브 주소를 직접 봄. 금액은 google_spend.add('vertex').
+  ② 유료 키 GEMINI_PAID_API_KEY — paid_ok()(키 있음 · YT_PAID_MODE≠off · google_spend.allow('yt_paid')).
+  ③ 무료 키(예전 길). ④ 셋 다 막히면 자막만 받아 무료 LLM 이 요약(textllm.summarize_subs, 금융이면 3시간 뒤 다시 보기로 올림 — v41 upgrade 그대로).
+  자막 정리 중엔 워터폴·유료 키를 꺼서 글 정리가 Vertex·유료 키로 새지 않음. 단계마다 성공·막힌 까닭을 근거 카드 헬스 로그(health_log, 소스 youtube.waterfall)에.
+  코드: store.waterfall_lane · _waterfall · _vertex_lane · _subs_fallback. process() 가 우선 채널 영상이면 켬(_tl.waterfall). 장표(charts)는 예전 v58 유료 키 길 그대로.
+  우선 채널이 아닌 영상은 Vertex 를 절대 안 탐(예전 길 그대로).
+- **유료 키 하루 상한** YT_PAID_DAY_USD 코드 기본값 0.8 → **1.5**달러 (매달 YT_PAID_MONTH_USD 10 그대로). .env 에 적으면 그 값이 이김.
+- **신선도 게이트**(freshness.py, 우선 채널 영상 · 다시 보기 아님): 영상 페이지의 올린 때(publishDate)가 24시간 넘으면 건너뜀 — **월요일엔 72시간**(주말 영상).
+  같은 video_id 가 다른 줄에서 이미 '완료'면 건너뜀. 건너뛴 영상은 상태 '실패' + 까닭('신선도 게이트…' / '이미 처리한 영상…') — _FINAL 에 넣어 되살리지 않음.
+  올린 때를 모르면 막지 않음, 날짜만 있으면 그날 23:59 로 봄(넉넉하게). 돈 드는 길을 타기 전에 거름. 까닭은 health_log(youtube.freshness, discard).
+- **요약 → 근거 카드**(evidence_link.py): 우선 채널·금융 영상 요약이 끝나면 뒤 스레드에서 주장 하나 = 카드 하나(최대 20) —
+  종목(tickers)·주장·숫자(metrics, 영상 시각 t 포함)·입장(bull/bear/neutral/mixed)·확신도(0~1) → evidence store.add_card(source_type='youtube', source_url_or_path=영상 주소, source_name=채널).
+  먼저 글 정리 LLM(Jev 배차 일 youtube.evidence, 가볍게 · Gemini·Vertex 안 씀), 막히면 규칙(낱말로 입장, 사실 0.7 · 의견 0.5 · 전망 0.4, 근거 없으면 −0.15).
+  같은 영상·같은 주장은 dedup_key 로 한 번만. 끄기: ORCHESTRA_YT_EVIDENCE_LLM=0(규칙만).
+- **골드만삭스**: 저장된 우선 채널 목록(yt_meta priority)에 골드만삭스가 없으면 맨 뒤에 한 번 더함(yt_meta prio_goldman_v59 표시 — 병철이 뒤에 빼면 그대로).
+- 새 환경변수(코드 기본값, .env 에 없어도 됨): YT_PAID_DAY_USD=1.5 · ORCHESTRA_YT_EVIDENCE_LLM=1.
+- 테스트: tests/test_youtube_waterfall.py (가짜 응답 · 임시 DB) — 워터폴 전환(Vertex 거부 → 유료 → 무료 → 자막) · 신선도(평일 24h · 월요일 72h · 중복) · google_spend 기본값·allow/add · Vertex 영상 parts·모델 순서.

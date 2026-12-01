@@ -179,3 +179,6 @@
 - 스위치·상한: ENABLE_VERTEX=false 면 ready() 가 막아 명단에서 빠짐 → 구독 Claude·무료 통로로 자동 복귀. core/google_spend lane vertex — VERTEX_BUDGET_USD 270 · VERTEX_DAY_USD 6 · VERTEX_UNTIL 2027-02-28 지나면 꺼짐.
 - 4일 기업 분석 본체(build_plan·save_build_step)는 Cowork 예약 작업의 Claude 가 하므로 이 통로를 쓰지 않음 — 서버 안 LLM 일만.
 - 점검: GET /api/youtube/paid?probe=true · MCP google_spend_status(probe_vertex) · /api/youtube/text-models 에 vertex 줄.
+
+## v59 Step 2 (2026-12-01)
+- Jev 일 youtube.evidence(유튜브 요약 → 근거 카드, cheap · 구독 Claude·Vertex 안 씀) 추가. vertex.generate 에 parts·low_res(유튜브 영상을 Vertex 가 직접 봄 — 우선 채널 워터폴 ①, docs/modules/youtube.md v59).

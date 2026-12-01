@@ -2,7 +2,7 @@
 
 두 갈래(lane)를 돈으로 적는다 — 실제 청구는 Google Cloud 콘솔이 정답이고, 여기 금액은 토큰 × 단가로 어림한 값이다.
   yt_paid : AI Studio 유료 키(.env GEMINI_PAID_API_KEY) — Google AI Pro 구독의 매달 $10(₩13,433) 크레딧. 우선 채널 영상·장표만.
-            상한 = 이번 달 YT_PAID_MONTH_USD(기본 10) · 하루 YT_PAID_DAY_USD(기본 0.8).
+            상한 = 이번 달 YT_PAID_MONTH_USD(기본 10) · 하루 YT_PAID_DAY_USD(기본 1.5 — v59, 전엔 0.8).
   vertex  : Vertex AI (90일 클라우드 크레딧 ₩402,977 ≈ $300, 2027-03-01 만료). 무거운 글 추론만.
             상한 = 전체 VERTEX_BUDGET_USD(기본 270 — 크레딧의 90%) · 하루 VERTEX_DAY_USD(기본 6) · VERTEX_UNTIL(기본 2027-02-28) 이후 꺼짐.
 한 번 부르기 전에 allow(lane) 로 '아직 써도 되나'를 묻고, 끝나면 add(lane, model, in, out) 로 적는다.
@@ -44,7 +44,7 @@ def _f(env: str, default: float) -> float:
 
 def caps() -> dict:
     return {
-        "yt_paid": {"month": _f("YT_PAID_MONTH_USD", 10.0), "day": _f("YT_PAID_DAY_USD", 0.8)},
+        "yt_paid": {"month": _f("YT_PAID_MONTH_USD", 10.0), "day": _f("YT_PAID_DAY_USD", 1.5)},   # v59: 0.8 → 1.5 (위폴 2시간 방송 한 편 ≈ $0.5~1)
         "vertex": {"total": _f("VERTEX_BUDGET_USD", 270.0), "day": _f("VERTEX_DAY_USD", 6.0),
                    "until": (os.environ.get("VERTEX_UNTIL") or "2027-02-28").strip()},
     }

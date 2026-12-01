@@ -82,6 +82,8 @@ TASKS: dict[str, dict] = {
                              "important feature: it feeds the morning newspaper and company research reports, and runs only on demand — quality first."},
     "youtube.subs": {"ko": "유튜브 자막 정리", "weight": "balanced", "claude": False,
                      "desc": "Summarise a long video transcript chunk into Korean JSON (facts, numbers, opinions). Long input; many chunks."},
+    "youtube.evidence": {"ko": "유튜브 요약 → 근거 카드", "weight": "cheap", "claude": False,
+                         "desc": "Extract evidence cards (one claim each, tickers, numbers, bull/bear stance, confidence) from a finance video summary JSON. Short Korean JSON; cheap and fast is fine."},
     "youtube.classify": {"ko": "유튜브 분야 판정", "weight": "cheap", "claude": False,
                          "desc": "Decide which subject areas a video summary belongs to. Short JSON; cheap and fast is fine."},
     "reference.musing": {"ko": "단상 문체 배우기", "weight": "quality", "claude": False,

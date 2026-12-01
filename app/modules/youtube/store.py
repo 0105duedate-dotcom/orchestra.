@@ -48,7 +48,8 @@ LATE_ROUNDS = 4           # 실패: 10분 간격 MAX_TRIES 번 뒤 3시간 간�
 RECHECK_MAX = 2           # 덜 된 요약: 3시간 뒤 다시 보기 최대 횟수
 COVER_MIN = 0.9           # 구간 시각이 영상 길이의 이만큼까지 와야 '다 봄'
 COVER_FROM_MIN = 20       # 이보다 짧은 영상은 덮은 정도를 따지지 않음
-_FINAL = ("비공개", "없는 영상", "지워졌", "GEMINI_API_KEY", "키가 없", "키를 넣", "자막으로도 못 함")
+_FINAL = ("비공개", "없는 영상", "지워졌", "GEMINI_API_KEY", "키가 없", "키를 넣", "자막으로도 못 함",
+          "신선도 게이트", "이미 처리한 영상")   # v59: 건너뛴 영상은 되살리지 않음
 _BLOCKED = ("PROHIBITED_CONTENT", "SAFETY", "BLOCKLIST", "RECITATION")   # v40: Gemini 가 내용 때문에 거부 → 자막 경로로
 
 
@@ -399,6 +400,8 @@ def gemini(parts: list[dict], *, json_mode: bool = True, max_tokens: int = 24000
     """Gemini 한 번 → (JSON 이면 dict, 아니면 글, {in, out, model}). v37: 맨 앞에 시점 규칙(오늘 날짜·영상 올린 날)을 늘 붙임.
     v58: 우선 채널 일(paid_lane)이면 무료 키가 막힐 때 유료 키(GEMINI_PAID_API_KEY)로 한 번 더 — 금액은 core/google_spend 장부, 상한을 넘으면 안 씀."""
     kw = dict(json_mode=json_mode, max_tokens=max_tokens, low_res=low_res, timeout=timeout, model=model, published=published)
+    if getattr(_tl, "waterfall", False):   # v59: 우선 채널 영상 요약 = Vertex → 유료 키 → 무료 키
+        return _waterfall(parts, **kw)
     mode = _paid_mode()
     if mode == "first":
         try:
@@ -414,6 +417,84 @@ def gemini(parts: list[dict], *, json_mode: bool = True, max_tokens: int = 24000
                 return _gemini_lane(parts, paid=True, **kw)
             except YtError as e2:
                 raise YtError(f"{e} / 유료 키로도 못 함: {str(e2)[:300]}") from None
+        raise
+
+
+# ---- v59 Step 2 워터폴 (우선 채널 영상 요약만): '돈 드는 순서'로 한 단계씩 — 앞 단계가 막히면 다음, 막힌 까닭은 health_log.
+#   ① Vertex AI (ENABLE_VERTEX 켬 + google_spend.allow('vertex') — vertex.ready() 가 둘 다 봄, 모델 순서는 VERTEX_MODELS 그대로)
+#   ② 유료 키 GEMINI_PAID_API_KEY (paid_ok() = 키 있음 · YT_PAID_MODE≠off · google_spend.allow('yt_paid'))
+#   ③ 무료 키 (예전 길)
+#   ④ 자막만 받아 무료 LLM 이 요약 — _process 가 ③까지 막히면 (textllm.summarize_subs)
+WATERFALL_SRC = "youtube.waterfall"
+
+
+@contextmanager
+def waterfall_lane(on: bool = True):
+    before = getattr(_tl, "waterfall", False)
+    _tl.waterfall = bool(on)
+    try:
+        yield
+    finally:
+        _tl.waterfall = before
+
+
+def _wf_log(level: str, reason: str, parts: list, step: str) -> None:
+    try:
+        from app.modules.evidence import store as E
+        uri = next((p["file_data"]["file_uri"] for p in parts if isinstance(p, dict) and p.get("file_data")), None)
+        E.log_health(WATERFALL_SRC, level, reason[:600], {"step": step, "video": uri}, run_id=(uri or "")[-11:] or None)
+    except Exception:   # noqa: BLE001 — 로그 때문에 요약이 멈추면 안 됨
+        pass
+
+
+def _vertex_lane(parts: list[dict], *, json_mode: bool, max_tokens: int, low_res: bool, timeout: float,
+                 model: Optional[str], published: Optional[str]) -> tuple[Any, dict]:
+    """Vertex 로 영상 보기 — 금액은 vertex.generate 가 google_spend.add('vertex') 로 적음."""
+    from app.modules.chat import vertex as V
+    uri = next((p["file_data"]["file_uri"] for p in parts if isinstance(p, dict) and p.get("file_data")), "글")
+    try:
+        body, use = V.generate("", time_rule(published), parts=parts, max_tokens=max_tokens, json_mode=json_mode,
+                               timeout=timeout, low_res=low_res, what=f"유튜브 {uri}"[:120])
+    except V.VertexError as e:
+        raise YtError(f"[Vertex] {e}") from None
+    use = dict(use or {})
+    use.setdefault("in", 0)
+    use.setdefault("out", 0)
+    use["vertex"] = True
+    return body, use
+
+
+def _waterfall(parts: list[dict], **kw) -> tuple[Any, dict]:
+    from app.modules.chat import vertex as V
+    try:
+        ok, why = V.ready()
+    except Exception as e:   # noqa: BLE001
+        ok, why = False, f"Vertex 상태를 읽지 못함 ({type(e).__name__})"
+    if ok:
+        try:
+            out = _vertex_lane(parts, **kw)
+            _wf_log("info", f"Vertex 로 봄 ({out[1].get('model')})", parts, "vertex")
+            return out
+        except YtError as e:
+            _wf_log("warn", f"Vertex 실패 → 유료 키: {e}", parts, "vertex")
+    else:
+        _wf_log("warn", f"Vertex 건너뜀: {why}", parts, "vertex")
+    ok, why = paid_ok()
+    if ok:
+        try:
+            out = _gemini_lane(parts, paid=True, **kw)
+            _wf_log("info", f"유료 키로 봄 ({out[1].get('model')})", parts, "yt_paid")
+            return out
+        except YtError as e:
+            _wf_log("warn", f"유료 키 실패 → 무료 키: {e}", parts, "yt_paid")
+    else:
+        _wf_log("warn", f"유료 키 건너뜀: {why}", parts, "yt_paid")
+    try:
+        out = _gemini_lane(parts, paid=False, **kw)
+        _wf_log("info", f"무료 키로 봄 ({out[1].get('model')})", parts, "free")
+        return out
+    except YtError as e:
+        _wf_log("warn", f"무료 키 실패 → 자막: {e}", parts, "free")
         raise
 
 
@@ -960,11 +1041,36 @@ PRIORITY_RETRY_S = 600     # 우선 채널 영상이 한도에 막히면 1시간
 NO_RANK = 99
 
 
+GOLDMAN = {"name": "골드만삭스", "match": r"goldman\s*sachs|골드만"}
+GOLDMAN_FLAG = "prio_goldman_v59"
+
+
 def priority() -> list[dict]:
     p = _meta_get(PRIORITY_KEY)
     if isinstance(p, list) and p and all(isinstance(x, dict) and x.get("match") for x in p):
-        return [{"name": str(x.get("name") or x["match"]), "match": str(x["match"])} for x in p]
+        out = [{"name": str(x.get("name") or x["match"]), "match": str(x["match"])} for x in p]
+        return ensure_goldman(out)
     return [dict(x) for x in PRIORITY_DEFAULT]
+
+
+def ensure_goldman(items: list[dict]) -> list[dict]:
+    """v59: 저장된 우선 채널 목록에 골드만삭스(이미 구독)가 없으면 맨 뒤에 한 번 더함. 한 번만(yt_meta 표시) — 병철이 뒤에 빼면 그대로 둠."""
+    def hit(x: dict) -> bool:
+        try:
+            return bool(re.search(x["match"], "Goldman Sachs 골드만삭스 @GoldmanSachs", re.I))
+        except re.error:
+            return False
+    if any(hit(x) for x in items):
+        return items
+    try:
+        if _meta_get(GOLDMAN_FLAG):
+            return items
+        items = items + [dict(GOLDMAN)]
+        _meta_set(PRIORITY_KEY, items)
+        _meta_set(GOLDMAN_FLAG, _now())
+    except Exception:   # noqa: BLE001 — 저장이 막혀도 이번 목록엔 넣음
+        items = items + [dict(GOLDMAN)]
+    return items
 
 
 def set_priority(items: list[dict]) -> list[dict]:
@@ -1303,11 +1409,20 @@ def process(r: dict) -> dict:
     recheck = bool(r.get("recheck"))
     _tl.paid = prio_rank(r.get("channel_ref")) < NO_RANK   # v58: 우선 채널(위폴·김단테·모건스탠리·골드만삭스) 영상은 무료 키가 막히면 유료 키로
     _tl.prio = prio_rank(r.get("channel_ref")) == 0   # v47 → v56: 맨 앞 채널(위폴)만 '아껴 둔 몫'으로 셈 — 김단테·모건스탠리·골드만삭스는 다른 일과 같이 상한(OTHERS_CALLS_CAP) 안에서
+    _tl.waterfall = _tl.paid   # v59: 우선 채널 영상은 Vertex → 유료 키 → 무료 키 → 자막
     try:
         return _process(r, nid, vid, recheck)
     finally:
         _tl.prio = False
         _tl.paid = False
+        _tl.waterfall = False
+
+
+def _subs_fallback(vid: str, r: dict, meta: dict):
+    """v59 워터폴 ④: 자막만 받아 무료 LLM 이 요약 (Vertex·유료 키로 다시 새지 않게 워터폴을 끄고)."""
+    from app.modules.youtube import lenses as L, textllm as TL
+    with waterfall_lane(False), paid_lane(False):
+        return TL.summarize_subs(vid, L.want_of(r) or [], r.get("note"), meta)
 
 
 def _process(r: dict, nid: int, vid: str, recheck: bool) -> dict:
@@ -1327,11 +1442,17 @@ def _process(r: dict, nid: int, vid: str, recheck: bool) -> dict:
                 max(0, int(r.get("tries") or 0)), (datetime.now() + timedelta(minutes=LIVE_WAIT_MIN)).strftime("%Y-%m-%d %H:%M:%S"), _now(), nid))
             return get(nid, full=False)
         meta.update({"secs": info.get("secs"), "live": info.get("live"), "published": info.get("published")})
+        if not recheck and getattr(_tl, "waterfall", False):   # v59 신선도 게이트: 우선 채널 영상만 — 24시간(월요일 72시간) 넘음 · 이미 처리한 영상은 건너뜀
+            from app.modules.youtube import freshness as FR
+            fresh, why = FR.check(vid, info.get("published"), nid, channel=meta.get("channel"))
+            if not fresh:
+                _x("UPDATE yt_notes SET state = '실패', error = ?, next_try = NULL, updated_at = ? WHERE id = ?", (why, _now(), nid))
+                return get(nid, full=False)
         from app.modules.youtube import lenses as L, textllm as TL
         via, upgrade = None, False
         if r.get("route") == "subs" or r.get("via") == "검열":       # v40: 시청 몫이 없어 / Gemini 가 거부해서 자막으로
             try:
-                d, use = TL.summarize_subs(vid, L.want_of(r) or [], r.get("note"), meta)
+                d, use = _subs_fallback(vid, r, meta)
                 via = "자막"
             except TL.TextError as e:
                 if "자막 없음" in str(e):   # 자막 경로는 막힘 → 시청 몫이 생기면 Gemini 가 봄 (시도 횟수로 안 셈)
@@ -1343,9 +1464,9 @@ def _process(r: dict, nid: int, vid: str, recheck: bool) -> dict:
             try:
                 d, use = summarize(vid, L.want_of(r) or [], r.get("note"), meta)
             except YtError as e:
-                if not recheck and _quota_like(str(e), r) and budget()["quota_subs"]:
+                if not recheck and not getattr(_tl, "waterfall", False) and _quota_like(str(e), r) and budget()["quota_subs"]:   # 우선 채널은 아래 v59 워터폴 ④
                     try:                    # v41: Gemini 한도에 막힘 → 요약이 늘 남도록 자막으로 먼저 (시청 시간을 안 씀)
-                        d, use = TL.summarize_subs(vid, L.want_of(r) or [], r.get("note"), meta)
+                        d, use = _subs_fallback(vid, r, meta)
                         via, upgrade = "자막", share_area(r.get("area"), r.get("channel_ref")) == "금융"
                     except TL.TextError as e2:
                         if "자막 없음" in str(e2):
@@ -1353,13 +1474,23 @@ def _process(r: dict, nid: int, vid: str, recheck: bool) -> dict:
                         raise YtError(f"{e} · 자막으로도 아직 못 함: {e2}"[:600]) from None
                 elif any(k in str(e) for k in _BLOCKED):
                     try:                        # v40: Gemini 가 내용 검열로 거부 → 자막을 다른 LLM 이 읽음
-                        d, use = TL.summarize_subs(vid, L.want_of(r) or [], r.get("note"), meta)
+                        d, use = _subs_fallback(vid, r, meta)
                         via = "자막"
                     except TL.TextError as e2:
                         if "자막 없음" in str(e2):
                             raise YtError(f"{e} · 자막으로도 못 함: {e2}") from None
                         _x("UPDATE yt_notes SET via = '검열' WHERE id = ?", (nid,))   # 다음엔 영상 대신 바로 자막으로
                         raise YtError(f"Gemini 가 내용 때문에 거부해 자막으로 정리하려 했지만 — {e2}") from None
+                elif not recheck and getattr(_tl, "waterfall", False) and not any(k in str(e) for k in _FINAL):
+                    try:                        # v59 워터폴 ④: Vertex·유료 키·무료 키가 모두 막힘 → 자막을 무료 LLM 이
+                        d, use = _subs_fallback(vid, r, meta)
+                        via, upgrade = "자막", share_area(r.get("area"), r.get("channel_ref")) == "금융"
+                        _wf_log("info", f"자막으로 정리 ({use.get('model')})", [_video_part(vid)], "subs")
+                    except TL.TextError as e2:
+                        _wf_log("error", f"자막도 못 함: {e2}", [_video_part(vid)], "subs")
+                        if "자막 없음" in str(e2):
+                            raise e from None
+                        raise YtError(f"{e} · 자막으로도 아직 못 함: {e2}"[:600]) from None
                 else:
                     raise
         if via == "자막":
@@ -1403,6 +1534,13 @@ def _process(r: dict, nid: int, vid: str, recheck: bool) -> dict:
             from app.modules.youtube import charts as CH
             CH.enqueue_from_summary(nid)
         except Exception:   # noqa: BLE001 — 장표가 막혀도 요약은 그대로
+            pass
+        try:                     # v59: 우선 채널·금융 영상의 주장 → 근거 카드 (evidence_cards, 같은 주장은 한 번만)
+            fin = float(((d.get("areas") or {}).get("금융") or {}).get("score") or 0)
+            if getattr(_tl, "waterfall", False) or r.get("area") == "금융" or fin >= 0.5:
+                from app.modules.youtube import evidence_link as EL
+                EL.save_cards_later(nid)
+        except Exception:   # noqa: BLE001 — 카드가 막혀도 요약은 그대로
             pass
         if not recheck:
             _remember(nid)

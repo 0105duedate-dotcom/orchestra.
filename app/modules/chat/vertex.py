@@ -122,9 +122,34 @@ def _url(model: str) -> str:
 
 
 # ---------------------------------------------------------------- 부르기
+def vertex_parts(parts: list) -> list[dict]:
+    """v59: AI Studio 모양 parts(file_data · video_metadata · text · inline_data) → Vertex 모양(camelCase, 영상은 mimeType 필수).
+    유튜브 주소도 Vertex 가 직접 봄 (fileData.fileUri)."""
+    out = []
+    for p in parts or []:
+        if not isinstance(p, dict):
+            continue
+        q: dict = {}
+        if p.get("text") is not None:
+            q["text"] = p["text"]
+        fd = p.get("file_data") or p.get("fileData")
+        if fd:
+            q["fileData"] = {"fileUri": fd.get("file_uri") or fd.get("fileUri"), "mimeType": fd.get("mime_type") or fd.get("mimeType") or "video/mp4"}
+        vm = p.get("video_metadata") or p.get("videoMetadata")
+        if vm:
+            q["videoMetadata"] = {"startOffset": vm.get("start_offset") or vm.get("startOffset"), "endOffset": vm.get("end_offset") or vm.get("endOffset")}
+        idata = p.get("inline_data") or p.get("inlineData")
+        if idata:
+            q["inlineData"] = {"mimeType": idata.get("mime_type") or idata.get("mimeType"), "data": idata.get("data")}
+        if q:
+            out.append(q)
+    return out
+
+
 def generate(prompt: str, rule: str = "", *, max_tokens: int = 16000, json_mode: bool = True, timeout: float = 420,
-             what: str = "") -> tuple[Any, dict]:
-    """글 → (JSON dict 또는 글, {in, out, model, usd}). 모델이 없어졌으면(404) 다음 모델, 금액 상한·스위치는 ready() 가 막음."""
+             what: str = "", parts: Optional[list] = None, low_res: bool = False) -> tuple[Any, dict]:
+    """글 → (JSON dict 또는 글, {in, out, model, usd}). 모델이 없어졌으면(404) 다음 모델, 금액 상한·스위치는 ready() 가 막음.
+    v59: parts(유튜브 영상 등 AI Studio 모양)를 주면 그것을 보내고 prompt 는 뒤에 덧붙임 · low_res = 영상 낮은 화질(토큰 1/3)."""
     import httpx
     from app.core import google_spend as GS
     ok, why = ready()
@@ -133,7 +158,12 @@ def generate(prompt: str, rule: str = "", *, max_tokens: int = 16000, json_mode:
     cfg: dict = {"maxOutputTokens": max_tokens, "temperature": 0.3}
     if json_mode:
         cfg["responseMimeType"] = "application/json"
-    body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": cfg}
+    if low_res:
+        cfg["mediaResolution"] = "MEDIA_RESOLUTION_LOW"
+    sent = vertex_parts(parts) if parts else []
+    if prompt or not sent:
+        sent.append({"text": prompt})
+    body = {"contents": [{"role": "user", "parts": sent}], "generationConfig": cfg}
     if rule:
         body["systemInstruction"] = {"parts": [{"text": rule}]}
     last = None
