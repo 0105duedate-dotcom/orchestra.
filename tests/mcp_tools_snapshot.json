@@ -178,6 +178,7 @@
   "state",
   "ticker"
  ],
+ "build_corr_premise": [],
  "build_facts": [
   "ticker"
  ],
@@ -185,6 +186,13 @@
   "overwrite",
   "start",
   "ticker"
+ ],
+ "build_optimize": [
+  "cap",
+  "include_watch",
+  "trust",
+  "window",
+  "with_index"
  ],
  "build_plan": [],
  "build_signals": [],

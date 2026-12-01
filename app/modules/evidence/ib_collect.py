@@ -700,6 +700,11 @@ def _loop() -> None:
     if _stop.wait(300):
         return
     while not _stop.is_set():
+        from app.core import cloud_gate
+        if not cloud_gate.jobs_allowed():   # v62: 다른 기계가 임대를 쥔 동안은 쉼 (넘겨받으면 곧 돎)
+            if _stop.wait(120):
+                return
+            continue
         try:
             run_all()
         except Exception:   # noqa: BLE001

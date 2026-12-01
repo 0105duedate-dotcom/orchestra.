@@ -110,6 +110,11 @@ def _chart_step() -> bool:
 def _loop() -> None:
     time.sleep(20)   # 서버가 다 뜬 뒤
     while not _stop.is_set():
+        from app.core import cloud_gate
+        if not cloud_gate.jobs_allowed():   # v62: 다른 기계가 임대를 쥔 동안은 쉼
+            _wake.wait(60)
+            _wake.clear()
+            continue
         _channels()
         try:
             r = store.claim_next() or store.claim_recheck()   # v29.6: 덜 된 요약을 3시간 뒤 다시 (새 영상 먼저)

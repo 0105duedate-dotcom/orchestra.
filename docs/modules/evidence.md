@@ -130,3 +130,6 @@ Claude 와 Gemini CLI 가 같은 MCP 서버(`app/mcp_server.py`)로 파이프라
 - 테스트: `tests/test_evidence_dryrun.py` (여섯 가지 고장 모두 · retry_queue · 실제 DB 거절 · evidence_for · API·대결 응답 모양 · 화면 파일 연결).
 
 새 환경변수 없음. 남은 한계: 화면은 최근 40장까지만 보임(오래된 카드는 API limit 으로) · 같은 소식이 다른 출처 이름으로 들어오면 카드가 둘 · dry-run 은 유튜브 영상 판독(워터폴) 자체는 다루지 않음(tests/test_youtube_waterfall.py 가 따로 확인).
+
+## v62 — 클라우드 워커 (2026-12-02)
+health_log 소스 `cloud.bridge`(노트북↔워커 열쇠 교대·사본 올리기/받기·저장소 오류) · `cloud.worker`(워커에서 일 시작 실패). 자세히는 docs/modules/cloud.md.

@@ -17,6 +17,8 @@ from app.core import memory
 from app.core.db import KIND_VALUES, ROOT_DIR, WHO_VALUES, init_db
 from app.modules.chat import store as chat_store
 from app.modules.chat.router import router as chat_router
+from app.modules.cloud import bridge as cloud_bridge
+from app.modules.cloud.router import router as cloud_router
 from app.modules.dashboard.router import router as dashboard_router
 from app.modules.evidence.router import router as evidence_router
 from app.modules.judgment.router import router as judgment_router
@@ -37,6 +39,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    cloud_bridge.start()  # v62 노트북↔클라우드 워커 교대 (.env ORCHESTRA_CLOUD_ROLE=bridge 일 때만, 기본 local 은 아무것도 안 함)
     from app.core import awake
     awake.start()  # v54 노트북이 새벽에 잠들어 아침 위폴 생방송을 놓치지 않게 (.env ORCHESTRA_KEEP_AWAKE=0 이면 꺼짐)
     chat_store.orphan_runs()  # 서버가 꺼지며 끊긴 대화 답은 '실패'로 정리
@@ -49,6 +52,7 @@ async def lifespan(app: FastAPI):
     from app.modules.evidence import ib_collect
     ib_collect.start()  # v59 IB 리서치·인용 레이더·inbox → 근거 카드 (.env IB_COLLECT_HOURS=0 이면 꺼짐, 기본 6시간)
     yield
+    cloud_bridge.stop()  # 쥐고 있었으면 마지막 스냅숏 올리고 임대 놓기
     ib_collect.stop()
     awake.stop()
     yt_worker.stop()
@@ -67,6 +71,7 @@ app.include_router(chat_router)  # Claude 대화창 (v17)
 app.include_router(judgment_router)  # 판단 사슬 (v18)
 app.include_router(youtube_router)  # 유튜브 요약 (v29)
 app.include_router(evidence_router)  # 근거 카드·헬스 로그 (v59)
+app.include_router(cloud_router)  # 클라우드 워커 교대 (v62)
 
 
 @app.middleware("http")

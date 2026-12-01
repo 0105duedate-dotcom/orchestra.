@@ -1,0 +1,23 @@
+[Unit]
+Description=orchestra cloud worker (morning paper + evidence, v62)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=orchestra
+WorkingDirectory=/opt/orchestra
+EnvironmentFile=/etc/orchestra/worker.env
+Environment=PYTHONUNBUFFERED=1
+Environment=TZ=Asia/Seoul
+ExecStart=/opt/orchestra/.venv/bin/python -m app.modules.cloud.worker
+Restart=always
+RestartSec=30
+# 끌 때 하던 일을 끝내고 스냅숏을 올릴 시간
+TimeoutStopSec=900
+KillSignal=SIGTERM
+# e2-micro(1GB) 에서 다른 것을 죽이지 않게
+MemoryMax=900M
+
+[Install]
+WantedBy=multi-user.target

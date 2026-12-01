@@ -13,6 +13,7 @@ import threading
 from datetime import datetime
 from typing import Optional
 
+from app.core import cloud_gate
 from app.modules.finance import briefing, collect, corr_daily, duel, markets, narrative, news, optimizer, paper, portfolio, store
 
 state = {"enabled": False, "running": None, "last_result": None, "last_error": None}
@@ -123,6 +124,9 @@ def _indices_due() -> bool:
 def _loop() -> None:
     _stop.wait(20)  # 서버가 다 뜬 뒤에
     while not _stop.is_set():
+        if not cloud_gate.jobs_allowed():   # v62: 클라우드 교대 — 다른 기계(노트북/워커)가 임대를 쥔 동안은 쉼
+            _stop.wait(60)
+            continue
         try:   # 장외(주간거래·장전)로 미리 생긴 미국 봉 지우기 — 상단 지수·캔들은 끝난 정규장까지만 (2026-11-05)
             collect.purge_unfinished_us()
         except Exception as e:
