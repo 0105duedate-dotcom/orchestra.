@@ -10,7 +10,9 @@ router = APIRouter(prefix="/api/evidence", tags=["근거 카드"])
 
 @router.get("/ticker/{ticker}")
 def by_ticker(ticker: str, since: Optional[str] = None, limit: int = Query(50, ge=1, le=500)):
-    return {"ticker": ticker.upper(), "cards": store.cards_by_ticker(ticker, since=since, limit=limit)}
+    cards = store.cards_by_ticker(ticker, since=since, limit=limit)
+    # v59 Step 5: counts(입장별 개수)는 새 필드 — 예전 ticker · cards 는 그대로
+    return {"ticker": ticker.upper(), "cards": cards, "counts": store.stance_counts(cards)}
 
 
 @router.get("/recent")

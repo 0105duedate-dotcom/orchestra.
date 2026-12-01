@@ -798,4 +798,15 @@ def detail(symbol: str, duel_id: Optional[int] = None) -> dict:
     if row:
         r = row[0]
         out["duel"] = {"id": r["id"], "day": r["day"], "made_at": r["made_at"], "material": _j(r["material"], {}), "rounds": _j(r["rounds"], None), "model": r["model"], "error": r["error"]}
+    out["evidence"] = evidence(sym)
     return out
+
+
+def evidence(sym: str) -> dict:
+    """(v59 Step 5) 근거 카드를 참고 자료로 — 롱 진영(bull) · 숏 진영(bear) · 그 밖(neutral·mixed). 대결 글(LLM)에는 넣지 않는다.
+    근거 카드 표가 없거나 읽기가 실패해도 대결 화면은 그대로 (빈 묶음)."""
+    try:
+        from app.modules.evidence import store as E
+        return E.evidence_for(sym, limit=40)
+    except Exception as e:   # noqa: BLE001
+        return {"ticker": sym, "total": 0, "counts": {}, "long": [], "short": [], "other": [], "error": str(e)[:200]}

@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/fin_markets.css">
 <link rel="stylesheet" href="/static/fin_daily.css?v=56a">
-<link rel="stylesheet" href="/static/fin_build.css?v=57d">
+<link rel="stylesheet" href="/static/fin_build.css?v=59a">
 <link rel="stylesheet" href="/static/ref_cardnews.css">
 <link rel="stylesheet" href="/static/chat_claude.css?v=50a">
 </head>
@@ -564,6 +564,10 @@
             <p class="tiny">공급·투자는 방향이 있습니다 — ‘이 회사 →’ = 이 회사가 상대에게 판다(투자는 이 회사가 상대 주식을 산다). 경쟁·제휴·합작은 방향 없음. 넣은 관계도 후보로 들어가 아래에서 채택합니다.</p>
           </details>
         </div>
+        <div class="panel" data-fold="dz-evidence">
+          <div class="row"><b class="ptitle">근거 카드 — 이 회사에 대한 주장 (참고 자료)</b></div>
+          <div id="dz-evidence"></div>
+        </div>
         <div class="panel" data-fold="dz-ytcharts">
           <div class="row"><b class="ptitle">유튜브 장표 — 이 회사 · 같은 섹터</b><span class="tiny" data-dzchinfo></span></div>
           <p class="tiny" style="margin:4px 0 0">경제 유튜브 화면에 나온 그래프·표 가운데 이 회사가 나오거나(직접) 같은 GICS 섹터를 다룬 것. 영상 속 주장이므로 숫자는 공시·원자료로 확인하세요. Claude 가 다음 판을 쓸 때도 이 장표를 자료로 읽습니다.</p>
@@ -843,16 +847,17 @@
 <script src="/static/yt_charts.js"></script>
 <script src="/static/youtube.js?v=47a"></script>
 <script src="/static/finance.js?v=57a"></script>
-<script src="/static/fin_dossier.js?v=57a"></script>
+<script src="/static/fin_dossier.js?v=59a"></script>
 <script src="/static/fin_portfolio.js"></script>
 <script src="/static/fin_corrdaily.js"></script>
 <script src="/static/fin_perf.js"></script>
 <script src="/static/fin_markets.js"></script>
 <script src="/static/fin_news.js?v=47a"></script>
 <script src="/static/fin_narrative.js?v=48a"></script>
-<script src="/static/fin_duel.js?v=56a"></script>
+<script src="/static/fin_duel.js?v=59a"></script>
 <script src="/static/fin_paper.js?v=55a"></script>
-<script src="/static/fin_build.js?v=57d"></script>
+<script src="/static/fin_evidence.js?v=59a"></script>
+<script src="/static/fin_build.js?v=59a"></script>
 <script src="/static/chat.js?v=51b"></script>
 </body>
 </html>

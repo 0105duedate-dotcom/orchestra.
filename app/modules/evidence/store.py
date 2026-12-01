@@ -191,6 +191,32 @@ def cards_by_ticker(ticker: str, since: Optional[str] = None, limit: int = 50) -
         conn.close()
 
 
+def stance_counts(cards: list[dict]) -> dict:
+    out = {s: 0 for s in STANCES}
+    for c in cards:
+        out[c.get("stance") if c.get("stance") in out else "neutral"] += 1
+    return out
+
+
+def evidence_for(ticker: str, limit: int = 40) -> dict:
+    """(v59 Step 5) 화면 참고 자료용 — 그 종목 카드를 입장으로 나눔. long = bull · short = bear · other = neutral·mixed.
+    카드는 자료일 뿐 결정이 아니다. 읽기가 실패해도 예외를 던지지 않고 빈 묶음 (기업 분석·보고서·대결 화면이 멈추지 않게)."""
+    t = str(ticker or "").strip().upper()
+    out = {"ticker": t, "total": 0, "counts": {s: 0 for s in STANCES}, "long": [], "short": [], "other": []}
+    if not t:
+        return out
+    try:
+        cards = cards_by_ticker(t, limit=limit)
+    except Exception as e:   # noqa: BLE001
+        out["error"] = f"{type(e).__name__}: {str(e)[:200]}"
+        return out
+    for c in cards:
+        out["long" if c["stance"] == "bull" else "short" if c["stance"] == "bear" else "other"].append(c)
+    out["total"] = len(cards)
+    out["counts"] = stance_counts(cards)
+    return out
+
+
 def recent_cards(source_type: Optional[str] = None, limit: int = 50) -> list[dict]:
     sql, params = "SELECT * FROM evidence_cards", []
     if source_type:

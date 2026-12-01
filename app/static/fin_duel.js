@@ -163,7 +163,10 @@
       <p class="tiny" style="margin:4px 0 0">${d ? `${esc(hm(d.made_at))} 에 붙인 대결${d.model ? ` · 쓴 모델 ${esc(d.model)}` : ""}${d.error ? ` · <span class="error">${esc(d.error)}</span>` : ""}` : "아직 붙인 대결이 없습니다 — 아래는 지금 모여 있는 재료입니다. [이 종목 대결 붙이기]를 누르면 10~15분 걸립니다(의견 모으기·검증 → 쟁점 정하기 → 진영 종합·여는 주장 → 논박 → 방어 → 심판)."}
         ${!c.bull || !c.bear ? ` · <b>${!c.bull ? "매수" : "매도"} 리포트가 없어</b> 그 편은 검증된 의견과 기사로 세웁니다.` : ""}</p></div>
       ${d ? duelBox(d) : materialBox(now, "지금 모여 있는 재료")}
+      <details class="panel dl-evidence"><summary><b>근거 카드 — 진영별 참고 자료</b> <span class="tiny">${det.evidence ? `오른다 ${det.evidence.long?.length ?? 0} · 내린다 ${det.evidence.short?.length ?? 0} · 그 밖 ${det.evidence.other?.length ?? 0}` : "펼치면 읽음"} (v59)</span></summary><div id="dl-evbox"></div></details>
       <p class="tiny dl-note">${esc(det.note)}</p>`;
+    const evd = $("dl-evbox")?.closest("details");
+    evd?.addEventListener("toggle", () => { if (evd.open && !evd.dataset.done) { evd.dataset.done = "1"; window.finEvidence?.mountCamps($("dl-evbox"), det.symbol, det.evidence); } });
     $("dl-run")?.addEventListener("click", async () => {
       $("dl-run").disabled = true;
       try { await api(`/duel/${sym}/run`, { method: "POST" }); } catch (e) { $("dl-err").textContent = e.message; }

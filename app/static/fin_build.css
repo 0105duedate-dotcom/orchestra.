@@ -178,3 +178,11 @@
 .bd-reserved { color: var(--accent, #3b82f6); border: 1px solid currentColor; border-radius: 8px; padding: 0 6px; }
 .bd-orderrow { gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
 .bd-orderrow input[type=date] { padding: 2px 4px; }
+
+/* v59 Step 5 근거 카드 참고 자료 (fin_evidence.js — 기업 분석 · 보고서 · 대결 함께) */
+.ev-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.ev-card { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--card); }
+.ev-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: var(--muted); align-items: center; }
+.ev-claim { margin-top: 2px; }
+.ev-st { font-size: 12px; font-weight: 700; }
+.ev-st.bull { color: var(--clay); } .ev-st.bear { color: var(--indigo); } .ev-st.neutral, .ev-st.mixed { color: var(--muted); }

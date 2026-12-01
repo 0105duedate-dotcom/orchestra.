@@ -585,3 +585,9 @@
 
 ## v59 Step 3 (2026-12-01) 글로벌 IB 리서치 & 장표 Inbox
 공개 IB 리서치 피드(ib_public) · 뉴스 속 IB 목표가·의견 인용(news_quote) · inbox\ib_reports 의 PDF·장표(ib_report·chart)를 근거 카드로 — 자세히는 docs/modules/evidence.md Step 3. 소스 목록 config/ib_sources.json.
+
+## v59 Step 5 (2026-12-01) 종목 근거 카드 연동
+③ 기업 분석(종목 '전제와 신호' 칸 아래 + 포트폴리오 구성 2단계의 종목별 접는 칸) · ④ 기업 보고서(‘근거 카드’ 접는 칸) · ⑤ 보고서 대결(‘근거 카드 — 진영별 참고 자료’: 롱 = bull · 숏 = bear · 그 밖 = 중립·엇갈림)에서
+그 종목 근거 카드(출처·날짜·입장·확신도·원문 링크)를 본다. 화면 공용 파일 `static/fin_evidence.js`(window.finEvidence), API 는 `/api/evidence/ticker/{t}` 재사용.
+`duel.detail` 응답에 새 필드 `evidence`({long, short, other, counts}) — 기존 필드는 그대로. 카드는 대결 글(LLM)에 넣지 않는다(참고 자료만, 결정은 화면 버튼).
+자세히는 docs/modules/evidence.md v59 Step 5.

@@ -218,7 +218,10 @@
         <div class="row"><b class="ptitle">이 종목의 전제</b><span class="tiny">약해지면 비중 조절 검토 신호</span>
           <button type="button" class="mini" id="bd-gopf" style="margin-left:auto">전제 더하기 →</button></div>
         ${p.premises.length ? `<div class="bd-prems">${p.premises.map(premRow).join("")}</div>` : `<p class="tiny">아직 없습니다. 이 종목을 사는 이유가 무엇이 깨지면 무너지는지, 한 문장씩 적어 두면 확인합니다.</p>`}
+        <details class="bd-evidence" open><summary><b>투자 근거 자료 — 근거 카드</b> <span class="tiny">출처 · 날짜 · 입장 · 확신도 · 원문 (v59)</span></summary>
+          <div id="bd-evbox"></div></details>
       </div>`;
+    window.finEvidence?.mount($("bd-evbox"), p.ticker);
     $("bd-flowbox").innerHTML = `<div class="panel bd-flowpanel">${flowBar(p)}</div>`;
     if (!sec) sec = SECS[flowSteps(p).st[Math.max(flowSteps(p).cur, 0)]?.key] || "s1";
     setSec(sec);
@@ -771,9 +774,13 @@
     const details = await Promise.all(all.picks.filter(p => p.premises).map(p => api(`/build/picks/${encodeURIComponent(p.ticker)}`).catch(() => null)));
     for (const d of details.filter(Boolean)) byT[d.ticker] = d;
     const sec = (title, rows) => rows.length ? `<h5 class="bd-ph">${title}</h5><div class="bd-prems">${rows.map(premRow).join("")}</div>` : "";
+    // v59 Step 5: 종목마다 '투자 근거' 전제 아래 근거 카드(펼칠 때 읽음)
+    const evBox = (t) => `<details class="bd-evidence" data-evt="${esc(t)}"><summary class="tiny">${esc(t)} 투자 근거 자료 — 근거 카드 펼치기</summary><div></div></details>`;
     $("pm-list").innerHTML = sec("포트폴리오 전체", all.portfolio_premises || [])
-      + all.picks.filter(p => byT[p.ticker]).map(p => sec(`${esc(p.ticker)} · ${esc(p.name)} <span class="tiny">${esc(p.stage)}${p.horizon && p.stage === "매수 결정" ? ` ${p.horizon}개월` : ""}</span>`, byT[p.ticker].premises)).join("")
+      + all.picks.filter(p => byT[p.ticker]).map(p => { const s = sec(`${esc(p.ticker)} · ${esc(p.name)} <span class="tiny">${esc(p.stage)}${p.horizon && p.stage === "매수 결정" ? ` ${p.horizon}개월` : ""}</span>`, byT[p.ticker].premises); return s ? s + evBox(p.ticker) : ""; }).join("")
       || `<p class="tiny">아직 전제가 없습니다. 위에서 대상(종목 또는 포트폴리오 전체)을 고르고 한 문장씩 적으세요.</p>`;
+    for (const dEl of $("pm-list").querySelectorAll("details[data-evt]"))
+      dEl.addEventListener("toggle", () => { if (dEl.open && !dEl.dataset.done) { dEl.dataset.done = "1"; window.finEvidence?.mount(dEl.querySelector("div"), dEl.dataset.evt); } });
   }
 
   function premRow(r) {

@@ -106,3 +106,27 @@ Claude 와 Gemini CLI 가 같은 MCP 서버(`app/mcp_server.py`)로 파이프라
 - 결정·돈 쓰는 설정 변경 도구는 없다. 돈이 드는 경로(inbox 판독의 Vertex·유료 키)는 기존처럼 `read_document` 안에서 스위치·google_spend 를 거친다.
 - Gemini CLI 설정 예시 `docs/gemini_settings.example.json` (비밀값 없음 — 서버가 .env 를 스스로 읽음, `apply_update`·`record_my_decision` 은 `excludeTools`).
 - 테스트 `tests/test_mcp_evidence.py` — 4개 도구를 함수로 직접 부름 · 기존 도구 140개의 이름·인자가 `tests/mcp_tools_snapshot.json`(Step 4 직전) 그대로인지 · 예시 설정에 비밀값이 없는지. **새 MCP 도구를 더할 때는 이 스냅숏 파일에도 한 줄 넣어야 테스트가 통과한다** (도구가 몰래 생기거나 인자가 바뀌는 것을 막는 장치).
+
+## v59 Step 5 — 종목 근거 연동 & 통합 Dry-run (2026-12-01)
+### 화면에 잇기 (카드는 자료일 뿐 — 결정은 여전히 화면 버튼에서만)
+- 공용 화면 파일 `app/static/fin_evidence.js` → `window.finEvidence.mount(el, ticker)`(한 줄 목록) · `mountCamps(el, ticker, ev)`(롱/숏 두 칸). 카드마다 입장(오른다·내린다·중립·엇갈림) · 출처 종류·이름 · 날짜 · 확신도 · 원문 링크(파일이면 파일 이름). 스타일은 fin_build.css 끝 `.ev-*`.
+- ③ 기업 분석: 종목 화면 '이 종목의 전제' 칸 아래 **투자 근거 자료 — 근거 카드** + 포트폴리오 구성 2단계 전제 목록의 종목마다 접는 칸(펼칠 때 읽음).
+- ④ 기업 보고서: '근거 카드 — 이 회사에 대한 주장' 접는 칸 (index.html `dz-evidence`).
+- ⑤ 보고서 대결: '근거 카드 — 진영별 참고 자료' — 롱 진영 = bull, 숏 진영 = bear, 그 밖 = neutral·mixed. **대결 글(LLM 재료)에는 넣지 않았다** (돈·글 흐름 그대로, 옆에 놓고 비교하는 자료).
+- 확신도 = 출처가 숫자·근거를 얼마나 분명히 댔나이지, 주장이 맞을 확률이 아니다.
+
+### API · 함수 (새 필드만 더함 — 기존 모양 그대로)
+- `GET /api/evidence/ticker/{t}` 에 `counts`(입장별 개수) 추가.
+- `store.evidence_for(ticker, limit=40)` → `{ticker, total, counts, long, short, other}` · 읽기가 실패해도 예외 없이 빈 묶음(+error). `store.stance_counts(cards)`.
+- `GET /api/finance/duel/{symbol}` 응답에 `evidence` 추가 (`duel.evidence()` — 근거 표가 망가져도 대결 화면은 그대로).
+
+### 통합 Dry-run — `scripts/evidence_dryrun.py`
+모든 근거 수집기를 **가짜 소스**로 한 번씩: IB 공개 피드 · 인용 레이더 · inbox 판독 (실제 정기 수집과 같은 `ib_collect.run_all`) → 유튜브 요약 → 카드(`evidence_link.save_cards`) → 다시 돌리기(`run_retries`).
+일부러 소스 하나를 고장 내고(`--fail ib.public|ib.quote|ib.inbox|youtube.evidence|branch|none`, 기본 ib.public) 확인하는 것:
+끝까지 돎 · 고장 낸 소스가 health_log 에 error · 나머지 소스는 info 이고 error 없음 · 다른 소스로 카드가 생김 · 종목 묶음이 롱·숏으로 나뉨.
+- 안전망: 돌리는 동안 socket 연결 · Vertex `generate` · Gemini `_post` 를 막아 둔다 — 실수로 인터넷·돈 드는 호출을 하면 바로 실패로 드러남.
+- 혼자 돌리면 임시 폴더에 새 DB(`ORCHESTRA_DB`)를 만들어 쓴다. 실제 `data/orchestra.db` 경로면 거절.
+- 돌리기: `.venv\Scripts\python.exe scripts\evidence_dryrun.py --fail ib.inbox` (끝 줄 '결과: 통과', 종료 코드 0).
+- 테스트: `tests/test_evidence_dryrun.py` (여섯 가지 고장 모두 · retry_queue · 실제 DB 거절 · evidence_for · API·대결 응답 모양 · 화면 파일 연결).
+
+새 환경변수 없음. 남은 한계: 화면은 최근 40장까지만 보임(오래된 카드는 API limit 으로) · 같은 소식이 다른 출처 이름으로 들어오면 카드가 둘 · dry-run 은 유튜브 영상 판독(워터폴) 자체는 다루지 않음(tests/test_youtube_waterfall.py 가 따로 확인).
