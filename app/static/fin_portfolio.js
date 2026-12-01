@@ -4,6 +4,23 @@
 // - 바구니 실험실(v25 → v27 → v33 세부 그룹): 왼쪽 목록에서 끌어 바구니에 넣고 빼고 바꾸기 → 계좌 총액 안에서 주식 수 → 가격 그래프 vs S&P 500 · 3~24개월 상회/하회 · 상관 표.
 (() => {
   const $ = (id) => document.getElementById(id);
+
+  // v61.1 (2026-12-01 병철 '토스 수익률과 괴리'): 장외에는 정규장 종가 기준이라 토스 앱(장전·장후·주간거래 가격)과 다르다 —
+  // 같은 조회 때 토스가 준 현재가(last_toss)로 다시 보면 얼마인지 함께 적어, 차이가 '가격 기준' 때문인지 바로 보이게.
+  function tossGap(s, items) {
+    if (!s?.price_basis || s.price_basis.mode === "live" || !items?.length) return "";
+    let v = 0, vt = 0;
+    for (const it of items) {
+      const vk = Number(it.value_krw) || 0;
+      if (!vk) continue;
+      v += vk;
+      vt += it.last_toss && it.last ? vk * it.last_toss / it.last : vk;
+    }
+    const base = s.basis?.krw?.pl_rate ?? s.pl_rate;
+    if (!v || base == null || Math.abs(vt / v - 1) < 0.0005) return "";
+    const r = ((1 + base / 100) * vt / v - 1) * 100;
+    return ` · 토스 앱 현재가(장외 거래 포함)로 보면 원화 수익률 ≈ ${r > 0 ? "+" : ""}${r.toFixed(2)}% (차이 ${(r - base) > 0 ? "+" : ""}${(r - base).toFixed(2)}%p = 정규장 마감 뒤 가격 움직임)`;
+  }
   const esc = (s) => { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; };
   const api = (p, o) => window.finUI.api(p, o);
   const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -260,7 +277,8 @@
       : ` · 정규장 종목은 현재가, 장외 종목(${esc((PB.closed ?? []).join(", "))})은 ${cds.map(d => d.slice(5)).join("·")} 정규장 종가`;
     $("pf-src").textContent = `${s.source_label ?? ""}${s.accounts?.length ? " " + s.accounts.join(", ") : ""} · ${cur.taken_at?.slice(5, 16) ?? ""} 조회${pbTxt}`
       + (PB?.missing?.length ? ` · 종가를 못 구해 토스 현재가 그대로: ${PB.missing.join(", ")}` : "")
-      + (s.stale_holdings ? ` · ⚠ 토스 계좌를 새로 받지 못해 보유 수량은 ${s.stale_holdings.slice(5, 16)} 기록, 가격만 최신 종가로 다시 계산` : "");
+      + (s.stale_holdings ? ` · ⚠ 토스 계좌를 새로 받지 못해 보유 수량은 ${s.stale_holdings.slice(5, 16)} 기록, 가격만 최신 종가로 다시 계산` : "")
+      + tossGap(s, cur.items);
     const card = (lbl, big, sub, cls = "") => `<div class="pfcard"><div class="tiny">${lbl}</div><div class="pfbig ${cls}">${big}</div><div class="tiny">${sub}</div></div>`;
     for (const b of document.querySelectorAll("#pf-basis button")) b.setAttribute("aria-pressed", b.dataset.b === basis);
     const B = s.basis || { krw: { value: s.value_krw, cost: s.cost_krw, pl: s.pl_krw, pl_rate: s.pl_rate }, usd: {} };

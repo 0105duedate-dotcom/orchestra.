@@ -50,7 +50,31 @@ def _base(env: str, default: str) -> str:
     return (os.environ.get(env) or default).rstrip("/")
 
 
+_ENV_SEEN = {"mtime": None}
+_ENV_FILE = ROOT_DIR / ".env"
+
+
+def _reload_env() -> None:
+    """v61.1 (2026-12-01): .env 를 고치면(키 재발급 등) 서버·MCP 를 다시 켜지 않아도 새 값을 쓰게 — 파일이 바뀌었을 때만 다시 읽는다.
+    전에는 시작할 때 한 번만 읽어서, 토스 키를 새로 받아 .env 에 넣어도 켜져 있던 프로세스는 옛 키로 401 을 계속 받았다."""
+    try:
+        m = _ENV_FILE.stat().st_mtime
+    except OSError:
+        return
+    if _ENV_SEEN["mtime"] == m:
+        return
+    _ENV_SEEN["mtime"] = m
+    try:
+        from dotenv import dotenv_values
+        for k, v in dotenv_values(_ENV_FILE).items():
+            if v is not None:
+                os.environ[k] = v
+    except Exception:   # noqa: BLE001
+        pass
+
+
 def _env(name: str) -> str:
+    _reload_env()
     return (os.environ.get(name) or "").strip()
 
 
@@ -187,7 +211,31 @@ def fetch_prices(symbol: str, years: float = 15) -> list[tuple[str, float]]:
 # ---- 토스증권 Open API (https://developers.tossinvest.com) ----
 # 인증: OAuth2 client credentials → access_token(24시간). 일봉 /api/v1/candles (한 번에 200개, before 로 과거로 넘김)
 
-_toss = {"token": None, "exp": 0.0}
+_toss = {"token": None, "exp": 0.0, "cred": None}
+_toss_lock = __import__("threading").Lock()
+_TOKEN_FILE = ROOT_DIR / "data" / "toss_token.json"   # v61.1 웹 서버·MCP 서버·스레드가 토큰 하나를 같이 씀 (.gitignore 의 data)
+
+
+def _cred_tag() -> str:
+    import hashlib
+    return hashlib.sha256(f"{_env('TOSS_CLIENT_ID')}:{_env('TOSS_CLIENT_SECRET')}".encode()).hexdigest()[:16]
+
+
+def _token_file_read() -> Optional[dict]:
+    try:
+        d = json.loads(_TOKEN_FILE.read_text(encoding="utf-8"))
+        return d if d.get("token") and d.get("exp") else None
+    except Exception:   # noqa: BLE001
+        return None
+
+
+def _token_file_write(token: str, exp: float, cred: str) -> None:
+    try:
+        tmp = _TOKEN_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"token": token, "exp": exp, "cred": cred}), encoding="utf-8")
+        os.replace(tmp, _TOKEN_FILE)
+    except Exception:   # noqa: BLE001
+        pass
 
 
 def _toss_base() -> str:
@@ -206,9 +254,30 @@ def _public_ip() -> str:
     return ""
 
 
-def _toss_token(force: bool = False) -> str:
-    if not force and _toss["token"] and time.time() < _toss["exp"] - 300:
-        return _toss["token"]
+def _toss_token(force: bool = False, bad: Optional[str] = None) -> str:
+    """토큰 하나를 프로세스·스레드가 같이 쓴다 (v61.1, 2026-12-01).
+    전에는 웹 서버·MCP 서버·상관 계산의 스레드 3개가 따로 토큰을 받았다. 새 토큰을 받으면 앞 토큰이 무효가 되는 경우가 있어,
+    서로의 토큰을 무효로 만들며 401 이 번갈아 났다(재시도 한 번뿐이라 그대로 실패 — MRK 등 일봉 누락·하루 늦은 가격).
+    force = 방금 401 — bad(실패한 토큰)와 다른 토큰이 파일에 있으면(다른 곳이 새로 받음) 그걸 쓰고, 없을 때만 새로 받는다.
+    키(.env)가 바뀌면 옛 키로 받은 토큰은 버린다."""
+    cred = _cred_tag()
+    with _toss_lock:
+        if _toss["cred"] != cred:
+            _toss.update(token=None, exp=0.0, cred=cred)
+        now = time.time()
+        if not force and _toss["token"] and now < _toss["exp"] - 300:
+            return _toss["token"]
+        f = _token_file_read()
+        if f and f.get("cred") == cred and now < f["exp"] - 300 and f["token"] != ((bad or _toss["token"]) if force else None):
+            _toss.update(token=f["token"], exp=f["exp"])
+            return f["token"]
+        tok = _toss_token_new()
+        _toss.update(token=tok[0], exp=tok[1])
+        _token_file_write(tok[0], tok[1], cred)
+        return tok[0]
+
+
+def _toss_token_new() -> tuple[str, float]:
     body = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": _env("TOSS_CLIENT_ID"),
                                    "client_secret": _env("TOSS_CLIENT_SECRET")}).encode()
     try:
@@ -224,17 +293,16 @@ def _toss_token(force: bool = False) -> str:
             raise FinanceError(f"토스증권 인증 실패({e.status}) — .env 의 TOSS_CLIENT_ID·TOSS_CLIENT_SECRET 을 확인해 주세요 "
                                "(WTS 설정 > Open API 에서 발급).", e.status) from None
         raise
-    _toss.update(token=d["access_token"], exp=time.time() + int(d.get("expires_in") or 3600))
-    return _toss["token"]
+    return d["access_token"], time.time() + int(d.get("expires_in") or 3600)
 
 
 def _toss_get(path: str, params: dict) -> dict:
     url = f"{_toss_base()}{path}?{urllib.parse.urlencode(params)}"
-    force = False
-    for attempt in range(5):
+    force, bad, n401 = False, None, 0
+    for attempt in range(6):
+        tok = _toss_token(force, bad)
         try:
-            return json.loads(_get(url, headers={"Authorization": f"Bearer {_toss_token(force)}",
-                                                  "Accept": "application/json"}))
+            return json.loads(_get(url, headers={"Authorization": f"Bearer {tok}", "Accept": "application/json"}))
         except FinanceError as e:
             force = False
             if e.status == 429:  # 너무 자주 부름 — 알려 준 만큼 기다렸다가 다시
@@ -244,8 +312,10 @@ def _toss_get(path: str, params: dict) -> dict:
                     wait = 2
                 time.sleep(min(max(wait, 1), 30))
                 continue
-            if e.status == 401 and attempt == 0:  # 토큰 만료 → 새로 받아 한 번 더
-                force = True
+            if e.status == 401 and n401 < 2:  # 토큰 만료·다른 곳이 새로 받음 → 같이 쓰는 토큰을 다시 보고 한 번 더 (두 번까지)
+                n401 += 1
+                force, bad = True, tok
+                time.sleep(0.3 * n401)
                 continue
             raise
     raise FinanceError(f"토스증권 {path}: 호출 한도에 계속 걸립니다. 잠시 뒤 다시 받아 주세요.")
@@ -1377,8 +1447,11 @@ def toss_ready() -> bool:
 def _toss_get_account(path: str, account_seq, params: Optional[dict] = None) -> dict:
     """계좌가 필요한 조회 (X-Tossinvest-Account 머리말)."""
     url = f"{_toss_base()}{path}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
+    bad = None
     for attempt in range(4):
-        hdr = {"Authorization": f"Bearer {_toss_token(attempt == 1)}", "Accept": "application/json"}
+        tok = _toss_token(attempt == 1, bad)
+        bad = tok
+        hdr = {"Authorization": f"Bearer {tok}", "Accept": "application/json"}
         if account_seq is not None:
             hdr["X-Tossinvest-Account"] = str(account_seq)
         try:
