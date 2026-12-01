@@ -230,6 +230,14 @@
         <div id="pf-err" class="error"></div>
         <div id="pf-cards" class="pfcards"></div>
         <div id="pf-heat" class="heatmap" aria-label="보유 종목 히트맵 — 넓이는 평가금액, 색은 수익률"></div>
+        <form class="row pf-addrow" id="pf-add" autocomplete="off">
+          <span class="tiny"><b>다른 계좌 종목 더하기</b></span>
+          <input id="pf-add-sym" placeholder="티커" maxlength="12" style="width:80px" required>
+          <input id="pf-add-qty" type="number" step="any" min="0" placeholder="수량" style="width:80px" required>
+          <input id="pf-add-avg" type="number" step="any" min="0" placeholder="평균 단가" style="width:100px" required>
+          <input id="pf-add-fx" type="number" step="0.01" min="500" max="3000" placeholder="살 때 환율(선택)" style="width:120px">
+          <button type="submit" class="mini">히트맵에 더하기</button><span id="pf-add-msg" class="tiny"></span>
+        </form>
         <p class="tiny" id="pf-legend"></p>
         <div class="tscroll"><table class="ftable" id="pf-table"></table></div>
         <div id="pf-histbox" hidden><div class="tiny" style="margin-top:8px">계좌 수익률 추이 (하루 한 줄 — 매입금액 대비, 사고팔면 원금도 바뀜)</div><div class="chartbox short"><canvas id="pf-hist"></canvas></div></div>
@@ -253,8 +261,8 @@
           <p class="tiny" id="pp-info"></p>
         </details>
         <details class="howto" id="pf-manualbox">
-          <summary class="tiny">보유 종목 직접 적기 (토스증권 계좌 조회가 안 될 때 — 현재가는 최근 종가로 계산)</summary>
-          <p class="tiny">한 줄에 한 종목: <code>티커 수량 평균단가</code> (예: <code>PLTR 30 25.4</code>, 국내는 <code>005930 15 60000</code>). 통화는 국내 6자리면 원, 나머지는 달러로 봅니다. 비우고 저장하면 지워집니다.</p>
+          <summary class="tiny">다른 계좌 보유 종목 (토스 보유와 합쳐 히트맵에 · 토스 조회가 안 될 때는 이것만)</summary>
+          <p class="tiny">한 줄에 한 종목: <code>티커 수량 평균단가 [살 때 환율]</code> (예: <code>JEPQ 20 53.14 1468.2</code>, 국내는 <code>005930 15 60000</code>). 통화는 국내 6자리면 원, 나머지는 달러. 환율을 비우면 처음 적은 날 환율을 남깁니다(원화 수익률의 매입 쪽). 같은 종목이 토스에도 있으면 한 타일로 합칩니다. 비우고 저장하면 지워집니다. 팔았으면 여기서 수량을 고쳐 주세요.</p>
           <textarea id="pf-manual" placeholder="NVDA 10 120&#10;PLTR 30 25.4&#10;005930 15 60000"></textarea>
           <div class="row"><button type="button" class="send" id="pf-manual-save">저장</button><span id="pf-manual-err" class="error"></span></div>
           <p class="tiny" style="margin-top:10px"><b>달러 자산 평균 매수 환율</b> — 원화 기준 수익률에 씁니다. 비워 두면 토스 계좌 수익률에서 거꾸로 계산하고(계좌가 하나일 때), 그것도 없으면 오늘 환율로 봅니다(환율 효과 0).</p>

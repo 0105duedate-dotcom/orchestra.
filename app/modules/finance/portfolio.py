@@ -599,7 +599,11 @@ def refresh_holdings() -> dict:
 
 
 def set_manual(rows: list[dict]) -> list[dict]:
-    """직접 적은 보유 종목 [{symbol, qty, avg, currency?, name?}] — 비우면 지움."""
+    """직접 적은 보유 종목 [{symbol, qty, avg, currency?, name?, buy_fx?}] — 비우면 지움.
+    v61.2: 토스 계좌가 있으면 '다른 계좌 보유'로 토스 보유와 합쳐 히트맵에 그린다(merge_extra). buy_fx(달러 종목을 살 때 환율)를 안 적으면
+    전에 같은 종목·수량·단가로 적어 둔 값을, 그것도 없으면 적는 날 환율을 남긴다(적는 날 ≈ 산 날)."""
+    prev = {(m["symbol"], m["qty"], m["avg"]): m.get("buy_fx") for m in (_setting("portfolio_manual") or [])}
+    fx_now = None
     out = []
     for r in rows:
         sym = clean_symbol(r.get("symbol") or "")
@@ -609,9 +613,131 @@ def set_manual(rows: list[dict]) -> list[dict]:
         cur = (r.get("currency") or ("KRW" if collect.is_kr_symbol(sym) else "USD")).upper()
         if cur not in ("KRW", "USD"):
             raise FinanceError(f"{sym}: 통화는 KRW 또는 USD")
-        out.append({"symbol": sym, "qty": qty, "avg": avg, "currency": cur, "name": (r.get("name") or "").strip() or None})
+        bfx = _f(r.get("buy_fx")) or prev.get((sym, qty, avg))
+        if cur == "USD" and not bfx:
+            if fx_now is None:
+                try:
+                    fx_now = _usdkrw()[0]
+                except Exception:   # noqa: BLE001
+                    fx_now = 0
+            bfx = fx_now or None
+        out.append({"symbol": sym, "qty": qty, "avg": avg, "currency": cur, "name": (r.get("name") or "").strip() or None,
+                    "buy_fx": round(bfx, 2) if bfx else None})
     _set_setting("portfolio_manual", out)
     return out
+
+
+def add_manual(symbol: str, qty: float, avg: float, currency: Optional[str] = None, buy_fx: Optional[float] = None) -> list[dict]:
+    """v61.2 한 종목 더하기 — 이미 있으면 수량을 더하고 평균 단가·살 때 환율을 수량으로 가중 평균."""
+    sym = clean_symbol(symbol)
+    rows = [dict(m) for m in (_setting("portfolio_manual") or [])]
+    q, a = _f(qty), _f(avg)
+    if not q or q <= 0 or not a or a <= 0:
+        raise FinanceError("수량과 평균 단가는 0 보다 큰 숫자여야 합니다")
+    cur = (currency or ("KRW" if collect.is_kr_symbol(sym) else "USD")).upper()
+    bfx = _f(buy_fx)
+    if cur == "USD" and not bfx:
+        bfx = _usdkrw()[0]
+    for m in rows:
+        if m["symbol"] == sym and m.get("currency", cur) == cur:
+            tq = m["qty"] + q
+            if cur == "USD":
+                m["buy_fx"] = round(((m.get("buy_fx") or bfx) * m["qty"] * m["avg"] + bfx * q * a) / (m["qty"] * m["avg"] + q * a), 2)
+            m["avg"] = round((m["qty"] * m["avg"] + q * a) / tq, 6)
+            m["qty"] = tq
+            break
+    else:
+        rows.append({"symbol": sym, "qty": q, "avg": a, "currency": cur, "name": None, "buy_fx": round(bfx, 2) if bfx else None})
+    _set_setting("portfolio_manual", rows)
+    return rows
+
+
+_SUM_KEYS = ("qty", "cost", "value", "pl", "day_pl", "value_krw", "cost_krw", "pl_krw", "day_pl_krw", "cost_krw_buy", "pl_krw_buy",
+             "fx_effect_krw", "value_usd", "cost_usd", "pl_usd", "day_pl_usd")
+
+
+def merge_extra(cur: dict, manual: list[dict]) -> dict:
+    """v61.2 (병철 2026-12-01 '다른 증권 계좌도 히트맵에'): 토스 보유(with_basis 를 거친 것)에 다른 계좌 보유를 합친다.
+    가격: 토스에도 있는 종목은 토스 쪽과 같은 가격(같은 기준 — 정규장 현재가 또는 정규장 종가), 없는 종목은 끝난 최근 정규장 종가.
+    원화 매입 = 달러 매입 × 그 줄의 살 때 환율(buy_fx, 없으면 오늘 환율). 같은 종목은 한 타일로 합치고 extra_qty 로 다른 계좌 몫을 남긴다.
+    계좌 수익률(원화·달러)은 합친 매입·평가로 다시 — 세금·수수료 뺀 수익률은 토스 계좌만 알아서 지운다."""
+    items = [dict(it) for it in cur.get("items") or []]
+    sm = dict(cur.get("summary") or {})
+    fx = _f(sm.get("fx"))
+    if not fx:
+        return cur
+    by = {it["symbol"]: it for it in items}
+    names = _names([m["symbol"] for m in manual])
+    now = collect._kst_now()
+    errors = []
+    for m in manual:
+        sym, q, cost = m["symbol"], m["qty"], m["qty"] * m["avg"]
+        usd = m.get("currency", "USD") == "USD"
+        base = by.get(sym)
+        last, day_rate, src = None, None, None
+        if base and base.get("last"):
+            last, day_rate, src = base["last"], base.get("day_rate"), base.get("price_basis")
+        else:
+            try:
+                s_ = _last_regular_session(sym, "US" if usd else "KR", now)
+            except Exception as e:   # noqa: BLE001
+                s_ = None
+                errors.append(f"{sym}: {e}")
+            if s_ and s_.get("close"):
+                last, day_rate, src = float(s_["close"]), s_.get("move"), "close"
+        if not last:
+            errors.append(f"{sym}: 가격을 받지 못해 매입가로 둠")
+            last, day_rate = m["avg"], 0.0
+        value = q * last
+        day_pl = value - value / (1 + day_rate / 100) if day_rate is not None else 0.0
+        bfx = (_f(m.get("buy_fx")) or fx) if usd else 1.0
+        k = fx if usd else 1.0
+        x = {"qty": q, "cost": cost, "value": value, "pl": value - cost, "day_pl": day_pl,
+             "value_krw": value * k, "cost_krw": cost * k, "pl_krw": (value - cost) * k, "day_pl_krw": day_pl * k,
+             "cost_krw_buy": cost * bfx, "pl_krw_buy": value * k - cost * bfx, "fx_effect_krw": cost * (fx - bfx) if usd else 0.0,
+             "value_usd": value if usd else value / fx, "cost_usd": cost if usd else cost / fx,
+             "pl_usd": (value - cost) if usd else (value - cost) / fx, "day_pl_usd": day_pl if usd else day_pl / fx}
+        if base:
+            for key in _SUM_KEYS:
+                base[key] = (_f(base.get(key)) or 0.0) + x[key]
+            base["extra_qty"] = (base.get("extra_qty") or 0) + q
+            base["accounts_in"] = "토스 + 다른 계좌"
+        else:
+            base = {"symbol": sym, "name": m.get("name") or names.get(sym, sym), "market": "US" if usd else "KR",
+                    "currency": "USD" if usd else "KRW", "last": last, "price_basis": src or "close", **x,
+                    "extra_qty": q, "accounts_in": "다른 계좌"}
+            items.append(base)
+            by[sym] = base
+        b = base
+        b["avg"] = b["cost"] / b["qty"] if b["qty"] else b.get("avg")
+        b["pl_rate"] = round((b["value"] / b["cost"] - 1) * 100, 2) if b["cost"] else None
+        b["pl_rate_krw"] = round((b["value_krw"] / b["cost_krw_buy"] - 1) * 100, 2) if b.get("cost_krw_buy") else None
+        prev = b["value"] - b["day_pl"]
+        b["day_rate"] = round(b["day_pl"] / prev * 100, 2) if prev else None
+        b["pl_rate_after_cost"] = None
+    tv = sum(it.get("value_krw") or 0 for it in items)
+    for it in items:
+        it["weight"] = round(it["value_krw"] / tv * 100, 2) if tv and it.get("value_krw") is not None else None
+    items.sort(key=lambda it: -(it.get("value_krw") or 0))
+    S = lambda key: sum(_f(it.get(key)) or 0.0 for it in items)   # noqa: E731
+    kv, kc, dk = S("value_krw"), S("cost_krw_buy"), S("day_pl_krw")
+    uv, uc, du = S("value_usd"), S("cost_usd"), S("day_pl_usd")
+    price_eff = sum(((_f(it.get("value")) or 0) - (_f(it.get("cost")) or 0)) * (fx if it.get("currency") == "USD" else 1) for it in items)
+    old_b = sm.get("basis") or {}
+    sm.update(value_krw=round(kv), cost_krw=round(S("cost_krw")), pl_krw=round(kv - S("cost_krw")),
+              pl_rate=round((kv / kc - 1) * 100, 2) if kc else None, pl_rate_after_cost=None,
+              day_pl_krw=round(dk), day_rate=round(dk / (kv - dk) * 100, 2) if kv - dk else None, n=len(items),
+              source_label=(sm.get("source_label") or "") + " + 다른 계좌",
+              extra={"n": len(manual), "symbols": [m["symbol"] for m in manual], "errors": errors},
+              basis={"krw": {"value": round(kv), "cost": round(kc), "pl": round(kv - kc), "pl_rate": round((kv / kc - 1) * 100, 2) if kc else None,
+                             "price_effect": round(price_eff), "fx_effect": round(S("fx_effect_krw")), "day_pl": round(dk),
+                             "day_rate": round(dk / (kv - dk) * 100, 2) if kv - dk else None,
+                             "buy_fx": (old_b.get("krw") or {}).get("buy_fx"),
+                             "buy_fx_how": ((old_b.get("krw") or {}).get("buy_fx_how") or "") + " · 다른 계좌는 줄마다 적은 환율"},
+                     "usd": {"value": round(uv, 2), "cost": round(uc, 2), "pl": round(uv - uc, 2), "pl_rate": round((uv / uc - 1) * 100, 2) if uc else None,
+                             "day_pl": round(du, 2), "day_rate": round(du / (uv - du) * 100, 2) if uv - du else None},
+                     "fx": fx})
+    return {**cur, "items": items, "summary": sm}
 
 
 def compute_manual() -> Optional[dict]:
@@ -742,6 +868,11 @@ def portfolio(refresh: str = "auto") -> dict:
     if cur and cur.get("items"):   # v36 원화 기준 · 달러 기준
         cur = {**cur}
         cur["summary"], cur["items"] = with_basis(dict(cur["summary"]), [dict(it) for it in cur["items"]])
+        if manual and cur.get("source") == "toss":   # v61.2 다른 계좌 보유를 토스 보유와 합침
+            try:
+                cur = merge_extra(cur, manual)
+            except Exception as e:   # noqa: BLE001 — 못 합치면 토스만, 이유는 화면에
+                err = (err + " · " if err else "") + f"다른 계좌 보유를 합치지 못함 — {e}"
     return {"toss_ready": toss, "error": err, "checked_at": meta.get("at"), "manual": manual, "buy_fx_manual": (_setting("portfolio_buy_fx") or {}).get("rate"),
             "current": cur, "history": history(),
             "note": "원화 기준 = 매입은 매수 당시 환율(평균), 평가는 지금 환율 → 주가 효과 + 환율 효과. 달러 기준 = 주가만의 수익(국내 종목은 지금 환율로 달러 환산)."}

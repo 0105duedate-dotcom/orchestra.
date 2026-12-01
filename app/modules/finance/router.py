@@ -325,6 +325,7 @@ class ManualRow(BaseModel):
     avg: float = Field(gt=0)
     currency: Optional[Literal["KRW", "USD"]] = None
     name: Optional[str] = Field(None, max_length=60)
+    buy_fx: Optional[float] = Field(None, ge=500, le=3000)
 
 
 class ManualIn(BaseModel):
@@ -361,6 +362,12 @@ def portfolio_perf_price(b: PerfPriceIn):
 @router.put("/portfolio/manual")
 def portfolio_manual(m: ManualIn):
     return _guard(portfolio.set_manual, [r.model_dump() for r in m.rows])
+
+
+@router.post("/portfolio/manual/add")
+def portfolio_manual_add(r: ManualRow):
+    """v61.2 다른 계좌 보유 한 종목 더하기 (같은 종목이면 수량 합치고 평균 단가 가중 평균)."""
+    return _guard(portfolio.add_manual, r.symbol, r.qty, r.avg, r.currency, r.buy_fx)
 
 
 @router.get("/corr")

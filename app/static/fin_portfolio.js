@@ -262,7 +262,7 @@
     const cur = d.current;
     for (const b of document.querySelectorAll("#pf-metric button")) b.setAttribute("aria-pressed", b.dataset.m === metric);
     $("pf-err").innerHTML = d.error ? `${esc(d.error)}${cur?.source === "manual" ? " — 아래는 직접 적은 보유 종목입니다." : ""}` : "";
-    $("pf-manual").value = (d.manual ?? []).map(m => `${m.symbol} ${m.qty} ${m.avg}${m.currency && m.currency !== (/^\d/.test(m.symbol) ? "KRW" : "USD") ? " " + m.currency : ""}`).join("\n");
+    $("pf-manual").value = (d.manual ?? []).map(m => `${m.symbol} ${m.qty} ${m.avg}${m.currency && m.currency !== (/^\d/.test(m.symbol) ? "KRW" : "USD") ? " " + m.currency : ""}${m.buy_fx ? " " + m.buy_fx : ""}`).join("\n");
     if (!d.toss_ready && !(d.manual ?? []).length) $("pf-manualbox").open = true;
     if (!cur || !cur.items?.length) {
       $("pf-src").textContent = d.toss_ready ? "토스증권 계좌" : "토스증권 키 없음";
@@ -278,6 +278,7 @@
     $("pf-src").textContent = `${s.source_label ?? ""}${s.accounts?.length ? " " + s.accounts.join(", ") : ""} · ${cur.taken_at?.slice(5, 16) ?? ""} 조회${pbTxt}`
       + (PB?.missing?.length ? ` · 종가를 못 구해 토스 현재가 그대로: ${PB.missing.join(", ")}` : "")
       + (s.stale_holdings ? ` · ⚠ 토스 계좌를 새로 받지 못해 보유 수량은 ${s.stale_holdings.slice(5, 16)} 기록, 가격만 최신 종가로 다시 계산` : "")
+      + (s.extra ? ` · 다른 계좌 ${s.extra.n}종목 합침(${esc(s.extra.symbols.join(", "))})${s.extra.errors?.length ? " ⚠ " + esc(s.extra.errors.join("; ")) : ""}` : "")
       + tossGap(s, cur.items);
     const card = (lbl, big, sub, cls = "") => `<div class="pfcard"><div class="tiny">${lbl}</div><div class="pfbig ${cls}">${big}</div><div class="tiny">${sub}</div></div>`;
     for (const b of document.querySelectorAll("#pf-basis button")) b.setAttribute("aria-pressed", b.dataset.b === basis);
@@ -388,6 +389,18 @@
     setTimeout(() => $("pf-candlepanel").scrollIntoView({ behavior: "smooth", block: "nearest" }), 50);
   }
 
+  async function addExtra(e) {   // v61.2 다른 계좌 종목 한 줄 더하기 (같은 종목이면 수량 합치고 평균 단가 가중 평균)
+    e.preventDefault();
+    $("pf-add-msg").textContent = "";
+    const body = { symbol: $("pf-add-sym").value.trim().toUpperCase(), qty: +$("pf-add-qty").value, avg: +$("pf-add-avg").value };
+    if ($("pf-add-fx").value) body.buy_fx = +$("pf-add-fx").value;
+    try { await api("/portfolio/manual/add", { method: "POST", body }); }
+    catch (er) { $("pf-add-msg").textContent = er.message; return; }
+    $("pf-add-msg").textContent = `${body.symbol} ${body.qty}주 더함`;
+    for (const id of ["pf-add-sym", "pf-add-qty", "pf-add-avg", "pf-add-fx"]) $(id).value = "";
+    await loadPortfolio("no");
+  }
+
   async function saveManual() {
     $("pf-manual-err").textContent = "";
     const rows = [];
@@ -395,7 +408,9 @@
       const t = line.trim().split(/[\s,]+/).filter(Boolean);
       if (!t.length) continue;
       if (t.length < 3) { $("pf-manual-err").textContent = `'${line.trim()}' — 티커 수량 평균단가 세 칸이 필요합니다`; return; }
-      rows.push({ symbol: t[0].toUpperCase(), qty: +t[1].replace(/,/g, ""), avg: +t[2].replace(/,/g, ""), ...(t[3] ? { currency: t[3].toUpperCase() } : {}) });
+      const extra = t.slice(3), cur = extra.find(x => /^(KRW|USD)$/i.test(x)), fxv = extra.find(x => /^[\d.,]+$/.test(x));
+      rows.push({ symbol: t[0].toUpperCase(), qty: +t[1].replace(/,/g, ""), avg: +t[2].replace(/,/g, ""), ...(cur ? { currency: cur.toUpperCase() } : {}),
+        ...(fxv ? { buy_fx: +fxv.replace(/,/g, "") } : {}) });
     }
     if (rows.some(r => !(r.qty > 0) || !(r.avg > 0))) { $("pf-manual-err").textContent = "수량과 평균 단가는 0 보다 큰 숫자여야 합니다"; return; }
     try { await api("/portfolio/manual", { method: "PUT", body: { rows } }); }
@@ -1502,6 +1517,7 @@
       } catch (err) { $("pf-buyfx-msg").innerHTML = `<span class="error">${esc(err.message)}</span>`; }
     });
     $("pf-manual-save").addEventListener("click", saveManual);
+    $("pf-add").addEventListener("submit", addExtra);
     if (window.ResizeObserver) {
       let w = 0;
       new ResizeObserver(() => { const nw = $("pf-heat").clientWidth; if (Math.abs(nw - w) > 8 && pf?.current?.items) { w = nw; drawHeat(pf.current.items); } }).observe($("pf-heat"));
