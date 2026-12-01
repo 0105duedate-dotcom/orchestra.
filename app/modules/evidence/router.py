@@ -1,4 +1,4 @@
-"""근거 카드 API (v59 Step 1). main.py 에서 include 만 한다. 읽기 전용."""
+"""근거 카드 API (v59 Step 1). main.py 에서 include 만 한다. 카드는 읽기 전용 (v59 Step 3: IB 수집 돌리기 POST 하나)."""
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -23,3 +23,19 @@ def recent(source_type: Optional[str] = None, limit: int = Query(50, ge=1, le=50
 @router.get("/health")
 def health(hours: int = Query(24, ge=1, le=24 * 30)):
     return store.pipeline_health(hours=hours)
+
+
+# ---- v59 Step 3 글로벌 IB 리서치 & 장표 Inbox
+@router.post("/ib/run")
+def ib_run():
+    """공개 피드 · 인용 레이더 · inbox 판독을 뒤에서 한 번 돌린다."""
+    from app.modules.evidence import ib_collect
+    return {"started": ib_collect.run_background()}
+
+
+@router.get("/ib/status")
+def ib_status():
+    from app.modules.evidence import ib_collect
+    s = ib_collect.state
+    return {"running": s["running"], "last_at": s["last_at"], "last": s["last"],
+            "inbox": [p.name for p in ib_collect.inbox_files()], "inbox_dir": "inbox/ib_reports"}

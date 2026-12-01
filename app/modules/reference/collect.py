@@ -571,7 +571,7 @@ def list_inbox() -> list[dict]:
     INBOX.mkdir(exist_ok=True)
     out = []
     for p in sorted(INBOX.iterdir()):
-        if p.name.startswith(("_", ".")):
+        if p.name.startswith(("_", ".")) or p.name == "ib_reports":   # v59: IB 리포트 inbox 는 evidence/ib_collect 가 읽음
             continue
         if p.is_dir():
             jsons = sorted(p.glob("*.json"))

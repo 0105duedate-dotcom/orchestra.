@@ -64,3 +64,32 @@ except Exception as e:
 ## v59 Step 2 — 유튜브가 채우는 카드 · 헬스 로그 소스 이름
 - `source_type='youtube'` 카드는 app/modules/youtube/evidence_link.py 가 만든다 (우선 채널 영상 · 금융 영상의 요약이 끝날 때). 자세히는 docs/modules/youtube.md v59.
 - health_log 소스: `youtube.waterfall`(워터폴 단계마다 성공 info · 막힘 warn · 자막도 못 함 error) · `youtube.freshness`(건너뛴 영상 discard) · `youtube.evidence`(카드 몇 장 · 실패).
+
+## v59 Step 3 — 글로벌 IB 리서치 & 장표 Inbox (2026-12-01)
+코드 `app/modules/evidence/ib_collect.py` · 소스 목록 `config/ib_sources.json` · 테스트 `tests/test_ib_collect.py`.
+세 갈래가 모두 같은 모양의 근거 카드가 된다.
+
+1. **공개 피드** → `source_type='ib_public'`. `public_feeds` 목록(이름 · kind · url 또는 q · enabled).
+   - kind `rss` = RSS·Atom 주소 그대로 · `google_news` = 구글 뉴스 RSS 검색어(q, 예: `site:goldmansachs.com/insights`) · `page` = 웹 페이지 한 장(og:title·설명).
+   - 처음 넣은 것: Goldman Sachs Insights · Morgan Stanley Thoughts on the Market · BlackRock Weekly Commentary · J.P. Morgan Insights (모두 google_news — 회사 RSS 주소가 자주 바뀌어서). 직접 RSS/페이지 줄은 `enabled:false` 로 넣어 둠(주소 확인 뒤 켜기).
+   - 글 하나 = 카드 하나 (제목 + 요약 첫 문장). 티커는 `(NVDA)` · `$NVDA` · `NASDAQ:NVDA` · 회사 이름(`company_tickers`)으로 찾음. 확신도 0.5.
+2. **비공개 IB 인용 레이더** → `source_type='news_quote'`. `quote_radar.queries` 의 검색어(`(Goldman Sachs OR …) ("price target" OR upgrade OR downgrade) when:1d`)를 구글 뉴스로.
+   - 기사 제목에서 규칙으로: 증권사(`ib_names` 별칭) · 종목 · 목표가(“to $250 from $220”) · 의견(upgrade·downgrade·목표가 상향/하향·개시·유지) · 투자의견(overweight 등). 증권사 + (의견 또는 목표가)가 없으면 버림(개수만 health_log).
+   - 규칙이 종목·목표가를 못 찾으면 무료 글 정리 LLM(Jev 일 `evidence.ib_quote`, cheap, Gemini 안 씀)에 한 번 묻는다 — 막히면 규칙 결과 그대로. 끄기: `ORCHESTRA_IB_QUOTE_LLM=0`.
+   - metrics = {ib, action, rating, target, target_from, company, publisher}. 여러 매체가 같은 소식을 전해도 (증권사·종목·의견·목표가·날짜)가 같으면 카드 하나.
+   - 증권사 의견은 '그 증권사가 그렇게 말했다'는 기록일 뿐 — 사라·팔라가 아님.
+3. **로컬 inbox** → `source_type='ib_report'`(리포트 PDF) 또는 `'chart'`(그래프·표 그림). 폴더 `C:\orchestra\inbox\ib_reports\` (없으면 만듦)에 PDF·PNG·JPG 를 넣으면 된다.
+   - Gemini 가 파일을 직접 보고 낸 곳 · 날짜 · 주장(최대 15) · 종목 · 숫자 · 입장 · 확신도 · 원문 발췌를 JSON 으로 돌려준다.
+   - 통로 순서 `IB_INBOX_LANES` (기본 `free,vertex`): ① 무료 키 → ② Vertex(`vertex.generate` — ENABLE_VERTEX 스위치 · google_spend 하루 $6·전체 $270·2027-02-28 자동). `paid`(AI Studio 유료 키, google_spend `yt_paid` 상한 확인 후)는 직접 넣을 때만.
+   - **원본은 지우지 않는다.** 끝난 파일은 `inbox\ib_reports\_done\` 으로 옮김(같은 이름이 있으면 뒤에 시각). 표 `ib_inbox_files`(sha1 = 내용 지문 · 상태 done/failed/skipped · 카드 수 · 통로)로 같은 내용 파일은 다시 읽지 않고 _done 으로만.
+   - 실패한 파일은 그 자리에 남고 retry_queue 차례(1분→2분→…, 5번이면 dead)에만 다시 읽는다. 18MB 넘는 파일은 건너뜀(나눠서 넣기). 레퍼런스 inbox 감시기는 `ib_reports` 폴더를 무시한다.
+
+**격리**: 피드·검색어·파일 하나하나가 따로 try — 하나가 실패해도 나머지는 계속. 실패는 health_log(error) + retry_queue(같은 일이 pending 이면 또 넣지 않음). `run_all()` 은 갈래(다시 돌리기·공개·인용·inbox) 하나가 통째로 무너져도 다음 갈래를 돈다.
+health_log 소스 이름: `ib.public` · `ib.quote` · `ib.inbox` (+ 갈래 통째 실패 `ib.retries` 등).
+
+**언제**: 서버가 켜지고 5분 뒤, 그 뒤 `IB_COLLECT_HOURS`(기본 6)시간마다. 0 이면 끔. 손으로: `POST /api/evidence/ib/run` · 상태 `GET /api/evidence/ib/status`(마지막 결과 · inbox 에 남은 파일).
+
+새 환경변수 (모두 코드 기본값이 있어 .env 에 안 넣어도 됨): `IB_COLLECT_HOURS=6` · `IB_INBOX_LANES=free,vertex` · `ORCHESTRA_IB_QUOTE_LLM=1`.
+코드 상수: `PER_FEED=15` · `MAX_FILE_MB=18` · 인용 검색어마다 `quote_radar.per_query`(40).
+
+남은 한계: 구글 뉴스 검색 결과는 제목만 있어 공개 피드 카드가 얕다(본문은 안 읽음) · 인용 레이더는 영어 제목 규칙 위주라 한국어 기사·특이한 문장은 놓칠 수 있음 · 회사 이름→티커 표(`company_tickers`)는 손으로 늘려야 함 · 화면은 아직 없음(API 만).

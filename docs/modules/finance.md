@@ -582,3 +582,6 @@
   진행 중이면 거절, 끝난 일정은 새로 짬(다시 분석), '뺌'은 거절. order_many(tickers=None → 기다리는 종목 전부). cancel_plan = 한 블록도 손대지 않은 일정만 지움.
   API POST /build/picks/{t}/order · DELETE /build/picks/{t}/plan · POST /build/order. 화면(?v=57d): 목록 배지 '주문 기다림'·'예약 MM/DD',
   목록 위 [모두 4일 분석 주문](시작일 고르기), 일정 탭 [4일 분석 주문]·[주문 취소]·끝난 뒤 [다시 4일 분석 주문]. 예약 작업 'orchestra 기업 분석 블록' 안내문도 주문한 종목만 하도록 고침.
+
+## v59 Step 3 (2026-12-01) 글로벌 IB 리서치 & 장표 Inbox
+공개 IB 리서치 피드(ib_public) · 뉴스 속 IB 목표가·의견 인용(news_quote) · inbox\ib_reports 의 PDF·장표(ib_report·chart)를 근거 카드로 — 자세히는 docs/modules/evidence.md Step 3. 소스 목록 config/ib_sources.json.

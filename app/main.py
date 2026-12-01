@@ -46,7 +46,10 @@ async def lifespan(app: FastAPI):
     ai_probe.start_background()  # v22 무료 모델 미리 시험 (켤 때 + 6시간마다, 모델마다 하루 한 번) → 안 되는 모델은 드러냄
     essay_scheduler.start()  # 영어 에세이 공장 하루 한 번 (v21, .env ORCHESTRA_ESSAY_AUTO=0 이면 꺼짐)
     yt_worker.start()  # 유튜브 요약 일꾼 (v29, .env ORCHESTRA_YT_AUTO=0 이면 꺼짐)
+    from app.modules.evidence import ib_collect
+    ib_collect.start()  # v59 IB 리서치·인용 레이더·inbox → 근거 카드 (.env IB_COLLECT_HOURS=0 이면 꺼짐, 기본 6시간)
     yield
+    ib_collect.stop()
     awake.stop()
     yt_worker.stop()
     essay_scheduler.stop()

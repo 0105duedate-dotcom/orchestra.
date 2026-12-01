@@ -1,0 +1,43 @@
+{
+  "_설명": "v59 Step 3 글로벌 IB 리서치 수집 목록. 줄을 더하거나 enabled 를 false 로 바꾸면 다음 수집부터 반영된다(서버 다시 켤 필요 없음). kind: rss = RSS·Atom 주소 그대로 / google_news = 구글 뉴스 RSS 검색어(q) / page = 웹 페이지 한 장(제목·설명만).",
+  "public_feeds": [
+    {"name": "Goldman Sachs Insights", "kind": "google_news", "q": "site:goldmansachs.com/insights", "enabled": true},
+    {"name": "Morgan Stanley Thoughts on the Market", "kind": "google_news", "q": "\"Thoughts on the Market\" Morgan Stanley", "enabled": true},
+    {"name": "Morgan Stanley Thoughts on the Market (팟캐스트 RSS)", "kind": "rss", "url": "https://rss.art19.com/thoughts-on-the-market", "enabled": false, "_메모": "주소가 맞는지 확인한 뒤 켜기"},
+    {"name": "BlackRock Weekly Commentary", "kind": "google_news", "q": "BlackRock Investment Institute weekly commentary", "enabled": true},
+    {"name": "BlackRock Weekly Commentary (페이지)", "kind": "page", "url": "https://www.blackrock.com/corporate/insights/blackrock-investment-institute/publications/weekly-commentary", "enabled": false},
+    {"name": "J.P. Morgan Insights", "kind": "google_news", "q": "site:jpmorgan.com/insights", "enabled": true}
+  ],
+  "quote_radar": {
+    "enabled": true,
+    "queries": [
+      "(\"Goldman Sachs\" OR \"Morgan Stanley\" OR JPMorgan OR \"Bank of America\" OR Citi) (\"price target\" OR upgrade OR downgrade) when:1d",
+      "(UBS OR Barclays OR Jefferies OR Bernstein OR \"Wells Fargo\" OR \"Deutsche Bank\" OR Evercore) (\"price target\" OR upgrade OR downgrade) when:1d"
+    ],
+    "per_query": 40
+  },
+  "ib_names": {
+    "Goldman Sachs": ["goldman sachs", "goldman"],
+    "Morgan Stanley": ["morgan stanley"],
+    "JPMorgan": ["jpmorgan", "j.p. morgan", "jp morgan"],
+    "Bank of America": ["bank of america", "bofa"],
+    "Citi": ["citigroup", "citi"],
+    "UBS": ["ubs"],
+    "Barclays": ["barclays"],
+    "Jefferies": ["jefferies"],
+    "Bernstein": ["bernstein"],
+    "Wells Fargo": ["wells fargo"],
+    "Deutsche Bank": ["deutsche bank"],
+    "Evercore": ["evercore"],
+    "Mizuho": ["mizuho"],
+    "Nomura": ["nomura"]
+  },
+  "company_tickers": {
+    "nvidia": "NVDA", "엔비디아": "NVDA", "amd": "AMD", "advanced micro devices": "AMD", "marvell": "MRVL",
+    "broadcom": "AVGO", "micron": "MU", "intel": "INTC", "microsoft": "MSFT", "alphabet": "GOOGL", "google": "GOOGL",
+    "meta platforms": "META", "amazon": "AMZN", "tesla": "TSLA", "테슬라": "TSLA", "eli lilly": "LLY", "apple": "AAPL", "애플": "AAPL",
+    "netflix": "NFLX", "oracle": "ORCL", "salesforce": "CRM", "palantir": "PLTR", "exxon": "XOM", "caterpillar": "CAT",
+    "jpmorgan chase": "JPM", "tsmc": "TSM", "taiwan semiconductor": "TSM", "samsung electronics": "005930.KS", "삼성전자": "005930.KS",
+    "sk hynix": "000660.KS", "sk하이닉스": "000660.KS"
+  }
+}

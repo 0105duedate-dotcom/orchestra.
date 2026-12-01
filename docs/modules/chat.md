@@ -182,3 +182,4 @@
 
 ## v59 Step 2 (2026-12-01)
 - Jev 일 youtube.evidence(유튜브 요약 → 근거 카드, cheap · 구독 Claude·Vertex 안 씀) 추가. vertex.generate 에 parts·low_res(유튜브 영상을 Vertex 가 직접 봄 — 우선 채널 워터폴 ①, docs/modules/youtube.md v59).
+- v59 Step 3: Jev 일 evidence.ib_quote(IB 의견 기사 제목 → 종목·목표가, cheap · Gemini 안 씀) 추가 — docs/modules/evidence.md Step 3.
