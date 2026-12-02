@@ -47,6 +47,8 @@ def test_save_needs_logic_and_skips_duplicates(temp_db):
     assert first and first["points"] == 1
     assert R.save("MSFT", rep, "기사 본문", "기사 본문 — 테스트", "https://example.com/a", "claude") is None      # 같은 기관·같은 날
     assert R.save("MSFT", {**rep, "points": []}, "기사 본문", "s", "https://example.com/b", "claude") is None      # 논리 없으면 넣지 않음
+    assert R.save("MSFT", {**rep, "date": "2026-12-03"}, "기사 본문", "s", "https://example.com/c", "claude") is None   # 같은 기관·같은 관점 7일 안 = 같은 레포트
+    assert R.save("MSFT", {**rep, "house": "Yahoo Finance", "date": "2026-11-01"}, "기사 본문", "s", "https://example.com/d", "claude") is None   # 매체는 기관이 아님
     row = R._q("SELECT logic, origin, key_numbers FROM fin_views WHERE id = ?", (first["id"],))[0]
     assert row["origin"] == "기사 본문" and "capex" in row["logic"]
 

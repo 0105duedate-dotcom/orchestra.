@@ -63,6 +63,12 @@ ANALYST_HINT = re.compile(r"analyst|price target|upgrade|downgrade|initiat|reite
 BEAR_Q = ['"{n}" (downgrade OR "cuts price target" OR "lowers price target" OR underperform OR "sell rating")',
           '"{n}" ("short seller" OR "short report" OR "short position" OR "bear case" OR overvalued OR "fair value")']
 
+# 레포트를 낸 곳이 아니라 '옮겨 실은 곳'인 매체·데이터 회사 — 이 이름이 house 로 오면 버림(집계·컨센서스 숫자는 레포트가 아님)
+NOT_HOUSE = re.compile(r"^(yahoo( finance)?|stocktwits|benzinga|the motley fool|motley fool|investing\.com|seeking alpha|marketbeat|nasdaq|reuters|bloomberg|cnbc|barron'?s|"
+                       r"business insider|insider monkey|tipranks|marketscreener|the fly|thefly|streetinsider|wall street journal|wsj|financial times|ft|forbes|fox business|"
+                       r"24/7 wall st\.?|gurufocus|simply wall st|zacks( investment research)?|wall street|analysts?|consensus|컨센서스|애널리스트|증권가)$", re.I)
+SAME_REPORT_DAYS = 7       # 같은 기관·같은 관점이 이 안에 또 나오면 같은 레포트로 봄(여러 매체가 옮겨 실음)
+
 _lock = threading.Lock()
 STATE = {"running": False, "progress": None, "error": None, "symbol": None, "last": None}
 _auto_day: Optional[str] = None
@@ -203,12 +209,14 @@ def save(sym: str, rep: dict, origin: str, source: str, url: Optional[str], crea
     if not pts:
         return None
     house = news._clean(str(rep.get("house") or ""), 80)
-    if not house:
+    if not house or NOT_HOUSE.match(house.strip()):
         return None
     as_of = rep.get("date")
     url = url or next((p["url"] for p in pts if p.get("url")), None)
     dup = _q("SELECT id FROM fin_views WHERE scope = '기업' AND target = ? AND lower(COALESCE(house, '')) = lower(?) AND "
-             "(COALESCE(as_of, '') = COALESCE(?, '') OR (url IS NOT NULL AND url = ?))", (sym, house, as_of, url))
+             "(COALESCE(as_of, '') = COALESCE(?, '') OR (url IS NOT NULL AND url = ?) OR "
+             " (? IS NOT NULL AND as_of IS NOT NULL AND abs(julianday(as_of) - julianday(?)) <= ? AND COALESCE(stance, '') = COALESCE(?, '')))",
+             (sym, house, as_of, url, as_of, as_of, SAME_REPORT_DAYS, _stance(rep.get("stance"))))
     if dup:
         return None
     head = news._clean(str(rep.get("headline_ko") or ""), 300)
