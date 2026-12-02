@@ -12,3 +12,4 @@ deno
 imageio-ffmpeg
 youtube-transcript-api>=1.0
 pytest
+pypdf

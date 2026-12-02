@@ -40,8 +40,25 @@
     return `<li id="dl-${esc(r.ref)}"><div class="dl-rh"><b class="dl-ref">${esc(r.ref)}</b> <b>${esc(r.house || "기관 미상")}</b>${r.analyst ? ` <span class="tiny">${esc(r.analyst)}</span>` : ""}
         <span class="tiny">${esc(r.day || "")}${r.horizon ? ` · ${esc(r.horizon)}` : ""}</span>
         ${r.since_pct != null ? `<span class="tiny" title="리포트가 나온 날(${esc(r.since_from || "")}) 종가부터 최근 종가까지">리포트 뒤 주가 <b class="${r.since_pct > 0 ? "g" : r.since_pct < 0 ? "b" : ""}">${sgn(r.since_pct)}</b></span>` : ""}</div>
-      <div>${esc(r.summary)}</div>${r.key_numbers ? `<div class="tiny">숫자 — ${esc(r.key_numbers)}</div>` : ""}
+      ${(r.logic || []).length ? `<div>${esc((r.summary || "").split("논리: ")[0].trim() || "결론 한 줄 없음")}${r.origin ? ` <span class="badge" title="이 레포트를 찾은 경로">${esc(r.origin)}</span>` : ""}</div>
+        <ol class="dl-logic">${r.logic.map(logicLine).join("")}</ol>` : `<div>${esc(r.summary)}</div>`}${r.key_numbers ? `<div class="tiny">숫자 — ${esc(r.key_numbers)}</div>` : ""}
       <div class="tiny">${esc(r.source || "")}${r.url ? ` · <a href="${esc(r.url)}" target="_blank" rel="noopener">출처 열기</a>` : ""}</div></li>`;
+  }
+  // v63 레포트의 논리 한 줄 — 쉬운 풀이 · 원문 그대로 · 실린 곳 · 원문 대조 여부
+  function logicLine(p) {
+    return `<li><div>${esc(p.ko || "")}</div><blockquote class="dl-quote">“${esc(p.quote || "")}”</blockquote>
+      <div class="tiny">${p.checked ? `<span title="프로그램이 그 주소를 노트북에서 다시 열어 이 문장이 글자 그대로 있는지 확인함">✓ 원문 대조</span>` : `<span class="error" title="유료·자바스크립트 페이지라 노트북에서 열지 못해 글자 대조를 못 함 — 찾은 쪽(Claude)이 그 페이지에서 읽었다고 한 문장">원문 대조 못 함</span>`}
+        ${p.outlet ? ` · ${esc(p.outlet)}` : ""}${p.url ? ` · <a href="${esc(p.url)}" target="_blank" rel="noopener">이 문장이 실린 곳</a>` : ""}</div></li>`;
+  }
+  // v63 레포트 논리 찾기 — 지난번 결과 한 줄
+  function huntLine(h, symbol) {
+    const st = h?.state || {}, r = h?.last?.[symbol];
+    if (st.running) return `레포트 논리 찾는 중 — ${esc(st.progress || "")}`;
+    if (!r) return `아직 찾지 않음 — 매일 ${h?.hour ?? 20}시 뒤 자동(대결 전에)`;
+    if (r.error) return `${esc(hm(r.at))} 찾기 실패 — ${esc(r.error)}`;
+    const o = r.by_origin || {}, dr = Object.entries(r.dropped || {});
+    return `${esc(hm(r.at))} 새로 넣은 레포트 <b>${r.saved}</b>건 (롱 ${r.bull ?? 0} · 숏 ${r.bear ?? 0}) — 기사 본문 ${o["기사 본문"] ?? 0} · 한경 컨센서스 ${o["한경 컨센서스"] ?? 0} · Claude 웹 검색 ${o["Claude 웹 검색"] ?? 0}
+      · 읽은 기사 ${r.read?.["기사"] ?? 0} · PDF ${r.read?.PDF ?? 0}${dr.length ? ` · <span title="${esc(dr.map(([k, n]) => `${k} ${n}`).join(" / "))}">대조에서 버린 줄 ${dr.reduce((a, [, n]) => a + n, 0)}</span>` : ""}${(r.notes || []).length ? ` · <span title="${esc(r.notes.join(" / "))}">못 읽은 곳·메모 ${r.notes.length}</span>` : ""}`;
   }
   const newsItem = (x) => `<li id="dl-${esc(x.ref)}"><b class="dl-ref">${esc(x.ref)}</b> <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>
     <span class="tiny">${esc(x.publisher || "")} · ${esc((x.published || "").slice(5, 10))}${x.key ? " · ★ 주가를 움직였다고 평가된 소식" : ""}</span>${x.why ? `<div class="tiny">${esc(x.why)}</div>` : ""}</li>`;
@@ -140,7 +157,8 @@
 
   function draw() {
     const st = ov?.state || {};
-    $("dl-info").textContent = st.running ? `붙이는 중 — ${st.progress || ""}` : `자동: 매일 ${ov?.auto_hour ?? 21}시 뒤, 새 리포트가 들어온 종목만 ${ov?.auto_max ?? 2}개까지`;
+    if ($("dl-huntall")) $("dl-huntall").disabled = !!ov?.hunt?.state?.running;
+    $("dl-info").textContent = ov?.hunt?.state?.running ? `레포트 논리 찾는 중 — ${ov.hunt.state.symbol || ""} ${ov.hunt.state.progress || ""}` : st.running ? `붙이는 중 — ${st.progress || ""}` : `자동: 매일 ${ov?.auto_hour ?? 21}시 뒤, 새 리포트가 들어온 종목만 ${ov?.auto_max ?? 2}개까지`;
     const stale = (ov?.holdings || []).filter(h => h.stale);
     $("dl-all").disabled = !!st.running || !stale.length;
     $("dl-all").textContent = stale.length ? `새 리포트가 들어온 ${stale.length}종목 붙이기` : "새로 붙일 종목 없음";
@@ -155,10 +173,12 @@
         <span class="dl-score big"><i class="g">롱 — 매수 리포트 ${c.bull ?? 0}${dc.op_bull != null ? ` + 의견 ${dc.op_bull}` : ""}</i> <b>vs</b> <i class="b">숏 — 매도 리포트 ${c.bear ?? 0}${dc.op_bear != null ? ` + 의견 ${dc.op_bear}` : ""}</i>${c.bench ? ` <i>· 중립·혼합 리포트 ${c.bench}</i>` : ""}</span>
         <span style="margin-left:auto" class="row">
           ${(det.history || []).length > 1 ? `<select id="dl-hist" aria-label="지난 대결">${det.history.map(h => `<option value="${h.id}"${d && h.id === d.id ? " selected" : ""}>${esc(hm(h.made_at))}${h.tally ? ` (롱 쪽 ${tl(h.tally, "롱 쪽")} · 숏 쪽 ${tl(h.tally, "숏 쪽")})` : " (못 씀)"}</option>`).join("")}</select>` : ""}
+          <button type="button" class="mini" id="dl-hunt"${ov?.hunt?.state?.running ? " disabled" : ""} title="기사 본문 · 한경 컨센서스 PDF · 구독 Claude 웹 검색에서 이 종목 레포트의 논리를 출처와 함께 찾아 넣음 (5~15분)">레포트 논리 찾기</button>
           <button type="button" class="mini" id="dl-run"${stNow.running ? " disabled" : ""}>${d ? "지금 재료로 다시 붙이기" : "이 종목 대결 붙이기"}</button></span></div>
       <details class="dl-mine"${(det.my_issues || []).length ? "" : " open"}><summary><b>내가 보는 쟁점</b> <span class="tiny">${(det.my_issues || []).length ? det.my_issues.map(esc).join(" · ") : "아직 없음 — 적어 두면 대결의 맨 앞 쟁점이 됩니다"}</span></summary>
         <textarea id="dl-issues" rows="4" placeholder="한 줄에 하나씩 (5개까지). 예: 매출 성장이 지속될 수 있는가">${esc((det.my_issues || []).join("\n"))}</textarea>
         <div class="row"><button type="button" class="mini" id="dl-save">쟁점 저장</button><span class="tiny" id="dl-saved">저장한 쟁점은 글자 그대로 맨 앞 쟁점이 되고, 나머지 한두 개는 진행자(LLM)가 리포트에서 더합니다. 저장한 뒤 [다시 붙이기]를 눌러야 반영됩니다.</span></div></details>
+      <p class="tiny" style="margin:4px 0 0" id="dl-huntline">${huntLine(ov?.hunt, det.symbol)}</p>
       <p class="tiny" style="margin:4px 0 0">글 쓰는 통로 — 롱 편 ${esc((det.prefer?.bull || []).join(" → "))} · 숏 편 ${esc((det.prefer?.bear || []).join(" → "))} · 진행자·심판·의견 분류 ${esc((det.prefer?.judge || []).join(" → "))} (claude = 구독 Claude, 안 되면 뒤의 무료 통로)</p>
       <p class="tiny" style="margin:4px 0 0">${d ? `${esc(hm(d.made_at))} 에 붙인 대결${d.model ? ` · 쓴 모델 ${esc(d.model)}` : ""}${d.error ? ` · <span class="error">${esc(d.error)}</span>` : ""}` : "아직 붙인 대결이 없습니다 — 아래는 지금 모여 있는 재료입니다. [이 종목 대결 붙이기]를 누르면 10~15분 걸립니다(의견 모으기·검증 → 쟁점 정하기 → 진영 종합·여는 주장 → 논박 → 방어 → 심판)."}
         ${!c.bull || !c.bear ? ` · <b>${!c.bull ? "매수" : "매도"} 리포트가 없어</b> 그 편은 검증된 의견과 기사로 세웁니다.` : ""}</p></div>
@@ -171,6 +191,11 @@
       $("dl-run").disabled = true;
       try { await api(`/duel/${sym}/run`, { method: "POST" }); } catch (e) { $("dl-err").textContent = e.message; }
       duelId = null; setTimeout(load, 800);
+    });
+    $("dl-hunt")?.addEventListener("click", async () => {
+      $("dl-hunt").disabled = true;
+      try { await api(`/duel/${sym}/hunt`, { method: "POST" }); } catch (e) { $("dl-err").textContent = e.message; }
+      setTimeout(load, 800);
     });
     $("dl-hist")?.addEventListener("change", (e) => { duelId = Number(e.target.value); load(); });
     $("dl-save")?.addEventListener("click", async () => {
@@ -190,7 +215,7 @@
     } catch (e) { $("dl-err").textContent = e.message; }
     draw();
     clearTimeout(poll);
-    if (ov?.state?.running) poll = setTimeout(load, 5000);
+    if (ov?.state?.running || ov?.hunt?.state?.running) poll = setTimeout(load, 5000);
   }
 
   function init() {
@@ -198,8 +223,10 @@
     $("fv-duel").innerHTML = `
       <div class="panel">
         <div class="row"><b class="ptitle">리포트 대결 — 롱 진영 vs 숏 진영</b><span class="tiny" id="dl-info"></span>
-          <span style="margin-left:auto"><button type="button" class="mini" id="dl-all">새 리포트가 들어온 종목 붙이기</button></span></div>
-        <p class="tiny" style="margin:4px 0 0"><b>매수 리포트</b> = 증권사·기관이 그 종목을 좋게 보는 보고서(관점 '긍정'), <b>매도 리포트</b> = 나쁘게 보는 보고서(관점 '부정' — 매도·비중축소 의견, 적정 가치가 주가보다 낮다는 보고서). 둘 다 ⑧ 기업 심층 분석과 채팅에서 Claude 가 요약해 넣어 둔 '애널리스트·기관 견해'입니다.
+          <span style="margin-left:auto"><button type="button" class="mini" id="dl-huntall" title="보유 종목 모두 — 종목마다 5~15분, 뒤에서 차례로">모든 보유 종목 레포트 논리 찾기</button>
+            <button type="button" class="mini" id="dl-all">새 리포트가 들어온 종목 붙이기</button></span></div>
+        <p class="tiny" style="margin:4px 0 0"><b>매수 리포트</b> = 증권사·기관이 그 종목을 좋게 보는 보고서(관점 '긍정'), <b>매도 리포트</b> = 나쁘게 보는 보고서(관점 '부정' — 매도·비중축소 의견, 적정 가치가 주가보다 낮다는 보고서). 둘 다 '애널리스트·기관 견해'입니다 — 채팅에서 Claude 가 넣은 것과, <b>레포트 논리 찾기</b>(매일 20시·버튼)가 ① 애널리스트 기사 본문 ② 한경 컨센서스의 한국 증권사 PDF ③ 구독 Claude 웹 검색(숏 쪽은 하향·매도 의견·공매도 보고서·적정가치를 따로 찾음)에서 찾은 것.
+          찾은 레포트는 <b>논리 줄</b>마다 원문 문장 그대로 · 쉬운 풀이 · 실린 곳 주소를 달고, 프로그램이 원문을 다시 열어 글자로 대조합니다(어긋나면 버림, 유료 페이지라 못 열면 '원문 대조 못 함'). 논리가 하나도 없는 '상향·하향' 소식은 넣지 않습니다.
           <b>검증된 의견</b> = 여러 매체(기사 본문 · 아침 말말말 · 금융 유튜브 자막)에서 사람이 이 회사에 대해 <b>직접 한 말</b>. 프로그램이 ① 원문에 글자 그대로 있나 ② 말한 사람 이름이 글에 있나 ③ 소속·직함이 글에 있나 ④ 이 회사 얘기인가 ⑤ 롱·숏 근거 구절이 말 안에 있나 ⑥ 번역의 숫자·이름이 원문과 맞나 ⑦ 60일 안인가를 확인해, 모두 통과한 말만 씁니다('검증'은 그렇게 말했다는 확인이지 말이 맞다는 뜻은 아님).
           <b>롱 편</b> = 매수 리포트 + 롱뷰 의견, <b>숏 편</b> = 매도 리포트 + 숏뷰 의견 — 편마다 먼저 둘을 <b>종합</b>해 진영의 논지를 세운 뒤 맞붙습니다.
           <b>대결</b>은 <b>쟁점</b>(두 편이 같은 물음에 다른 답을 내는 지점) 중심입니다 — ① 진행자가 쟁점을 정하고(내가 적은 쟁점이 맨 앞) 쟁점마다 최근 기사를 찾아 옴 ② 두 편이 쟁점마다 답과 <b>핵심 근거 하나</b>를 걸고 ③ 서로 상대의 그 핵심 근거를 직접 <b>논박</b>하고 ④ 논박당한 편이 <b>방어</b>한 뒤 ⑤ 심판이 쟁점마다 두 핵심 근거가 <b>버팀 · 흔들림 · 무너짐</b> 가운데 어디인지와 <b>기울기</b>, 다음에 확인할 것을 가립니다. 글은 구독 Claude 가 먼저 쓰고 안 되면 무료 LLM 이 씁니다. 사거나 팔라는 말은 쓰지 않습니다 — 판단은 병철이 합니다.</p>
@@ -208,6 +235,11 @@
       </div>
       <div id="dl-box"></div>`;
     $("dl-chips").addEventListener("click", (e) => { const b = e.target.closest("button[data-sym]"); if (b) { sym = b.dataset.sym; duelId = null; load(); } });
+    $("dl-huntall").addEventListener("click", async () => {
+      $("dl-huntall").disabled = true;
+      try { await api("/duel/hunt", { method: "POST" }); } catch (e) { $("dl-err").textContent = e.message; }
+      setTimeout(load, 800);
+    });
     $("dl-all").addEventListener("click", async () => {
       $("dl-all").disabled = true;
       try { await api("/duel/run", { method: "POST" }); } catch (e) { $("dl-err").textContent = e.message; }

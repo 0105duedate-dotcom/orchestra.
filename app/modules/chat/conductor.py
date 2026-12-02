@@ -74,6 +74,8 @@ TASKS: dict[str, dict] = {
                       "desc": "Write one page of a Korean morning newspaper (long, well-structured Korean articles in JSON) from prepared notes. Long, fluent Korean output matters most."},
     "finance.duel": {"vertex": True, "ko": "리포트 대결 (매수·매도·심판)", "weight": "quality", "claude": True,
                      "desc": "Debate a stock: build the strongest case for one side on given issues, attack the opponent's core evidence, defend, or judge. Must be precise, cite sources, and be written entirely in Korean. Quality matters most; runs a few times a day."},
+    "finance.reports": {"ko": "레포트 논리 뽑기 (기사·증권사 PDF)", "weight": "quality", "claude": False,
+                        "desc": "Read one article or one broker research PDF and extract each analyst report's reasoning as exact verbatim quotes from the text (copied character for character) plus a plain Korean one-line gloss, in JSON. A program checks every quote against the text, so exact copying matters most; never invent firms, numbers or quotes."},
     "finance.build": {"vertex": True, "ko": "기업 분석 1단계 초안 (해자·패러다임·호재악재·배당·업황)", "weight": "quality", "claude": True,
                       "desc": "From given research material only (no web), write a Korean JSON draft of five stock-selection angles: moat, paradigm scenarios with probabilities, long-term catalysts and risks, dividend and balance sheet, industry cycle. Never invent facts or quotes; cite given ids. Quality matters most; runs on demand."},
     "youtube.lens": {"vertex": True, "ko": "유튜브 분야 렌즈 (가장 중요)", "weight": "quality", "claude": True,

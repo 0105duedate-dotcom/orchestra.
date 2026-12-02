@@ -75,8 +75,9 @@ def claude_usable() -> tuple[bool, str]:
     return True, ""
 
 
-def claude_once(prompt: str, rule: str = "", timeout_s: float = CLAUDE_TIMEOUT_S) -> tuple[Any, dict]:
-    """Claude(구독)에 글 하나를 묻고 JSON 을 받는다. 도구·MCP·프로젝트 설정 없이 한 번. 실패하면 TextError."""
+def claude_once(prompt: str, rule: str = "", timeout_s: float = CLAUDE_TIMEOUT_S, web: bool = False, max_turns: int = 40) -> tuple[Any, dict]:
+    """Claude(구독)에 글 하나를 묻고 JSON 을 받는다. 도구·MCP·프로젝트 설정 없이 한 번. 실패하면 TextError.
+    v63 web=True: 웹 검색·웹 페이지 읽기(WebSearch·WebFetch) 두 도구만 쓰게 하고 max_turns 까지 여러 번 찾아보게 함 — 레포트 논리 찾기(finance/report_hunt.py)."""
     import asyncio
     import sys as _sys
     ok, why = claude_usable()
@@ -91,11 +92,14 @@ def claude_once(prompt: str, rule: str = "", timeout_s: float = CLAUDE_TIMEOUT_S
         model = (P.config().get(CLAUDE_MODEL_KEY) or "").strip() or None
     except Exception:   # noqa: BLE001
         model = None
-    kw = {"system_prompt": (rule or "") + "당신은 글만 쓰는 정리 담당입니다. 도구를 쓰지 말고, 요청한 JSON 하나만 답하세요(앞뒤 설명·코드 울타리 없이).",
-          "setting_sources": [], "mcp_servers": {}, "strict_mcp_config": True, "permission_mode": "default", "allowed_tools": [], "max_turns": 1,
+    tools = ["WebSearch", "WebFetch"] if web else []
+    tail = ("웹 검색(WebSearch)과 웹 페이지 읽기(WebFetch)만 쓸 수 있습니다. 다 찾은 뒤 마지막 답은 요청한 JSON 하나만(앞뒤 설명·코드 울타리 없이)." if web
+            else "당신은 글만 쓰는 정리 담당입니다. 도구를 쓰지 말고, 요청한 JSON 하나만 답하세요(앞뒤 설명·코드 울타리 없이).")
+    kw = {"system_prompt": (rule or "") + tail,
+          "setting_sources": [], "mcp_servers": {}, "strict_mcp_config": True, "permission_mode": "default", "allowed_tools": list(tools), "max_turns": max_turns if web else 1,
           "model": model, "env": E._env(), "cwd": str(E.ROOT)}
     if "tools" in fields:
-        kw["tools"] = []
+        kw["tools"] = list(tools)
     cli, _ = E.find_cli()
     kw["cli_path"] = str(cli)
     opts = ClaudeAgentOptions(**{k: v for k, v in kw.items() if k in fields})
@@ -124,7 +128,8 @@ def claude_once(prompt: str, rule: str = "", timeout_s: float = CLAUDE_TIMEOUT_S
     if r is not None and getattr(r, "is_error", False):
         raise TextError(f"claude: {str(getattr(r, 'result', '') or getattr(r, 'subtype', '') or '오류')[:200]}")
     try:
-        body = FL._json_from(out["text"] or str(getattr(r, "result", "") or ""))
+        final = str(getattr(r, "result", "") or "") if web else ""   # 웹 검색은 중간 말('찾아보겠습니다')이 섞이므로 마지막 답만
+        body = FL._json_from(final or out["text"] or str(getattr(r, "result", "") or ""))
     except ValueError:
         raise TextError("claude: JSON 이 아닌 답") from None
     if not isinstance(body, dict) or not body:

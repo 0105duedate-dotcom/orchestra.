@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.core import memory
-from app.modules.finance import build, briefing, analysis, collect, corr_daily, dossier, duel, gurus, macro_brief, markets, narrative, news, optimizer, paper, perf, portfolio, scheduler, store
+from app.modules.finance import build, briefing, analysis, collect, corr_daily, dossier, duel, gurus, macro_brief, markets, narrative, news, optimizer, paper, perf, portfolio, report_hunt, scheduler, store
 
 router = APIRouter(prefix="/api/finance", tags=["금융"])
 
@@ -634,6 +634,26 @@ def duel_run_stale():
     """마지막 대결 뒤 새 리포트가 들어온 종목을 모두 붙인다 (뒤에서 차례로)."""
     _guard(duel.run_background, duel.stale())
     return {"state": duel.STATE}
+
+
+# ---- v63 레포트 논리 찾기 (report_hunt.py) — 기사 본문 · 한경 컨센서스 PDF · 구독 Claude 웹 검색에서 레포트의 논리 문장을 출처와 함께 찾아 fin_views 에
+@router.get("/duel/hunt")
+def duel_hunt_status():
+    """찾는 중인지 · 종목마다 지난번에 무엇을 찾았나(경로별 수·버린 까닭·못 읽은 곳)."""
+    return report_hunt.status()
+
+
+@router.post("/duel/hunt", status_code=202)
+def duel_hunt_all():
+    """보유 종목(ETF 제외) 모두 — 뒤에서 차례로 (종목마다 5~15분)."""
+    _guard(report_hunt.run_background, None)
+    return report_hunt.status()
+
+
+@router.post("/duel/{symbol}/hunt", status_code=202)
+def duel_hunt_one(symbol: str):
+    _guard(report_hunt.run_background, [symbol.upper()])
+    return report_hunt.status()
 
 
 @router.get("/duel/{symbol}")

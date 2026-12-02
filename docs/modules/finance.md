@@ -608,3 +608,17 @@
 - 원인 ②: 웹 서버·MCP 서버·상관 계산 스레드(3개)가 토큰을 따로 받아 서로의 토큰을 무효로 만들 수 있었고 401 재시도가 한 번뿐이라 일봉·계좌 조회가 가끔 실패(MRK 등) → 가격이 하루 늦게 남음.
   → 토큰을 data/toss_token.json 하나로 같이 씀(키 해시 cred 로 구분, 스레드 잠금), 401 이면 파일에 다른 곳이 받은 새 토큰이 있으면 그걸로, 없을 때만 새로 — 두 번까지. tests/test_toss_token.py.
 - 괴리 ③(설계): 장외에는 v51 대로 정규장 종가 기준, 토스 앱은 장전·장후·주간거래 현재가 — 11-27 은 2.2%p 차이. 히트맵 위 줄에 '토스 앱 현재가로 보면 ≈ x% (차이 = 정규장 마감 뒤 가격 움직임)'을 함께 적음(last_toss).
+
+## v63 (2026-12-02) 레포트 논리 찾기 report_hunt.py — 리포트 대결의 레포트가 적고 숏 편이 비던 문제
+- 병철 요청: '논리 없이 상향 하향만 쓰는 건 아니고, 레포트들의 논리를 어느 경로든 찾아서 출처를 밝혀서 삽입' + 한국 증권사 레포트 · 숏 쪽 전용 통로.
+- 원인: 대결은 fin_views(손으로 넣은 견해)만 읽었음 — 3개월 동안 기업 57건, 부정 7건. 근거 카드(목표가 상향·하향 186건)는 제목뿐이고 Google 뉴스 주소라 본문을 못 읽어 대결에 안 넣음(지금도 안 넣음 — 논리가 없으므로).
+- 세 경로 → fin_views 에 넣음 (칸 두 개 추가: logic = 논리 줄 JSON [{quote, ko, url, outlet, checked}], origin = 경로. 기존 줄은 비어 있음):
+  ① 기사 본문 — opinions._article_links(야후·나스닥 종목 피드·호재악재의 원문 주소) 중 제목에 애널리스트·목표가·공매도 말이 있는 글 8개 → Jev(task finance.reports)가 레포트·논리 문장 뽑기.
+  ② 한경 컨센서스 — /analysis/list?sdate&edate&search_text=한글이름 (KR_NAMES + 보유 이름 + config finance.json "report_kr_names") → 제목에 이름이 든 것(메타버스 제외) → /analysis/downpdf PDF(Referer 필요할 수 있음) → pypdf 로 10쪽 글자 → 같은 뽑기. 네이버 리서치는 stock.naver.com(자바스크립트 앱)으로 옮겨 못 씀.
+  ③ 구독 Claude 웹 검색 — textllm.claude_once(web=True): WebSearch·WebFetch 만, 45턴, 15분. 실마리 = 근거 카드의 목표가·의견 변경 제목 + Google 뉴스 숏 쪽 검색(하향·공매도 보고서·적정가치) 제목. 숏 쪽을 따로 찾으라고 지시, 못 찾으면 tried 에 검색어.
+- 대조(check_points): quote 가 본문에 글자 그대로(opinions._verbatim, 조각 12자 이상) · ko 가 한국어이고 숫자·이름이 quote 와 맞음(fidelity + _strict_nums) · 기관 이름이 글에 있음.
+  ③은 Claude 가 준 주소를 노트북에서 다시 열어 대조 — 열리면 문장이 있어야 남고, 못 열면(유료·JS) checked=false '원문 대조 못 함'으로 남김. 논리 줄 0개면 레포트를 넣지 않음.
+- 중복: 같은 종목·같은 기관·같은 날(또는 같은 주소). created_by = claude 또는 ai:<모델>. 결정은 만들지 않음.
+- 언제: 저녁 20시 뒤 하루 한 번(scheduler) — 대결(21시)은 찾는 동안 기다림 · 화면 ⑤ 보고서 대결 [레포트 논리 찾기](종목) · [모든 보유 종목 레포트 논리 찾기]. API GET/POST /api/finance/duel/hunt · POST /duel/{sym}/hunt. 지난 결과 fin_settings report_hunt_last.
+- 대결 글: _rep_line 이 논리 줄(풀이 + 원문 + 매체 + 대조 여부)을 레포트마다 붙임. 화면 report() 가 논리 줄·'이 문장이 실린 곳'·✓ 원문 대조를 보여 줌.
+- requirements.txt 에 pypdf. 테스트 tests/test_report_hunt.py.

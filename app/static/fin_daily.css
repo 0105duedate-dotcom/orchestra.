@@ -341,3 +341,8 @@
 .dl-ko { font-size: 13px; line-height: 1.65; margin-bottom: 2px; }
 .dl-checks { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 10.5px; color: var(--pine); margin-top: 3px; }
 .dl-pillars { margin: 4px 0; padding-left: 20px; } .dl-pillars li { font-size: 13px; line-height: 1.65; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+/* v63 레포트 논리 줄 */
+.dl-logic { margin: 4px 0 2px; padding-left: 20px; }
+.dl-logic > li { margin: 4px 0; }
+.dl-logic .dl-quote { margin: 3px 0; padding: 3px 10px; border-left: 3px solid var(--line); font-family: var(--serif); font-size: 13px; line-height: 1.55; font-style: italic; }
+.dl-col.g .dl-logic .dl-quote { border-left-color: var(--clay); } .dl-col.b .dl-logic .dl-quote { border-left-color: var(--indigo); }

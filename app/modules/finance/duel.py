@@ -140,7 +140,9 @@ def _reports(sym: str) -> dict:
         return out
     since = (_kst() - timedelta(days=REPORT_DAYS)).strftime("%Y-%m-%d")
     last = _last_close(sym)
-    for r in _q("SELECT id, house, analyst, stance, horizon, summary, key_numbers, source, url, as_of, created_at FROM fin_views WHERE scope = '기업' AND target = ? "
+    from app.modules.finance import report_hunt   # v63: 논리 줄(logic)·찾은 경로(origin) 칸
+    report_hunt.ensure()
+    for r in _q("SELECT id, house, analyst, stance, horizon, summary, key_numbers, source, url, as_of, created_at, logic, origin FROM fin_views WHERE scope = '기업' AND target = ? "
                 "AND COALESCE(as_of, substr(created_at, 1, 10)) >= ? ORDER BY COALESCE(as_of, substr(created_at, 1, 10)) DESC, id DESC", (sym, since)):
         side = "bull" if r["stance"] == "긍정" else "bear" if r["stance"] == "부정" else "bench"
         if len(out[side]) >= REPORT_MAX:
@@ -152,6 +154,7 @@ def _reports(sym: str) -> dict:
         r["since_from"] = base[0] if base else None
         r["summary"] = _clean(r["summary"] or "", 900)
         r["key_numbers"] = _clean(r["key_numbers"] or "", 300)
+        r["logic"] = [p for p in (_j(r.get("logic"), []) or []) if isinstance(p, dict)][:5]
         out[side].append(r)
     return out
 
@@ -296,7 +299,10 @@ def material(sym: str, name: Optional[str] = None, ops: Optional[dict] = None) -
 
 def _rep_line(r: dict) -> str:
     return (f"[{r['ref']}] {r.get('house') or '기관 미상'}" + (f" · {r['analyst']}" if r.get("analyst") else "") + f" · {r['day']} · 관점 {r['stance']}" + (f" · 기간 {r['horizon']}" if r.get("horizon") else "")
-            + (f" · 리포트 뒤 주가 {_pc(r['since_pct'])}" if r.get("since_pct") is not None else "") + f"\n    {r['summary']}" + (f"\n    숫자: {r['key_numbers']}" if r.get("key_numbers") else ""))
+            + (f" · 리포트 뒤 주가 {_pc(r['since_pct'])}" if r.get("since_pct") is not None else "") + (f" · 찾은 경로 {r['origin']}" if r.get("origin") else "")
+            + f"\n    {(r['summary'].split('논리: ')[0].strip() or '(결론 한 줄 없음)') if r.get('logic') else r['summary']}" + (f"\n    숫자: {r['key_numbers']}" if r.get("key_numbers") else "")
+            + "".join(f"\n    논리 {i}: {p.get('ko') or ''}\n      원문: \"{(p.get('quote') or '')[:320]}\" — {p.get('outlet') or ''}" + ("" if p.get("checked") else " (원문 대조 못 함)")
+                      for i, p in enumerate(r.get("logic") or [], 1)))
 
 
 def _news_line(x: dict) -> str:
@@ -762,7 +768,8 @@ def due() -> list[str]:
     global _auto_day
     now = _kst()
     day = now.strftime("%Y-%m-%d")
-    if now.hour < AUTO_HOUR or _auto_day == day or STATE["running"] or news.STATE["running"] or narrative.STATE["running"]:
+    from app.modules.finance import report_hunt   # v63: 레포트 논리를 찾는 동안은 기다렸다가 새 레포트까지 넣고 붙임
+    if now.hour < AUTO_HOUR or _auto_day == day or STATE["running"] or news.STATE["running"] or narrative.STATE["running"] or report_hunt.STATE["running"]:
         return []
     _auto_day = day
     return stale()[:AUTO_MAX]
@@ -783,7 +790,8 @@ def overview() -> dict:
                     "op_bull": lc.get("op_bull"), "op_bear": lc.get("op_bear"),
                     "last": {"id": last[0]["id"], "made_at": last[0]["made_at"], "tally": j.get("tally"), "error": last[0]["error"]} if last else None,
                     "stale": h["symbol"] in st})
-    return {"holdings": out, "state": dict(STATE), "note": NOTE, "auto_hour": AUTO_HOUR, "auto_max": AUTO_MAX, "report_days": REPORT_DAYS,
+    from app.modules.finance import report_hunt
+    return {"holdings": out, "state": dict(STATE), "hunt": report_hunt.status(), "note": NOTE, "auto_hour": AUTO_HOUR, "auto_max": AUTO_MAX, "report_days": REPORT_DAYS,
             "sides": {k: {"label": v["label"], "prefer": _prefer(k)[0]} for k, v in SIDES.items()}, "judge_prefer": _prefer("judge")[0]}
 
 

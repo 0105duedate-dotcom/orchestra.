@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Optional
 
 from app.core import cloud_gate
-from app.modules.finance import briefing, collect, corr_daily, duel, markets, narrative, news, optimizer, paper, portfolio, store
+from app.modules.finance import briefing, collect, corr_daily, duel, markets, narrative, news, optimizer, paper, portfolio, report_hunt, store
 
 state = {"enabled": False, "running": None, "last_result": None, "last_error": None}
 _lock = threading.Lock()
@@ -168,6 +168,11 @@ def _loop() -> None:
                 paper.run_background()
         except Exception as e:
             state["last_error"] = f"아침 신문: {type(e).__name__}: {e}"
+        try:   # v63: 레포트 논리 찾기 — 저녁 8시 뒤 하루 한 번 (9시 대결 전에 새 레포트가 들어가게)
+            if report_hunt.due():
+                report_hunt.run_background()
+        except Exception as e:
+            state["last_error"] = f"레포트 논리 찾기: {type(e).__name__}: {e}"
         try:   # v47: 리포트 대결 — 저녁 9시 뒤 하루 한 번, 새 리포트가 들어온 보유 종목만 (2개까지)
             todo = duel.due()
             if todo:
