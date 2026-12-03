@@ -365,3 +365,9 @@
 .dl-peek b { font-family: var(--sans); font-size: 10.5px; margin-right: 6px; }
 .dl-peek-g b { color: var(--clay); } .dl-peek-b b { color: var(--indigo); }
 .dl-issue2:not([open]) > summary h4 { margin-bottom: 0; }
+/* v67 (2026-12-04) 심판·진영·약한 고리·재료 칸도 접기 — [전체 펼치기·접기]가 모든 칸을 함께 여닫음 */
+.dl-sec > summary { cursor: pointer; list-style: none; }
+.dl-sec > summary::-webkit-details-marker { display: none; }
+.dl-sec[open] > summary .dl-tw { transform: rotate(90deg); }
+.dl-sec:not([open]) > summary { margin-bottom: 0; }
+.dl-foldbar button[data-dlfold] { cursor: pointer; }

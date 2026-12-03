@@ -91,7 +91,8 @@
         ${ops.length ? `<ul class="dl-reps">${ops.map(opinion).join("")}</ul>` : `<p class="tiny dl-none">검증을 통과한 ${vname} 의견이 없습니다.</p>`}
         <h5 class="dl-sub">${side === "bull" ? "최근 호재" : "최근 악재"} 기사 <small>${nw.length}건 (강한 것부터)</small></h5>
         ${nw.length ? `<ul class="dl-news">${nw.map(newsItem).join("")}</ul>` : `<p class="tiny">없음</p>`}</section>`; };
-    return `<div class="panel" data-fold="duel-material"><div class="row"><b class="ptitle">${esc(title)}</b><span class="tiny">R = 리포트 · O = 검증된 의견 · N = 기사 · F = 사실 · X = 쟁점 기사 · D = 심층 분석 — 위 글의 '근거' 딱지가 가리키는 번호</span></div>
+    // v67: 예전 fold.js 의 [접기] 대신 details 칸 — [전체 펼치기·접기]가 이 칸도 함께 여닫음
+    return `<details class="panel dl-sec" data-dlk="sec:material"${isOpen("sec:material") ? " open" : ""}><summary class="row"><span class="dl-tw" aria-hidden="true">▸</span><b class="ptitle">${esc(title)}</b><span class="tiny">R = 리포트 · O = 검증된 의견 · N = 기사 · F = 사실 · X = 쟁점 기사 · D = 심층 분석 — 위 글의 '근거' 딱지가 가리키는 번호</span></summary>
       ${checkLine(m.opinion_check)}
       <div class="dl-vs">${col("bull")}${col("bear")}</div>
       ${(m.opinions?.bench || []).length ? `<h4 class="dl-h">심판석 참고 의견 <small>${m.opinions.bench.length}건 — 중립이거나 회사 사람의 말 (어느 편도 아님)</small></h4><ul class="dl-reps">${m.opinions.bench.map(opinion).join("")}</ul>` : ""}
@@ -102,7 +103,7 @@
         <ul class="dl-news">${m.issue_news.map(x => `<li id="dl-${esc(x.ref)}"><b class="dl-ref">${esc(x.ref)}</b> <span class="badge">쟁점 ${x.issue}</span> <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>
           <span class="tiny">${esc(x.publisher || "")} · ${esc((x.published || "").slice(5, 10))}</span>${x.snippet ? `<div class="tiny">${esc(x.snippet)}</div>` : ""}</li>`).join("")}</ul>` : ""}
       ${(m.dossier || []).length ? `<h4 class="dl-h">기업 심층 분석 발췌 <small>⑧ 의 ${m.dossier[0].version}판 (${esc(m.dossier[0].period || "")}) — 두 편이 함께 봄</small></h4>
-        <ul class="dl-news">${m.dossier.map(d => `<li id="dl-${esc(d.ref)}"><b class="dl-ref">${esc(d.ref)}</b> <span class="badge">${esc(d.label)}</span> <span class="tiny">${esc(d.text)}…</span></li>`).join("")}</ul>` : ""}</div>`;
+        <ul class="dl-news">${m.dossier.map(d => `<li id="dl-${esc(d.ref)}"><b class="dl-ref">${esc(d.ref)}</b> <span class="badge">${esc(d.label)}</span> <span class="tiny">${esc(d.text)}…</span></li>`).join("")}</ul>` : ""}</details>`;
   }
 
   // v49 쟁점 중심 대결: 쟁점 하나 = 한 칸. 그 안에서 편마다 '답 → 핵심 근거 → 상대의 논박 → 방어'가 위에서 아래로 이어지고, 맨 아래 심판이 두 핵심 근거의 상태를 가린다.
@@ -117,6 +118,23 @@
     if (open) delete folded[key]; else folded[key] = 1;
     const ks = Object.keys(folded); if (ks.length > 400) for (const k of ks.slice(0, ks.length - 400)) delete folded[k];
     try { localStorage.setItem(FOLD_KEY, JSON.stringify(folded)); } catch (e) { /* 저장 못 해도 이번 화면에선 유지 */ }
+  }
+  // v67: 대결 글의 큰 칸(심판·진영·약한 고리·재료)도 details — 제목을 누르거나 [전체 펼치기·접기]로 여닫음. tiny 는 이미 이스케이프한 HTML
+  const secBox = (key, title, tiny, body, cls = "") => `<details class="panel dl-sec ${cls}" data-dlk="sec:${key}"${isOpen(`sec:${key}`) ? " open" : ""}><summary class="row"><span class="dl-tw" aria-hidden="true">▸</span><b class="ptitle">${esc(title)}</b>${tiny ? `<span class="tiny">${tiny}</span>` : ""}</summary>
+      ${body}</details>`;
+  // [전체 펼치기·접기] 줄 — 종목 머리 바로 아래 하나 (대결이 없어도 재료·근거 칸을 여닫음)
+  const foldBar = (nIss) => `<div class="dl-foldbar row"><span class="tiny">${nIss ? `쟁점 ${nIss}개 · ` : ""}칸 제목을 누르면 하나씩 접고 펼칩니다 (접은 쟁점은 두 편의 답만 한 줄로 보임)</span>
+      <span style="margin-left:auto"><button type="button" class="mini" data-dlfold="open">전체 펼치기</button> <button type="button" class="mini" data-dlfold="close">전체 접기</button></span></div>`;
+  // 전체 여닫기 — #dl-box 안의 모든 칸(쟁점·심판·진영·약한 고리·재료·근거 카드·에크먼 렌즈). '내가 보는 쟁점' 입력 칸은 건드리지 않음.
+  // 열림 상태는 setFold 로 기억해 5초 새로고침·종목 바꿈 뒤에도 그대로. 근거 카드·에크먼 렌즈는 열면 읽기만 함(돈 드는 실행 없음).
+  function foldAll(box, open) {
+    let n = 0;
+    for (const el of box.querySelectorAll("details")) {
+      if (el.classList.contains("dl-mine") || el.closest("#dl-evbox, #dl-akbox")) continue;   // 입력 칸 · 근거·렌즈 안쪽 작은 칸 제외
+      if (el.dataset.dlk) setFold(el.dataset.dlk, open);
+      if (el.open !== open) { el.open = open; n++; }
+    }
+    return n;
   }
   function duelBox(d) {
     const R = d.rounds, m = d.material, map = refMap(m);
@@ -144,30 +162,24 @@
         <div class="dl-vs">${sideCol("bull", n, jx)}${sideCol("bear", n, jx)}</div>
         ${jx ? `<div class="dl-verdict"><p class="dl-ev"><b>심판 — 실제로 부딪친 곳</b> ${esc(jx.clash)}</p>
           ${jx.evidence ? `<p class="dl-ev"><b>지금까지의 근거</b> ${esc(jx.evidence)}</p>` : ""}${jx.check ? `<p class="dl-ev"><b>다음에 확인할 것</b> ${esc(jx.check)}</p>` : ""}</div>` : ""}</details>`; }).join("");
-    const nIss = (R.issues || []).length;
-    const foldBar = nIss ? `<div class="dl-foldbar row"><span class="tiny">쟁점 ${nIss}개 — 제목을 누르면 접고 펼칩니다 (접어 두면 두 편의 답만 한 줄로 보임)</span>
-        <span style="margin-left:auto"><button type="button" class="mini" data-dlfold="open">전체 펼치기</button> <button type="button" class="mini" data-dlfold="close">전체 접기</button></span></div>` : "";
     const used = [O.bull?.model, O.bear?.model, A.bull?.model, A.bear?.model, J?.model].filter(Boolean);
     const camp = (side) => { const [label, c, rname, vname] = SIDE[side], cp = O[side]?.camp, nR = (m[side] || []).length, nO = (m.opinions?.[side] || []).length;
       return `<section class="dl-col ${c}"><h4 class="dl-h ${c}">${label} 진영 <small>${rname} ${nR}건 + ${vname} 의견 ${nO}건</small></h4>
         ${cp ? `${cp.view ? `<p class="dl-thesis">${esc(cp.view)}</p>` : ""}
           <ol class="dl-pillars">${(cp.pillars || []).map(p => `<li>${esc(p.point)} <span class="tiny">— 리포트 ${p.n_reports} · 의견 ${p.n_opinions}</span>${srcs(p.backers, map)}</li>`).join("")}</ol>
           ${cp.split ? `<p class="dl-weak"><b>같은 편 안에서 엇갈리는 점</b> ${esc(cp.split)}</p>` : ""}` : `<p class="tiny">진영 종합이 없습니다${R.v < 3 ? " (예전 방식 대결 — 다시 붙이면 생김)" : ""}.</p>`}</section>`; };
-    const campBox = R.v >= 3 ? `<div class="panel dl-camps"><div class="row"><b class="ptitle">두 진영 종합 — 리포트와 검증된 의견이 함께 미는 논지</b>
-        <span class="tiny">논지마다 받치는 번호는 그 편의 리포트(R)·의견(O)인지 프로그램이 확인한 것만 남김</span></div>
-      <div class="dl-vs">${camp("bull")}${camp("bear")}</div></div>` : "";
-    return `${foldBar}
-      ${J ? `<div class="panel dl-judge"><div class="row"><b class="ptitle">심판의 정리 — 무엇을 두고 갈리나</b><span class="tiny">쟁점 ${J.issues.length}개의 기울기: ${tallyText(J.tally)}</span></div>
-        <div class="dl-sum">${paras(J.summary)}</div>
+    const campBox = R.v >= 3 ? secBox("camps", "두 진영 종합 — 리포트와 검증된 의견이 함께 미는 논지", "논지마다 받치는 번호는 그 편의 리포트(R)·의견(O)인지 프로그램이 확인한 것만 남김",
+      `<div class="dl-vs">${camp("bull")}${camp("bear")}</div>`, "dl-camps") : "";
+    return `${J ? secBox("judge", "심판의 정리 — 무엇을 두고 갈리나", `쟁점 ${J.issues.length}개의 기울기: ${tallyText(J.tally)}`, `<div class="dl-sum">${paras(J.summary)}</div>
         ${(J.blind || []).length ? `<p class="dl-weak"><b>재료가 없어 제대로 다투지 못한 것</b> ${J.blind.map(esc).join(" / ")}</p>` : ""}
-        <p class="tiny">'기울기'와 '버팀·흔들림·무너짐'은 논박을 거친 뒤 재료의 사실이 어느 편 근거를 더 받치는지에 대한 심판(${esc(J.model || "")})의 읽기입니다. 종목을 사거나 팔라는 뜻이 아니고, 쟁점 수로 승패를 가리는 것도 아닙니다.</p></div>`
+        <p class="tiny">'기울기'와 '버팀·흔들림·무너짐'은 논박을 거친 뒤 재료의 사실이 어느 편 근거를 더 받치는지에 대한 심판(${esc(J.model || "")})의 읽기입니다. 종목을 사거나 팔라는 뜻이 아니고, 쟁점 수로 승패를 가리는 것도 아닙니다.</p>`, "dl-judge")
         : `<div class="panel"><p class="tiny">심판의 정리는 쓰지 못했습니다${d.error ? ` — ${esc(d.error)}` : ""}.</p></div>`}
       ${campBox}
       ${issueCards}
-      ${(O.bull?.weak || []).length || (O.bear?.weak || []).length ? `<div class="panel"><div class="row"><b class="ptitle">두 편이 스스로 인정한 약한 고리</b></div>
-        <div class="dl-vs">${["bull", "bear"].map(sd => `<section class="dl-col"><h5 class="dl-h ${SIDE[sd][1]}">${SIDE[sd][0]}${O[sd]?.no_reports ? ` <small>리포트 없이 기사만으로 세움</small>` : ""}</h5>
+      ${(O.bull?.weak || []).length || (O.bear?.weak || []).length ? secBox("weak", "두 편이 스스로 인정한 약한 고리", "",
+        `<div class="dl-vs">${["bull", "bear"].map(sd => `<section class="dl-col"><h5 class="dl-h ${SIDE[sd][1]}">${SIDE[sd][0]}${O[sd]?.no_reports ? ` <small>리포트 없이 기사만으로 세움</small>` : ""}</h5>
           <p class="dl-thesis">${esc(O[sd]?.thesis || "")}</p><p class="dl-weak">${(O[sd]?.weak || []).map(esc).join(" / ") || "없음"}</p></section>`).join("")}</div>
-        <p class="tiny">쓴 모델 — ${[...new Set(used)].map(esc).join(" · ")}</p></div>` : ""}
+        <p class="tiny">쓴 모델 — ${[...new Set(used)].map(esc).join(" · ")}</p>`) : ""}
       ${materialBox(m, "이 대결에 쓴 재료")}`;
   }
 
@@ -204,6 +216,7 @@
       <p class="tiny" style="margin:4px 0 0">글 쓰는 통로 — 롱 편 ${esc((det.prefer?.bull || []).join(" → "))} · 숏 편 ${esc((det.prefer?.bear || []).join(" → "))} · 진행자·심판·의견 분류 ${esc((det.prefer?.judge || []).join(" → "))} (claude = 구독 Claude, 안 되면 뒤의 무료 통로)</p>
       <p class="tiny" style="margin:4px 0 0">${d ? `${esc(hm(d.made_at))} 에 붙인 대결${d.model ? ` · 쓴 모델 ${esc(d.model)}` : ""}${d.error ? ` · <span class="error">${esc(d.error)}</span>` : ""}` : "아직 붙인 대결이 없습니다 — 아래는 지금 모여 있는 재료입니다. [이 종목 대결 붙이기]를 누르면 10~15분 걸립니다(의견 모으기·검증 → 쟁점 정하기 → 진영 종합·여는 주장 → 논박 → 방어 → 심판)."}
         ${!c.bull || !c.bear ? ` · <b>${!c.bull ? "매수" : "매도"} 리포트가 없어</b> 그 편은 검증된 의견과 기사로 세웁니다.` : ""}</p></div>
+      ${foldBar(d?.rounds?.v >= 2 ? (d.rounds.issues || []).length : 0)}
       ${d ? duelBox(d) : materialBox(now, "지금 모여 있는 재료")}
       <details class="panel dl-evidence" data-sym="${esc(det.symbol)}"${panelOpen.evidence ? " open" : ""}><summary><b>근거 카드 — 진영별 참고 자료</b> <span class="tiny">${det.evidence ? `오른다 ${det.evidence.long?.length ?? 0} · 내린다 ${det.evidence.short?.length ?? 0} · 그 밖 ${det.evidence.other?.length ?? 0}` : "펼치면 읽음"} (v59)</span></summary><div id="dl-evbox"></div></details>
       <details class="panel dl-ackman" data-sym="${esc(det.symbol)}"${panelOpen.ackman ? " open" : ""}><summary><b>에크먼 렌즈 — 두 진영 옆에 놓고 비교</b> <span class="tiny">퍼싱 스퀘어 8대 원칙 통과·미달 · 킬 스위치 (v65, 펼치면 읽음)</span></summary><div id="dl-akbox"></div></details>
@@ -213,10 +226,7 @@
     const mine = box.querySelector("details.dl-mine");
     mine?.addEventListener("toggle", () => { panelOpen.mine = mine.open; });
     for (const el of document.querySelectorAll("#dl-box details[data-dlk]")) el.addEventListener("toggle", () => setFold(el.dataset.dlk, el.open));
-    for (const b of document.querySelectorAll("#dl-box [data-dlfold]")) b.addEventListener("click", () => {
-      const open = b.dataset.dlfold === "open";
-      for (const el of document.querySelectorAll("#dl-box details[data-dlk]")) { el.open = open; setFold(el.dataset.dlk, open); }
-    });
+    // [전체 펼치기·접기]는 init 에서 #dl-box 에 한 번 단 위임 처리(onBoxClick) — 다시 그려도 끊기지 않음
     const evd = $("dl-evbox")?.closest("details");
     const evFill = () => { panelOpen.evidence = evd.open; if (evd.open && !evd.dataset.done) { evd.dataset.done = "1"; window.finEvidence?.mountCamps($("dl-evbox"), det.symbol, det.evidence); } };
     if (evd) { evd.ontoggle = evFill; if (evd.open) evFill(); }
@@ -254,6 +264,19 @@
     if (ov?.state?.running || ov?.hunt?.state?.running) poll = setTimeout(load, 5000);
   }
 
+  // v67 #dl-box 클릭 위임: ① [전체 펼치기·접기] ② 근거 딱지(R1·O2…)를 누르면 접힌 재료 칸을 먼저 펼쳐 그 줄로 감
+  function onBoxClick(e) {
+    const box = e.currentTarget;
+    const b = e.target.closest("[data-dlfold]");
+    if (b && box.contains(b)) { e.preventDefault(); foldAll(box, b.dataset.dlfold === "open"); return; }
+    const a = e.target.closest('a[href^="#dl-"]');
+    if (a) {
+      const t = document.getElementById(decodeURIComponent(a.getAttribute("href").slice(1)));
+      if (!t) return;
+      for (let p = t.closest("details"); p; p = p.parentElement?.closest("details")) if (!p.open) { p.open = true; if (p.dataset.dlk) setFold(p.dataset.dlk, true); }
+    }
+  }
+
   function init() {
     inited = true;
     $("fv-duel").innerHTML = `
@@ -270,6 +293,7 @@
         <div id="dl-err" class="error"></div>
       </div>
       <div id="dl-box"></div>`;
+    $("dl-box").addEventListener("click", onBoxClick);
     $("dl-chips").addEventListener("click", (e) => { const b = e.target.closest("button[data-sym]"); if (b) { sym = b.dataset.sym; duelId = null; load(); } });
     $("dl-huntall").addEventListener("click", async () => {
       $("dl-huntall").disabled = true;
