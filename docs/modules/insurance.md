@@ -25,3 +25,9 @@
 ### v64.2 (2026-12-03) 보험 탭은 보험만
 - 보험 탭에 있던 '유튜브 요약 · 보험' 칸을 새 탭 05 정보(#info, section tab-info)로 옮김. 정보 탭 = 유튜브 요약(보험 칸은 열린 채로, '모든 분야' 칸은 접힌 채로)
 - 보험 탭 제목 '04 · 보험' — 신기술 위험 보험 레이더 + 상품개발(준비 중)
+
+### v64.3 (2026-12-03) 구조 해부
+- ins_tech_products.anatomy(JSON, ALTER 로 추가): one_line · frame · who · trigger · parts[{name, party, what}] · exclusions · limits · basis · pricing · capacity · distribution · actuary · unknown · note · sources
+- ins_tech_meta 'overview': 공통 개념 12개(concepts) + 큰 그림 5개(big_picture) — 보험 탭 '구조 해부 · 읽는 틀과 큰 그림'
+- MCP set_tech_insurance_anatomy(product_id, anatomy, summary?) · set_tech_insurance_overview. 상태는 건드리지 않음
+- 첫 해부 18개(같은 날, Claude 웹 조사): 공개 안 된 칸은 unknown 에. 겹친 줄(id 36 = id 1, id 33 = 업계 흐름 기사)은 note 로 안내, '제외'는 병철이
