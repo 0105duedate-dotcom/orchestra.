@@ -134,6 +134,8 @@ JSON 객체 하나만 출력: {"intent": "...", "ticker": "", "question": "", "t
 CODE_MIN_LEN = 100
 _DEV_STRONG = re.compile(r"버그|bug|리팩터|refactor|구현해|코드 ?(수정|작업)|기능 ?(추가|개선)|\.(py|js|css|html|json)\b|pytest|build_tasks"
                          r"|아코디언|토글|폴링|재렌더|렌더링|DOM|자동완성|드롭다운|서브 ?메뉴|하위 ?메뉴|엔드포인트|마이그레이션|스키마", re.I)
+# v66.2: 병철이 꼽은 개발 지시 낱말 — 하나만 있어도 코드 작업 (명사 짝 없이)
+_DEV_WORDS = re.compile(r"버그|수정|개선|추가해|고쳐|메뉴")
 _DEV_NOUN = r"(코드|기능|화면|버튼|메뉴|탭|모듈|스크립트|API|CSS|검색창|페이지|명령어?|감독관?|텔레그램 봇|테스트)"
 _DEV_ACT = r"(고쳐|고치|추가|만들어|바꿔|수정|구현|개선|붙여|달아|없애|넣어|연동|재시작)"
 _QUESTION_END = re.compile(r"(\?|？|까|니|나요|냐|어때|뭐야|뭔가요)\s*$")
@@ -145,7 +147,7 @@ def code_priority(text: str) -> Optional[dict]:
     t = (text or "").strip()
     if not t:
         return None
-    dev = bool(_DEV_STRONG.search(t) or re.search(_DEV_NOUN + r".*" + _DEV_ACT + "|" + _DEV_ACT + r".*" + _DEV_NOUN, t, re.I))
+    dev = bool(_DEV_STRONG.search(t) or _DEV_WORDS.search(t) or re.search(_DEV_NOUN + r".*" + _DEV_ACT + "|" + _DEV_ACT + r".*" + _DEV_NOUN, t, re.I))
     if dev and re.search(r"(수 ?있|가능)\S*\s*(\?|？|니|나요|까)?\s*$", t) and len(t) < CODE_MIN_LEN:
         return None   # '고칠 수 있니?' 처럼 묻기만
     if dev or (len(t) >= CODE_MIN_LEN and not _QUESTION_END.search(t)):

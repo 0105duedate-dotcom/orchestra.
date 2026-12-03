@@ -619,11 +619,6 @@ class Supervisor:
 
     def queue_code_task(self, task_text: str, original: str) -> None:
         import supervisor_ops as OPS
-        if self.st["status"] not in ("DONE",) or self.busy:
-            fb = list(self.st["feedback"] or [])
-            fb.append({"from": "user", "text": original, "at": now_s()})
-            self.st.set(feedback=fb)
-            return self.say("📝 지금 다른 빌드 단계가 진행 중이라, 이 요청은 그 단계의 최우선 지시로 붙였습니다.")
         data = json.loads(TASKS_FILE.read_text(encoding="utf-8"))
         tasks = data["tasks"] if isinstance(data, dict) else data
         task = OPS.code_task(task_text)
@@ -631,6 +626,11 @@ class Supervisor:
         tmp = TASKS_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(tmp, TASKS_FILE)
+        if self.st["status"] != "DONE" or self.busy:
+            # v66.2: 다른 단계가 도는 중이면 지시로 섞지 않고 build_tasks.json 맨 뒤에 새 단계로 줄 세움
+            # (지금 단계가 끝나면 advance → 차례로, DONE 이면 resume_new_tasks 가 집어 감)
+            return self.say(f"🛠 코드 작업으로 접수했습니다 — Step {len(tasks)}/{len(tasks)} {task['title']}\n"
+                            f"지금 {self.task_name()} 이 진행 중이라 그 뒤 차례로 돌립니다.")
         try:
             head = git("rev-parse", "HEAD").strip()
         except RuntimeError:

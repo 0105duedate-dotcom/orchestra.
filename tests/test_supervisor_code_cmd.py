@@ -38,10 +38,30 @@ def test_code_command_needs_text(tmp_path, monkeypatch):
     assert len(json.loads((tmp_path / "build_tasks.json").read_text(encoding="utf-8"))["tasks"]) == 1
 
 
-def test_code_command_during_build_becomes_feedback(tmp_path, monkeypatch):
+def test_code_command_during_build_queues_next(tmp_path, monkeypatch):
+    # v66.2: 빌드 중에도 지시로 섞지 않고 build_tasks.json 에 새 단계로 줄 세움
     s, said = _sup(tmp_path, monkeypatch, status="RUNNING")
+    s.st.set(step=0)
     s.handle("/code 버튼 색 바꿔")
-    assert s.st["feedback"][-1]["text"] == "버튼 색 바꿔" and "최우선 지시" in said[-1]
+    tasks = json.loads((tmp_path / "build_tasks.json").read_text(encoding="utf-8"))["tasks"]
+    assert len(tasks) == 2 and tasks[-1]["adhoc"] and "버튼 색" in tasks[-1]["goal"]
+    assert s.st["step"] == 0 and s.st["status"] == "RUNNING" and not s.st["feedback"]
+    assert "코드 작업으로 접수" in said[-1]
+
+
+def test_dev_keywords_force_code_task(monkeypatch):
+    import supervisor_ops as OPS
+    monkeypatch.setattr(OPS, "gemini", lambda *a, **k: (_ for _ in ()).throw(AssertionError("부르면 안 됨")))
+    for msg in ("MRK 카드 버그", "NVDA 화면 개선", "AAPL 정리 칸 추가해 줘", "TSLA 표시 고쳐", "금융 메뉴 순서", "NFLX 근거 수정"):
+        assert OPS.classify(msg)["intent"] == "CODE_TASK", msg
+    long_msg = "MSFT 근거 카드를 보여 주는 부분에서 " + "출처 이름과 날짜를 한 줄로 묶어 보이게 하고 " * 4
+    assert len(long_msg) >= 100 and OPS.classify(long_msg)["intent"] == "CODE_TASK"
+
+
+def test_dev_acronyms_not_tickers():
+    import supervisor_ops as OPS
+    txt = "DOM API CSS HTML JSON SQL URL PDF RSS MCP UI JS LLM 그리고 MRK"
+    assert OPS.find_tickers(txt) == ["MRK"]
 
 
 def test_route_text_code_before_ackman(tmp_path, monkeypatch):
