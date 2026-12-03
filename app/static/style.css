@@ -1511,3 +1511,14 @@ button.ytchip.chdz { cursor: pointer; border: 1px solid var(--pine); }
 .linkish { background: none; border: none; padding: 0; font: inherit; font-weight: 700; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
 .linkish:hover { text-decoration-color: var(--ink); }
 @media (max-width: 720px) { .nwcols { grid-template-columns: 1fr; } }
+
+/* ── v64 신기술 위험 보험 레이더 ── */
+#ir-panel .filterbar { display: grid; gap: 6px; margin: 8px 0; }
+.badge.s-확인 { color: var(--indigo); border-color: var(--indigo); }
+.badge.s-관심 { background: var(--pine); border-color: var(--pine); color: var(--card); }
+.badge.s-제외 { color: var(--clay); border-color: var(--clay); text-decoration: line-through; }
+.prob.ir .ph .tiny { color: var(--muted); }
+.decide .btns button[data-st=관심]:not(:disabled) { border-color: var(--pine); color: var(--pine); }
+.decide .btns button[data-st=제외]:not(:disabled) { border-color: var(--clay); color: var(--clay); }
+.irart { font-size: 12px; padding: 5px 0; border-top: 1px solid var(--line); display: flex; gap: 6px; flex-wrap: wrap; align-items: baseline; }
+.irart a { color: var(--ink); }

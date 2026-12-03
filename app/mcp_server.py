@@ -1811,6 +1811,58 @@ def _ev_card(c: dict, detail: bool) -> dict:
 
 
 @mcp.tool()
+def tech_insurance_list(
+    tech: Annotated[Optional[Literal["ai", "av", "drone", "robot", "other"]], Field(description="기술 분야: ai(AI) · av(자율주행) · drone(드론·UAM) · robot · other")] = None,
+    status: Annotated[Optional[Literal["후보", "확인", "관심", "제외"]], Field(description="상태로 거르기")] = None,
+    keyword: Annotated[Optional[str], Field(description="상품·보험사·요약 검색어")] = None,
+    limit: Annotated[int, Field(ge=1, le=200)] = 30,
+    detail: Annotated[bool, Field(description="True 면 출처·보험사고 정의·한도까지")] = False,
+) -> dict:
+    """[보험 · 신기술 위험 보험 레이더 v64] AI·자율주행·드론·로봇 위험을 다루는 보험 상품 목록과 수집 현황.
+    상태(확인·관심·제외)는 병철이 화면에서만 정한다 — 여기서는 읽기만."""
+    from app.modules.insurance import collect as IC
+    from app.modules.insurance import store as IS
+    rows = IS.list_products(tech=tech, status=status, keyword=keyword, limit=limit)
+    keep = None if detail else ("id", "name", "insurer", "partner", "tech", "coverage", "country", "launched", "status", "summary")
+    return {"counts": IS.counts(), "last_run": IC.state.get("last_at"),
+            "products": [r if keep is None else {k: r.get(k) for k in keep} for r in rows]}
+
+
+@mcp.tool()
+def tech_insurance_scan() -> dict:
+    """[보험 · 신기술 위험 보험 레이더 v64] 지금 한 번 찾는다 — 구글 뉴스(영·한 검색어 config/tech_insurance_sources.json) →
+    보험 낱말 거르기 → 무료 LLM 이 상품 출시 기사만 상품으로 정리(원문 대조). 뒤에서 돌고 바로 돌아온다(1~3분 뒤 tech_insurance_list)."""
+    from app.modules.insurance import collect as IC
+    return {"started": IC.run_background(), "running": IC.state["running"], "last_at": IC.state.get("last_at")}
+
+
+@mcp.tool()
+def add_tech_insurance_product(
+    name: Annotated[str, Field(min_length=1, description="상품 이름(원문 그대로)")],
+    sources: Annotated[list[str], Field(min_length=1, description="출처 링크 (보도자료·기사) — 필수")],
+    insurer: Annotated[Optional[str], Field(description="보험사·MGA")] = None,
+    partner: Annotated[Optional[str], Field(description="함께 만든 곳(재보험사·AI 회사·정부 등)")] = None,
+    tech: Annotated[Literal["ai", "av", "drone", "robot", "other"], Field(description="기술 분야")] = "other",
+    coverage: Annotated[Literal["배상책임", "성능보증", "사이버", "운영중단·비용", "자동차", "재물", "복합", "기타"], Field(description="보장 종류")] = "기타",
+    country: Annotated[Optional[str], Field(description="나라 (한국어)")] = None,
+    launched: Annotated[Optional[str], Field(description="출시·발표 'YYYY-MM'")] = None,
+    summary: Annotated[Optional[str], Field(description="무엇을 보장하나, 한국어 한두 문장 (출처에 있는 사실만)")] = None,
+    trigger_note: Annotated[Optional[str], Field(description="보험사고 정의")] = None,
+    limits: Annotated[Optional[str], Field(description="보상한도·판매 방식")] = None,
+) -> dict:
+    """[보험 · 신기술 위험 보험 레이더 v64] 웹 조사로 찾은 상품을 '후보'로 올린다(같은 보험사·이름이면 출처만 합침).
+    상태 바꾸기 도구는 없다 — 확인·관심·제외는 병철이 화면 버튼으로."""
+    from app.modules.insurance import store as IS
+    try:
+        p, created = IS.upsert_product(name=name, insurer=insurer, partner=partner, tech=tech, coverage=coverage, country=country,
+                                       launched=launched, summary=summary, trigger_note=trigger_note, limits=limits,
+                                       sources=sources, origin="claude")
+    except IS.RadarRuleError as e:
+        raise ToolError(str(e))
+    return {"created": created, "id": p["id"], "name": p["name"], "status": p["status"], "sources": len(p["sources"])}
+
+
+@mcp.tool()
 def get_pipeline_health(
     hours: Annotated[int, Field(ge=1, le=720, description="최근 몇 시간")] = 24,
     detail: Annotated[bool, Field(description="True 면 최근 오류 20건 · 카드 통계 전부, False 면 오류 5건 · 요약")] = False,

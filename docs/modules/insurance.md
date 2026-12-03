@@ -1,0 +1,16 @@
+# insurance 모듈
+
+## v64 신기술 위험 보험 레이더 (2026-12-03, 병철 '기술혁신에 따른 위험을 관리하는 보험을 찾는 정보 파이프라인')
+보험 개발 프로토타입의 첫 재료: AI·자율주행·드론·로봇 위험을 이미 다루는 보험 상품을 매일 찾아 쌓는다.
+
+- 코드: app/modules/insurance/ — store.py(표) · collect.py(수집·규칙·LLM 정리) · router.py(/api/insurance/tech) · 화면 static/ins_radar.js (04 보험 탭)
+- 설정: config/tech_insurance_sources.json — queries(구글 뉴스 RSS 검색어, lang en|ko, tech 꼬리표) · seed(표가 비었을 때 한 번 넣는 첫 조사 10개)
+- 표 (CREATE TABLE IF NOT EXISTS, 스키마 버전 안 올림)
+  - ins_tech_products: 상품 한 줄. dedup_key = 보험사|상품 이름 정규화 → 같은 상품은 출처만 합침. tech(ai·av·drone·robot·other) · coverage(배상책임·성능보증·사이버·운영중단·비용·자동차·재물·복합·기타) · status(후보·확인·관심·제외) · origin(seed·pipeline·claude·byeong)
+  - ins_tech_articles: 기사 한 줄(url 하나). launch_like(출시 낱말) · llm_state(대기·완료·상품아님·실패) · product_id
+- 흐름: 검색 → '보험 낱말' 없는 기사 버림 → 출시 낱말 있는 기사만 Jev 배차 일 insurance.tech_product(무료 통로, use_gemini=False)로 상품 정리
+  → 원문 대조: 보험사·협력사·상품 이름이 기사 제목·요약에 그대로 없으면 비움(상품 이름도 보험사도 없으면 상품을 세우지 않음), 요약 속 숫자가 원문에 없으면 요약을 버림
+- 일정: INS_TECH_HOURS(기본 24, 0 = 끔), 서버 켜고 10분 뒤 첫 번째, cloud_gate 지킴. LLM 끄기 ORCHESTRA_INS_TECH_LLM=0. 결과·오류는 health_log source 'ins.tech'(get_pipeline_health 에 같이 보임)
+- 상태(확인·관심·제외)는 화면 버튼만 (POST /api/insurance/tech/{id}/status). MCP 에는 상태 도구 없음
+- MCP: tech_insurance_list · tech_insurance_scan(뒤에서 한 번) · add_tech_insurance_product(웹 조사 결과를 '후보'로, 출처 필수)
+- 테스트: tests/test_ins_radar.py (가짜 RSS·가짜 LLM)

@@ -18,7 +18,7 @@
   - 코드: app/modules/problem/ (store.py 로직, router.py API), 화면 static/problem.js, 테이블 problems·insurability (스키마 v3)
   - 상태 변경은 store.decide() 하나뿐이고 화면 버튼에서만 부른다. 근거 필수, 결과는 byeong의 결정 note로 남는다
   - MCP: add_problem_candidate(항상 '후보') / set_insurability / list_problems. 결정 도구는 MCP에 만들지 않는다
-- insurance: 보험 상품개발 실무 단계별 학습, 요율 산출 실습
+- insurance: 보험 상품개발 실무 단계별 학습, 요율 산출 실습 · v64 신기술 위험 보험 레이더(AI·자율주행·드론·로봇 보험 상품을 구글 뉴스에서 매일 찾아 후보로, 원문 대조, 상태는 화면 버튼만, MCP tech_insurance_list/scan/add) → docs/modules/insurance.md
 
 ## 기억 저장소 (모든 모듈의 바닥)
 - notes 테이블. 반드시 app/core/memory.py 함수로만 읽고 쓴다

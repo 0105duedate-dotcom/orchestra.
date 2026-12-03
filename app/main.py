@@ -24,6 +24,7 @@ from app.modules.evidence.router import router as evidence_router
 from app.modules.judgment.router import router as judgment_router
 from app.modules.finance import scheduler as finance_scheduler
 from app.modules.finance.router import router as finance_router
+from app.modules.insurance.router import router as insurance_router
 from app.modules.problem.router import router as problem_router
 from app.modules.reference import essay_scheduler
 from app.modules.reference import watcher as inbox_watcher
@@ -50,10 +51,14 @@ async def lifespan(app: FastAPI):
     essay_scheduler.start()  # 영어 에세이 공장 하루 한 번 (v21, .env ORCHESTRA_ESSAY_AUTO=0 이면 꺼짐)
     yt_worker.start()  # 유튜브 요약 일꾼 (v29, .env ORCHESTRA_YT_AUTO=0 이면 꺼짐)
     from app.modules.evidence import ib_collect
+    from app.modules.insurance import collect as ins_tech
+    ins_tech.start()  # v64 신기술 위험 보험 레이더 (.env INS_TECH_HOURS=0 이면 꺼짐, 기본 24시간)
     ib_collect.start()  # v59 IB 리서치·인용 레이더·inbox → 근거 카드 (.env IB_COLLECT_HOURS=0 이면 꺼짐, 기본 6시간)
     yield
     cloud_bridge.stop()  # 쥐고 있었으면 마지막 스냅숏 올리고 임대 놓기
     ib_collect.stop()
+    from app.modules.insurance import collect as ins_tech
+    ins_tech.stop()
     awake.stop()
     yt_worker.stop()
     essay_scheduler.stop()
@@ -72,6 +77,7 @@ app.include_router(judgment_router)  # 판단 사슬 (v18)
 app.include_router(youtube_router)  # 유튜브 요약 (v29)
 app.include_router(evidence_router)  # 근거 카드·헬스 로그 (v59)
 app.include_router(cloud_router)  # 클라우드 워커 교대 (v62)
+app.include_router(insurance_router)  # 신기술 위험 보험 레이더 (v64)
 
 
 @app.middleware("http")

@@ -793,7 +793,18 @@
     <h2>04 · 보험 개발 학습<small>기한 없음 · 단계 기반</small></h2>
     <p class="sub">상품기획 → 위험률 산출 → 요율 산출 → 책임준비금 → 수익성 분석 → 상품심사, 실무 순서대로 배웁니다.</p>
     <div class="panel" data-yt-area="보험"><div class="row"><b class="ptitle">유튜브 요약 · 보험</b><span class="tiny">보험·계리 영상 — 개념을 기초부터, 실무 단계, 나온 식, 연습 문제</span></div><div class="ytmount"></div></div>
-    <div class="panel empty"><b>준비 중</b>8단계 · 4개월차부터</div>
+    <div class="panel" id="ir-panel">
+      <div class="row"><b class="ptitle">신기술 위험 보험 레이더</b><span class="tiny">AI·자율주행·드론·로봇 위험을 다루는 보험 상품 — 뉴스에서 매일 찾아 후보로 올림, 확인·관심·제외는 병철</span></div>
+      <div class="filterbar">
+        <div class="filters" id="ir-tech" role="group" aria-label="기술 분야"></div>
+        <div class="filters" id="ir-status" role="group" aria-label="상태"></div>
+        <div class="search"><input id="ir-keyword" type="search" placeholder="상품·보험사·내용 검색"><span id="ir-count" class="tiny"></span></div>
+      </div>
+      <div class="row"><button type="button" class="send" id="ir-run">지금 찾기</button><span id="ir-run-info" class="tiny"></span></div>
+    </div>
+    <div id="ir-list"></div>
+    <details class="panel" id="ir-arts-det"><summary><b>수집한 기사</b> <span class="tiny">최근 40개 · 대기 = 아직 정리 전, 상품아님 = 상품 출시 기사가 아님</span></summary><div id="ir-arts"></div></details>
+    <div class="panel empty"><b>준비 중</b>상품개발 단계 학습 · 8단계 · 4개월차부터</div>
   </section>
 
 
@@ -841,6 +852,7 @@
 <script src="/static/keepui.js"></script>
 <script src="/static/memory.js"></script>
 <script src="/static/problem.js"></script>
+<script src="/static/ins_radar.js?v=64a"></script>
 <script src="/static/reference.js"></script>
 <script src="/static/ref_index.js"></script>
 <script src="/static/ref_drafts.js"></script>
