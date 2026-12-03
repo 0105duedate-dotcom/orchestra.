@@ -346,3 +346,17 @@
 .dl-logic > li { margin: 4px 0; }
 .dl-logic .dl-quote { margin: 3px 0; padding: 3px 10px; border-left: 3px solid var(--line); font-family: var(--serif); font-size: 13px; line-height: 1.55; font-style: italic; }
 .dl-col.g .dl-logic .dl-quote { border-left-color: var(--clay); } .dl-col.b .dl-logic .dl-quote { border-left-color: var(--indigo); }
+
+/* ---- 리포트 대결 — 쟁점 열고 닫기 (2026-12-03) */
+.dl-foldbar { max-width: 1000px; margin: 10px 4px 2px; }
+.dl-issue2 > summary { cursor: pointer; list-style: none; }
+.dl-issue2 > summary::-webkit-details-marker { display: none; }
+.dl-issue2 > summary h4 { font-family: var(--serif); font-size: 17px; line-height: 1.5; margin: 0 0 4px; }
+.dl-tw { display: inline-block; font-family: var(--sans); font-size: 12px; color: var(--muted); margin-right: 6px; transition: transform .15s; }
+.dl-issue2[open] .dl-tw { transform: rotate(90deg); }
+.dl-peek { display: none; margin: 2px 0 0 18px; line-height: 1.6; }
+.dl-issue2:not([open]) .dl-peek { display: block; }
+.dl-peek > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-peek b { font-family: var(--sans); font-size: 10.5px; margin-right: 6px; }
+.dl-peek-g b { color: var(--clay); } .dl-peek-b b { color: var(--indigo); }
+.dl-issue2:not([open]) > summary h4 { margin-bottom: 0; }

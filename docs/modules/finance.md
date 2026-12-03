@@ -622,3 +622,8 @@
 - 언제: 저녁 20시 뒤 하루 한 번(scheduler) — 대결(21시)은 찾는 동안 기다림 · 화면 ⑤ 보고서 대결 [레포트 논리 찾기](종목) · [모든 보유 종목 레포트 논리 찾기]. API GET/POST /api/finance/duel/hunt · POST /duel/{sym}/hunt. 지난 결과 fin_settings report_hunt_last.
 - 대결 글: _rep_line 이 논리 줄(풀이 + 원문 + 매체 + 대조 여부)을 레포트마다 붙임. 화면 report() 가 논리 줄·'이 문장이 실린 곳'·✓ 원문 대조를 보여 줌.
 - requirements.txt 에 pypdf. 테스트 tests/test_report_hunt.py.
+
+## 리포트 대결 — 쟁점 열고 닫기 (2026-12-03, 화면만)
+- 쟁점 칸(fin_duel.js `dl-issue2`)을 `<details>` 로 — 제목줄(쟁점 번호·물음·기울기)을 누르면 접고 펼침. 접으면 롱·숏 편의 답(claim)만 한 줄씩 보임(`.dl-peek`).
+- 쟁점 칸들 위에 [모두 펼치기] [모두 접기].
+- 접힌 상태는 브라우저 localStorage `orchestra.duel.folded` 에 '대결 id:쟁점 번호' 로 기억(기본 펼침, 최대 400개) — 5초 새로고침·종목 바꿈·다시 열기에도 유지. 서버·API 변화 없음.
