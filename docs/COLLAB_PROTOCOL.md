@@ -64,12 +64,14 @@ v59 Step 4 (2026-12-01). 금융 근거 파이프라인을 셋이 나눠 맡는 �
 | `/ackman <티커>` | (v65) 에크먼 렌즈 — `POST /api/ackman/analyze/{티커}?wait=true` → 퍼싱 8대 원칙 Pass/Watch/Fail · Long/Pass/Short · 촉매 · 과거 사례 대조 · 킬 스위치. 24시간 안이면 저장된 결과. 자연어 '에크먼 + 티커 + 분석'도 바로 이것 |
 | `/ackman_add <URL 또는 글>` | (v65) 유튜브 주소(대기열 → 워터폴 판독) · 기사 주소(본문 → 추출) · 복사한 X 스레드 글 → 에크먼 코퍼스 |
 | `/ingest_ackman` | (v65) `inbox/ackman` 의 주주서한·발표 덱 PDF 판독 → 코퍼스, 원본은 `inbox/ackman/processed` 로 |
-| 일반 글 (DONE) | Gemini(3.8 Flash 우선, 안 되면 낱말 규칙)가 의도 분류 RUN_NEWS · INGEST_IB · QUERY_TICKER · ASK_GEMINI · CHECK_HEALTH · CODE_TASK → 앞의 다섯은 바로 실행, **CODE_TASK 만** build_tasks.json 에 `adhoc` 단계로 붙여 Claude 구현 → Gemini 검수 → 로컬 커밋(push 없음) → app/·config/ 를 바꿨으면 웹 서버만 다시 켬 |
+| `/code <할 일>` | (v66.1) 의도 분류 없이 바로 코드 작업 — build_tasks.json 에 `adhoc` 단계로 붙여 Claude 구현 → Gemini 검수. 빌드 중이면 그 단계의 최우선 지시로 붙음 |
+| 일반 글 (DONE) | (v66.1) 먼저 **코드 작업 우선 규칙**(`code_priority`): 개발 지시 낱말(버그·고쳐·구현·DOM·폴링·아코디언·드롭다운·.py 등, 또는 '화면/버튼/메뉴…' + '추가/수정/개선…')이 있거나 100자 이상의 긴 지시면 에크먼·티커·Gemini 분류보다 먼저 CODE_TASK. 단 '고칠 수 있니?' 처럼 묻기만 하거나, 개발 낱말 없이 물음으로 끝나는 긴 글은 질문으로 둔다. 그다음 Gemini(3.8 Flash 우선, 안 되면 낱말 규칙)가 의도 분류 RUN_NEWS · INGEST_IB · QUERY_TICKER · ASK_GEMINI · CHECK_HEALTH · CODE_TASK → 앞의 다섯은 바로 실행, **CODE_TASK 만** build_tasks.json 에 `adhoc` 단계로 붙여 Claude 구현 → Gemini 검수 → 로컬 커밋(push 없음) → app/·config/ 를 바꿨으면 웹 서버만 다시 켬 |
 
 - 감독 코드(auto_supervisor.py · supervisor_ops.py)가 바뀌면 쉬는 틈에 스스로 다시 켠다 (상태는 build_state.json 에서 이어감).
 - v65: DONE 상태에서 build_tasks.json 에 단계가 새로 붙으면 감독이 알아서 이어 간다 (`base_head` = 그때 HEAD).
   단계에 `"prebuilt": {"base", "paths", "report"}` 가 있으면 첫 시도는 Claude 를 다시 부르지 않고 base 이후 그 파일들의 diff 를 Gemini 가 검수
   (대화창의 Claude 세션이 이미 구현·커밋한 묶음). REVISE 면 그때부터 보통처럼 Claude 가 고침. `"restart_on_done": true` 단계가 통과하면 웹 서버를 다시 켬.
+- v66.1: 티커 찾기(`find_tickers`)는 개발·웹 약어(DOM · API · CSS · HTML · JS · HTTP · SQL · UI · UX · GPU …, `DEV_STOPWORDS`)를 티커로 보지 않는다.
 - `scripts/supervisor_announce.txt` 가 있으면 켤 때 그 글을 한 번 보내고 지운다.
 
 ## 4. 돈 안전장치 (바꾸지 않는다)

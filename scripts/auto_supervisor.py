@@ -21,6 +21,7 @@
 텔레그램 명령 (.env TELEGRAM_CHAT_ID 에서 온 것만):
   /status /pause /resume /approve /skip /help · ping · 그 밖의 글 = 병철 지시(다음 Claude 실행의 최우선 지시)
   v65: /ackman <티커> · /ackman_add <URL|글> · /ingest_ackman (에크먼 렌즈 — supervisor_ops)
+  v66.1: /code <할 일> = 분류 없이 바로 코드 작업 등록 · 개발 지시 낱말이나 100자 이상 지시는 코드 작업 우선(code_priority)
 
 v65 (2026-12-03) 단계 묶음 자동 시작 + '미리 구현된 단계' 검수:
   · 빌드가 끝난 상태(DONE)에서 build_tasks.json 에 단계가 새로 붙으면 감독이 알아서 RUNNING 으로 이어 간다 (base_head = 지금 HEAD).
@@ -591,7 +592,8 @@ class Supervisor:
     def route_text(self, text: str) -> None:
         """빌드가 끝난 뒤(DONE) 일반 글 → Gemini 의도 분류 → 즉시 실행, 코드 작업만 Claude(+Gemini 검수)에게."""
         import supervisor_ops as OPS
-        d = OPS.ackman_intent(text) or OPS.classify(text)   # v65: '에크먼 + 티커 + 분석' 은 바로 /ackman
+        # v66.1: 개발 지시(낱말·100자 이상)가 먼저 → v65 '에크먼 + 티커 + 분석' 은 바로 /ackman → Gemini 분류
+        d = OPS.code_priority(text) or OPS.ackman_intent(text) or OPS.classify(text)
         it = d.get("intent")
         if it == "ACKMAN" and d.get("ticker"):
             return self.spawn(f"/ackman {d['ticker']}", OPS.ackman_report, str(d["ticker"]), self.say)
@@ -687,6 +689,7 @@ class Supervisor:
         if cmd in ("/help", "/start"):
             return self.say("즉시 실행: /news 오늘 신문 생성 · /ask <질문> · /ingest inbox 리포트 판독 · /health 파이프라인·지출 · /ticker <티커>\n"
                             "에크먼: /ackman <티커> 렌즈 분석 · /ackman_add <URL|글> 코퍼스에 넣기 · /ingest_ackman 주주서한·덱 PDF 판독\n"
+                            "코드 작업: /code <할 일> — 분류 없이 바로 Claude 구현 → Gemini 검수로 등록\n"
                             "빌드 관리: /status · /pause · /resume · /approve · /skip\n"
                             "일반 글: 빌드가 끝난 상태면 Gemini 가 의도를 나눠 바로 실행(코드 수정 요청만 Claude 에게), 빌드 중이면 그 단계의 최우선 지시")
         import supervisor_ops as OPS
@@ -711,6 +714,10 @@ class Supervisor:
             return self.spawn("/ackman_add", OPS.ackman_add, arg)
         if cmd == "/ingest_ackman":
             return self.spawn("/ingest_ackman", OPS.run_ingest_ackman, self.say)
+        if cmd == "/code":   # v66.1: 의도 분류 없이 바로 코드 작업
+            if not arg:
+                return self.say("고칠 내용을 함께 보내 주세요. 예: /code 기업보고서 상단에 티커 검색창 추가")
+            return self.queue_code_task(arg, arg)
         if cmd == "/status":
             return self.say(self.status_text())
         if cmd == "/pause":
@@ -815,7 +822,7 @@ class Supervisor:
                     status="DONE" if done else ("PAUSED" if d["status"] == "PAUSED" else "RUNNING"))
         tasks_now = load_tasks()
         if done and 0 <= d["step"] < len(tasks_now) and tasks_now[d["step"]].get("adhoc"):
-            self.say("🟢 운영 모드로 돌아왔습니다. /news /ask /ingest /health /ticker /ackman /ackman_add /ingest_ackman 을 쓸 수 있습니다.")
+            self.say("🟢 운영 모드로 돌아왔습니다. /news /ask /ingest /health /ticker /ackman /ackman_add /ingest_ackman /code 를 쓸 수 있습니다.")
         elif done:
             self.say("🎉 build_tasks.json 의 모든 단계를 마쳤습니다.\n" + "\n".join(
                 f"Step {h['step']}: {h['result']}" for h in hist[-len(load_tasks()):]) + "\n\n" + self.spend_text())
@@ -957,7 +964,7 @@ class Supervisor:
         if self.st["status"] == "DONE":
             if self.st["feedback"]:
                 self.st.set(feedback=[])   # 빌드 때 쌓였던 지시는 운영 모드에서 쓰지 않음
-            self.say(f"🤖 orchestra 감독 켜짐 ({socket.gethostname()}) — 운영 모드\n/news · /ask <질문> · /ingest · /health · /ticker <티커> · /ackman <티커> · /ackman_add · /ingest_ackman · 일반 글도 됩니다 (/help)")
+            self.say(f"🤖 orchestra 감독 켜짐 ({socket.gethostname()}) — 운영 모드\n/news · /ask <질문> · /ingest · /health · /ticker <티커> · /ackman <티커> · /ackman_add · /ingest_ackman · /code <할 일> · 일반 글도 됩니다 (/help)")
         else:
             self.say(f"🤖 orchestra 감독 켜짐 ({socket.gethostname()})\n상태 {self.st['status']} · {self.task_name()}\n"
                      + ("/resume 을 누르면 시작합니다." if self.st["status"] == "PAUSED" else "이어서 진행합니다."))

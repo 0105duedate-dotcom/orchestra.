@@ -64,6 +64,35 @@ def test_ticker_and_health_reports(temp_db):
     assert "⚠ ib.public" in h and "재시도 큐" in h and "근거 카드 1장" in h
 
 
+def test_dev_abbrevs_are_not_tickers():
+    assert OPS.find_tickers("DOM 재렌더링, API 와 CSS 고쳐 줘 — MRK AAPL HTML JS") == ["MRK", "AAPL"]
+
+
+def test_code_priority():
+    # 개발 낱말 → 코드 작업 (에크먼·티커가 섞여 있어도)
+    d = OPS.code_priority("에크먼 렌즈가 3초 뒤 닫히는 버그 고쳐 줘")
+    assert d and d["intent"] == "CODE_TASK"
+    assert OPS.ackman_intent("에크먼 렌즈 MRK 분석 화면 버그 고쳐 줘") is None
+    assert OPS.ackman_intent("에크먼 렌즈로 MRK 분석해 줘")["intent"] == "ACKMAN"
+    # 100자 이상 지시 → 코드 작업
+    long = "기업보고서 맨 위에 검색 칸을 두고 티커나 회사 이름으로 찾게 하고, 보고서 대결의 쟁점마다 접고 펴게 하고, " * 2
+    assert len(long) >= OPS.CODE_MIN_LEN and OPS.code_priority(long)["intent"] == "CODE_TASK"
+    # 짧은 일상 요청·질문은 그대로
+    assert OPS.code_priority("MRK 근거 정리해 줘") is None
+    assert OPS.code_priority("오늘자 신문 만들어봐") is None
+    assert OPS.code_priority("버튼 추가할 수 있니?") is None
+    assert OPS.code_priority("금리가 오르면 보험사 이익은 어떻게 되는지 " * 6 + "어때?") is None
+
+
+def test_classify_code_first_without_gemini(monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("개발 지시는 Gemini 를 부르지 않음")
+    monkeypatch.setattr(OPS, "gemini", boom)
+    d = OPS.classify("폴링 때 DOM 이 다시 그려져 아코디언이 닫힘 — 고쳐 줘")
+    assert d["intent"] == "CODE_TASK" and "DOM" in d["task"]
+    assert OPS.regex_intent("감독관에 /code 명령어 추가해 줘")["intent"] == "CODE_TASK"
+
+
 def test_code_task_shape():
     t = OPS.code_task("금융 화면에 근거 카드 개수 배지를 달아 줘")
     assert t["adhoc"] is True and t["id"].startswith("tg_") and "배지" in t["goal"] and t["acceptance"]

@@ -9,7 +9,9 @@ auto_supervisor.py 가 부른다. 명령마다 결과를 글 하나로 돌려준
   /ackman <티커>        (v65) 에크먼 렌즈 분석 — 퍼싱 8대 원칙 Pass/Watch/Fail · Long/Pass/Short · 촉매 · 과거 사례 대조 · 킬 스위치
   /ackman_add <URL|글>  (v65) 유튜브 주소 · 기사 주소 · 복사한 X 스레드 글을 에크먼 코퍼스에 바로 넣기
   /ingest_ackman        (v65) inbox/ackman 의 주주서한·발표 덱 PDF 판독 → 코퍼스 (원본은 processed/ 로)
+  /code <할 일>   (v66.1) 분류 없이 바로 코드 작업으로 build_tasks.json 에 등록 (Claude 구현 → Gemini 검수)
   자연어          Gemini 가 의도 분류(RUN_NEWS · INGEST_IB · QUERY_TICKER · ASK_GEMINI · CHECK_HEALTH · CODE_TASK) — 안 되면 낱말 규칙
+                  (v66.1) 개발 지시 낱말이 있거나 100자 이상의 지시는 Gemini·에크먼·티커보다 먼저 CODE_TASK (code_priority)
 무거운 일(수집·신문)은 웹 서버 안에서 돈다(서버의 잠금·스케줄러와 겹치지 않게). 서버가 꺼져 있으면 알려 줌.
 돈: Gemini 호출은 모두 vertex.generate(ENABLE_VERTEX · google_spend 상한) 또는 구독 CLI. 사라·팔라 금지.
 """
@@ -34,6 +36,12 @@ NEWS_TIMEOUT = 75 * 60
 IB_TIMEOUT = 25 * 60
 STOPWORDS = {"A", "I", "AI", "API", "DB", "IB", "PDF", "MCP", "OK", "CLI", "LLM", "ETF", "USD", "KRW", "PM", "AM", "CEO", "GDP", "CPI", "FOMC",
              "VIX", "PER", "PBR", "ROE", "EPS", "JSON", "URL", "THE", "AND", "TG", "UI", "PR", "Q", "RUN", "NEWS", "ASK"}
+# v66.1: 개발·웹 약어는 티커가 아님 (병철 2026-12-03 — 'DOM 재렌더링' 같은 코드 요청이 종목 조회로 새던 것)
+DEV_STOPWORDS = {"DOM", "CSS", "HTML", "JS", "JSX", "TS", "TSX", "HTTP", "HTTPS", "REST", "SQL", "CDN", "UX", "ID", "IDS", "SVG", "PNG",
+                 "JPG", "GIF", "XML", "YAML", "CSV", "GCP", "GCS", "VM", "GPU", "CPU", "RAM", "SSD", "OS", "IDE", "GIT", "SDK", "CI", "CD",
+                 "TODO", "FIX", "BUG", "DEV", "ENV", "LLM", "MCP", "CLI", "API", "UI", "PR", "URL", "JSON", "DB", "SSE", "WS", "AJAX",
+                 "SPA", "SEO", "NPM", "PIP", "VS", "CODE", "TEST", "TAB", "MENU", "BTN", "NIM", "RSS", "TTS", "OCR", "PDF", "MD"}
+STOPWORDS |= DEV_STOPWORDS
 
 SayFn = Callable[[str], None]
 
@@ -119,12 +127,38 @@ JSON 객체 하나만 출력: {"intent": "...", "ticker": "", "question": "", "t
 - CHECK_HEALTH: 수집 파이프라인 상태·실패·재시도·지출을 알려 달라
 - ASK_GEMINI: 그 밖의 질문·해석·설명 요청 (코드는 건드리지 않음) → question 에 질문
 - CODE_TASK: orchestra 의 코드·기능·화면을 고치거나 새로 만들어 달라 (실제 프로그램 수정이 필요) → task 에 무엇을 바꿀지 한국어로 분명히
-애매하면 ASK_GEMINI. 단순히 '만들 수 있니?' 처럼 묻기만 하면 ASK_GEMINI. 신문을 '만들어' 달라는 실행 요청이면 RUN_NEWS."""
+애매하면 ASK_GEMINI. 단순히 '만들 수 있니?' 처럼 묻기만 하면 ASK_GEMINI. 신문을 '만들어' 달라는 실행 요청이면 RUN_NEWS.
+버그 수정·화면 개선·여러 항목으로 된 긴 개발 지시는 그 안에 종목·에크먼·신문 이야기가 있어도 CODE_TASK."""
+
+# v66.1: 개발 지시 — 이게 걸리거나 글이 길면(CODE_MIN_LEN 자 이상) 다른 의도보다 먼저 CODE_TASK
+CODE_MIN_LEN = 100
+_DEV_STRONG = re.compile(r"버그|bug|리팩터|refactor|구현해|코드 ?(수정|작업)|기능 ?(추가|개선)|\.(py|js|css|html|json)\b|pytest|build_tasks"
+                         r"|아코디언|토글|폴링|재렌더|렌더링|DOM|자동완성|드롭다운|서브 ?메뉴|하위 ?메뉴|엔드포인트|마이그레이션|스키마", re.I)
+_DEV_NOUN = r"(코드|기능|화면|버튼|메뉴|탭|모듈|스크립트|API|CSS|검색창|페이지|명령어?|감독관?|텔레그램 봇|테스트)"
+_DEV_ACT = r"(고쳐|고치|추가|만들어|바꿔|수정|구현|개선|붙여|달아|없애|넣어|연동|재시작)"
+_QUESTION_END = re.compile(r"(\?|？|까|니|나요|냐|어때|뭐야|뭔가요)\s*$")
+
+
+def code_priority(text: str) -> Optional[dict]:
+    """개발 지시 낱말이 있거나 100자 이상의 긴 지시면 CODE_TASK (에크먼·티커·Gemini 분류보다 먼저).
+    긴 글이라도 개발 낱말 없이 물음으로 끝나면 질문으로 둔다."""
+    t = (text or "").strip()
+    if not t:
+        return None
+    dev = bool(_DEV_STRONG.search(t) or re.search(_DEV_NOUN + r".*" + _DEV_ACT + "|" + _DEV_ACT + r".*" + _DEV_NOUN, t, re.I))
+    if dev and re.search(r"(수 ?있|가능)\S*\s*(\?|？|니|나요|까)?\s*$", t) and len(t) < CODE_MIN_LEN:
+        return None   # '고칠 수 있니?' 처럼 묻기만
+    if dev or (len(t) >= CODE_MIN_LEN and not _QUESTION_END.search(t)):
+        return {"intent": "CODE_TASK", "task": t, "question": t, "by": "개발 지시 규칙"}
+    return None
 
 
 def regex_intent(text: str) -> dict:
     t = text.strip()
     low = t.lower()
+    cp = code_priority(t)
+    if cp:
+        return {"intent": "CODE_TASK", "task": t}
     tick = find_tickers(t)
     if re.search(r"신문", t) and re.search(r"만들|생성|발행|뽑|다시|새로|돌려|조판", t) and not re.search(r"수 ?있|가능", t):
         return {"intent": "RUN_NEWS"}
@@ -140,6 +174,9 @@ def regex_intent(text: str) -> dict:
 
 
 def classify(text: str) -> dict:
+    cp = code_priority(text)
+    if cp:
+        return cp
     try:
         j, who = gemini(f"메시지: {text}", CLASSIFY_RULE, "텔레그램 의도 분류", json_mode=True, models_first=["gemini-3.8-flash"])
         if isinstance(j, dict) and str(j.get("intent") or "").upper() in INTENTS:
@@ -467,7 +504,7 @@ def http_json(method: str, path: str, body: dict, timeout: float = 60) -> tuple[
 
 def ackman_intent(text: str) -> Optional[dict]:
     """자연어에서 '에크먼 + 티커 + 분석' 이면 /ackman 으로 (Gemini 분류보다 먼저 — 정해진 명령이라)."""
-    if not _ACK_WORDS.search(text or ""):
+    if not _ACK_WORDS.search(text or "") or code_priority(text):   # v66.1: '에크먼 렌즈 버그 고쳐' 는 코드 작업
         return None
     tick = find_tickers(text)
     if tick and re.search(r"분석|렌즈|어때|평가|봐|보면|채점|의견", text):
