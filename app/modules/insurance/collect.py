@@ -27,7 +27,7 @@ from app.modules.insurance import store as S
 CONFIG_PATH = ROOT_DIR / "config" / "tech_insurance_sources.json"
 SRC = "ins.tech"
 LLM_BATCH = 12          # 한 번에 LLM 에 보내는 기사 수
-LLM_MAX_PER_RUN = 48    # 한 번 돌 때 정리할 기사 상한
+LLM_MAX_PER_RUN = 120    # 한 번 돌 때 정리할 기사 상한
 
 INS_WORDS = ("insurance", "insurer", "insure", "underwrit", "coverage", "policy", "policies", "reinsur", "lloyd's", "mga",
              "보험", "담보", "특약", "보상", "손보", "생보", "공제")
@@ -149,6 +149,10 @@ For EACH item decide: does it report a SPECIFIC insurance product / coverage / p
 (AI, generative AI, AI agents, autonomous vehicles, drones/eVTOL, robots, quantum, etc.) being launched, introduced,
 offered or sold by a named insurer, MGA, reinsurer or insurtech? General opinion pieces, surveys, exclusions, insurers
 USING AI internally, or market commentary are NOT products.
+The INSURED RISK must be harm caused BY the technology (AI errors/hallucinations/agent actions, autonomous-vehicle accidents,
+drone/eVTOL crashes, robot damage, etc.). NOT products: telecom or subscription bundles where AI is a perk, phone/device
+insurance, ordinary products merely sold or underwritten with AI, or a product only mentioned in passing.
+If several items describe the same product, give each one the same product and insurer spelling.
 
 Return JSON only: {"items": [{"i": <number>, "is_product": true|false, "product": "<product name exactly as written in the text, or empty>",
 "insurer": "<insurer/MGA name exactly as written, or empty>", "partner": "<co-developer/reinsurer as written, or empty>",
@@ -256,6 +260,7 @@ def run_all() -> dict:
     try:
         out: dict = {"run_id": rid}
         try:
+            out["reset"] = S.reset_pipeline_if_old()
             out["seeded"] = S.seed_if_empty(config().get("seed") or [])
         except Exception as e:   # noqa: BLE001
             out["seeded"] = f"오류 {e}"

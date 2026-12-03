@@ -73,3 +73,23 @@ def test_pipeline_with_fake_llm(monkeypatch):
 def test_seed_only_once():
     seed = [{"name": "A", "insurer": "B", "tech": "ai", "sources": ["s"]}]
     assert S.seed_if_empty(seed) == 1 and S.seed_if_empty(seed) == 0
+
+
+def test_same_insurer_close_month_merges():
+    a, _ = S.upsert_product(name="KB드론배상책임보험", insurer="KB손보", tech="drone", coverage="배상책임", launched="2026-11", sources=["1"])
+    b, c = S.upsert_product(name="개인용 드론보험 개정", insurer="KB손해보험", tech="drone", coverage="배상책임", launched="2026-12", sources=["2"])
+    d, c2 = S.upsert_product(name="Drone Liability Policy", insurer="KB Insurance", tech="drone", coverage="배상책임", launched="2026-11", sources=["3"])
+    assert not c and not c2 and a["id"] == b["id"] == d["id"] and len(d["sources"]) == 3
+    e, c3 = S.upsert_product(name="UAM 보험", insurer="KB손보", tech="drone", coverage="재물", launched="2026-11")
+    assert c3                                                   # 보장 종류가 다르면 다른 상품
+
+
+def test_reset_keeps_user_choices():
+    p1, _ = S.upsert_product(name="A", insurer="X", tech="ai", coverage="배상책임")
+    p2, _ = S.upsert_product(name="B", insurer="Y", tech="av", coverage="자동차")
+    S.set_status(p2["id"], "관심")
+    aid = S.add_article(url="u", title="t", launch_like=True)
+    S.mark_article(aid, "완료", p1["id"])
+    assert S.reset_pipeline_if_old() is True and S.reset_pipeline_if_old() is False
+    names = [p["name"] for p in S.list_products()]
+    assert names == ["B"] and S.pending_articles()[0]["id"] == aid

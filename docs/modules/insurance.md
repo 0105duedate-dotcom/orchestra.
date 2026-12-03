@@ -14,3 +14,10 @@
 - 상태(확인·관심·제외)는 화면 버튼만 (POST /api/insurance/tech/{id}/status). MCP 에는 상태 도구 없음
 - MCP: tech_insurance_list · tech_insurance_scan(뒤에서 한 번) · add_tech_insurance_product(웹 조사 결과를 '후보'로, 출처 필수)
 - 테스트: tests/test_ins_radar.py (가짜 RSS·가짜 LLM)
+
+### v64.1 (같은 날) 첫 실제 수집 뒤 고침
+- 첫 수집: 기사 138개 → KB손보 드론보험이 기사마다 이름이 달라 14줄로 쪼개짐, KT 'AI 구독+휴대폰 보험' 요금제를 AI 위험 보험으로 잘못 잡음
+- 합치기: 자동 수집·Claude 상품은 보험사(정규화: 손보·손해·화재·Insurance 떼고 비교)·분야·보장 종류가 같고 발표 달이 두 달 안이면 같은 상품
+- 프롬프트: '보험이 지키는 위험이 그 기술 때문에 생긴 피해여야' + 통신 요금제·단말 보험·AI 로 파는 일반 상품은 제외
+- store.PIPELINE_VERSION(2): 올라가면 자동 수집 상품 중 병철이 손대지 않은 '후보'만 지우고 기사를 '대기'로 돌려 새 규칙으로 다시 정리 (seed·관심 등은 그대로)
+- 한 번에 정리하는 기사 상한 48 → 120

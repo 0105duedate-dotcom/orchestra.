@@ -101,12 +101,33 @@ def norm(s: Optional[str]) -> str:
     """같은 상품을 알아보려고 쓰는 모양 — 소문자, 기호·공백·흔한 꼬리말 없앰."""
     s = (s or "").lower()
     s = re.sub(r"\b(insurance|insurer|inc|ltd|llc|group|co|corp|company|plc|se|ag|the)\b", " ", s)
-    s = re.sub(r"(보험|주식회사|㈜|손해|화재)", " ", s) if s else s
+    s = re.sub(r"(보험|주식회사|㈜|손해|손보|화재)", " ", s) if s else s
     return re.sub(r"[^0-9a-z가-힣]+", "", s)
 
 
 def dedup_key(name: str, insurer: Optional[str]) -> str:
     return f"{norm(insurer)}|{norm(name)}"
+
+
+def _month(s: Optional[str]) -> Optional[int]:
+    m = re.match(r"(\d{4})-(\d{2})", s or "")
+    return int(m.group(1)) * 12 + int(m.group(2)) if m else None
+
+
+def _same_product(conn, insurer: Optional[str], tech: str, coverage: str, launched: Optional[str]):
+    """기사마다 상품 이름을 조금씩 다르게 쓴다(예: 'KB드론배상책임보험'·'개인용 드론보험 개정'·'Drone Liability Policy').
+    보험사(정규화)·분야·보장 종류가 같고 발표 달이 두 달 안이면 같은 상품으로 본다. 보험사를 모르면 합치지 않음."""
+    ins = norm(insurer)
+    if not ins:
+        return None
+    mo = _month(launched)
+    for r in conn.execute("SELECT * FROM ins_tech_products WHERE tech = ? AND coverage = ? ORDER BY id", (tech, coverage)):
+        if r["dedup_key"].split("|")[0] != ins:
+            continue
+        om = _month(r["launched"])
+        if mo is None or om is None or abs(mo - om) <= 2:
+            return r
+    return None
 
 
 def _row(r) -> dict:
@@ -140,6 +161,8 @@ def upsert_product(*, name: str, insurer: Optional[str] = None, partner: Optiona
     key = dedup_key(name, insurer)
     with _conn() as conn:
         old = conn.execute("SELECT * FROM ins_tech_products WHERE dedup_key = ?", (key,)).fetchone()
+        if old is None and origin in ("pipeline", "claude"):
+            old = _same_product(conn, insurer, tech, coverage, launched)
         if old is None:
             cur = conn.execute(
                 """INSERT INTO ins_tech_products (dedup_key, name, insurer, partner, tech, coverage, country, launched,
@@ -226,6 +249,27 @@ def seed_if_empty(items: list[dict]) -> int:
         except RadarRuleError:
             continue
     return n
+
+
+PIPELINE_VERSION = 2   # 정리 규칙(프롬프트·합치기)을 바꾸면 올림 → 자동 수집 상품을 지우고 기사를 '대기'로 돌려 다시 정리
+
+
+def reset_pipeline_if_old() -> bool:
+    """v64.1: 처음 판(1)이 만든 겹친 상품·통신 요금제 같은 잘못 잡은 상품을 새 규칙으로 다시 정리하게 한다.
+    병철이 상태를 바꾼(후보가 아닌) 상품과 seed·claude·byeong 상품은 건드리지 않는다."""
+    with _conn() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS ins_tech_meta (key TEXT PRIMARY KEY, value TEXT)")
+        r = conn.execute("SELECT value FROM ins_tech_meta WHERE key = 'pipeline_version'").fetchone()
+        if r and int(r[0]) >= PIPELINE_VERSION:
+            return False
+        ids = [x[0] for x in conn.execute("SELECT id FROM ins_tech_products WHERE origin = 'pipeline' AND status = '후보'")]
+        if ids:
+            q = ",".join("?" * len(ids))
+            conn.execute(f"UPDATE ins_tech_articles SET llm_state = '대기', product_id = NULL WHERE product_id IN ({q})", ids)
+            conn.execute(f"DELETE FROM ins_tech_products WHERE id IN ({q})", ids)
+        conn.execute("UPDATE ins_tech_articles SET llm_state = '대기' WHERE llm_state IN ('상품아님', '실패')")
+        conn.execute("INSERT OR REPLACE INTO ins_tech_meta (key, value) VALUES ('pipeline_version', ?)", (str(PIPELINE_VERSION),))
+    return True
 
 
 # ---------------------------------------------------------------- 기사
