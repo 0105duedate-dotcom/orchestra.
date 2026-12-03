@@ -656,7 +656,7 @@ _SUM_KEYS = ("qty", "cost", "value", "pl", "day_pl", "value_krw", "cost_krw", "p
              "fx_effect_krw", "value_usd", "cost_usd", "pl_usd", "day_pl_usd")
 
 
-def merge_extra(cur: dict, manual: list[dict]) -> dict:
+def merge_extra(cur: dict, manual: list[dict], now: Optional[datetime] = None) -> dict:
     """v61.2 (병철 2026-12-01 '다른 증권 계좌도 히트맵에'): 토스 보유(with_basis 를 거친 것)에 다른 계좌 보유를 합친다.
     가격: 토스에도 있는 종목은 토스 쪽과 같은 가격(같은 기준 — 정규장 현재가 또는 정규장 종가), 없는 종목은 끝난 최근 정규장 종가.
     원화 매입 = 달러 매입 × 그 줄의 살 때 환율(buy_fx, 없으면 오늘 환율). 같은 종목은 한 타일로 합치고 extra_qty 로 다른 계좌 몫을 남긴다.
@@ -668,16 +668,26 @@ def merge_extra(cur: dict, manual: list[dict]) -> dict:
         return cur
     by = {it["symbol"]: it for it in items}
     names = _names([m["symbol"] for m in manual])
-    now = collect._kst_now()
-    errors = []
+    now = now or collect._kst_now()
+    errors, live_syms, close_syms, close_dates = [], [], [], {}
     for m in manual:
         sym, q, cost = m["symbol"], m["qty"], m["qty"] * m["avg"]
         usd = m.get("currency", "USD") == "USD"
         base = by.get(sym)
         last, day_rate, src = None, None, None
+        mk = "US" if usd else "KR"
         if base and base.get("last"):
             last, day_rate, src = base["last"], base.get("day_rate"), base.get("price_basis")
-        else:
+        elif market_is_regular(mk, now):   # v67 정규장이면 현재가 (전에는 정규장에도 종가로만 그려 '안 움직임')
+            try:
+                lq = collect.fetch_live_quote(sym)
+            except Exception as e:   # noqa: BLE001
+                lq = None
+                errors.append(f"{sym}: 현재가 — {e}")
+            if lq:
+                last, day_rate, src = lq["last"], lq["move"], "live"
+                live_syms.append(sym)
+        if not last:
             try:
                 s_ = _last_regular_session(sym, "US" if usd else "KR", now)
             except Exception as e:   # noqa: BLE001
@@ -685,6 +695,9 @@ def merge_extra(cur: dict, manual: list[dict]) -> dict:
                 errors.append(f"{sym}: {e}")
             if s_ and s_.get("close"):
                 last, day_rate, src = float(s_["close"]), s_.get("move"), "close"
+                close_syms.append(sym)
+                if s_.get("date"):
+                    close_dates[s_["date"]] = close_dates.get(s_["date"], 0) + 1
         if not last:
             errors.append(f"{sym}: 가격을 받지 못해 매입가로 둠")
             last, day_rate = m["avg"], 0.0
@@ -724,6 +737,18 @@ def merge_extra(cur: dict, manual: list[dict]) -> dict:
     uv, uc, du = S("value_usd"), S("cost_usd"), S("day_pl_usd")
     price_eff = sum(((_f(it.get("value")) or 0) - (_f(it.get("cost")) or 0)) * (fx if it.get("currency") == "USD" else 1) for it in items)
     old_b = sm.get("basis") or {}
+    if live_syms or close_syms:   # v67 가격 기준 표시에 다른 계좌 종목도 넣는다 (정규장 = 현재가 / 장외 = 종가)
+        pb = dict(sm.get("price_basis") or {"mode": "live", "live": [], "closed": [], "missing": [], "close_dates": {}})
+        pb["live"] = list(pb.get("live") or []) + [s for s in live_syms if s not in (pb.get("live") or [])]
+        pb["closed"] = list(pb.get("closed") or []) + [s for s in close_syms if s not in (pb.get("closed") or [])]
+        cd = dict(pb.get("close_dates") or {})
+        for d, n in close_dates.items():
+            cd[d] = cd.get(d, 0) + n
+        pb["close_dates"] = cd
+        off = pb["closed"] + list(pb.get("missing") or [])
+        pb["mode"] = "close" if off and not pb["live"] else ("live" if not off else "mixed")
+        pb["extra_live"] = live_syms
+        sm["price_basis"] = pb
     sm.update(value_krw=round(kv), cost_krw=round(S("cost_krw")), pl_krw=round(kv - S("cost_krw")),
               pl_rate=round((kv / kc - 1) * 100, 2) if kc else None, pl_rate_after_cost=None,
               day_pl_krw=round(dk), day_rate=round(dk / (kv - dk) * 100, 2) if kv - dk else None, n=len(items),
@@ -746,7 +771,8 @@ def compute_manual() -> Optional[dict]:
     if not manual:
         return None
     fx, fx_src = _usdkrw()
-    items, errors = [], []
+    items, errors, live_syms = [], [], []
+    now = collect._kst_now()
     for m in manual:
         got = ensure_ohlc(m["symbol"], 1)
         rows = got["rows"]
@@ -754,6 +780,15 @@ def compute_manual() -> Optional[dict]:
             errors.append(f"{m['symbol']}: {got['error']}")
         last = rows[-1][4] if rows else None
         prev = rows[-2][4] if len(rows) > 1 else None
+        basis_m = "close"
+        if market_is_regular("KR" if (collect.is_kr_symbol(m["symbol"]) or m.get("currency") == "KRW") else "US", now):
+            try:   # v67 정규장이면 현재가 · 전일 종가
+                lq = collect.fetch_live_quote(m["symbol"])
+            except Exception:   # noqa: BLE001
+                lq = None
+            if lq:
+                last, prev, basis_m = lq["last"], lq["prev_close"], "live"
+                live_syms.append(m["symbol"])
         cost = m["qty"] * m["avg"]
         value = m["qty"] * last if last else None
         items.append({"symbol": m["symbol"], "name": m.get("name") or m["symbol"], "market": "KR" if collect.is_kr_symbol(m["symbol"]) else "US",
@@ -762,13 +797,19 @@ def compute_manual() -> Optional[dict]:
                       "pl_rate": round((value / cost - 1) * 100, 2) if value is not None and cost else None,
                       "day_pl": (last - prev) * m["qty"] if last and prev else None,
                       "day_rate": round((last / prev - 1) * 100, 2) if last and prev else None,
-                      "price_date": rows[-1][0] if rows else None})
+                      "price_date": (now.strftime("%Y-%m-%d") if basis_m == "live" else (rows[-1][0] if rows else None)),
+                      "price_basis": basis_m})
     names = _names([i["symbol"] for i in items])
     for it in items:
         if it["name"] == it["symbol"]:
             it["name"] = names.get(it["symbol"], it["symbol"])
     items, summary = _finish(items, fx)
-    summary.update(fx_source=fx_src, accounts=[], source_label="직접 입력 (최근 종가로 평가)", errors=errors)
+    summary.update(fx_source=fx_src, accounts=[], errors=errors,
+                   source_label="직접 입력 (정규장 현재가 · 장외 최근 종가로 평가)" if live_syms else "직접 입력 (최근 종가로 평가)")
+    if live_syms:
+        closed = [it["symbol"] for it in items if it["symbol"] not in live_syms]
+        summary["price_basis"] = {"mode": "mixed" if closed else "live", "live": live_syms, "closed": closed, "missing": [],
+                                  "close_dates": {}, "at": now.strftime("%Y-%m-%d %H:%M")}
     _save_snapshot("manual", summary, items)
     return {"summary": summary, "items": items, "taken_at": _now(), "source": "manual"}
 

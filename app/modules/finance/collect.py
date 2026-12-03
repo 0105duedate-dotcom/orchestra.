@@ -1438,6 +1438,78 @@ def save_ohlc(symbol: str, rows: list[tuple]) -> int:
     return len(rows)
 
 
+# ---- v67 정규장 현재가 (토스 계좌에 없는 종목 — 하나증권 등 다른 계좌에 적어 둔 종목, 병철 2026-12-04) ----
+# 토스 계좌 종목은 계좌 조회가 현재가(lastPrice)를 주지만, 다른 계좌 종목은 그 길이 없어 정규장에도 종가로만 그려졌다.
+# 정규장 중에는 아직 끝나지 않은 오늘 일봉의 종가 = 지금 가격이다 → 토스 일봉(최근 몇 개)에서 '진행 중인 봉'의 종가를 현재가로,
+# 그 앞의 끝난 봉 종가를 전일 종가로 쓴다. 토스가 안 되면 Yahoo 시세(regularMarketPrice · chartPreviousClose).
+# 같은 종목은 60초 안에는 다시 묻지 않는다(화면을 자주 열어도 호출이 늘지 않게).
+LIVE_TTL = 60
+_live_cache: dict = {}
+
+
+def _live_from_toss(sym: str) -> Optional[dict]:
+    res = (_toss_get("/api/v1/candles", {"symbol": sym, "interval": "1d", "count": 5, "adjusted": "true"}).get("result") or {})
+    bars = {}
+    for c in res.get("candles") or []:
+        try:
+            v = float(c.get("closePrice"))
+        except (TypeError, ValueError):
+            continue
+        d = str(c.get("timestamp", ""))[:10]
+        if d and v > 0:
+            bars[d] = v
+    if not bars:
+        return None
+    if is_kr_symbol(sym):
+        today = _kst_now().date().isoformat()
+        done = (date.fromisoformat(today) - timedelta(days=1)).isoformat()
+    else:
+        today = _us_eastern_now().date().isoformat()
+        done = us_last_done()
+    live = [d for d in sorted(bars) if d > done]
+    fin = [d for d in sorted(bars) if d <= done]
+    if not live or not fin:
+        return None
+    d = today if today in live else live[-1]
+    return {"last": bars[d], "prev_close": bars[fin[-1]], "date": d, "src": "토스 현재가"}
+
+
+def _live_from_yahoo(sym: str) -> Optional[dict]:
+    names = [f"{sym}.KS", f"{sym}.KQ"] if is_kr_symbol(sym) else [sym]
+    for ys in names:
+        try:
+            raw = _get(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(ys)}?range=1d&interval=1d",
+                       ua="Mozilla/5.0", timeout=15)
+        except FinanceError:
+            continue
+        res = (json.loads(raw).get("chart") or {}).get("result") or []
+        meta = (res[0].get("meta") or {}) if res else {}
+        last, prev = meta.get("regularMarketPrice"), meta.get("chartPreviousClose") or meta.get("previousClose")
+        if last and prev:
+            return {"last": float(last), "prev_close": float(prev), "date": None, "src": "Yahoo 현재가"}
+    return None
+
+
+def fetch_live_quote(symbol: str) -> Optional[dict]:
+    """정규장 중 현재가 {last, prev_close, move(%), date, src} — 못 구하면 None (호출하는 쪽이 종가로 대신)."""
+    sym = symbol.strip().upper()
+    hit = _live_cache.get(sym)
+    if hit and time.time() - hit[0] < LIVE_TTL:
+        return hit[1]
+    q = None
+    for fn in ((_live_from_toss,) if price_source() == "toss" else ()) + (_live_from_yahoo,):
+        try:
+            q = fn(sym)
+        except Exception:   # noqa: BLE001 — 한 곳이 실패해도 다음 곳으로
+            q = None
+        if q and q["prev_close"] > 0 and 0.4 < q["last"] / q["prev_close"] < 1.6:   # 말이 안 되는 값은 버림
+            q["move"] = round((q["last"] / q["prev_close"] - 1) * 100, 2)
+            break
+        q = None
+    _live_cache[sym] = (time.time(), q)
+    return q
+
+
 # ---- 내 계좌 (토스증권 Open API 계좌·보유 종목 — 읽기만. 주문 API 는 절대 부르지 않는다) ----
 
 def toss_ready() -> bool:

@@ -255,6 +255,17 @@
     try { pf = await api(`/portfolio?refresh=${refresh}`); }
     catch (e) { $("pf-err").textContent = e.message; $("pf-src").textContent = ""; return; }
     drawPortfolio();
+    // v67 (병철 2026-12-04 '하나증권 종목이 정규장에 안 움직임'): 정규장 종목이 있으면 5분마다 조용히 다시 불러 현재가를 반영.
+    // 화면이 안 보이거나 '직접 적기' 칸을 여는 중이면(적던 글이 지워지지 않게) 건너뛴다.
+    clearTimeout(loadPortfolio.timer);
+    const mode = pf?.current?.summary?.price_basis?.mode;
+    if (mode === "live" || mode === "mixed") {
+      const tick = () => {
+        if (document.hidden || $("pf-manualbox")?.open || !$("pf-heat")?.offsetParent) { loadPortfolio.timer = setTimeout(tick, 300000); return; }
+        loadPortfolio("auto");
+      };
+      loadPortfolio.timer = setTimeout(tick, 300000);
+    }
   }
 
   function drawPortfolio() {

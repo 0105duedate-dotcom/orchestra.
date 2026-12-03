@@ -645,3 +645,13 @@
   '내가 보는 쟁점' 입력 칸과 근거·렌즈 안쪽 작은 칸은 그대로. 클릭은 init 에서 #dl-box 에 한 번 단 위임(onBoxClick)이라 5초 새로고침에도 안 끊김.
   상태는 같은 localStorage `orchestra.duel.folded`(칸은 `sec:이름` 키). 근거 딱지(R1·O2…)를 누르면 접힌 재료 칸을 먼저 펼침. 근거 카드·렌즈는 열면 읽기만(돈 드는 실행 없음).
 - 캐시 번호 fin_duel.js·fin_daily.css ?v=67a. 서버·API 변화 없음. 테스트 tests/test_duel_fold.py(화면 코드 정적 검사).
+
+## v67.1 (2026-12-04, 병철 텔레그램 '하나증권에서 산 종목이 정규장에 실시간으로 안 움직임') — 다른 계좌 종목도 정규장 현재가
+- 원인: 토스 계좌 종목은 계좌 조회가 현재가(lastPrice)를 주지만, '다른 계좌 보유'(직접 적은 하나증권 종목, merge_extra)는 정규장에도 늘 최근 정규장 종가로만 계산했다.
+- 고침: `collect.fetch_live_quote(종목)` — 정규장 중에는 아직 안 끝난 오늘 일봉의 종가 = 지금 가격. 토스 일봉 5개에서 '진행 중인 봉' 종가를 현재가로, 그 앞 끝난 봉 종가를 전일 종가로.
+  토스가 안 되면 Yahoo 시세(regularMarketPrice·chartPreviousClose, 한국 종목은 .KS→.KQ). 같은 종목은 60초 안에 다시 묻지 않음(LIVE_TTL). 말이 안 되는 값(±60% 넘게)은 버림. 무료 호출만(돈 드는 호출 없음).
+- `portfolio.merge_extra`: 토스에 없는 종목이고 그 시장이 정규장이면 현재가(price_basis "live"), 못 구하면 예전처럼 최근 정규장 종가. 토스에도 있는 종목은 예전처럼 토스 가격을 따름.
+  summary.price_basis 에 다른 계좌 종목도 넣음(live·closed·close_dates·mode, extra_live = 현재가로 그린 다른 계좌 종목).
+- `compute_manual`(토스 키·계좌가 없을 때 직접 적은 것만): 정규장이면 같은 현재가.
+- 화면(fin_portfolio.js): 정규장 종목이 있으면(mode live·mixed) 5분마다 조용히 다시 불러옴 — 화면이 안 보이거나 '직접 적기' 칸이 열려 있으면 건너뜀.
+- 테스트 tests/test_portfolio_live.py (가짜 토스·Yahoo 응답, 7개).
