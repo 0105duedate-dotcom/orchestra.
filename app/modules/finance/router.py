@@ -266,6 +266,23 @@ def delete_view(vid: int):
 
 # ---- 기업 심층 분석 (v16). 회사 등록·글쓰기는 Claude(채팅 요청), 화면은 읽기 + 멈춤·동종 회사·지우기
 
+@router.get("/company-search")
+def company_search(q: str = Query("", max_length=60), limit: int = Query(12, ge=1, le=60)):
+    """v66 티커·기업명(영문·한글, 대소문자 무시) 검색. q 가 비면 내 회사들(보고서·분석 목록·보유)."""
+    from app.modules.finance import company_search as CS
+    return {"items": CS.search(q, limit)}
+
+
+@router.get("/company-link/{ticker}")
+def company_link(ticker: str):
+    """v66 ④ 기업 보고서 · 에크먼 렌즈 · 컨센서스 · 근거 카드의 지금 상태 — ③ 화면이 ④ 의 변경을 그대로 보여 줄 때 씀."""
+    from app.modules.finance import company_search as CS
+    try:
+        return CS.link(ticker)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+
+
 @router.get("/dossiers")
 def dossiers():
     return {"items": dossier.list_dossiers(), "sections": [{"key": k, "title": t} for k, t, _ in dossier.SECTIONS]}

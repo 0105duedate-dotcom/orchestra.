@@ -109,6 +109,7 @@
   const HOLD = { "버팀": "ok", "흔들림": "mid", "무너짐": "bad" };
   // 쟁점 열고 닫기 — 대결 id:쟁점 번호마다 접힌 것만 기억(기본은 펼침). 다시 그려도(5초 새로고침·종목 바꿈) 그대로 유지
   const FOLD_KEY = "orchestra.duel.folded";
+  const panelOpen = {};   // v66: 근거 카드 · 에크먼 렌즈 · 내 쟁점 칸을 사용자가 열었나 (닫기 전까지 다시 그려도 유지)
   let folded = {};
   try { folded = JSON.parse(localStorage.getItem(FOLD_KEY) || "{}") || {}; } catch (e) { folded = {}; }
   const isOpen = (key) => !folded[key];
@@ -136,7 +137,7 @@
       </section>`; };
     const peek = (side, n) => { const a = pick(O[side]?.answers, n); return a ? `<span class="dl-peek-${SIDE[side][1]}"><b>${SIDE[side][0]}</b> ${esc(a.claim)}</span>` : ""; };
     const issueCards = (R.issues || []).map((x, i) => { const n = i + 1, jx = pick(J?.issues, n), key = `${d.id}:${n}`;
-      return `<details class="panel dl-issue2" data-dlk="${esc(key)}"${isOpen(key) ? " open" : ""}><summary><h4><span class="dl-tw" aria-hidden="true">▸</span><span class="dl-no">쟁점 ${n}</span> ${esc(x.q)}${x.mine ? ` <span class="badge" title="화면에 직접 적은 쟁점">내가 적은 쟁점</span>` : ""}
+      return `<details class="panel dl-issue2" data-dlk="${esc(key)}"${isOpen(key) ? " open" : ""}><summary><h4><span class="dl-tw" aria-hidden="true">▸</span><span class="dl-no">쟁점 ${n}</span> ${esc(x.q)}<span class="dl-tbtn" role="button" title="이 쟁점 열기·닫기"></span>${x.mine ? ` <span class="badge" title="화면에 직접 적은 쟁점">내가 적은 쟁점</span>` : ""}
           ${jx ? `<span class="dl-lean ${LEAN[jx.lean] ?? ""}">${esc(jx.lean)}</span>` : ""}</h4>
           <p class="dl-peek tiny">${peek("bull", n)}${peek("bear", n)}</p></summary>
         ${x.why ? `<p class="tiny dl-why">${esc(x.why)}</p>` : ""}
@@ -145,7 +146,7 @@
           ${jx.evidence ? `<p class="dl-ev"><b>지금까지의 근거</b> ${esc(jx.evidence)}</p>` : ""}${jx.check ? `<p class="dl-ev"><b>다음에 확인할 것</b> ${esc(jx.check)}</p>` : ""}</div>` : ""}</details>`; }).join("");
     const nIss = (R.issues || []).length;
     const foldBar = nIss ? `<div class="dl-foldbar row"><span class="tiny">쟁점 ${nIss}개 — 제목을 누르면 접고 펼칩니다 (접어 두면 두 편의 답만 한 줄로 보임)</span>
-        <span style="margin-left:auto"><button type="button" class="mini" data-dlfold="open">모두 펼치기</button> <button type="button" class="mini" data-dlfold="close">모두 접기</button></span></div>` : "";
+        <span style="margin-left:auto"><button type="button" class="mini" data-dlfold="open">전체 펼치기</button> <button type="button" class="mini" data-dlfold="close">전체 접기</button></span></div>` : "";
     const used = [O.bull?.model, O.bear?.model, A.bull?.model, A.bear?.model, J?.model].filter(Boolean);
     const camp = (side) => { const [label, c, rname, vname] = SIDE[side], cp = O[side]?.camp, nR = (m[side] || []).length, nO = (m.opinions?.[side] || []).length;
       return `<section class="dl-col ${c}"><h4 class="dl-h ${c}">${label} 진영 <small>${rname} ${nR}건 + ${vname} 의견 ${nO}건</small></h4>
@@ -155,14 +156,14 @@
     const campBox = R.v >= 3 ? `<div class="panel dl-camps"><div class="row"><b class="ptitle">두 진영 종합 — 리포트와 검증된 의견이 함께 미는 논지</b>
         <span class="tiny">논지마다 받치는 번호는 그 편의 리포트(R)·의견(O)인지 프로그램이 확인한 것만 남김</span></div>
       <div class="dl-vs">${camp("bull")}${camp("bear")}</div></div>` : "";
-    return `
+    return `${foldBar}
       ${J ? `<div class="panel dl-judge"><div class="row"><b class="ptitle">심판의 정리 — 무엇을 두고 갈리나</b><span class="tiny">쟁점 ${J.issues.length}개의 기울기: ${tallyText(J.tally)}</span></div>
         <div class="dl-sum">${paras(J.summary)}</div>
         ${(J.blind || []).length ? `<p class="dl-weak"><b>재료가 없어 제대로 다투지 못한 것</b> ${J.blind.map(esc).join(" / ")}</p>` : ""}
         <p class="tiny">'기울기'와 '버팀·흔들림·무너짐'은 논박을 거친 뒤 재료의 사실이 어느 편 근거를 더 받치는지에 대한 심판(${esc(J.model || "")})의 읽기입니다. 종목을 사거나 팔라는 뜻이 아니고, 쟁점 수로 승패를 가리는 것도 아닙니다.</p></div>`
         : `<div class="panel"><p class="tiny">심판의 정리는 쓰지 못했습니다${d.error ? ` — ${esc(d.error)}` : ""}.</p></div>`}
       ${campBox}
-      ${foldBar}${issueCards}
+      ${issueCards}
       ${(O.bull?.weak || []).length || (O.bear?.weak || []).length ? `<div class="panel"><div class="row"><b class="ptitle">두 편이 스스로 인정한 약한 고리</b></div>
         <div class="dl-vs">${["bull", "bear"].map(sd => `<section class="dl-col"><h5 class="dl-h ${SIDE[sd][1]}">${SIDE[sd][0]}${O[sd]?.no_reports ? ` <small>리포트 없이 기사만으로 세움</small>` : ""}</h5>
           <p class="dl-thesis">${esc(O[sd]?.thesis || "")}</p><p class="dl-weak">${(O[sd]?.weak || []).map(esc).join(" / ") || "없음"}</p></section>`).join("")}</div>
@@ -184,13 +185,19 @@
     if (!det) { $("dl-box").innerHTML = ""; return; }
     const d = det.duel, now = det.now, c = now.counts || {}, dc = d?.material?.counts || {};
     const stNow = det.state || {};
-    $("dl-box").innerHTML = `<div class="panel dl-head"><div class="row"><b class="ptitle">${esc(det.name)} <span class="tiny">${esc(det.symbol)}</span></b>
+    // v66: 5초 새로고침이 #dl-box 를 통째로 다시 써서 펼친 에크먼 렌즈·근거 카드 칸이 몇 초 뒤 저절로 닫히던 것 —
+    //      같은 종목이면 두 칸의 DOM 을 떼어 두었다가 그대로 다시 끼운다(열림·읽은 내용·스크롤 유지). 쓰던 쟁점 글도 지킴.
+    const box = $("dl-box");
+    const kept = {};
+    for (const c of ["dl-evidence", "dl-ackman"]) { const n = box.querySelector(`details.${c}`); if (n && n.dataset.sym === det.symbol) kept[c] = n; }
+    const ta = $("dl-issues"), typing = ta && ta.value !== ta.defaultValue ? { v: ta.value, focus: document.activeElement === ta, a: ta.selectionStart, b: ta.selectionEnd } : null;
+    box.innerHTML = `<div class="panel dl-head"><div class="row"><b class="ptitle">${esc(det.name)} <span class="tiny">${esc(det.symbol)}</span></b>
         <span class="dl-score big"><i class="g">롱 — 매수 리포트 ${c.bull ?? 0}${dc.op_bull != null ? ` + 의견 ${dc.op_bull}` : ""}</i> <b>vs</b> <i class="b">숏 — 매도 리포트 ${c.bear ?? 0}${dc.op_bear != null ? ` + 의견 ${dc.op_bear}` : ""}</i>${c.bench ? ` <i>· 중립·혼합 리포트 ${c.bench}</i>` : ""}</span>
         <span style="margin-left:auto" class="row">
           ${(det.history || []).length > 1 ? `<select id="dl-hist" aria-label="지난 대결">${det.history.map(h => `<option value="${h.id}"${d && h.id === d.id ? " selected" : ""}>${esc(hm(h.made_at))}${h.tally ? ` (롱 쪽 ${tl(h.tally, "롱 쪽")} · 숏 쪽 ${tl(h.tally, "숏 쪽")})` : " (못 씀)"}</option>`).join("")}</select>` : ""}
           <button type="button" class="mini" id="dl-hunt"${ov?.hunt?.state?.running ? " disabled" : ""} title="기사 본문 · 한경 컨센서스 PDF · 구독 Claude 웹 검색에서 이 종목 레포트의 논리를 출처와 함께 찾아 넣음 (5~15분)">레포트 논리 찾기</button>
           <button type="button" class="mini" id="dl-run"${stNow.running ? " disabled" : ""}>${d ? "지금 재료로 다시 붙이기" : "이 종목 대결 붙이기"}</button></span></div>
-      <details class="dl-mine"${(det.my_issues || []).length ? "" : " open"}><summary><b>내가 보는 쟁점</b> <span class="tiny">${(det.my_issues || []).length ? det.my_issues.map(esc).join(" · ") : "아직 없음 — 적어 두면 대결의 맨 앞 쟁점이 됩니다"}</span></summary>
+      <details class="dl-mine"${(panelOpen.mine ?? !(det.my_issues || []).length) ? " open" : ""}><summary><b>내가 보는 쟁점</b> <span class="tiny">${(det.my_issues || []).length ? det.my_issues.map(esc).join(" · ") : "아직 없음 — 적어 두면 대결의 맨 앞 쟁점이 됩니다"}</span></summary>
         <textarea id="dl-issues" rows="4" placeholder="한 줄에 하나씩 (5개까지). 예: 매출 성장이 지속될 수 있는가">${esc((det.my_issues || []).join("\n"))}</textarea>
         <div class="row"><button type="button" class="mini" id="dl-save">쟁점 저장</button><span class="tiny" id="dl-saved">저장한 쟁점은 글자 그대로 맨 앞 쟁점이 되고, 나머지 한두 개는 진행자(LLM)가 리포트에서 더합니다. 저장한 뒤 [다시 붙이기]를 눌러야 반영됩니다.</span></div></details>
       <p class="tiny" style="margin:4px 0 0" id="dl-huntline">${huntLine(ov?.hunt, det.symbol)}</p>
@@ -198,18 +205,24 @@
       <p class="tiny" style="margin:4px 0 0">${d ? `${esc(hm(d.made_at))} 에 붙인 대결${d.model ? ` · 쓴 모델 ${esc(d.model)}` : ""}${d.error ? ` · <span class="error">${esc(d.error)}</span>` : ""}` : "아직 붙인 대결이 없습니다 — 아래는 지금 모여 있는 재료입니다. [이 종목 대결 붙이기]를 누르면 10~15분 걸립니다(의견 모으기·검증 → 쟁점 정하기 → 진영 종합·여는 주장 → 논박 → 방어 → 심판)."}
         ${!c.bull || !c.bear ? ` · <b>${!c.bull ? "매수" : "매도"} 리포트가 없어</b> 그 편은 검증된 의견과 기사로 세웁니다.` : ""}</p></div>
       ${d ? duelBox(d) : materialBox(now, "지금 모여 있는 재료")}
-      <details class="panel dl-evidence"><summary><b>근거 카드 — 진영별 참고 자료</b> <span class="tiny">${det.evidence ? `오른다 ${det.evidence.long?.length ?? 0} · 내린다 ${det.evidence.short?.length ?? 0} · 그 밖 ${det.evidence.other?.length ?? 0}` : "펼치면 읽음"} (v59)</span></summary><div id="dl-evbox"></div></details>
-      <details class="panel dl-ackman"><summary><b>에크먼 렌즈 — 두 진영 옆에 놓고 비교</b> <span class="tiny">퍼싱 스퀘어 8대 원칙 통과·미달 · 킬 스위치 (v65, 펼치면 읽음)</span></summary><div id="dl-akbox"></div></details>
+      <details class="panel dl-evidence" data-sym="${esc(det.symbol)}"${panelOpen.evidence ? " open" : ""}><summary><b>근거 카드 — 진영별 참고 자료</b> <span class="tiny">${det.evidence ? `오른다 ${det.evidence.long?.length ?? 0} · 내린다 ${det.evidence.short?.length ?? 0} · 그 밖 ${det.evidence.other?.length ?? 0}` : "펼치면 읽음"} (v59)</span></summary><div id="dl-evbox"></div></details>
+      <details class="panel dl-ackman" data-sym="${esc(det.symbol)}"${panelOpen.ackman ? " open" : ""}><summary><b>에크먼 렌즈 — 두 진영 옆에 놓고 비교</b> <span class="tiny">퍼싱 스퀘어 8대 원칙 통과·미달 · 킬 스위치 (v65, 펼치면 읽음)</span></summary><div id="dl-akbox"></div></details>
       <p class="tiny dl-note">${esc(det.note)}</p>`;
+    for (const [c, n] of Object.entries(kept)) box.querySelector(`details.${c}`)?.replaceWith(n);
+    if (typing && $("dl-issues")) { const t2 = $("dl-issues"); t2.value = typing.v; if (typing.focus) { t2.focus({ preventScroll: true }); try { t2.setSelectionRange(typing.a, typing.b); } catch (e) { /* 무시 */ } } }
+    const mine = box.querySelector("details.dl-mine");
+    mine?.addEventListener("toggle", () => { panelOpen.mine = mine.open; });
     for (const el of document.querySelectorAll("#dl-box details[data-dlk]")) el.addEventListener("toggle", () => setFold(el.dataset.dlk, el.open));
     for (const b of document.querySelectorAll("#dl-box [data-dlfold]")) b.addEventListener("click", () => {
       const open = b.dataset.dlfold === "open";
       for (const el of document.querySelectorAll("#dl-box details[data-dlk]")) { el.open = open; setFold(el.dataset.dlk, open); }
     });
     const evd = $("dl-evbox")?.closest("details");
-    evd?.addEventListener("toggle", () => { if (evd.open && !evd.dataset.done) { evd.dataset.done = "1"; window.finEvidence?.mountCamps($("dl-evbox"), det.symbol, det.evidence); } });
+    const evFill = () => { panelOpen.evidence = evd.open; if (evd.open && !evd.dataset.done) { evd.dataset.done = "1"; window.finEvidence?.mountCamps($("dl-evbox"), det.symbol, det.evidence); } };
+    if (evd) { evd.ontoggle = evFill; if (evd.open) evFill(); }
     const akd = $("dl-akbox")?.closest("details");
-    akd?.addEventListener("toggle", () => { if (akd.open && !akd.dataset.done) { akd.dataset.done = "1"; window.finAckman?.mountCompare($("dl-akbox"), det.symbol); } });
+    const akFill = () => { panelOpen.ackman = akd.open; if (akd.open && !akd.dataset.done) { akd.dataset.done = "1"; window.finAckman?.mountCompare($("dl-akbox"), det.symbol); } };
+    if (akd) { akd.ontoggle = akFill; if (akd.open) akFill(); }
     $("dl-run")?.addEventListener("click", async () => {
       $("dl-run").disabled = true;
       try { await api(`/duel/${sym}/run`, { method: "POST" }); } catch (e) { $("dl-err").textContent = e.message; }

@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from app.modules.ackman import ackman_analyst as AN
 from app.modules.ackman import collect as C
 from app.modules.ackman import store as A
+from app.modules.ackman import superinvestors as SI
 
 router = APIRouter(prefix="/api/ackman", tags=["ackman"])
 _RUNNING: dict[str, str] = {}      # 뒤에서 돌고 있는 분석 티커 → 시작 시각
@@ -66,8 +67,22 @@ def inbox():
     return {"started": C.run_inbox_background(), "files": [p.name for p in C.inbox_files()]}
 
 
+@router.get("/consensus/{ticker}")
+def consensus(ticker: str):
+    """v66 컨센서스 — 유명 투자자(버핏·에크먼·드러켄밀러·테퍼·클라만·버리)의 13F 포지션·최근 매매·발언 → -100(숏) ~ +100(롱)."""
+    try:
+        return SI.consensus(ticker)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@router.get("/superinvestors")
+def superinvestors():
+    return SI.status()
+
+
 @router.post("/collect")
-def collect(track: Literal["all", "sec", "news", "youtube", "videos", "inbox"] = "all", force: bool = True):
+def collect(track: Literal["all", "sec", "superinvestors", "news", "youtube", "videos", "inbox"] = "all", force: bool = True):
     return {"started": C.run_background(force=force, tracks=None if track == "all" else [track])}
 
 

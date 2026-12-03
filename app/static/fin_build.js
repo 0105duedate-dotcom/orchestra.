@@ -34,13 +34,15 @@
       <div class="panel bd-top">
         <div class="row">
           <span class="seg pseg" id="bd-tabs" role="group" aria-label="기업 분석 또는 포트폴리오 구성">
-            <button type="button" data-t="pick" aria-pressed="true">기업 분석</button><button type="button" data-t="pf" aria-pressed="false">포트폴리오 구성</button>
+            <button type="button" data-t="pick" aria-pressed="true">기업 분석</button><button type="button" data-t="pf" aria-pressed="false">포트폴리오 구성</button><button type="button" data-t="ps" aria-pressed="false" title="빌 애크먼의 시선 — 퍼싱 스퀘어 8대 원칙 채점 (v66)">퍼싱 스퀘어</button><button type="button" data-t="cs" aria-pressed="false" title="유명 투자자 포지션 — Short ← 0 → Long (v66)">컨센서스</button>
           </span>
           <span id="bd-sig" class="tiny" style="margin-left:auto"></span>
         </div>
       </div>
       <div id="bd-pick"></div>
-      <div id="bd-pf" hidden></div>`;
+      <div id="bd-pf" hidden></div>
+      <div id="bd-ps" hidden></div>
+      <div id="bd-cs" hidden></div>`;
     $("bd-tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-t]"); if (b) setTab(b.dataset.t); });
     $("bd-sig").addEventListener("click", (e) => { if (e.target.closest("[data-gosig]")) { setTab("pf"); setTimeout(() => $("bd-pfnav") && pfSub("prem"), 300); } });
   }
@@ -50,7 +52,9 @@
     for (const b of $("bd-tabs").querySelectorAll("[data-t]")) b.setAttribute("aria-pressed", b.dataset.t === t);
     $("bd-pick").hidden = t !== "pick";
     $("bd-pf").hidden = t !== "pf";
-    if (t === "pick") renderPick(); else renderPf();
+    $("bd-ps").hidden = t !== "ps";
+    $("bd-cs").hidden = t !== "cs";
+    if (t === "pick") renderPick(); else if (t === "pf") renderPf(); else window.finLensTabs?.render(t, cur);
   }
 
   async function loadSignals() {
@@ -186,6 +190,7 @@
           </span>
         </div>
         ${p.note ? `<p class="tiny" style="margin:4px 0 0">관심 이유 — ${esc(p.note)}</p>` : ""}
+        <div class="bd-link" id="bd-link" data-t="${esc(p.ticker)}"></div>
       </div>
 
       <div class="panel bd-sec" data-sec="plan" hidden>${planHtml(p)}</div>
@@ -223,6 +228,7 @@
           <div id="bd-evbox"></div></details>
       </div>`;
     window.finEvidence?.mount($("bd-evbox"), p.ticker);
+    window.finLensTabs?.linkStrip($("bd-link"), p.ticker);   // v66 ④ 보고서 · 에크먼 · 컨센서스 지금 상태
     $("bd-flowbox").innerHTML = `<div class="panel bd-flowpanel">${flowBar(p)}</div>`;
     if (!sec) sec = SECS[flowSteps(p).st[Math.max(flowSteps(p).cur, 0)]?.key] || "s1";
     setSec(sec);

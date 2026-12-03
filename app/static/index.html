@@ -9,8 +9,8 @@
 <link href="https://fonts.googleapis.com/css2?family=Nanum+Myeongjo:wght@400;700&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/fin_markets.css">
-<link rel="stylesheet" href="/static/fin_daily.css?v=64f">
-<link rel="stylesheet" href="/static/fin_build.css?v=65a">
+<link rel="stylesheet" href="/static/fin_daily.css?v=66a">
+<link rel="stylesheet" href="/static/fin_build.css?v=66a">
 <link rel="stylesheet" href="/static/ref_cardnews.css">
 <link rel="stylesheet" href="/static/chat_claude.css?v=50a">
 </head>
@@ -504,6 +504,14 @@
     <div id="fv-judgment" class="fview" hidden></div>
     <div id="fv-youtube" class="fview" hidden><div class="panel"><div class="row"><b class="ptitle">유튜브 요약 · 금융</b><span class="tiny">투자·경제 영상을 Gemini 가 보고 사실·의견·전망, 숫자, 티커로 정리</span></div><div class="ytmount" id="f-youtube"></div></div></div>
     <div id="fv-dossier" class="fview" hidden>
+      <!-- v66 (병철 2026-12-04): 맨 위 티커·기업명 검색 — 영문·한글, 대소문자 무시. 고르면 그 회사 보고서로 -->
+      <div class="panel dzsearch" id="dz-searchpanel">
+        <div class="row"><b class="ptitle">기업 찾기</b>
+          <div class="dzs-wrap"><input type="search" id="dz-q" placeholder="티커 또는 기업명 — 예: MRK, aapl, 머크, Apple" autocomplete="off" spellcheck="false"
+              role="combobox" aria-expanded="false" aria-controls="dz-qlist" aria-autocomplete="list" aria-label="티커 또는 기업명 검색">
+            <div id="dz-qlist" class="dzs-list" role="listbox" hidden></div></div>
+          <span class="tiny" id="dz-qinfo">↑↓ 로 고르고 Enter · Esc 로 닫기</span></div>
+      </div>
       <div class="panel" id="dz-listpanel">
         <div class="row"><b class="ptitle">심층 분석한 회사</b><span class="tiny" id="dz-info"></span></div>
         <p class="tiny" style="margin:4px 0 8px">채팅에서 <b>“NVDA 심층 분석해줘”</b>처럼 요청하면 Claude 가 공시(10-K·10-Q)·실적 발표 통화·애널리스트 보고서·기사를 읽고
@@ -882,18 +890,19 @@
 <script src="/static/yt_charts.js"></script>
 <script src="/static/youtube.js?v=47a"></script>
 <script src="/static/finance.js?v=57a"></script>
-<script src="/static/fin_dossier.js?v=65a"></script>
+<script src="/static/fin_dossier.js?v=66a"></script>
 <script src="/static/fin_portfolio.js"></script>
 <script src="/static/fin_corrdaily.js"></script>
 <script src="/static/fin_perf.js"></script>
 <script src="/static/fin_markets.js"></script>
 <script src="/static/fin_news.js?v=47a"></script>
 <script src="/static/fin_narrative.js?v=48a"></script>
-<script src="/static/fin_duel.js?v=65a"></script>
+<script src="/static/fin_duel.js?v=66a"></script>
 <script src="/static/fin_paper.js?v=55a"></script>
 <script src="/static/fin_evidence.js?v=59a"></script>
-<script src="/static/fin_ackman.js?v=65a"></script>
-<script src="/static/fin_build.js?v=59a"></script>
+<script src="/static/fin_ackman.js?v=66a"></script>
+<script src="/static/fin_lens.js?v=66a"></script>
+<script src="/static/fin_build.js?v=66a"></script>
 <script src="/static/chat.js?v=51b"></script>
 </body>
 </html>

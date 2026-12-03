@@ -210,3 +210,42 @@ tr.bd-cp.dn td { background: color-mix(in srgb, var(--indigo) 10%, transparent);
 .ak-h { margin: 10px 0 2px; font-size: 13px; }
 .ak-ul { margin: 2px 0 6px; padding-left: 18px; }
 .ak-ul li { margin: 2px 0; }
+
+/* v66 ④ 기업 찾기 (fin_dossier.js) — 자동완성 목록 */
+.dzsearch .row { align-items: center; }
+.dzs-wrap { position: relative; flex: 1; min-width: 220px; max-width: 520px; }
+.dzs-wrap input { width: 100%; box-sizing: border-box; }
+.dzs-list { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 2px); background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0,0,0,.12); max-height: 340px; overflow-y: auto; padding: 4px; }
+.dzs-it { display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; background: none; border: 0; border-radius: 6px; padding: 6px 8px; cursor: pointer; color: var(--ink); font: inherit; }
+.dzs-it:hover, .dzs-it.on { background: var(--sunk); }
+.dzs-tags { margin-left: auto; display: flex; gap: 4px; white-space: nowrap; }
+.dzs-none { padding: 6px 8px; margin: 0; }
+
+/* v66 ③ 종목 머리의 연동 줄 · 퍼싱 스퀘어 · 컨센서스 (fin_lens.js) */
+.bd-link { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.bd-link:empty { display: none; }
+.bd-linkit .mini { margin-left: 4px; }
+.bd-linksum { flex-basis: 100%; }
+.bd-link .up, .cs-tab tr.up td:last-child b, .ptitle .up { color: var(--clay); }
+.bd-link .down, .cs-tab tr.down td:last-child b, .ptitle .down { color: var(--indigo); }
+.bd-lenspick { gap: 8px; align-items: center; }
+.bd-lenschips { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
+.bd-lenschips [aria-pressed="true"] { background: var(--ink); color: var(--card); }
+.bd-hold { font-style: normal; font-size: 8px; margin-left: 3px; color: var(--clay); vertical-align: middle; }
+.ak-fold { margin: 4px 0; }
+.ak-fold > summary { cursor: pointer; }
+.cs-spec { margin: 10px 4px 6px; padding: 0 18px; }
+.cs-dots { position: relative; }
+.cs-dot { position: absolute; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; font-size: 11px; white-space: nowrap; color: var(--muted); }
+.cs-dot i { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); border: 2px solid var(--card); order: 2; }
+.cs-dot b { font-weight: 600; order: 1; line-height: 1.2; }
+.cs-dot.up i { background: var(--clay); } .cs-dot.up b { color: var(--clay); }
+.cs-dot.down i { background: var(--indigo); } .cs-dot.down b { color: var(--indigo); }
+.cs-track { position: relative; height: 10px; border-radius: 5px; margin-top: 2px;
+  background: linear-gradient(90deg, var(--indigo), color-mix(in srgb, var(--indigo) 25%, var(--sunk)) 40%, var(--sunk) 50%, color-mix(in srgb, var(--clay) 25%, var(--sunk)) 60%, var(--clay)); }
+.cs-zero { position: absolute; left: 50%; top: -4px; bottom: -4px; width: 2px; background: var(--ink); opacity: .5; }
+.cs-mark { position: absolute; top: -7px; transform: translateX(-50%); width: 4px; height: 24px; border-radius: 2px; background: var(--ink); }
+.cs-mark b { position: absolute; top: 26px; left: 50%; transform: translateX(-50%); font-size: 12px; white-space: nowrap; }
+.cs-mark.up b { color: var(--clay); } .cs-mark.down b { color: var(--indigo); }
+.cs-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 22px; }

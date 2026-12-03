@@ -519,11 +519,13 @@ def run_all(force: bool = False, tracks: Optional[list[str]] = None, video_limit
     state["running"] = True
     rid = _rid()
     out: dict = {"run_id": rid}
-    want = set(tracks or ["seed", "sec", "news", "youtube", "videos", "inbox"])
+    from app.modules.ackman import superinvestors as SI
+    want = set(tracks or ["seed", "sec", "superinvestors", "news", "youtube", "videos", "inbox"])
     yt_ready = bool((os.environ.get("YOUTUBE_API_KEY") or "").strip())
     steps = [
         ("seed", True, lambda: A.seed()),
         ("sec", force or _due("last_sec", SEC_EVERY_H), lambda: sec.run(run_id=rid)),
+        ("superinvestors", force or _due("last_superinvestors", SI.EVERY_H), lambda: SI.run(run_id=rid)),   # v66 컨센서스
         ("news", force or _due("last_news", NEWS_EVERY_H), lambda: run_news(run_id=rid)),
         ("youtube_backfill", yt_ready and not A.meta_get("yt_backfill_done"), lambda: run_youtube_search(True, run_id=rid)),
         ("youtube", yt_ready and (force or _due("last_yt_search", SEARCH_EVERY_H)), lambda: run_youtube_search(False, run_id=rid)),
@@ -654,5 +656,5 @@ def status() -> dict:
     return {"running": state["running"], "videos_running": state["videos_running"], "last_at": state["last_at"], "last": state["last"],
             "inbox": [p.name for p in inbox_files()], "inbox_dir": "inbox/ackman", "inbox_last": state["inbox_last"],
             "inbox_last_at": state["inbox_last_at"], "corpus": A.corpus_stats(), "seen": A.seen_counts(),
-            "periods": A.periods()[:8], "last_runs": {k: A.meta_get(k) for k in ("last_sec", "last_news", "last_yt_search", "yt_backfill_done")},
+            "periods": A.periods()[:8], "last_runs": {k: A.meta_get(k) for k in ("last_sec", "last_superinvestors", "last_news", "last_yt_search", "yt_backfill_done")},
             "youtube_key": bool((os.environ.get("YOUTUBE_API_KEY") or "").strip())}

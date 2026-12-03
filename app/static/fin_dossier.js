@@ -121,6 +121,7 @@
     document.querySelector('[data-fold="dz-gurus"]').hidden = !v;
     window.finEvidence?.mount($("dz-evidence"), d.ticker);       // v59 Step 5 근거 카드 (참고 자료)
     window.finAckman?.mount($("dz-ackman"), d.ticker);           // v65 에크먼 렌즈 (참고 렌즈)
+    document.dispatchEvent(new CustomEvent("fincompany", { detail: { ticker: d.ticker, what: "dossier", n: v?.n ?? null } }));   // v66 ③ 연동 줄도 새로
     if (!v) { $("dz-sections").innerHTML = ""; drawRelations(d.ticker); drawVideos(d.ticker); window.ytCharts?.mountDossier($("dz-ytcharts"), d.ticker); return; }
 
     $("dz-summary").innerHTML = v.summary ? md(v.summary)
@@ -502,6 +503,7 @@
 
   function init() {
     inited = true;
+    initSearch();   // v66 기업 찾기
     $("dz-list").addEventListener("click", (e) => { const b = e.target.closest("[data-t]"); if (b) openDossier(b.dataset.t); });
     $("dz-back").addEventListener("click", renderList);
     $("dz-ver").addEventListener("change", () => { if ($("dz-ver").value) openDossier(cur, +$("dz-ver").value); });
@@ -539,6 +541,70 @@
     $("dz-relclose").addEventListener("click", () => $("dz-rel").querySelectorAll("details.relx").forEach(d => { d.open = false; }));
     $("dzr-kind").innerHTML = (window.finUI?.meta()?.edge_kinds || ["공급", "경쟁", "파트너", "합작", "투자"]).map(k => `<option value="${esc(k)}">${esc(k === "파트너" ? "제휴" : k)}</option>`).join("");
     $("dz-relform").addEventListener("submit", relAdd);
+  }
+
+  // ---------------------------------------------------------------- v66 기업 찾기 (티커·기업명, 영문·한글, 대소문자 무시)
+  // 적는 대로 ① 아래 목록 카드를 바로 거르고 ② 자동완성 목록(보고서가 있는 회사 먼저)을 띄운다. 고르면 그 회사 보고서로.
+  let qItems = [], qAt = -1, qTimer = null, qSeq = 0;
+  const qnorm = (s) => String(s || "").toLowerCase().replace(/[\s.,&()'\-·]+/g, "");
+  function qClose() { $("dz-qlist").hidden = true; $("dz-q").setAttribute("aria-expanded", "false"); qAt = -1; }
+  function qPaint() {
+    const L = $("dz-qlist");
+    L.innerHTML = qItems.length ? qItems.map((c, i) => `<button type="button" role="option" class="dzs-it${i === qAt ? " on" : ""}" aria-selected="${i === qAt}" data-qi="${i}">
+        <b>${esc(c.ticker)}</b> <span>${esc(c.name_ko || "")}${c.name_ko && c.name_en ? " · " : ""}<span class="tiny">${esc(c.name_en || "")}</span></span>
+        <span class="dzs-tags">${c.dossier ? `<span class="badge ok">보고서</span>` : `<span class="badge">보고서 없음</span>`}${c.holding ? `<span class="badge">보유</span>` : ""}${c.pick ? `<span class="badge">③ ${esc(c.pick)}</span>` : ""}</span></button>`).join("")
+      : `<p class="tiny dzs-none">맞는 회사가 없습니다.</p>`;
+    L.hidden = false;
+    $("dz-q").setAttribute("aria-expanded", "true");
+  }
+  function qFilterList(q, hits) {   // 목록 카드 바로 거르기 (검색 결과 티커 + 카드 글자)
+    const n = qnorm(q), set = new Set((hits || []).map(c => c.ticker));
+    let shown = 0;
+    for (const b of $("dz-list").querySelectorAll(".dzcard[data-t]")) {
+      const ok = !n || set.has(b.dataset.t) || qnorm(b.dataset.t).includes(n) || qnorm(b.querySelector(".dzhead b")?.textContent).includes(n);
+      b.hidden = !ok; shown += ok ? 1 : 0;
+    }
+    if (n) $("dz-info").textContent = `찾은 것 ${shown}곳`;
+  }
+  async function qRun() {
+    const q = $("dz-q").value.trim(), seq = ++qSeq;
+    qFilterList(q, []);
+    if (!q) { qClose(); return; }
+    let d;
+    try { d = await api(`/company-search?q=${encodeURIComponent(q)}&limit=12`); } catch (e) { $("dz-qinfo").textContent = e.message; return; }
+    if (seq !== qSeq) return;   // 더 새 검색어가 있음
+    qItems = d.items; qAt = qItems.length ? 0 : -1;
+    qFilterList(q, qItems);
+    qPaint();
+  }
+  function qPick(c) {
+    if (!c) return;
+    qClose();
+    if (c.dossier) { $("dz-q").value = ""; qFilterList("", []); $("dz-qinfo").textContent = `${c.ticker} 보고서를 엽니다`; openDossier(c.ticker); return; }
+    $("dz-qinfo").innerHTML = `<b>${esc(c.ticker)}</b>${c.name_ko || c.name_en ? ` (${esc(c.name_ko || c.name_en)})` : ""} 는 아직 기업 보고서가 없습니다 — 채팅에서 “${esc(c.ticker)} 심층 분석해줘”라고 요청하면 생깁니다.`;
+  }
+  function initSearch() {
+    const I = $("dz-q");
+    I.addEventListener("input", () => { clearTimeout(qTimer); qTimer = setTimeout(qRun, 120); });
+    I.addEventListener("focus", () => { if (I.value.trim() && qItems.length) qPaint(); });
+    I.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (!qItems.length) return;
+        e.preventDefault();
+        qAt = (qAt + (e.key === "ArrowDown" ? 1 : -1) + qItems.length) % qItems.length;
+        qPaint();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        clearTimeout(qTimer);
+        if (qItems.length && $("dz-qlist").hidden === false) qPick(qItems[Math.max(qAt, 0)]);
+        else qRun().then(() => qPick(qItems[0]));
+      } else if (e.key === "Escape") { qClose(); }
+    });
+    $("dz-qlist").addEventListener("mousedown", (e) => {   // mousedown: 입력 칸이 blur 되기 전에 고름
+      const b = e.target.closest("[data-qi]"); if (!b) return;
+      e.preventDefault(); qPick(qItems[+b.dataset.qi]);
+    });
+    I.addEventListener("blur", () => setTimeout(qClose, 150));
   }
 
   // v35: 다른 화면(유튜브 장표 카드)에서 그 회사 심층 분석 열기
