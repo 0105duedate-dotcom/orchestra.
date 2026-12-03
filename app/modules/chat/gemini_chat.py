@@ -10,11 +10,19 @@
 돈: 부르기 전에 google_spend.allow(갈래), 끝나면 google_spend.add(갈래, 모델, 토큰) — Jev 의 Vertex 통로·유튜브 유료 키와 같은 장부·상한
     (Vertex 하루 $6 · 전체 $270 · 2027-02-28 꺼짐 / 유료 키 매달 $10). 대화창 '다른 모델 월 한도'(OpenRouter 달러)에는 넣지 않는다(cost 0 으로 알림).
 답 길이는 최소 8192 토큰 (생각 토큰 몫).
+
+v65 (병철 2026-12-03 'Gemini 4 전 모델을 00 AI 대화 드롭다운에'): Gemini 4 Neon · Argon · Hydrogen · Carbon (Vertex) 를 같은 vertex 통로로.
+  · ENABLE_VERTEX=false 면 3.1 Pro 와 똑같이 '키 없음'(회색) — providers.has_key → kind_ready('vertex').
+  · Jev 자동 고르기에는 안 들어감 (google_vertex 통로가 manual_only + vertex.live_models 가 gemini-4-* 를 뺌). 크레딧 보호.
+  · 추론 깊이(thinkingLevel): 일반 대화 medium, 심층 분석(병철 말에 '심층·깊이·분석해·deep' 등, 또는 에크먼 분석 도구 결과가 오간 차례) high.
+    모델이 thinkingLevel 을 거부하면(400) 빼고 한 번 더. 없어진 모델(404)이면 VERTEX_MODELS 순서(3.1 Pro …)로.
+  · 금액은 vertex 장부 그대로 (단가 core/google_spend PRICES — neon $3/$15 · argon $4/$20 · hydrogen $1.5/$7.5 · carbon $4/$20).
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -24,6 +32,11 @@ MIN_OUT = 8192
 STUDIO_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 PAID_ENV = "GEMINI_PAID_API_KEY"
 FAST_CHAIN = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-2.5-flash"]   # 2026-12: 2.5 Flash 는 새 사용자에게 닫힘(404) → 최신 Flash 부터
+GEMINI4 = ["gemini-4-neon", "gemini-4-argon", "gemini-4-hydrogen", "gemini-4-carbon"]   # v65 드롭다운 (명시 호출 전용)
+CHAT_THINKING = "medium"     # v65 일반 대화
+DEEP_THINKING = "high"       # v65 심층 분석
+_DEEP_WORDS = re.compile(r"심층|깊이|깊게|자세히 분석|분석해|분석 해|따져|딥다이브|deep\s*dive|in[- ]depth|thorough|run_ackman_analysis|에크먼|애크먼|ackman",
+                         re.I)
 SIG_SKIP = "skip_thought_signature_validator"   # Gemini 3 가 함수 부르기 앞에 요구하는 서명 — 기록이 없을 때 쓰는 공식 대체값
 _TYPES = {"string": "STRING", "number": "NUMBER", "integer": "INTEGER", "boolean": "BOOLEAN", "array": "ARRAY", "object": "OBJECT"}
 _KEEP = ("description", "enum", "format", "minimum", "maximum", "minItems", "maxItems", "minLength", "maxLength", "pattern", "title")
@@ -192,6 +205,31 @@ def body_for(messages: list[dict], tools: Optional[list[dict]], max_tokens: Opti
     return body
 
 
+def thinking_level(messages: list[dict]) -> str:
+    """v65: 병철의 마지막 말(또는 에크먼 분석 도구가 오간 차례)이 심층 분석이면 high, 아니면 medium. .env GEMINI4_THINKING 로 고정 가능."""
+    fixed = (os.environ.get("GEMINI4_THINKING") or "").strip().lower()
+    if fixed in ("low", "medium", "high"):
+        return fixed
+    for m in reversed(messages or []):
+        if m.get("role") == "tool" and "ackman" in str(m.get("name") or ""):
+            return DEEP_THINKING
+        if m.get("role") == "assistant":
+            if any("ackman" in str((tc.get("function") or {}).get("name") or "") for tc in (m.get("tool_calls") or [])):
+                return DEEP_THINKING
+        if m.get("role") == "user":
+            return DEEP_THINKING if _DEEP_WORDS.search(_text_of(m.get("content"))) else CHAT_THINKING
+    return CHAT_THINKING
+
+
+def with_thinking(body: dict, model: str, level: Optional[str]) -> dict:
+    """그 모델이 thinkingLevel 을 알면(Gemini 3·4) generationConfig 에 넣은 새 body. 아니면 그대로."""
+    from app.modules.chat import vertex as V
+    tc = V.thinking_config(model, level)
+    if not tc:
+        return body
+    return {**body, "generationConfig": {**(body.get("generationConfig") or {}), "thinkingConfig": tc}}
+
+
 # ---------------------------------------------------------------- 스트리밍 답 읽기
 _FINISH = {"STOP": "stop", "MAX_TOKENS": "length", "SAFETY": "content_filter", "RECITATION": "content_filter",
            "BLOCKLIST": "content_filter", "PROHIBITED_CONTENT": "content_filter", "SPII": "content_filter"}
@@ -284,14 +322,21 @@ def stream(kind: str, model: str, messages: list[dict], tools: Optional[list[dic
             last = _err(f"Gemini ({GS.LANES[lane]['ko']}) 금액 상한: {why}", 402)
             continue
         order = [mid] + [m for m in (V.live_models() if kind == "vertex" else FAST_CHAIN) if m != mid]
+        level = thinking_level(messages) if V.explicit_only(mid) else None   # v65: Gemini 4 만 추론 깊이를 정해 보냄
         if lane == "vertex":
             for m in order:
                 if V._GONE.get(m, 0) > time.time():
                     continue
                 url = V._url(m).replace(":generateContent", ":streamGenerateContent") + "?alt=sse"
                 headers = {"Authorization": f"Bearer {V._token()}", "x-goog-user-project": V.project(), "Content-Type": "application/json"}
+                b = with_thinking(body, m, level)
                 try:
-                    r = _post_stream(url, headers, body, timeout_s, on_text, stop_check)
+                    try:
+                        r = _post_stream(url, headers, b, timeout_s, on_text, stop_check)
+                    except Exception as e:   # noqa: BLE001 — 추론 깊이를 모르는 모델이면 빼고 한 번 더
+                        if b is body or getattr(e, "status", None) != 400 or "thinking" not in str(e).lower():
+                            raise
+                        r = _post_stream(url, headers, body, timeout_s, on_text, stop_check)
                 except Exception as e:   # noqa: BLE001
                     last = e
                     if getattr(e, "status", None) == 404:

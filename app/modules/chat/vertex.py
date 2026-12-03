@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -55,9 +56,31 @@ def models() -> list[str]:
     return [m.strip() for m in raw.split(",") if m.strip()]
 
 
+# v65 (병철 2026-12-03): Gemini 4 는 '명시 호출 전용' — AI 대화 드롭다운에서 고르거나 에크먼 모듈이 models_first 로 콕 집을 때만.
+# VERTEX_MODELS 에 넣어도 기본 순서(Jev 배차·IB·유튜브·감독 검수)에는 끼지 않는다 (크레딧 보호).
+EXPLICIT_ONLY = re.compile(r"^gemini-4-")
+THINKING_OK = re.compile(r"^gemini-(3|4)")     # thinkingLevel 을 아는 세대 (2.5 는 thinkingBudget 이라 보내지 않음)
+
+
+def explicit_only(model: str) -> bool:
+    return bool(EXPLICIT_ONLY.match(model or ""))
+
+
 def live_models() -> list[str]:
     now = time.time()
-    return [m for m in models() if _GONE.get(m, 0) < now]
+    return [m for m in models() if _GONE.get(m, 0) < now and not explicit_only(m)]
+
+
+def thinking_config(model: str, level: Optional[str]) -> Optional[dict]:
+    """추론 깊이 (low · medium · high) — Gemini 3·4 만. 모르는 값·옛 모델이면 None."""
+    lv = (level or "").strip().lower()
+    if lv not in ("low", "medium", "high") or not THINKING_OK.match(model or ""):
+        return None
+    return {"thinkingLevel": lv}
+
+
+def _thinking_rejected(status: int, msg: str) -> bool:
+    return status == 400 and "thinking" in (msg or "").lower()
 
 
 def _adc_path() -> Optional[Path]:
@@ -148,10 +171,13 @@ def vertex_parts(parts: list) -> list[dict]:
 
 def generate(prompt: str, rule: str = "", *, max_tokens: int = 16000, json_mode: bool = True, timeout: float = 420,
              what: str = "", parts: Optional[list] = None, low_res: bool = False,
-             models_first: Optional[list[str]] = None) -> tuple[Any, dict]:
+             models_first: Optional[list[str]] = None, thinking_level: Optional[str] = None,
+             strict: bool = False) -> tuple[Any, dict]:
     """글 → (JSON dict 또는 글, {in, out, model, usd}). 모델이 없어졌으면(404) 다음 모델, 금액 상한·스위치는 ready() 가 막음.
     v59: parts(유튜브 영상 등 AI Studio 모양)를 주면 그것을 보내고 prompt 는 뒤에 덧붙임 · low_res = 영상 낮은 화질(토큰 1/3).
-    v60: models_first = 이 모델들을 먼저 (가벼운 분류는 gemini-2.5-flash) — 안 되면 VERTEX_MODELS 순서 그대로."""
+    v60: models_first = 이 모델들을 먼저 (가벼운 분류는 gemini-2.5-flash) — 안 되면 VERTEX_MODELS 순서 그대로.
+    v65: thinking_level = 추론 깊이(low·medium·high, Gemini 3·4 만 — 거부되면 빼고 한 번 더) · strict = models_first 만 (가벼운 일이 비싼 Pro 로 새지 않게).
+         Gemini 4(gemini-4-*)는 models_first 로 콕 집을 때만 쓴다 (live_models 에서 빠짐)."""
     import httpx
     from app.core import google_spend as GS
     ok, why = ready()
@@ -170,12 +196,21 @@ def generate(prompt: str, rule: str = "", *, max_tokens: int = 16000, json_mode:
         body["systemInstruction"] = {"parts": [{"text": rule}]}
     last = None
     order = [m for m in (models_first or []) if _GONE.get(m, 0) < time.time()]
-    order += [m for m in live_models() if m not in order]
+    if not strict:
+        order += [m for m in live_models() if m not in order]
     for model in order:
+        b = body
+        tc = thinking_config(model, thinking_level)
+        if tc:
+            b = {**body, "generationConfig": {**cfg, "thinkingConfig": tc}}
         try:
-            r = httpx.post(_url(model), json=body, timeout=httpx.Timeout(timeout, connect=20),
+            r = httpx.post(_url(model), json=b, timeout=httpx.Timeout(timeout, connect=20),
                            headers={"Authorization": f"Bearer {_token()}", "x-goog-user-project": project(),
                                     "Content-Type": "application/json"})
+            if tc and r.status_code == 400 and _thinking_rejected(400, r.text):   # 추론 깊이를 모르는 모델 → 빼고 한 번 더
+                r = httpx.post(_url(model), json=body, timeout=httpx.Timeout(timeout, connect=20),
+                               headers={"Authorization": f"Bearer {_token()}", "x-goog-user-project": project(),
+                                        "Content-Type": "application/json"})
         except httpx.HTTPError as e:
             raise VertexError(f"Vertex 에 연결하지 못함: {type(e).__name__}: {e}") from None
         if r.status_code == 401:
@@ -210,7 +245,7 @@ def generate(prompt: str, rule: str = "", *, max_tokens: int = 16000, json_mode:
             return FL._json_from(text), use
         except ValueError:
             raise VertexError(f"Vertex {model} 답이 JSON 이 아님 (끝난 이유 {use['finish']})") from None
-    raise last or VertexError("VERTEX_MODELS 에 쓸 모델이 없음")
+    raise last or VertexError("VERTEX_MODELS 에 쓸 모델이 없음" if not strict else f"고른 모델({', '.join(models_first or [])})을 쓸 수 없음")
 
 
 def list_models() -> list[str]:

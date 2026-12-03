@@ -468,18 +468,21 @@ def _lanes() -> list[str]:
     return [x.strip().lower() for x in raw.split(",") if x.strip().lower() in ("free", "vertex", "paid")]
 
 
-def read_document(data: bytes, mime: str, name: str) -> tuple[Any, str]:
+def read_document(data: bytes, mime: str, name: str, prompt: Optional[str] = None, what: Optional[str] = None,
+                  lanes: Optional[list[str]] = None) -> tuple[Any, str]:
     """Gemini 로 파일 하나 판독 → (답 JSON, 통로). 통로마다 막히면 다음, 모두 막히면 RuntimeError.
     돈이 드는 통로: vertex = vertex.generate(ready() → google_spend.allow('vertex'), 끝나면 add) ·
-                     paid = youtube store 유료 키(google_spend.allow/add 'yt_paid')."""
-    parts = [{"inline_data": {"mime_type": mime, "data": base64.b64encode(data).decode("ascii")}}, {"text": READ_PROMPT}]
+                     paid = youtube store 유료 키(google_spend.allow/add 'yt_paid').
+    v65: prompt·what·lanes 를 주면 다른 모듈(에크먼 inbox)도 같은 판독기를 쓴다 — 기본은 IB 리포트 그대로."""
+    prompt = prompt or READ_PROMPT
+    parts = [{"inline_data": {"mime_type": mime, "data": base64.b64encode(data).decode("ascii")}}, {"text": prompt}]
     errs = []
-    for lane in _lanes():
+    for lane in (lanes or _lanes()):
         try:
             if lane == "vertex":
                 from app.modules.chat import vertex as V
-                body, _ = V.generate(READ_PROMPT, "", parts=parts[:1], max_tokens=8000, json_mode=True, timeout=300,
-                                     what=f"IB inbox {name}"[:120])
+                body, _ = V.generate(prompt, "", parts=parts[:1], max_tokens=8192, json_mode=True, timeout=300,
+                                     what=(what or f"IB inbox {name}")[:120])
                 if isinstance(body, str):
                     from app.modules.reference import free_llm as FL
                     body = FL._json_from(body)

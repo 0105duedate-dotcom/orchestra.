@@ -98,6 +98,7 @@ mcp = MCPServer(
         "실적 뒤 갱신은 dossier_plan 이 알려 준다. 투자 판단(사라·팔라)은 쓰지 않는다. "
         "구루의 눈(v39): 판을 끝내면(finish_dossier_version 의 guru_next) 이어서 guru_facts → 그 구루(우선 빌 애크먼)의 실제 보유·발언을 13F·서한·통화로 찾고 → "
         "save_guru_review(원칙별 ○△✕?·값 매기기 시나리오). 밀린 것은 guru_plan(= dossier_plan.guru_due). "
+        "에크먼 렌즈(v65): 에크먼의 서한·인터뷰·반성 사례·13F 는 query_ackman_corpus, 종목을 퍼싱 8대 원칙으로 채점한 렌즈 의견은 run_ackman_analysis. "
         "오케스트라 대화창에서 넘어온 조사는 우편함(mailbox_plan → claim_mailbox → answer_mailbox)으로 처리하고 답은 같은 대화에 달린다. "
         "판단 사슬(v18): 수집·제안하기 전에 judgment_plan(분야)로 병철의 지난 결정에서 배우고(to_review → 규칙 → mark_judgment_reviewed), "
         "rethink 부터 다시 판단한다. 새 수집은 분야마다 2~4건만, 모든 수집·제안에 judgment(권고·확신·이유 단계)를 붙인다. "
@@ -1981,6 +1982,54 @@ def retry_failed_jobs(
     except Exception as e:  # noqa: BLE001
         _ev_fail("retry_failed_jobs", e)
 
+
+
+# ---- v65 빌 에크먼(Pershing Square) 렌즈 — 대화창의 모든 모델(Gemini 4 드롭다운 포함)과 Claude·Gemini CLI 가 같은 도구로
+
+@mcp.tool()
+def query_ackman_corpus(
+    query: Annotated[str, Field(max_length=300, description="찾을 말 (예: 'Netflix 손절', '예측 가능성', 'Fed yields', 'CMG'). 비우면 최신순")] = "",
+    ticker: Annotated[Optional[str], Field(max_length=12, description="그 티커가 달린 항목만")] = None,
+    category: Annotated[Optional[Literal["macro", "company", "valuation", "governance", "post_mortem"]], Field(description="분류")] = None,
+    outcome: Annotated[Optional[Literal["win", "loss", "ongoing", "na"]], Field(description="결과")] = None,
+    limit: Annotated[int, Field(ge=1, le=30, description="몇 개까지")] = 8,
+    detail: Annotated[bool, Field(description="True 면 요약 전문·인용·출처까지")] = False,
+) -> dict:
+    """[에크먼 v65] 빌 애크먼의 주주서한·발표 덱·인터뷰·기사 속 발언·성공/실패 반성 사례(밸리언트·허벌라이프 숏·넷플릭스 손절·타깃 ·
+    치폴레·힐튼·캐나디언 퍼시픽·2020 CDS 헤지 …)를 전문 검색한다. 13F 보유 변화가 궁금하면 ticker 를 주고 holdings 를 본다."""
+    from app.modules.ackman import store as AK
+    try:
+        items = AK.search(query, ticker=ticker, category=category, outcome=outcome, limit=limit)
+        if not detail:
+            items = [{"id": c["id"], "date": (c.get("published_at") or "")[:10], "type": c["source_type"], "category": c["category"],
+                      "outcome": c["outcome"], "tickers": c["ticker_list"], "title": c["title"],
+                      "summary": (c.get("summary") or "")[:300] + ("…" if len(c.get("summary") or "") > 300 else ""),
+                      "quotes": (c.get("key_quotes") or [])[:2]} for c in items]
+        out = {"count": len(items), "items": items, "stats": {k: v for k, v in AK.corpus_stats().items() if k in ("total", "by_outcome")}}
+        if ticker:
+            out["holdings_13f"] = [{k: r[k] for k in ("filing_type", "period", "filed_at", "shares", "value_usd", "weight", "change",
+                                                      "change_pct", "percent_of_class")} for r in AK.holdings(ticker=ticker, limit=12)]
+        return out
+    except Exception as e:  # noqa: BLE001
+        _ev_fail("query_ackman_corpus", e)
+
+
+@mcp.tool()
+def run_ackman_analysis(
+    ticker: Annotated[str, Field(min_length=1, max_length=12, description="티커 (예: NFLX)")],
+    force: Annotated[bool, Field(description="True 면 24시간 안의 저장된 결과를 쓰지 않고 새로 분석 (Vertex 크레딧이 듦)")] = False,
+    detail: Annotated[bool, Field(description="True 면 원칙별 근거·사례 id 까지 전부")] = False,
+) -> dict:
+    """[에크먼 v65] 그 종목을 빌 애크먼의 렌즈로 분석한다 — 근거 카드·orchestra 숫자·에크먼 코퍼스(성공·실패 사례)·13F 를 모아
+    Pershing Square 8대 원칙을 Pass/Watch/Fail 로 채점하고 Long/Pass/Short 렌즈 의견·핵심 촉매·과거 에크먼 언행 대조·킬 스위치(손절 조건)를 낸다.
+    모델: Gemini 4 Neon(Vertex, 추론 깊이 high) → 3.1 Pro Preview → (Vertex 불가 시) Jev 배차. 새로 돌리면 1~3분.
+    의견은 렌즈일 뿐이고 매매 결정은 병철이 화면에서 한다."""
+    from app.modules.ackman import ackman_analyst as AN
+    try:
+        res = AN.analyze(ticker, force=force)
+        return res if detail else AN.brief(res)
+    except Exception as e:  # noqa: BLE001
+        _ev_fail("run_ackman_analysis", e)
 
 # ---- 오케스트라 대화창 ↔ Cowork 우편함 (v17): 오래 걸리는 조사는 대화창의 Claude 가 넘기고, Cowork 정기 작업이 같은 대화에 답을 단다
 

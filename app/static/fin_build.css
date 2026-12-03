@@ -197,3 +197,16 @@ tr.bd-cp.up td { background: color-mix(in srgb, var(--clay) 12%, transparent); }
 tr.bd-cp.dn td { background: color-mix(in srgb, var(--indigo) 10%, transparent); }
 .bd-opt tr.sum th, .bd-opt tr.sum td { border-top: 1px solid var(--line); font-weight: 600; }
 .bd-optchart { position: relative; height: 260px; margin: 8px 0; }
+
+/* v65 에크먼 렌즈 (fin_ackman.js) — 통과 = 빨강 계열, 미달 = 파랑 계열 (한국식) */
+.ak-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 8px 0 4px; }
+.ak-verdict { font-weight: 800; font-size: 15px; }
+.ak-g { font-size: 12px; font-weight: 700; white-space: nowrap; }
+.ak-pass { color: var(--clay); } .ak-fail { color: var(--indigo); } .ak-watch { color: var(--muted); }
+.ak-sum { font-weight: 600; }
+.ak-tab { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 13px; }
+.ak-tab th, .ak-tab td { border-bottom: 1px solid var(--line); padding: 5px 6px; text-align: left; vertical-align: top; }
+.ak-tab td:first-child { white-space: nowrap; font-weight: 600; }
+.ak-h { margin: 10px 0 2px; font-size: 13px; }
+.ak-ul { margin: 2px 0 6px; padding-left: 18px; }
+.ak-ul li { margin: 2px 0; }

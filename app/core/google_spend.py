@@ -20,6 +20,12 @@ from app.core.db import get_conn
 
 # 100만 토큰당 달러 (입력, 출력, 20만 넘는 입력, 20만 넘는 출력) — 위에서부터 처음 맞는 것. 모르는 모델은 비싼 쪽으로 어림.
 PRICES = [
+    # v65 (병철 2026-12-03): Gemini 4 — Vertex 가격표 그대로 (긴 입력 할증은 공개 전이라 같은 값). 드롭다운·에크먼 모듈에서만 (Jev 자동에서 빠짐)
+    (r"gemini-4-neon", 3.00, 15.0, None, None),
+    (r"gemini-4-argon", 4.00, 20.0, None, None),
+    (r"gemini-4-hydrogen", 1.50, 7.50, None, None),
+    (r"gemini-4-carbon", 4.00, 20.0, None, None),
+    (r"gemini-4", 4.00, 20.0, None, None),                  # 모르는 Gemini 4 는 비싼 쪽으로
     (r"flash-lite", 0.25, 1.50, None, None),
     (r"gemini-3\.[5-9]-flash", 0.75, 3.75, None, None),     # Vertex 가격표: 3.6~3.8 Flash 소개 가격 2026-12-31 까지 (그 뒤는 아래 _after_intro)
     (r"flash", 1.50, 9.00, None, None),

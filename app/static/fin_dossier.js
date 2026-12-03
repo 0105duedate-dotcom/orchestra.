@@ -120,6 +120,7 @@
     for (const k of ["dz-numbers", "dz-valuation"]) document.querySelector(`[data-fold="${k}"]`).hidden = !v?.facts?.financials;
     document.querySelector('[data-fold="dz-gurus"]').hidden = !v;
     window.finEvidence?.mount($("dz-evidence"), d.ticker);       // v59 Step 5 근거 카드 (참고 자료)
+    window.finAckman?.mount($("dz-ackman"), d.ticker);           // v65 에크먼 렌즈 (참고 렌즈)
     if (!v) { $("dz-sections").innerHTML = ""; drawRelations(d.ticker); drawVideos(d.ticker); window.ytCharts?.mountDossier($("dz-ytcharts"), d.ticker); return; }
 
     $("dz-summary").innerHTML = v.summary ? md(v.summary)

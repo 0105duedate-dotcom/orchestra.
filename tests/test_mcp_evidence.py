@@ -42,8 +42,12 @@ def test_new_tools_registered_and_old_tools_unchanged():
     for name, params in before.items():
         assert name in tools, f"기존 도구 {name} 가 사라짐"
         assert sorted((tools[name].input_schema or {}).get("properties", {})) == params, f"{name} 인자가 바뀜"
-    # 결정·돈 쓰는 설정 변경 도구는 새로 만들지 않음
-    assert set(tools) - set(before) == NEW_TOOLS
+    # 결정·돈 쓰는 설정 변경 도구는 새로 만들지 않음 (v64 보험 레이더 · v65 에크먼 도구처럼 뒤에 더한 도구는 허용 목록으로)
+    later = {"tech_insurance_list", "tech_insurance_scan", "add_tech_insurance_product", "set_tech_insurance_overview",
+             "set_tech_insurance_anatomy", "query_ackman_corpus", "run_ackman_analysis"}
+    extra = set(tools) - set(before)
+    assert extra - later == NEW_TOOLS
+    assert not [n for n in extra if "decision" in n or "spend" in n.replace("google_spend_status", "") or n.startswith("set_budget")]
 
 
 def test_get_pipeline_health_summary_and_detail():

@@ -6,7 +6,8 @@
 - 화면 공통(명암·스크롤바·접기)·dashboard(v50: = AI 대화 하나, claude.ai 모양 chat_claude.css) → docs/modules/ui.md
 - reference(카드뉴스 자료 — 영화·인디음악에서 시작해 애니·책·시·소설·산문을 엮는 자료, AI 는 자료만·글은 병철이 씀 · 카드뉴스 그림 · 이미지 모음 · 단상 · 인스타 두 겹 · 화면 배치) → docs/modules/reference.md
 - 영어 에세이 공장 — v32(2026-10-14)부터 멈추고 자료함에 보관만 → docs/modules/essay_factory.md
-- chat / AI 대화(Claude 구독 엔진 + 다른 회사 모델(OpenRouter · v50 NVIDIA NIM 무료 · v60 Gemini 3.1 Pro/Flash(Vertex)·CLI 드롭다운, gemini_chat.py), Jev 자동 고르기) → docs/modules/chat.md
+- chat / AI 대화(Claude 구독 엔진 + 다른 회사 모델(OpenRouter · v50 NVIDIA NIM 무료 · v60 Gemini 3.1 Pro/Flash(Vertex)·CLI 드롭다운, gemini_chat.py · v65 Gemini 4 Neon·Argon·Hydrogen·Carbon(Vertex) — Jev 자동 제외·추론 깊이 대화 medium/심층 high), Jev 자동 고르기) → docs/modules/chat.md
+- ackman(v65): 빌 에크먼 단독 애널리스트 — app/modules/ackman/ (코퍼스 ackman_corpus+FTS5 · ackman_13f · SEC EDGAR 13F/13D · 구글 뉴스 레이더 · 유튜브 탐색기(YOUTUBE_API_KEY) · POST /api/ackman/add · inbox/ackman PDF · ackman_analyst.py 8대 원칙 Pass/Watch/Fail → Long/Pass/Short 렌즈, Gemini 4 Neon → 3.1 Pro) · MCP query_ackman_corpus/run_ackman_analysis · ④·⑤ 화면 fin_ackman.js · 텔레그램 /ackman /ackman_add /ingest_ackman → docs/modules/ackman.md
 - Jev 배차(v51, app/modules/chat/conductor.py): 모든 LLM 일(글 정리 text_llm(task=)·free_llm.ask_json(task=)·대화 자동 고르기)을 Jev 가 모델 명단·체급·실적(표 conductor_calls)을 보고 맡김. 새 LLM 일은 task 이름을 달고 conductor.TASKS 에 한 줄 → docs/modules/chat.md v51
 - 자율 감독·텔레그램 리모컨(v60): scripts/auto_supervisor.py(빌드 단계 Claude 구현 → Gemini 검수) + supervisor_ops.py(/news /ask /ingest /health /ticker, 자연어 의도 분류) → docs/COLLAB_PROTOCOL.md
 - 클라우드 워커(v62, app/modules/cloud): GCP 무료 VM(e2-micro)이 노트북이 꺼진 동안 아침 신문·근거 수집을 돎 — GCS 열쇠(lease) 쥔 쪽만 정기 일(core/cloud_gate), 넘길 때 DB 스냅숏 통째 교대. ORCHESTRA_CLOUD_ROLE 기본 local = 예전 그대로 · 배포 deploy/gcp/ → docs/modules/cloud.md

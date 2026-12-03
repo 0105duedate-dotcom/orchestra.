@@ -199,6 +199,7 @@
         ${!c.bull || !c.bear ? ` · <b>${!c.bull ? "매수" : "매도"} 리포트가 없어</b> 그 편은 검증된 의견과 기사로 세웁니다.` : ""}</p></div>
       ${d ? duelBox(d) : materialBox(now, "지금 모여 있는 재료")}
       <details class="panel dl-evidence"><summary><b>근거 카드 — 진영별 참고 자료</b> <span class="tiny">${det.evidence ? `오른다 ${det.evidence.long?.length ?? 0} · 내린다 ${det.evidence.short?.length ?? 0} · 그 밖 ${det.evidence.other?.length ?? 0}` : "펼치면 읽음"} (v59)</span></summary><div id="dl-evbox"></div></details>
+      <details class="panel dl-ackman"><summary><b>에크먼 렌즈 — 두 진영 옆에 놓고 비교</b> <span class="tiny">퍼싱 스퀘어 8대 원칙 통과·미달 · 킬 스위치 (v65, 펼치면 읽음)</span></summary><div id="dl-akbox"></div></details>
       <p class="tiny dl-note">${esc(det.note)}</p>`;
     for (const el of document.querySelectorAll("#dl-box details[data-dlk]")) el.addEventListener("toggle", () => setFold(el.dataset.dlk, el.open));
     for (const b of document.querySelectorAll("#dl-box [data-dlfold]")) b.addEventListener("click", () => {
@@ -207,6 +208,8 @@
     });
     const evd = $("dl-evbox")?.closest("details");
     evd?.addEventListener("toggle", () => { if (evd.open && !evd.dataset.done) { evd.dataset.done = "1"; window.finEvidence?.mountCamps($("dl-evbox"), det.symbol, det.evidence); } });
+    const akd = $("dl-akbox")?.closest("details");
+    akd?.addEventListener("toggle", () => { if (akd.open && !akd.dataset.done) { akd.dataset.done = "1"; window.finAckman?.mountCompare($("dl-akbox"), det.symbol); } });
     $("dl-run")?.addEventListener("click", async () => {
       $("dl-run").disabled = true;
       try { await api(`/duel/${sym}/run`, { method: "POST" }); } catch (e) { $("dl-err").textContent = e.message; }

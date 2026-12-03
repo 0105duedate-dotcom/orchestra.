@@ -20,6 +20,13 @@
 
 텔레그램 명령 (.env TELEGRAM_CHAT_ID 에서 온 것만):
   /status /pause /resume /approve /skip /help · ping · 그 밖의 글 = 병철 지시(다음 Claude 실행의 최우선 지시)
+  v65: /ackman <티커> · /ackman_add <URL|글> · /ingest_ackman (에크먼 렌즈 — supervisor_ops)
+
+v65 (2026-12-03) 단계 묶음 자동 시작 + '미리 구현된 단계' 검수:
+  · 빌드가 끝난 상태(DONE)에서 build_tasks.json 에 단계가 새로 붙으면 감독이 알아서 RUNNING 으로 이어 간다 (base_head = 지금 HEAD).
+  · 단계에 "prebuilt": {"base": 커밋, "paths": [파일…], "report": 구현 보고} 가 있으면 그 단계의 첫 시도는 Claude 를 다시 부르지 않고
+    (이미 대화창의 Claude 세션이 구현·커밋함) base 이후 그 파일들의 diff 를 Gemini 가 검수한다. REVISE 가 나오면 그때부터는 보통처럼
+    Claude 가 고치고 다시 검수. 묶음의 마지막 단계가 통과하면(restart_on_done) 웹 서버를 다시 켜고 텔레그램으로 보고한다.
 """
 from __future__ import annotations
 
@@ -584,8 +591,10 @@ class Supervisor:
     def route_text(self, text: str) -> None:
         """빌드가 끝난 뒤(DONE) 일반 글 → Gemini 의도 분류 → 즉시 실행, 코드 작업만 Claude(+Gemini 검수)에게."""
         import supervisor_ops as OPS
-        d = OPS.classify(text)
+        d = OPS.ackman_intent(text) or OPS.classify(text)   # v65: '에크먼 + 티커 + 분석' 은 바로 /ackman
         it = d.get("intent")
+        if it == "ACKMAN" and d.get("ticker"):
+            return self.spawn(f"/ackman {d['ticker']}", OPS.ackman_report, str(d["ticker"]), self.say)
         log(f"의도 {it} ({d.get('by')}) ← {text[:80]}")
         if it == "RUN_NEWS":
             return self.cmd_news()
@@ -677,6 +686,7 @@ class Supervisor:
             return self.say("pong 받았습니다 — 연결 정상입니다.")
         if cmd in ("/help", "/start"):
             return self.say("즉시 실행: /news 오늘 신문 생성 · /ask <질문> · /ingest inbox 리포트 판독 · /health 파이프라인·지출 · /ticker <티커>\n"
+                            "에크먼: /ackman <티커> 렌즈 분석 · /ackman_add <URL|글> 코퍼스에 넣기 · /ingest_ackman 주주서한·덱 PDF 판독\n"
                             "빌드 관리: /status · /pause · /resume · /approve · /skip\n"
                             "일반 글: 빌드가 끝난 상태면 Gemini 가 의도를 나눠 바로 실행(코드 수정 요청만 Claude 에게), 빌드 중이면 그 단계의 최우선 지시")
         import supervisor_ops as OPS
@@ -693,6 +703,14 @@ class Supervisor:
             if not arg:
                 return self.say("티커를 함께 보내 주세요. 예: /ticker MRK")
             return self.spawn(f"/ticker {arg.split()[0].upper()}", OPS.ticker_report, arg.split()[0])
+        if cmd == "/ackman":
+            if not arg:
+                return self.say("티커를 함께 보내 주세요. 예: /ackman NFLX")
+            return self.spawn(f"/ackman {arg.split()[0].upper()}", OPS.ackman_report, arg.split()[0], self.say)
+        if cmd == "/ackman_add":
+            return self.spawn("/ackman_add", OPS.ackman_add, arg)
+        if cmd == "/ingest_ackman":
+            return self.spawn("/ingest_ackman", OPS.run_ingest_ackman, self.say)
         if cmd == "/status":
             return self.say(self.status_text())
         if cmd == "/pause":
@@ -797,7 +815,7 @@ class Supervisor:
                     status="DONE" if done else ("PAUSED" if d["status"] == "PAUSED" else "RUNNING"))
         tasks_now = load_tasks()
         if done and 0 <= d["step"] < len(tasks_now) and tasks_now[d["step"]].get("adhoc"):
-            self.say("🟢 운영 모드로 돌아왔습니다. /news /ask /ingest /health /ticker 를 쓸 수 있습니다.")
+            self.say("🟢 운영 모드로 돌아왔습니다. /news /ask /ingest /health /ticker /ackman /ackman_add /ingest_ackman 을 쓸 수 있습니다.")
         elif done:
             self.say("🎉 build_tasks.json 의 모든 단계를 마쳤습니다.\n" + "\n".join(
                 f"Step {h['step']}: {h['result']}" for h in hist[-len(load_tasks()):]) + "\n\n" + self.spend_text())
@@ -823,8 +841,13 @@ class Supervisor:
             self.say(f"▶ {self.task_name()} 시작")
         env_hash = file_hash(ROOT / ".env")
         fb = list(self.st["feedback"] or [])
-        log(f"Claude 실행 — {self.task_name()} (재작업 {revise}, 지시 {len(fb)}건)")
-        res = run_claude(worker_prompt(task, i, len(tasks), fb))
+        pre = task.get("prebuilt") if isinstance(task.get("prebuilt"), dict) else None
+        if pre and revise == 0 and not [f for f in fb if f.get("from") == "user"]:
+            log(f"미리 구현된 단계 — Claude 를 다시 부르지 않고 검수만 ({self.task_name()})")
+            res = {"ok": True, "text": str(pre.get("report") or "(대화창의 Claude 세션이 미리 구현·커밋한 단계)")}
+        else:
+            log(f"Claude 실행 — {self.task_name()} (재작업 {revise}, 지시 {len(fb)}건)")
+            res = run_claude(worker_prompt(task, i, len(tasks), fb))
 
         if res.get("rate_limited"):
             until = res.get("reset") or (datetime.now() + timedelta(seconds=RATE_RETRY_SEC))
@@ -849,6 +872,12 @@ class Supervisor:
         git("add", "-A")
         status = git("status", "--porcelain")
         diff = git("diff", "--cached", base, timeout=300)
+        if pre and pre.get("base"):
+            try:   # 미리 구현된 단계: 그 단계 파일들의 base 이후 변경 (+ 재작업 변경은 위 diff)
+                pdiff = git("diff", "--cached", str(pre["base"]), "--", *[str(x) for x in pre.get("paths") or ["."]], timeout=300)
+                diff = f"# 미리 구현된 변경 ({str(pre['base'])[:8]} 이후, 이 단계 파일만)\n{pdiff}" + (f"\n\n# 이번 재작업 변경\n{diff}" if diff.strip() else "")
+            except RuntimeError as e:
+                diff = f"(미리 구현된 diff 를 못 읽음: {e})\n{diff}"
         tests = run_tests()
         log(f"테스트 {'통과' if tests['ok'] else '실패'} · 안전 점검 실패 {[c['check'] for c in checks if not c['ok']]}")
         try:
@@ -882,6 +911,8 @@ class Supervisor:
                 restart_server()
             name = self.task_name()
             self.advance("PASS")
+            if task.get("restart_on_done"):   # v65 묶음의 마지막 단계 — 서버를 새 코드로 다시 켬
+                restart_server()
             self.say(f"✅ {name} 통과 — 커밋 {sha[:8] if sha else '(바뀐 것 없음)'}\n{summary}\n검수: {reviewer}"
                      + ("" if self.st["status"] == "DONE" else f"\n다음: {self.task_name()}"))
         elif v == "REVISE":
@@ -926,7 +957,7 @@ class Supervisor:
         if self.st["status"] == "DONE":
             if self.st["feedback"]:
                 self.st.set(feedback=[])   # 빌드 때 쌓였던 지시는 운영 모드에서 쓰지 않음
-            self.say(f"🤖 orchestra 감독 켜짐 ({socket.gethostname()}) — 운영 모드\n/news · /ask <질문> · /ingest · /health · /ticker <티커> · 일반 글도 됩니다 (/help)")
+            self.say(f"🤖 orchestra 감독 켜짐 ({socket.gethostname()}) — 운영 모드\n/news · /ask <질문> · /ingest · /health · /ticker <티커> · /ackman <티커> · /ackman_add · /ingest_ackman · 일반 글도 됩니다 (/help)")
         else:
             self.say(f"🤖 orchestra 감독 켜짐 ({socket.gethostname()})\n상태 {self.st['status']} · {self.task_name()}\n"
                      + ("/resume 을 누르면 시작합니다." if self.st["status"] == "PAUSED" else "이어서 진행합니다."))
@@ -940,6 +971,9 @@ class Supervisor:
                 relaunch()
                 return
             s = self.st["status"]
+            if s == "DONE" and not self.busy:
+                self.resume_new_tasks()
+                s = self.st["status"]
             try:
                 if s == "RUNNING":
                     self.busy = True
@@ -956,6 +990,32 @@ class Supervisor:
                 log("감독 루프 오류: " + traceback.format_exc())
                 self.wait_user("감독 오류", f"감독 스크립트 오류: {type(e).__name__}: {str(e)[:800]}")
 
+
+    def resume_new_tasks(self) -> bool:
+        """v65: 다 끝난(DONE) 뒤 build_tasks.json 에 단계가 새로 붙었으면 그 첫 단계부터 이어 간다."""
+        try:
+            n = len(load_tasks())
+        except (OSError, ValueError, KeyError):
+            return False
+        i = self.st["step"] or 0
+        if i >= n:
+            return False
+        try:   # 미리 구현한 코드가 아직 커밋 전이면 기다림 (업데이트 적용이 커밋하는 중에 검수가 끼지 않게)
+            dirty = [l for l in git("status", "--porcelain").splitlines() if l.strip() and not l[3:].strip().startswith("scripts/build_")]
+            head = git("rev-parse", "HEAD").strip()
+        except RuntimeError:
+            return False
+        if dirty:
+            if getattr(self, "_resume_wait_logged", 0) < time.time() - 600:
+                self._resume_wait_logged = time.time()
+                log(f"새 단계가 있지만 커밋 전 변경 {len(dirty)}개 — 커밋(업데이트 적용)을 기다림")
+            return False
+        self.st.set(status="RUNNING", revise=0, fails=0, feedback=[], pending=None, base_head=head)
+        tasks = load_tasks()
+        self.say(f"🧩 build_tasks.json 에 새 단계 {n - i}개가 붙어 이어서 진행합니다 (Claude 구현 → Gemini 검수):\n"
+                 + "\n".join(f"Step {k + 1}/{n} · {tasks[k].get('title')}" + (" (미리 구현됨 — 검수부터)" if tasks[k].get("prebuilt") else "")
+                             for k in range(i, n)) + "\n멈추려면 /pause.")
+        return True
 
     def code_changed(self) -> bool:
         for p, m in self.mtimes.items():

@@ -199,3 +199,18 @@
 - 모든 대화 모델 공통: digest 금융 칸에 근거 카드 한 줄, 바로 보이는 도구에 get_evidence_by_ticker · get_pipeline_health.
 - vertex.generate(models_first=[...]) 추가 — 가벼운 일(텔레그램 의도 분류)은 Flash 먼저.
 
+
+## v65 (2026-12-03) Gemini 4 전 모델 — 00 AI 대화 드롭다운
+- 병철 요청: 'Gemini 4 Neon · Argon · Hydrogen · Carbon (Vertex) 를 드롭다운에, 3.1 Pro 와 똑같이 — Jev 자동에서는 빼고'.
+- models.GEMINI4_MODELS → seed_gemini() 가 플래그 `ai_models:gemini4` 로 한 번만 넣음 (v60 세 모델을 이미 넣은 사람에게도 따로).
+  키: `google_vertex:google/gemini-4-neon|argon|hydrogen|carbon`, 이름 `Gemini 4 Neon (Vertex)` 등. 같은 google_vertex 통로라
+  ENABLE_VERTEX=false 면 회색(키 없음), 고르면 30개 도구·대화 기록·자료 요약(digest)을 그대로 공유.
+- 크레딧 보호: vertex.EXPLICIT_ONLY(`gemini-4-*`)는 live_models() 에서 빠짐 → VERTEX_MODELS 에 넣어도 Jev 배차·IB·유튜브·감독 검수의 기본 순서에 안 낌.
+  드롭다운에서 고르거나 vertex.generate(models_first=[...]) 로 콕 집을 때만 (에크먼 모듈). google_vertex 는 원래 manual_only.
+- 추론 깊이(thinkingLevel): gemini_chat.thinking_level — 일반 대화 medium, 병철 말에 '심층·깊이·분석해·deep' 등이 있거나 에크먼 분석 도구가 오간 차례면 high.
+  .env `GEMINI4_THINKING=low|medium|high` 로 고정 가능. 모델이 thinkingLevel 을 거부(400)하면 빼고 한 번 더. 404 면 VERTEX_MODELS 순서(3.1 Pro …).
+  vertex.generate 에도 thinking_level · strict(models_first 만) 인자 추가 — 기존 호출은 그대로.
+- 단가(100만 토큰당 입력/출력, core/google_spend PRICES 맨 위): neon $3/$15 · argon $4/$20 · hydrogen $1.5/$7.5 · carbon $4/$20 (모르는 gemini-4 는 $4/$20).
+  Vertex 장부·상한(하루 $6 · 전체 $270 · 2027-02-28)에 함께 묶임. 답 길이 최소 8192 토큰 그대로.
+- 바로 보이는 도구(CORE)에 query_ackman_corpus · run_ackman_analysis — 드롭다운의 모든 모델이 대화 중 에크먼 렌즈를 부름 (docs/modules/ackman.md).
+- conductor.TASKS 에 ackman.filter · ackman.extract · ackman.analysis (Vertex 가 막혔을 때 무료·구독 모델로 물러날 자리).

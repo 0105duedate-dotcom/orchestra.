@@ -491,24 +491,31 @@ GEMINI_MODELS = [   # v60 (병철 2026-12-01): AI 대화 드롭다운의 Gemini 
     ("google_fast:google/gemini-3.8-flash", "Gemini 3.8 Flash (Vertex / Paid)", 0.75, 3.75, 1),   # 2.5 Flash 는 2026-12 새 사용자에게 닫힘(404)
     ("gemini_cli:google/gemini-cli", "Gemini CLI (Pro 구독)", 0.0, 0.0, 0),
 ]
+GEMINI4_MODELS = [   # v65 (병철 2026-12-03): Gemini 4 전 모델 — 같은 Vertex 통로(크레딧·ENABLE_VERTEX), Jev 자동에서는 빠짐. 가격 = Vertex 표 (100만 토큰당 $)
+    ("google_vertex:google/gemini-4-neon", "Gemini 4 Neon (Vertex)", 3.0, 15.0, 1),
+    ("google_vertex:google/gemini-4-argon", "Gemini 4 Argon (Vertex)", 4.0, 20.0, 1),
+    ("google_vertex:google/gemini-4-hydrogen", "Gemini 4 Hydrogen (Vertex)", 1.5, 7.5, 1),
+    ("google_vertex:google/gemini-4-carbon", "Gemini 4 Carbon (Vertex)", 4.0, 20.0, 1),
+]
 
 
 def seed_gemini(force: bool = False) -> list[str]:
-    """v60: Gemini 세 모델을 '내 모델'에 한 번만 넣는다 (병철이 빼면 다시 넣지 않음 — data/ai_seeded.json 'ai_models:gemini').
+    """v60: Gemini 세 모델(+ v65 Gemini 4 네 모델)을 '내 모델'에 한 번만 넣는다 (병철이 빼면 다시 넣지 않음 — data/ai_seeded.json 'ai_models:gemini').
     가격은 화면 표시용 — 실제 돈은 google_spend 장부가 세고 막는다. 통로가 아직 안 되면(ENABLE_VERTEX 꺼짐 등) 드롭다운에 '키 없음'으로 보임."""
-    if seeded("ai_models:gemini") and not force:
-        return []
     added = []
-    for key, label, pin, pout, tools in GEMINI_MODELS:
-        prov, mid = split_key(key)
-        if not P.providers().get(prov):
+    for flag, rows in (("ai_models:gemini", GEMINI_MODELS), ("ai_models:gemini4", GEMINI4_MODELS)):   # v65: Gemini 4 는 따로 한 번
+        if seeded(flag) and not force:
             continue
-        n = (_q("SELECT COALESCE(MAX(sort), 0) AS s FROM ai_models")[0]["s"] or 0) + 10
-        _x("INSERT INTO ai_models (key, provider, model_id, label, company, sort, context_length, price_in, price_out, tools) "
-           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO NOTHING",
-           (key, prov, mid, label, authors.company_of(mid), n, 1_000_000, pin, pout, tools))
-        added.append(key)
-    mark_seeded("ai_models:gemini")
+        for key, label, pin, pout, tools in rows:
+            prov, mid = split_key(key)
+            if not P.providers().get(prov):
+                continue
+            n = (_q("SELECT COALESCE(MAX(sort), 0) AS s FROM ai_models")[0]["s"] or 0) + 10
+            _x("INSERT INTO ai_models (key, provider, model_id, label, company, sort, context_length, price_in, price_out, tools) "
+               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO NOTHING",
+               (key, prov, mid, label, authors.company_of(mid), n, 1_000_000, pin, pout, tools))
+            added.append(key)
+        mark_seeded(flag)
     return added
 
 

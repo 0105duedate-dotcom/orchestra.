@@ -106,6 +106,172 @@
         "관련 pytest 를 추가·수정해 전체 테스트 통과",
         "돈 안전장치·비밀값 규칙 그대로"
       ]
+    },
+    {
+      "id": "v65_1_gemini4",
+      "title": "Gemini 4 전 모델 통합 & 00 AI 대화 드롭다운 · 비용 장부",
+      "goal": "Gemini 4 Neon·Argon·Hydrogen·Carbon (Vertex) 를 gemini_chat 어댑터·드롭다운 시딩에 넣고, Jev 자동 배차에서 빼며, 추론 깊이(대화 medium·심층 high)와 단가(100만 토큰당 neon $3/$15 · argon $4/$20 · hydrogen $1.5/$7.5 · carbon $4/$20)를 Vertex 장부에 통합한다.",
+      "spec": [
+        "models.GEMINI4_MODELS + seed_gemini 플래그 ai_models:gemini4 (한 번만, 라벨 'Gemini 4 Neon (Vertex)' 등)",
+        "같은 google_vertex 통로 → ENABLE_VERTEX=false 면 회색, 고르면 30개 도구·대화 기록·digest 공유",
+        "vertex.EXPLICIT_ONLY: gemini-4-* 는 live_models 에서 빠짐(Jev·IB·유튜브·검수 기본 순서에 안 낌) · generate(thinking_level, strict) 추가",
+        "gemini_chat.thinking_level/with_thinking — 400(thinking 거부)이면 빼고 재시도, 404 면 VERTEX_MODELS(3.1 Pro …)",
+        "google_spend.PRICES 맨 위에 Gemini 4 단가, max_output_tokens ≥ 8192 유지",
+        "conductor.TASKS 에 ackman.filter · ackman.extract · ackman.analysis"
+      ],
+      "acceptance": [
+        "tests/test_gemini4.py 통과 (단가·시딩·Jev 제외·추론 깊이·404 폴백·회색)",
+        "pytest -q tests 전체 통과 (네트워크·유료 API 없이)",
+        "Vertex 하루 $6 · 전체 $270 · 2027-02-28 · 유료 키 매달 $10 · ENABLE_VERTEX 스위치 · VERTEX_MODELS 순서 그대로",
+        "기존 API·도구 이름·인자 그대로, .env 를 건드리지 않음"
+      ],
+      "prebuilt": {
+        "base": "578ea1e92050ca654d8f2c895cd6b7c27020b2bf",
+        "report": "대화창의 Claude 세션(2026-12-03)이 이 단계를 미리 구현하고 업데이트 적용으로 커밋했다. 리눅스 셸에서 pytest -q tests 153개 통과(새 테스트 32개 포함), compileall·import app.main 통과.",
+        "paths": [
+          "app/core/google_spend.py",
+          "app/modules/chat/vertex.py",
+          "app/modules/chat/gemini_chat.py",
+          "app/modules/chat/models.py",
+          "app/modules/chat/conductor.py",
+          "config/ai_providers.json",
+          "tests/test_gemini4.py",
+          "docs/modules/chat.md"
+        ]
+      }
+    },
+    {
+      "id": "v65_2_ackman_db",
+      "title": "에크먼 DB 스키마 · FTS5 · 13F 표 · 성공/실패 사례 시드",
+      "goal": "ackman_corpus(+FTS5) · ackman_13f · ackman_seen · ackman_meta · ackman_analyses 를 기존 데이터를 보존하며 만들고, 밸리언트·허벌라이프 숏·넷플릭스 손절·타깃 / 치폴레·힐튼·캐나디언 퍼시픽·2020 CDS 헤지 시드를 한 번만 넣는다.",
+      "spec": [
+        "app/modules/ackman/store.py — CREATE TABLE IF NOT EXISTS, FTS5 trigram → unicode61 → LIKE 폴백, 한국어 조사 떼고 검색",
+        "config/ackman_seed.json — 공개 보도 기준 어림값, key_quotes 는 '요지(의역)' 표시"
+      ],
+      "acceptance": [
+        "tests/test_ackman.py 의 코퍼스·검색·중복 테스트 통과",
+        "pytest -q tests 전체 통과 (네트워크·유료 API 없이)",
+        "Vertex 하루 $6 · 전체 $270 · 2027-02-28 · 유료 키 매달 $10 · ENABLE_VERTEX 스위치 · VERTEX_MODELS 순서 그대로",
+        "기존 API·도구 이름·인자 그대로, .env 를 건드리지 않음"
+      ],
+      "prebuilt": {
+        "base": "578ea1e92050ca654d8f2c895cd6b7c27020b2bf",
+        "report": "대화창의 Claude 세션(2026-12-03)이 이 단계를 미리 구현하고 업데이트 적용으로 커밋했다. 리눅스 셸에서 pytest -q tests 153개 통과(새 테스트 32개 포함), compileall·import app.main 통과.",
+        "paths": [
+          "app/modules/ackman/__init__.py",
+          "app/modules/ackman/store.py",
+          "config/ackman_seed.json"
+        ]
+      }
+    },
+    {
+      "id": "v65_3_ackman_collect",
+      "title": "무오류 3-트랙 수집 (SEC · 뉴스 · 유튜브 · 즉시 투입 · PDF 드롭박스)",
+      "goal": "SEC EDGAR 13F/13D(User-Agent 규정) · 구글 뉴스 RSS 레이더(정치·대학·사회 폐기) · YouTube Data API 탐색(10분/주요 채널 5분, 주 2회 + 백필 15편, 중복 스킵 → 기존 워터폴 판독) · POST /api/ackman/add · inbox/ackman PDF → processed/ 를 갈래마다 격리하고 health_log 에 남긴다.",
+      "spec": [
+        "sec.py · collect.py · llm.py(Hydrogen → Flash strict / Neon → 3.1 Pro) · ib_collect.read_document 에 prompt 인자(기본 동작 그대로)",
+        "main.py 에 router include + 정기 실행 start/stop (ACKMAN_COLLECT_HOURS)"
+      ],
+      "acceptance": [
+        "가짜 SEC·RSS·YouTube·판독기로 각 갈래 테스트 통과, 한 갈래 실패가 다른 갈래를 막지 않음, 원본 PDF 삭제 없음",
+        "pytest -q tests 전체 통과 (네트워크·유료 API 없이)",
+        "Vertex 하루 $6 · 전체 $270 · 2027-02-28 · 유료 키 매달 $10 · ENABLE_VERTEX 스위치 · VERTEX_MODELS 순서 그대로",
+        "기존 API·도구 이름·인자 그대로, .env 를 건드리지 않음"
+      ],
+      "prebuilt": {
+        "base": "578ea1e92050ca654d8f2c895cd6b7c27020b2bf",
+        "report": "대화창의 Claude 세션(2026-12-03)이 이 단계를 미리 구현하고 업데이트 적용으로 커밋했다. 리눅스 셸에서 pytest -q tests 153개 통과(새 테스트 32개 포함), compileall·import app.main 통과.",
+        "paths": [
+          "app/modules/ackman/sec.py",
+          "app/modules/ackman/collect.py",
+          "app/modules/ackman/llm.py",
+          "app/modules/evidence/ib_collect.py",
+          "app/main.py",
+          "tests/test_ackman.py"
+        ]
+      }
+    },
+    {
+      "id": "v65_4_ackman_analyst",
+      "title": "에크먼 투자 판단 엔진 (ackman_analyst.py) · API",
+      "goal": "티커 → 근거 카드·숫자·심층 분석 + 코퍼스(반성·성공 사례 늘 포함)·13F → 8대 원칙 Pass/Watch/Fail → Long/Pass/Short 렌즈·촉매·과거 언행 대조·킬 스위치. Gemini 4 Neon(thinking high) → 3.1 Pro → Jev.",
+      "spec": [
+        "normalize 로 모양 검사(원칙 8개 순서·등급·없는 코퍼스 id 제거), 24시간 캐시, ackman_analyses 저장",
+        "router.py /api/ackman/* (status·corpus·13f·add·inbox·collect·analyze·analysis·analyses)"
+      ],
+      "acceptance": [
+        "분석 구조화·캐시·실패 로그·모델 순서 테스트 통과",
+        "의견은 렌즈일 뿐 kind=결정 을 쓰지 않음",
+        "pytest -q tests 전체 통과 (네트워크·유료 API 없이)",
+        "Vertex 하루 $6 · 전체 $270 · 2027-02-28 · 유료 키 매달 $10 · ENABLE_VERTEX 스위치 · VERTEX_MODELS 순서 그대로",
+        "기존 API·도구 이름·인자 그대로, .env 를 건드리지 않음"
+      ],
+      "prebuilt": {
+        "base": "578ea1e92050ca654d8f2c895cd6b7c27020b2bf",
+        "report": "대화창의 Claude 세션(2026-12-03)이 이 단계를 미리 구현하고 업데이트 적용으로 커밋했다. 리눅스 셸에서 pytest -q tests 153개 통과(새 테스트 32개 포함), compileall·import app.main 통과.",
+        "paths": [
+          "app/modules/ackman/ackman_analyst.py",
+          "app/modules/ackman/router.py"
+        ]
+      }
+    },
+    {
+      "id": "v65_5_interfaces",
+      "title": "인터페이스 3곳 — 공용 MCP·대화 도구 · ④ 보고서/⑤ 대결 · 텔레그램",
+      "goal": "query_ackman_corpus · run_ackman_analysis 를 공용 MCP 와 대화창 CORE 도구에, 에크먼 렌즈 칸을 ④ 기업 보고서·⑤ 보고서 대결 화면에, /ackman · /ackman_add · /ingest_ackman 을 텔레그램 리모컨에 붙인다. 감독에 '미리 구현된 단계 검수'·새 단계 자동 이어가기를 더한다.",
+      "spec": [
+        "mcp_server.py 도구 2개 · chat/tools.py CORE",
+        "static/fin_ackman.js · index.html 칸 · fin_dossier.js · fin_duel.js · fin_build.css",
+        "supervisor_ops.py ackman_report/ackman_add/run_ingest_ackman · auto_supervisor.py 명령·prebuilt·resume_new_tasks",
+        "tests/test_mcp_evidence.py 는 뒤에 더한 도구 허용 목록으로 (원래 v64 부터 실패하던 것)"
+      ],
+      "acceptance": [
+        "test_ackman_ops.py · test_mcp_evidence.py 통과, 기존 MCP 도구 이름·인자 그대로",
+        "pytest -q tests 전체 통과 (네트워크·유료 API 없이)",
+        "Vertex 하루 $6 · 전체 $270 · 2027-02-28 · 유료 키 매달 $10 · ENABLE_VERTEX 스위치 · VERTEX_MODELS 순서 그대로",
+        "기존 API·도구 이름·인자 그대로, .env 를 건드리지 않음"
+      ],
+      "prebuilt": {
+        "base": "578ea1e92050ca654d8f2c895cd6b7c27020b2bf",
+        "report": "대화창의 Claude 세션(2026-12-03)이 이 단계를 미리 구현하고 업데이트 적용으로 커밋했다. 리눅스 셸에서 pytest -q tests 153개 통과(새 테스트 32개 포함), compileall·import app.main 통과.",
+        "paths": [
+          "app/mcp_server.py",
+          "app/modules/chat/tools.py",
+          "app/static/fin_ackman.js",
+          "app/static/index.html",
+          "app/static/fin_dossier.js",
+          "app/static/fin_duel.js",
+          "app/static/fin_build.css",
+          "scripts/supervisor_ops.py",
+          "scripts/auto_supervisor.py",
+          "tests/test_ackman_ops.py",
+          "tests/test_mcp_evidence.py"
+        ]
+      }
+    },
+    {
+      "id": "v65_6_docs_finish",
+      "title": "문서 · 마무리 (서버 재시작 · 텔레그램 보고)",
+      "goal": "docs/modules/ackman.md · chat.md v65 · COLLAB_PROTOCOL 텔레그램 명령 · CLAUDE.md 한 줄 요약을 확인하고, 통과하면 웹 서버를 다시 켜고 텔레그램으로 묶음 결과를 보고한다.",
+      "spec": [
+        "CLAUDE.md 에는 요약 한 줄만, 세부는 docs/modules/ackman.md"
+      ],
+      "acceptance": [
+        "문서가 실제 코드와 맞음 (표·API·도구·.env 값)",
+        "pytest -q tests 전체 통과 (네트워크·유료 API 없이)",
+        "Vertex 하루 $6 · 전체 $270 · 2027-02-28 · 유료 키 매달 $10 · ENABLE_VERTEX 스위치 · VERTEX_MODELS 순서 그대로",
+        "기존 API·도구 이름·인자 그대로, .env 를 건드리지 않음"
+      ],
+      "restart_on_done": true,
+      "prebuilt": {
+        "base": "578ea1e92050ca654d8f2c895cd6b7c27020b2bf",
+        "report": "대화창의 Claude 세션(2026-12-03)이 이 단계를 미리 구현하고 업데이트 적용으로 커밋했다. 리눅스 셸에서 pytest -q tests 153개 통과(새 테스트 32개 포함), compileall·import app.main 통과.",
+        "paths": [
+          "docs/modules/ackman.md",
+          "docs/COLLAB_PROTOCOL.md",
+          "CLAUDE.md"
+        ]
+      }
     }
   ]
 }
