@@ -1522,3 +1522,13 @@ button.ytchip.chdz { cursor: pointer; border: 1px solid var(--pine); }
 .decide .btns button[data-st=제외]:not(:disabled) { border-color: var(--clay); color: var(--clay); }
 .irart { font-size: 12px; padding: 5px 0; border-top: 1px solid var(--line); display: flex; gap: 6px; flex-wrap: wrap; align-items: baseline; }
 .irart a { color: var(--ink); }
+.anatomy { border: 1px solid var(--line); border-radius: 3px; padding: 10px 12px; display: grid; gap: 8px; }
+.anatomy .aone { font-size: 13px; }
+.anatomy dl { grid-template-columns: 170px 1fr; }
+.anatomy dd.act { background: var(--sunk); padding: 6px 8px; border-radius: 3px; }
+.anatomy ul { margin: 0; padding-left: 18px; }
+table.ins.anat td.lb { width: 160px; }
+#ir-ov .ovc { display: grid; gap: 8px; margin: 8px 0 14px; }
+#ir-ov .ovi { display: grid; grid-template-columns: 24px 1fr; gap: 8px; font-size: 12.5px; border-top: 1px solid var(--line); padding-top: 6px; }
+#ir-ov .ovi .n { color: var(--muted); font-size: 11px; text-align: right; }
+#ir-ov .ovb { font-size: 12.5px; border-left: 3px solid var(--pine); padding: 2px 10px; display: grid; gap: 3px; white-space: pre-wrap; }

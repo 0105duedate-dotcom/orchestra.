@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS ins_tech_articles (
     collected_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 CREATE INDEX IF NOT EXISTS ins_tech_articles_state ON ins_tech_articles(llm_state, collected_at);
+CREATE TABLE IF NOT EXISTS ins_tech_meta (key TEXT PRIMARY KEY, value TEXT);
 """
 
 _ready_for: set[str] = set()
@@ -89,6 +90,9 @@ def _conn():
     key = str(db.DB_PATH)
     if key not in _ready_for:
         conn.executescript(SCHEMA)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(ins_tech_products)")}
+        if "anatomy" not in cols:   # v64.3 구조 해부 (JSON) — 기존 줄은 NULL 로 남음
+            conn.execute("ALTER TABLE ins_tech_products ADD COLUMN anatomy TEXT")
         _ready_for.add(key)
     return conn
 
@@ -137,6 +141,11 @@ def _row(r) -> dict:
             d["sources"] = json.loads(d["sources"] or "[]")
         except ValueError:
             d["sources"] = []
+    if d.get("anatomy"):
+        try:
+            d["anatomy"] = json.loads(d["anatomy"])
+        except ValueError:
+            d["anatomy"] = None
     return d
 
 
@@ -249,6 +258,51 @@ def seed_if_empty(items: list[dict]) -> int:
         except RadarRuleError:
             continue
     return n
+
+
+# ---------------------------------------------------------------- v64.3 구조 해부
+
+ANATOMY_KEYS = ("one_line", "frame", "who", "trigger", "parts", "exclusions", "limits", "basis", "pricing",
+                "capacity", "distribution", "actuary", "unknown", "note", "sources")
+
+
+def set_anatomy(pid: int, anatomy: dict, summary: Optional[str] = None) -> dict:
+    """상품 하나의 구조 해부(JSON)를 저장. summary 를 주면 한 줄 요약도 고침(조사로 틀린 점을 바로잡을 때). 상태는 건드리지 않음."""
+    if not isinstance(anatomy, dict) or not anatomy.get("one_line"):
+        raise RadarRuleError("anatomy 는 dict 이고 one_line(한 줄 정체)이 있어야 합니다")
+    bad = [k for k in anatomy if k not in ANATOMY_KEYS]
+    if bad:
+        raise RadarRuleError(f"모르는 칸: {bad} — 쓸 수 있는 칸 {ANATOMY_KEYS}")
+    with _conn() as conn:
+        args = [json.dumps(anatomy, ensure_ascii=False), _now(), pid]
+        q = "UPDATE ins_tech_products SET anatomy = ?, last_seen = ?"
+        if summary:
+            q += ", summary = ?"
+            args.insert(2, summary.strip()[:400])
+        n = conn.execute(q + " WHERE id = ?", args).rowcount
+    if not n:
+        raise RadarRuleError(f"id={pid} 상품이 없습니다")
+    return get_product(pid)
+
+
+def set_overview(overview: dict) -> dict:
+    """보험 탭 맨 위 '해부 틀·큰 그림' — {concepts:[{term, plain, why}], big_picture:[{title, body}], updated}."""
+    if not isinstance(overview, dict) or not overview.get("concepts"):
+        raise RadarRuleError("overview 에는 concepts 가 있어야 합니다")
+    overview = {**overview, "updated": _now()}
+    with _conn() as conn:
+        conn.execute("INSERT OR REPLACE INTO ins_tech_meta (key, value) VALUES ('overview', ?)",
+                     (json.dumps(overview, ensure_ascii=False),))
+    return overview
+
+
+def get_overview() -> Optional[dict]:
+    with _conn() as conn:
+        r = conn.execute("SELECT value FROM ins_tech_meta WHERE key = 'overview'").fetchone()
+    try:
+        return json.loads(r[0]) if r else None
+    except ValueError:
+        return None
 
 
 PIPELINE_VERSION = 2   # 정리 규칙(프롬프트·합치기)을 바꾸면 올림 → 자동 수집 상품을 지우고 기사를 '대기'로 돌려 다시 정리

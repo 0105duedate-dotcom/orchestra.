@@ -24,6 +24,36 @@
     $("ir-run").disabled = !!run.running;
   }
 
+  // v64.3 구조 해부
+  const AN = [["frame", "상품 틀"], ["who", "누가 가입·보호받나"], ["trigger", "보험사고(무엇이 일어나야 하나)"], ["parts", "담보 구성"],
+    ["exclusions", "면책·빠지는 것"], ["limits", "한도·자기부담"], ["basis", "배상청구/사고발생 기준"], ["pricing", "요율 요소"],
+    ["capacity", "위험을 누가 지나"], ["distribution", "판매 방식"], ["actuary", "계리 관점"], ["unknown", "아직 공개 안 된 것"], ["note", "참고"]];
+  function val(v) {
+    if (Array.isArray(v)) {
+      if (v.length && typeof v[0] === "object") return `<table class="ins anat"><thead><tr><th>담보</th><th>누구 손해</th><th>내용</th></tr></thead><tbody>${
+        v.map(x => `<tr><td class="lb">${esc(x.name)}</td><td>${esc(x.party || "")}</td><td>${esc(x.what || "")}</td></tr>`).join("")}</tbody></table>`;
+      return `<ul>${v.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`;
+    }
+    return esc(v);
+  }
+  function anatomyHtml(a) {
+    if (!a) return `<div class="anatomy empty tiny">구조 해부 아직 없음</div>`;
+    const rows = AN.filter(([k]) => a[k] && (!Array.isArray(a[k]) || a[k].length))
+      .map(([k, l]) => `<dt>${l}</dt><dd class="${k === "actuary" ? "act" : ""}">${val(a[k])}</dd>`).join("");
+    const src = (a.sources || []).map(link).join("<br>");
+    return `<div class="anatomy"><div class="aone"><b>한 줄 정체</b> ${esc(a.one_line)}</div><dl>${rows}${src ? `<dt>해부 출처</dt><dd>${src}</dd>` : ""}</dl></div>`;
+  }
+
+  async function loadOverview() {
+    const o = await (await fetch("/api/insurance/tech/overview")).json();
+    if (!o.concepts) { $("ir-ov").innerHTML = "<div class='tiny'>아직 없음</div>"; return; }
+    $("ir-ov").innerHTML = `<div class="ovc"><b class="ptitle">① 하나씩 — 상품을 뜯어 보는 개념</b>${o.concepts.map((c, i) =>
+      `<div class="ovi"><span class="n">${i + 1}</span><div><b>${esc(c.term)}</b><div>${esc(c.plain)}</div>${c.why ? `<div class="tiny">왜 중요한가 — ${esc(c.why)}</div>` : ""}</div></div>`).join("")}</div>`
+      + (o.big_picture?.length ? `<div class="ovc"><b class="ptitle">② 큰 그림 — 상품들을 묶어 보면</b>${o.big_picture.map(b =>
+      `<div class="ovb"><b>${esc(b.title)}</b><div>${esc(b.body)}</div></div>`).join("")}</div>` : "")
+      + `<div class="tiny">정리 ${esc((o.updated || "").slice(0, 16))}</div>`;
+  }
+
   function card(p) {
     const open = p.id === openId;
     const rows = [["보험사", [p.insurer, p.partner && `함께: ${p.partner}`].filter(Boolean).join(" · ") || "확인 필요"],
@@ -36,9 +66,11 @@
         <h3>${esc(p.name)}</h3>
         <span class="chip">${esc(techLabel(p.tech))}</span><span class="chip">${esc(p.coverage)}</span>
         ${p.country ? `<span class="chip">${esc(p.country)}</span>` : ""}
+        ${p.anatomy ? `<span class="chip">해부</span>` : ""}
         <span class="tiny">${esc(p.insurer || "보험사 확인 필요")} · ${esc(p.launched || "")}${p.origin === "seed" ? " · 첫 조사" : p.origin === "pipeline" ? " · 자동 수집" : ""}</span></div>
       ${open ? `<div class="pb">
         <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}${src ? `<dt>출처</dt><dd>${src}</dd>` : ""}</dl>
+        ${anatomyHtml(p.anatomy)}
         ${arts ? `<div class="hist"><b>관련 기사</b>${arts}</div>` : ""}
         <div class="decide">
           <textarea placeholder="메모 (선택) — 왜 관심·제외인지, 프로토타입에 쓸 점">${esc(p.status_memo || "")}</textarea>
@@ -83,6 +115,7 @@
     $("ir-keyword").addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => { keyword = e.target.value.trim(); loadList(); }, 300); });
     $("ir-run").addEventListener("click", async () => { await fetch("/api/insurance/tech/run", { method: "POST" }); loadMeta(); });
     $("ir-arts-det").addEventListener("toggle", e => { if (e.target.open) loadArticles(); });
+    $("ir-ov-det").addEventListener("toggle", e => { if (e.target.open) loadOverview(); });
     $("ir-list").addEventListener("click", async e => {
       const box = e.target.closest(".ir"); if (!box) return;
       const id = +box.dataset.id;

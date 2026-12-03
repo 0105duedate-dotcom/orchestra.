@@ -1863,6 +1863,37 @@ def add_tech_insurance_product(
 
 
 @mcp.tool()
+def set_tech_insurance_anatomy(
+    product_id: Annotated[int, Field(description="상품 id (tech_insurance_list)")],
+    anatomy: Annotated[dict, Field(description="구조 해부 JSON. 칸: one_line(한 줄 정체, 필수) · frame(단독/특약/결합 + 이유) · who(계약자·피보험자) · "
+                                         "trigger(보험사고 정의) · parts([{name, party:'1자|3자|비용', what}]) · exclusions · limits · basis(배상청구/사고발생 기준) · "
+                                         "pricing(요율 요소) · capacity(위험을 누가 지나) · distribution · actuary(계리 관점 해설) · unknown(공개 안 된 것) · note · sources([url])")],
+    summary: Annotated[Optional[str], Field(description="한 줄 요약을 조사 결과로 바로잡을 때만")] = None,
+) -> dict:
+    """[보험 · 신기술 위험 보험 레이더 v64.3] 상품 구조 해부를 저장한다(화면 카드의 '구조 해부'). 출처에 있는 사실만, 모르는 것은 unknown 에.
+    상태(확인·관심·제외)는 바꾸지 않는다."""
+    from app.modules.insurance import store as IS
+    try:
+        p = IS.set_anatomy(product_id, anatomy, summary)
+    except IS.RadarRuleError as e:
+        raise ToolError(str(e))
+    return {"id": p["id"], "name": p["name"], "saved": sorted(p["anatomy"].keys())}
+
+
+@mcp.tool()
+def set_tech_insurance_overview(
+    overview: Annotated[dict, Field(description="{concepts: [{term, plain(쉬운 설명), why(왜 중요한가)}], big_picture: [{title, body}]} — 보험 탭 맨 위 '해부 틀·큰 그림'")],
+) -> dict:
+    """[보험 · 신기술 위험 보험 레이더 v64.3] 모든 상품을 읽는 데 쓰는 공통 개념과 큰 그림을 저장한다."""
+    from app.modules.insurance import store as IS
+    try:
+        o = IS.set_overview(overview)
+    except IS.RadarRuleError as e:
+        raise ToolError(str(e))
+    return {"concepts": len(o.get("concepts") or []), "big_picture": len(o.get("big_picture") or []), "updated": o["updated"]}
+
+
+@mcp.tool()
 def get_pipeline_health(
     hours: Annotated[int, Field(ge=1, le=720, description="최근 몇 시간")] = 24,
     detail: Annotated[bool, Field(description="True 면 최근 오류 20건 · 카드 통계 전부, False 면 오류 5건 · 요약")] = False,

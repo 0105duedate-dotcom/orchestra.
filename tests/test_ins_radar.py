@@ -93,3 +93,16 @@ def test_reset_keeps_user_choices():
     assert S.reset_pipeline_if_old() is True and S.reset_pipeline_if_old() is False
     names = [p["name"] for p in S.list_products()]
     assert names == ["B"] and S.pending_articles()[0]["id"] == aid
+
+
+def test_anatomy_and_overview():
+    p, _ = S.upsert_product(name="A", insurer="X")
+    with pytest.raises(S.RadarRuleError):
+        S.set_anatomy(p["id"], {"frame": "단독"})               # one_line 없음
+    with pytest.raises(S.RadarRuleError):
+        S.set_anatomy(p["id"], {"one_line": "x", "zzz": 1})     # 모르는 칸
+    q = S.set_anatomy(p["id"], {"one_line": "AI 배상", "parts": [{"name": "BI", "party": "3자", "what": "신체"}]}, summary="새 요약")
+    assert q["anatomy"]["parts"][0]["name"] == "BI" and q["summary"] == "새 요약" and q["status"] == "후보"
+    assert S.list_products()[0]["anatomy"]["one_line"] == "AI 배상"
+    o = S.set_overview({"concepts": [{"term": "보험사고", "plain": "p"}]})
+    assert S.get_overview()["concepts"][0]["term"] == "보험사고" and o["updated"]

@@ -26,6 +26,12 @@ def list_products(tech: Optional[str] = None, status: Optional[str] = None, keyw
     return S.list_products(tech=tech or None, status=status or None, keyword=keyword or None)
 
 
+@router.get("/overview")
+def overview():
+    """v64.3 해부 틀(공통 개념) · 큰 그림."""
+    return S.get_overview() or {}
+
+
 @router.get("/articles")
 def list_articles(state: Optional[str] = None, only_launch: bool = False, limit: int = 60):
     return S.list_articles(state=state or None, only_launch=only_launch, limit=min(max(limit, 1), 300))
