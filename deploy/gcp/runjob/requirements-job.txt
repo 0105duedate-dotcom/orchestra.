@@ -1,0 +1,9 @@
+# Cloud Run Job 용 가벼운 목록 (v66) — 이미지가 작아야 Artifact Registry 무료 0.5GB 안에 든다.
+# 유튜브 받기(yt-dlp·deno·ffmpeg)·Claude 구독 엔진·MCP·워드 파일은 Job 에서 쓰지 않아 뺐다.
+fastapi
+pydantic
+python-dotenv
+httpx
+pillow
+pypdf
+youtube-transcript-api>=1.0

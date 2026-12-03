@@ -81,3 +81,66 @@
 - 워커에는 Claude 구독 엔진이 없다 → 리포트 대결 등 'Claude 먼저' 글은 무료 LLM 통로로 넘어간다. 토스증권이 접속 IP 를 묶어 두었으면 VM 에서 내 계좌·지수 받기가 막힐 수 있다(그때는 지난 값으로 신문). 유튜브는 데이터센터 IP 라 자막·영상 받기가 더 자주 막힐 수 있다(health_log `youtube.waterfall`).
 - 레퍼런스 inbox·IB 리포트 inbox 폴더는 노트북에만 있다 (워커에서는 빈 채로 지나감).
 - 화면 버튼은 아직 없다 (API 만).
+
+---
+
+# v66 (2026-12-03) — Cloud Run Job 장표 아침 신문 · 텔레그램 배달 · 장표 그림 동기화
+
+병철 텔레그램 요청: "Cloud Run Jobs 기반 클라우드 무인 장표 조간신문 워커, GCS 저장 및 텔레그램 자동 배달, Always Free 배포 스크립트, 로컬 DB 동기화 브리지".
+
+## 한 줄 그림
+VM(늘 켜진 작은 컴퓨터) 대신 **아침에 한 번 깨어났다 꺼지는 일꾼(Cloud Run Job)** 도 쓸 수 있다. 평일 08:50(한국)에 구글이 깨움 →
+노트북이 꺼져 있으면 열쇠(lease)를 잡고 DB 사본·장표 그림을 받아 → 호재·악재 → 내러티브 → 사전 정리 → **9시 신문** → **HTML 한 장(장표 포함)을 저장소와 텔레그램으로** → 새 DB 사본을 올리고 열쇠를 놓고 꺼짐.
+노트북이 켜지면 v62 교대 그대로 그 사본을 받아 이어 간다(= 로컬 DB 동기화). 노트북이 켜져 열쇠를 쥐고 있으면 Job 은 아무것도 안 하고 끝.
+
+## 역할 `ORCHESTRA_CLOUD_ROLE=job`
+- 열쇠 주인 이름이 `job` 이라 VM 워커(`worker`)와 겹치지 않는다. 노트북에 양보·빈 저장소면 안 일함 규칙은 워커와 같음 (`bridge._cloud`).
+- Job 은 중간에 사본을 올리지 않고(끝날 때 한 번) 차례 사이마다 열쇠를 다시 본다 — 노트북이 돌려 달라고 하면 하던 차례만 끝내고 넘김.
+
+## 코드
+- `app/modules/cloud/runjob.py` — `python -m app.modules.cloud.runjob` (`--dry` = 저장소만 확인). 차례 `RUNJOB_STEPS`. 한 차례가 실패해도 다음으로(health_log `cloud.runjob`). 휴장일엔 사전 정리·신문·배달을 쉼. 실행 기록 → 저장소 `runs/latest.json`.
+- `app/modules/cloud/delivery.py` — `render_html`(인터넷 없이 열리는 HTML: 1면·시세판·월가·시장 지도(섹터 막대 SVG)·경제·방송가·내 종목·산업·장표·오늘 볼 것·일정 · 직접 그린 장표는 SVG, 검사 통과한 유튜브·공식 기관 그림은 파일을 박아 넣음) ·
+  `deliver`(저장소 `papers/<날>.html`·`papers/latest.html` + 텔레그램: 요약 글 → HTML 파일 → 장표 그림 몇 장) · `due`/`maybe`(finance scheduler 가 부름). 같은 날은 한 번만 — 기록 `fin_settings.paper_delivered`(DB 사본에 실려 노트북·워커·Job 이 두 번 안 보냄), 실패는 `paper_delivery_fail`(3번까지 다시). 토큰은 오류 글에서 `***`.
+- `app/modules/cloud/media.py` — DB 사본에는 그림 파일이 없어서: 사본을 올릴 때 최근 7일 장표 그림(`data/yt_charts` · `data/macro_imgs`) 중 안 올린 것만 `media/` 에, 받을 때 없는 것만 받음. 목록 `media/index.json`. 실패해도 신문은 그림 없이 나옴(health_log `cloud.media`).
+- `bridge.py` 는 사본 올리기·받기 뒤에 `media` 를 부르는 것만 더함. `finance/scheduler.py` 는 신문 뒤 `delivery.maybe()` 한 줄.
+
+## API (모두 새로, 옛 것 그대로)
+- `GET /api/cloud/paper.html?day=` — 텔레그램으로 가는 것과 같은 HTML
+- `GET /api/cloud/delivery` — 배달 켜짐·텔레그램 키 있음(참/거짓만)·보낸 기록
+- `POST /api/cloud/deliver?day=&force=` — [텔레그램으로 보내기] (노트북에서 손으로)
+- `GET /api/cloud/runjob` — Job 마지막 실행 기록
+
+## 새 환경변수 (코드 기본값 — .env 에 안 넣으면 예전 그대로)
+| 이름 | 기본 | 뜻 |
+|---|---|---|
+| `PAPER_TELEGRAM` | 클라우드(worker·job) 1 · 노트북 0 | 다 쓴 신문을 텔레그램으로 보낼지 |
+| `PAPER_TELEGRAM_CHAT_ID` | (TELEGRAM_CHAT_ID) | 신문만 다른 대화방으로 |
+| `PAPER_TG_PHOTOS` | 3 | 같이 보낼 장표 그림 장수 (최대 10) |
+| `RUNJOB_STEPS` | indices,candles,news,narrative,briefing,paper,deliver,all | Job 차례 |
+| `RUNJOB_MAX_MIN` | 45 | 이 분이 지나면 덜 중요한 일(all·candles)은 건너뜀 |
+| `RUNJOB_FORCE` | 0 | 1 이면 휴장일에도 신문 |
+| `ORCHESTRA_ENV_FILE` | (없음) | Job 이 읽는 키 파일 경로 (Secret Manager 를 `/secrets/worker.env` 로 붙임) |
+| `CLOUD_MEDIA` · `CLOUD_MEDIA_DAYS` | 1 · 7 | 장표 그림 동기화 켜기 · 며칠 치 |
+
+## 배포 `bash deploy/gcp/deploy_runjob.sh <프로젝트ID> <버킷>` (처음·코드 고친 뒤 모두 같은 명령)
+1. `$HOME/.orchestra/worker.env` 를 채운다(양식 `worker.env.example` — 이번에 `TELEGRAM_BOT_TOKEN`·`TELEGRAM_CHAT_ID`·`PAPER_TELEGRAM` 칸 추가). git 폴더 안이면 멈춤. 노트북 `.env` 는 읽지 않음.
+2. 스크립트가 만드는 것: 버킷(버전 끔 · `papers/` 60일·`media/` 30일 자동 정리) · 비밀 `orchestra-worker-env`(키 파일 한 판, 옛 판은 없앰 — 무료 6판) · 서비스 계정 `orchestra-job`(이 버킷·이 비밀·이 Job 만) ·
+   `git archive HEAD` 코드 + `deploy/gcp/runjob/Dockerfile`(가벼운 `requirements-job.txt`) 로 Job `orchestra-paper` · 이미지 최근 2개만 · Cloud Scheduler `orchestra-paper-morning`(평일 08:50 한국).
+3. 노트북 `.env` 에 `ORCHESTRA_CLOUD_ROLE=bridge` · `CLOUD_BUCKET=<버킷>` → 서버 다시 켜기 → 첫 사본. 시험: `gcloud run jobs execute orchestra-paper --region=us-central1 --wait`.
+VM 워커(v62)와 Job 은 함께 둘 수도, 하나만 둘 수도 있다(둘 다면 열쇠를 쥔 쪽만 일함). 돈을 더 아끼려면 Job 만.
+
+## 돈 — 무료 규격 안에서 (스크립트 안전장치: 무료 리전만 · CPU 1 이하 · 메모리 2Gi 이하 · 한 번 3600초 이하 · 다시 시도 0)
+- Cloud Run: 한 달 무료 vCPU 약 50시간·메모리(2GiB 기준) 약 50시간. 하루 한 번 최대 50분 × 평일 22일 ≈ 18시간.
+- Cloud Scheduler 무료 3개 중 1개 · Secret Manager 무료 6판 중 1판(하루 1번 읽기) · Artifact Registry 무료 0.5GB(이미지 2개만 남김) · Cloud Build 무료 시간 안(배포할 때만).
+- GCS: v62 장부 그대로(쓰기 횟수 `usage`). Job 하루 쓰기 ≈ 열쇠 몇 번 + 사본 1 + 신문 2 + 기록 1 + 새 그림.
+- LLM: Job 도 같은 DB 의 `google_spend` 장부를 이어 쓴다 → Vertex 하루 $6·전체 $270·2027-02-28, 유료 키 매달 $10 상한 그대로. 양식은 `ENABLE_VERTEX=0`·유료 키 빈칸.
+
+## 테스트 `tests/test_cloud_runjob.py` (네트워크 없음)
+job 역할 · 노트북→Job→노트북 한 바퀴(노트북 DB 를 받아 신문을 만들고 노트북이 다시 받음) · 노트북이 쥐고 있으면 쉼 · 빈 저장소·버킷 없음 · 한 차례 실패·휴장일 · 시간 모자람 · 노트북이 돌려 달라면 넘김 ·
+HTML(장표 SVG·그림·사라팔라 없음·기사 없는 날) · 텔레그램 보내기(요약·파일·그림, 저장소, 같은 날 한 번) · 실패 3번·토큰 숨김(오류 글·health_log) · due 규칙(노트북 기본 꺼짐) · 그림 동기화 왕복·경로 탈출 거름 · API · 배포 파일(무료 규격·비밀값 없음).
+
+## 남은 한계
+- Job 은 08:50 에 한 번 돈다 — 위폴 아침 생방송 요약을 10:15 까지 기다리는 '추가판'은 없다(노트북·VM 워커는 있음). 유튜브 요약은 Job 에서 돌지 않는다(노트북이 만든 장표 그림을 받아 씀).
+- Job 이 도는 동안(최대 50분) 노트북을 켜면 노트북은 Job 이 끝나 열쇠를 놓을 때까지 기다린다(v62 와 같은 규칙).
+- 텔레그램 HTML 파일은 휴대폰에서 '브라우저로 열기'로 봐야 장표가 보인다. 저장소의 `papers/` 는 비공개(공개 주소 없음).
+- 배포 스크립트는 실제 GCP 에서 돌려 보지 못했다(테스트는 파일 모양만 확인) — 처음 돌릴 때 gcloud 출력 확인 필요.

@@ -168,6 +168,11 @@ def _loop() -> None:
                 paper.run_background()
         except Exception as e:
             state["last_error"] = f"아침 신문: {type(e).__name__}: {e}"
+        try:   # v66: 다 쓴 아침 신문을 텔레그램으로 (PAPER_TELEGRAM — 기본은 클라우드 워커만, app/modules/cloud/delivery.py)
+            from app.modules.cloud import delivery
+            delivery.maybe()
+        except Exception as e:
+            state["last_error"] = f"신문 배달: {type(e).__name__}: {e}"
         try:   # v63: 레포트 논리 찾기 — 저녁 8시 뒤 하루 한 번 (9시 대결 전에 새 레포트가 들어가게)
             if report_hunt.due():
                 report_hunt.run_background()

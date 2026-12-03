@@ -272,6 +272,22 @@
           "CLAUDE.md"
         ]
       }
+    },
+    {
+      "id": "tg_20261203_202300",
+      "adhoc": true,
+      "title": "텔레그램 요청 — Cloud Run Jobs 기반 클라우드 무인 장표 조간신문 워커 구축…",
+      "goal": "병철이 텔레그램으로 요청한 코드 작업:\nCloud Run Jobs 기반 클라우드 무인 장표 조간신문 워커 구축, GCS 저장 및 텔레그램 자동 배달, Always Free 배포 스크립트 작성, 로컬 DB 동기화 브리지 구현",
+      "spec": [
+        "요청을 orchestra 의 기존 구조(CLAUDE.md · docs/modules/*.md)에 맞게 구현 — 새 모듈이면 app/modules/<이름>/router.py, main.py 에는 include 만",
+        "기존 API·화면·데이터를 깨지 않기 (옛 화면은 지우지 않음)",
+        "변경 내용을 해당 docs/modules/<모듈>.md 에 짧게 기록"
+      ],
+      "acceptance": [
+        "요청한 동작이 실제로 구현됨",
+        "관련 pytest 를 추가·수정해 전체 테스트 통과",
+        "돈 안전장치·비밀값 규칙 그대로"
+      ]
     }
   ]
 }

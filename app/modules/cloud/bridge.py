@@ -21,7 +21,7 @@ import time
 from typing import Optional
 
 from app.core import cloud_gate
-from app.modules.cloud import storage, sync
+from app.modules.cloud import media, storage, sync
 
 LEASE = "lease.json"
 STATE = {"last": None, "error": None, "lease": None, "parked": False, "since": time.time()}
@@ -42,7 +42,13 @@ def lease_sec() -> float:
 
 
 def me() -> str:
-    return "worker" if cloud_gate.role() == "worker" else "local"
+    r = cloud_gate.role()
+    return r if r in ("worker", "job") else "local"
+
+
+def _cloud(who: str) -> bool:
+    """클라우드 쪽(VM 워커 · v66 Cloud Run Job) — 노트북에 양보하고, 빈 저장소에서는 일하지 않는다."""
+    return who in ("worker", "job")
 
 
 def _log(level: str, reason: str, detail=None) -> None:
@@ -126,6 +132,7 @@ def push_now(backend=None, lease: Optional[dict] = None, gen: Optional[int] = No
         return {"ok": False, "why": "임대를 쥐고 있지 않음"}
     seq = int(lease.get("seq") or 0) + 1
     res = sync.push(backend, seq, me())
+    res["media"] = media.safe(backend, "push")   # v66: 최근 장표 그림도 (클라우드 신문에 실리게)
     lease = {**lease, "seq": seq, "heartbeat": now or time.time(), "pushed_by": me()}
     write_lease(backend, lease, gen)
     _log("info", f"스냅숏 올림 seq {seq} ({res['bytes'] // 1024}KB)")
@@ -150,6 +157,7 @@ def release(backend=None, reason: str = "놓기", drain: bool = True, park: bool
     if sync.db_changed():   # 마지막 스냅숏 뒤로 바뀐 게 없으면 안 올림
         seq = int(lease.get("seq") or 0) + 1
         out["push"] = sync.push(backend, seq, me())
+        out["push"]["media"] = media.safe(backend, "push")
         lease["seq"] = seq
     lease.update(owner="", heartbeat=time.time(), released_by=me(), released_why=reason[:80])
     if me() == "local":
@@ -212,13 +220,14 @@ def _tick(backend, now: float) -> dict:
     st = sync.load_state()
 
     if owner == who:
-        if who == "worker" and lease.get("want") == "local" and now - float(lease.get("want_at") or 0) < lease_sec():
+        if _cloud(who) and lease.get("want") == "local" and now - float(lease.get("want_at") or 0) < lease_sec():
             r = release(backend, reason="노트북이 돌려 달라고 함")
             return {"action": "released", **r}
         if who == "local" and STATE.get("parked"):
             return {"action": "parked", **release(backend, reason="클라우드에 맡김", drain=False)}
         if seq > int(st.get("seq") or 0):   # 내가 쥐었는데 내 DB 가 더 옛것 (예: 서버가 꺼졌다 켜짐) — 받아서 맞춤
             sync.restore(backend, seq)
+            media.safe(backend, "pull")
         cloud_gate.set_holding(True)
         STATE["offline_open"] = False
         due_push = now - float(st.get("last_push_at") or 0) >= _push_min() * 60 and sync.db_changed()
@@ -230,13 +239,13 @@ def _tick(backend, now: float) -> dict:
         return {"action": "hold"}
 
     if not _alive(lease, now):
-        if who == "worker" and lease.get("want") == "local" and now - float(lease.get("want_at") or 0) < lease_sec():
+        if _cloud(who) and lease.get("want") == "local" and now - float(lease.get("want_at") or 0) < lease_sec():
             cloud_gate.set_holding(False)
             return {"action": "yield"}
         if who == "local" and STATE.get("parked"):
             cloud_gate.set_holding(False)
             return {"action": "parked"}
-        if who == "worker" and seq == 0 and os.environ.get("CLOUD_WORKER_FRESH", "0") != "1":
+        if _cloud(who) and seq == 0 and os.environ.get("CLOUD_WORKER_FRESH", "0") != "1":
             cloud_gate.set_holding(False)   # 노트북이 한 번도 스냅숏을 올리지 않았음 — 빈 DB(보유 종목·설정 없음)로 일하지 않는다
             return {"action": "no_snapshot"}
         new ={**lease, "owner": who, "heartbeat": now, "since": now}
@@ -255,6 +264,7 @@ def _tick(backend, now: float) -> dict:
                 write_lease(backend, {**lease}, read_lease(backend)[1])
                 cloud_gate.set_holding(False)
                 raise RuntimeError(f"스냅숏 되살리기 실패 — 임대 도로 놓음: {type(e).__name__}: {str(e)[:150]}") from e
+            pulled["media"] = media.safe(backend, "pull")   # v66: 스냅숏에 없는 장표 그림
             if pulled.get("local_newer"):
                 _log("warn", f"되살리기 전 이 기계에서 바뀐 것은 {pulled.get('backup')} 에 남김")
         if owner:   # 되살린 뒤에 적어야 DB 에 남는다
@@ -285,6 +295,8 @@ def _tick(backend, now: float) -> dict:
 
 
 def _push_min() -> float:
+    if me() == "job":   # v66: Job 은 끝날 때(release) 한 번만 올린다
+        return 10 ** 6
     base = _f("CLOUD_PUSH_MIN", 60 if me() == "worker" else 180)
     return max(base, 360) if sync.usage().get("ops_a_over") else base
 
