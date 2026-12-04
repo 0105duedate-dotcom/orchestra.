@@ -699,3 +699,7 @@
   목록의 '주문 기다림' 배지 → [▶ 4일 분석 주문] 단추(누르면 그 종목만 오늘부터). [모두 4일 분석 주문]은 그대로.
 - v69.1(같은 날, 병철 '앤트로픽이 비상장으로 뜨는데?'): 관계도용 KNOWN_NAMES 의 '앤트로픽(비상장)'·'OpenAI(비상장)' 가짜 티커(ANTHROPIC·OPENAI)가 이름 검색에 걸려 등록됐음.
   resolve 가 이름에 '비상장'이 든 회사를 후보에서 빼고 unlisted 로 돌려주며, add_pick 은 '비상장이라 넣을 수 없음' 오류. 목록·웹 어디에도 없는 긴 이름을 티커로 받아 주던 마지막 길도 막음(짧은 티커 꼴만 예전처럼).
+- v69.2(같은 날, 병철 '앤트로픽은 상장했잖아'): 앤트로픽은 2026-11-19 나스닥 ANT 로 상장. fin_names 의 '앤트로픽(비상장)'(임시 이름표 ANTHROPIC)이 낡았던 것.
+  store.RENAMED_TICKERS{ANTHROPIC: (ANT, 앤트로픽)} + migrate_renamed_tickers() — 서버 켤 때 관계도(fin_edges·fin_pairs·fin_edge_research)·이름·기업 분석 목록·4일 일정을 새 티커로(되풀이해도 같음).
+  TICKER_ALIASES ANTHROPIC→ANT. company_search.EXTRA_NAMES_EN{ANT: Anthropic}(지수 편입 전 영어 이름). '(비상장)' 표시가 걸려도 웹에서 상장 종목을 한 번 더 찾고, 못 찾을 때만 막음.
+  remove_pick 이 4일 일정(fin_pick_plans)도 지움 · add_pick 은 새로 더할 때 남은 옛 일정을 치움(예전엔 종목을 빼도 일정이 남았음).

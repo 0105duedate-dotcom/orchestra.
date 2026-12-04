@@ -41,6 +41,11 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    try:   # v69.2 상장한 회사의 옛 임시 이름표(ANTHROPIC → ANT)를 진짜 티커로
+        from app.modules.finance import store as fin_store
+        fin_store.migrate_renamed_tickers()
+    except Exception:   # noqa: BLE001 — 서버 켜기를 막지 않음
+        pass
     cloud_bridge.start()  # v62 노트북↔클라우드 워커 교대 (.env ORCHESTRA_CLOUD_ROLE=bridge 일 때만, 기본 local 은 아무것도 안 함)
     from app.core import awake
     awake.start()  # v54 노트북이 새벽에 잠들어 아침 위폴 생방송을 놓치지 않게 (.env ORCHESTRA_KEEP_AWAKE=0 이면 꺼짐)

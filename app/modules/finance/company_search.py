@@ -28,8 +28,14 @@ def _put(out: dict, t: str, name: Optional[str]) -> dict:
     return e
 
 
+# v69.2 지수 목록에 아직 없는 새 상장 회사의 영어 이름 (지수 편입 전까지)
+EXTRA_NAMES_EN = {"ANT": "Anthropic"}
+
+
 def companies(with_universe: bool = True) -> list[dict]:
     out: dict[str, dict] = {}
+    for t, n in EXTRA_NAMES_EN.items():
+        _put(out, t, n)
     for t, n in store.KNOWN_NAMES.items():
         if _HANGUL.search(n or ""):
             _put(out, t, n)
@@ -128,7 +134,7 @@ def link(ticker: str) -> dict:
 
 # ---------------------------------------------------------------- v69 이름 → 티커 (병철 2026-12-04 '티커가 아니라 기업이름으로 써도 등록되도록')
 
-_SUFFIX = re.compile(r"(incorporated|inc|corporation|corp|company|co|ltd|limited|plc|holdings|holding|group|class[a-c]|주식회사|㈜)$")
+_SUFFIX = re.compile(r"(incorporated|inc|corporation|corp|company|co|ltd|limited|plc|pbc|holdings|holding|group|class[a-c]|주식회사|㈜)$")
 
 
 def _core(s: str) -> str:
@@ -218,6 +224,11 @@ def resolve(q: str) -> dict:
     for c in priv.values():
         names = [_core(re.sub(r"\(비상장\)", "", c.get("name_ko") or "")), _core(c.get("name_en") or "")]
         if c["ticker"].lower() == qn or (qc and any(n and (n == qc or n.startswith(qc)) for n in names)):
+            # v69.2 '비상장' 표시는 낡을 수 있다(앤트로픽은 2026-11-19 상장) — 웹에서 같은 이름의 상장 종목을 한 번 더 찾는다
+            for q2 in [x for x in (c.get("name_en"), re.sub(r"\(비상장\)", "", c.get("name_ko") or "").strip(), raw) if x]:
+                web = [w for w in _web(q2) if _core(w["name"] or "").startswith(_core(q2)) or _core(q2).startswith(_core(w["name"] or "") or "\0")]
+                if web:
+                    return {"ticker": web[0]["ticker"], "name": web[0]["name"], "via": web[0]["via"], "candidates": []}
             return {"ticker": None, "name": _label(c), "via": "known", "candidates": [], "unlisted": True}
     cs = [c for c in allc if c["ticker"] not in priv]
     # 1) 티커 그대로

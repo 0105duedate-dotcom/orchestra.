@@ -616,7 +616,43 @@ SECTOR_KO = {
     "Consumer Staples": "필수소비재", "Energy": "에너지", "Financials": "금융", "Health Care": "헬스케어",
     "Industrials": "산업재", "Materials": "소재", "Real Estate": "부동산", "Utilities": "유틸리티",
 }
-TICKER_ALIASES = {"GOOG": "GOOGL", "FOX": "FOXA", "NWS": "NWSA", "BRK.B": "BRK-B", "BF.B": "BF-B"}  # 같은 회사의 다른 주식
+TICKER_ALIASES = {"GOOG": "GOOGL", "FOX": "FOXA", "NWS": "NWSA", "BRK.B": "BRK-B", "BF.B": "BF-B",  # 같은 회사의 다른 주식
+                  "ANTHROPIC": "ANT"}   # v69.2 비상장 때 임시 이름표 → 상장 뒤 진짜 티커 (2026-11-19 나스닥 ANT)
+
+# v69.2 비상장 때 임시 이름표로 적어 둔 회사가 상장하면: 옛 이름표 → (새 티커, 한국어 이름). 서버를 켤 때 한 번 옮긴다(여러 번 돌아도 같음).
+RENAMED_TICKERS = {"ANTHROPIC": ("ANT", "앤트로픽")}
+_RENAME_COLS = [("fin_picks", "ticker"), ("fin_pick_plans", "ticker"), ("fin_pick_steps", "ticker"), ("fin_pick_expect", "ticker"),
+                ("fin_premises", "ticker"), ("fin_edges", "src"), ("fin_edges", "dst"), ("fin_edge_research", "ticker"),
+                ("fin_names", "ticker")]
+
+
+def migrate_renamed_tickers() -> dict:
+    """옛 이름표를 새 티커로 — 관계도·쌍 요약·이름·기업 분석 목록·4일 일정. 새 티커 줄이 이미 있으면 옛 줄은 그대로 둔다(덮어쓰지 않음)."""
+    done: dict = {}
+    conn = get_conn()
+    try:
+        conn.execute("PRAGMA foreign_keys = OFF")   # 부모(fin_picks)와 자식 표의 티커를 함께 바꾸는 동안만
+        have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        with conn:
+            for old, (new, name) in RENAMED_TICKERS.items():
+                n = 0
+                for t, col in _RENAME_COLS:
+                    if t in have:
+                        n += conn.execute(f"UPDATE OR IGNORE {t} SET {col} = ? WHERE {col} = ?", (new, old)).rowcount
+                if "fin_pairs" in have:   # a < b 로 정렬된 한 줄
+                    for r in conn.execute("SELECT a, b FROM fin_pairs WHERE a = ? OR b = ?", (old, old)).fetchall():
+                        a, b = (new if r[0] == old else r[0]), (new if r[1] == old else r[1])
+                        a, b = min(a, b), max(a, b)
+                        n += conn.execute("UPDATE OR IGNORE fin_pairs SET a = ?, b = ? WHERE a = ? AND b = ?", (a, b, r[0], r[1])).rowcount
+                if "fin_names" in have:
+                    conn.execute("UPDATE fin_names SET name = ? WHERE ticker = ? AND name LIKE '%비상장%'", (name, new))
+                    conn.execute("INSERT OR IGNORE INTO fin_names (ticker, name) VALUES (?, ?)", (new, name))
+                if n:
+                    done[old] = {"to": new, "rows": n}
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.close()
+    return done
 
 
 def norm_ticker(t: str) -> str:

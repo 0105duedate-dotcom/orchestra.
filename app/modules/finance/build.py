@@ -251,7 +251,8 @@ def _to_ticker(q: str) -> str:
         c = " · ".join(f"{x['name']}({x['ticker']})" for x in r["candidates"][:8])
         raise FinanceError(f"'{q.strip()}' 에 맞는 회사가 여럿입니다 — 하나를 골라 주세요: {c}")
     if r.get("name") and r.get("unlisted"):
-        raise FinanceError(f"{r['name']} — 비상장 회사라 주가·재무가 없어 기업 분석에 넣을 수 없습니다 (상장하면 그때 더하세요)")
+        raise FinanceError(f"{r['name']} — 목록에 비상장으로 적혀 있고 웹에서도 상장 종목을 찾지 못했습니다. "
+                           "그새 상장했다면 티커로 적어 주세요(예: 앤트로픽 = ANT)")
     raise FinanceError(f"'{q.strip()}' 는 상장 종목에서 찾지 못했습니다 — 비상장 회사(예: Anthropic·OpenAI)는 주가·재무가 없어 기업 분석에 넣을 수 없습니다. "
                        "상장 회사라면 정확한 이름이나 티커(미국 예 NVDA, 국내 6자리 예 005930)로 적어 주세요")
 
@@ -262,6 +263,7 @@ def add_pick(ticker: str, note: Optional[str] = None, created_by: str = "byeong"
     v69: ticker 자리에 기업 이름(한글·영문)도 됨 · order=True 면 더하자마자 이 종목만 4일 분석 주문(start 비우면 오늘부터)."""
     t = _to_ticker(ticker)
     if not _q("SELECT 1 FROM fin_picks WHERE ticker = ?", (t,)):
+        _x("DELETE FROM fin_pick_plans WHERE ticker = ?", (t,))   # v69.2 예전에 뺀 종목이 남긴 일정은 치움 — 새로 더하면 새 주문
         _x("INSERT INTO fin_picks (ticker, note, created_by) VALUES (?, ?, ?)", (t, _clean(note, 400), created_by))
     if order:
         g = get_plan(t)
@@ -278,6 +280,7 @@ def remove_pick(ticker: str) -> None:
             c.execute("DELETE FROM fin_pick_steps WHERE ticker = ?", (t,))
             c.execute("DELETE FROM fin_pick_expect WHERE ticker = ?", (t,))
             c.execute("UPDATE fin_premises SET active = 0 WHERE ticker = ?", (t,))
+            c.execute("DELETE FROM fin_pick_plans WHERE ticker = ?", (t,))   # v69.2 종목을 빼면 4일 일정도 (예전엔 남았음)
             c.execute("DELETE FROM fin_picks WHERE ticker = ?", (t,))
     finally:
         c.close()
