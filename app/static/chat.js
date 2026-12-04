@@ -92,6 +92,9 @@
   }
 
   // ---------------------------------------------------------------- 모델 (칩 · 고르기)
+  // v69.3 통로가 막힌 까닭 (Gemini 는 키가 아니라 하루 상한·로그인 때문일 때가 많음)
+  const provWhy = (name) => ((ov?.providers || []).find(p => p.name === name) || {}).why || "";
+  const isKeyless = (p) => !p.key_env;   // Gemini 통로 (Vertex 로그인·유료 키·CLI)
   function modelList() {   // 칩으로 보일 모델: Claude + 켜 둔 내 모델
     const keyOK = Object.fromEntries((ov?.providers || []).map(p => [p.name, p.has_key]));
     const out = [
@@ -104,7 +107,8 @@
       const ok = !!keyOK[m.provider];
       const via = m.provider === "openrouter" ? "" : ` · ${(ov?.providers || []).find(p => p.name === m.provider)?.label || m.provider}`;   // v50: NVIDIA 등 다른 통로
       out.push({ key: m.key, label: m.label, company: (m.company || "") + via, ok, price: m,
-                 title: ok ? `${m.model_id} · 100만 토큰당 ${price(m.price_in)} / ${price(m.price_out)}` : `${m.provider} 키가 아직 없습니다 — 모델 관리를 보세요` });
+                 title: ok ? `${m.model_id} · 100만 토큰당 ${price(m.price_in)} / ${price(m.price_out)}`
+                   : (provWhy(m.provider) ? `지금 못 씀 — ${provWhy(m.provider)}` : `${m.provider} 키가 아직 없습니다 — 모델 관리를 보세요`) });
     }
     return out;
   }
@@ -187,7 +191,7 @@
       const lines = [];
       lines.push(`Claude 엔진 ${s.sdk ? `claude-agent-sdk ${esc(s.sdk)}` : "<b class='warn'>없음</b>"} · ${s.auth === "api" ? "API 키(종량제)" : "구독 로그인"}`
         + (s.auth === "subscription" && s.logged_in ? " · 로그인됨" : ""));
-      for (const p of s.ai?.providers || []) lines.push(`${esc(p.label)} ${p.has_key ? "키 있음" : `<span class="warn">키 없음</span> (.env ${esc(p.key_env)})`}`);
+      for (const p of s.ai?.providers || []) lines.push(`${esc(p.label)} ${p.has_key ? "키 있음" : isKeyless(p) ? `<span class="warn">지금 못 씀</span> (${esc(p.why || "준비 안 됨")})` : `<span class="warn">키 없음</span> (.env ${esc(p.key_env)})`}`);
       for (const h of s.hints || []) lines.push(`<span class="warn">${esc(h)}</span>`);
       $("ch-status").innerHTML = lines.join("<br>");
     } catch (e) { $("ch-status").textContent = e.message; }
@@ -522,8 +526,8 @@
       const bal = k.error ? `<span class="warn">${esc(k.error)}</span>`
         : p.has_key ? [k.limit != null ? `키 한도 ${money(k.limit)} 중 남은 것 ${money(k.limit_remaining)}${k.limit_reset ? ` (${esc(k.limit_reset)}마다 새로)` : ""}` : "키 한도 없음",
                        k.usage != null ? `지금까지 ${money(k.usage, 3)}` : "", k.usage_monthly != null ? `이번 달 ${money(k.usage_monthly, 3)}` : ""].filter(Boolean).join(" · ") : "";
-      return `<div class="row"><b>${esc(p.label)}</b> ${p.has_key ? `<span class="badge ok">키 있음</span>` : `<span class="badge s-후보">키 없음</span>`}
-        <span class="tiny">${p.has_key ? bal : `.env 에 <code>${esc(p.key_env)}=…</code> 를 넣고 서버를 다시 켜세요 — 방법: C:\\orchestra\\config\\${p.name === "openrouter" ? "OpenRouter_설정방법.txt" : "무료_LLM_설정방법.txt"}`}</span></div>`;
+      return `<div class="row"><b>${esc(p.label)}</b> ${p.has_key ? `<span class="badge ok">키 있음</span>` : `<span class="badge s-후보">${isKeyless(p) ? "지금 못 씀" : "키 없음"}</span>`}
+        <span class="tiny">${p.has_key ? bal : isKeyless(p) ? esc(p.why || "준비 안 됨") : `.env 에 <code>${esc(p.key_env)}=…</code> 를 넣고 서버를 다시 켜세요 — 방법: C:\\orchestra\\config\\${p.name === "openrouter" ? "OpenRouter_설정방법.txt" : "무료_LLM_설정방법.txt"}`}</span></div>`;
     }).join("");
     const pct = Math.min(100, (u.total_usd / (u.limit_usd || 1)) * 100);
     $("ch-mgr-usage").innerHTML = `<div class="chusage"><span class="tiny">${esc(u.month)} 다른 모델 비용 ${money(u.total_usd, 4)} / 한도 ${money(u.limit_usd)}

@@ -214,3 +214,9 @@
   Vertex 장부·상한(하루 $6 · 전체 $270 · 2027-02-28)에 함께 묶임. 답 길이 최소 8192 토큰 그대로.
 - 바로 보이는 도구(CORE)에 query_ackman_corpus · run_ackman_analysis — 드롭다운의 모든 모델이 대화 중 에크먼 렌즈를 부름 (docs/modules/ackman.md).
 - conductor.TASKS 에 ackman.filter · ackman.extract · ackman.analysis (Vertex 가 막혔을 때 무료·구독 모델로 물러날 자리).
+
+## v69.3 (2026-12-04, 병철 'vertex 키가 없다고 제미나이 모델을 사용할 수 없는데') — Gemini 가 막힌 진짜 까닭을 보여 줌
+- 실제 원인은 키가 아니라 Vertex 하루 상한(VERTEX_DAY_USD $6, 여유 몫 $1 포함 비교) — 그날 01시 에크먼 inbox PDF·유튜브 3.1 Pro 로 $5.13 를 써서 하루 내내 막힘. 화면은 has_key=false 만 보고 '키 없음'이라 적었음.
+- providers.ready_why(name) — 쓸 수 없는 까닭 한 줄. /api/chat/models · /status 의 providers 에 why 를 더함(has_key 뜻은 그대로).
+- chat.js(?v=69c): key_env 가 없는 통로(Gemini Vertex·Flash·CLI)는 '키 없음' 대신 '지금 못 씀 (오늘 상한 $6.00 에 닿음 …)', 모델 칩 툴팁도 같은 까닭.
+- 장부의 '오늘'은 노트북 날짜(한국 자정)에 넘어감.

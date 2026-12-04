@@ -25,7 +25,10 @@ def _guard(fn, *args, **kwargs):
 @router.get("/status")
 def status():
     out = engine.status()
-    provs = [{"name": n, "label": p.get("label", n), "has_key": P.has_key(n), "key_env": p.get("key_env")} for n, p in P.providers().items()]
+    provs = []
+    for n, p in P.providers().items():
+        why = P.ready_why(n)
+        provs.append({"name": n, "label": p.get("label", n), "has_key": why is None, "key_env": p.get("key_env"), "why": why})
     out["ai"] = {"providers": provs, "running": ai_engine.running(), "max_parallel": dispatch.MAX_PARALLEL}
     if not any(x["has_key"] for x in provs):
         out["hints"] = out.get("hints", []) + ["다른 회사 모델(GPT·Gemini·Grok 등)을 쓰려면 .env 에 OPENROUTER_API_KEY 를 넣고 서버를 다시 켜세요 "

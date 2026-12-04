@@ -530,8 +530,9 @@ def overview() -> dict:
         pass
     provs = []
     for name, p in P.providers().items():
-        provs.append({"name": name, "label": p.get("label", name), "has_key": P.has_key(name), "key_env": p.get("key_env"),
-                      "key_info": key_info(name)})
+        why = P.ready_why(name)
+        provs.append({"name": name, "label": p.get("label", name), "has_key": why is None, "key_env": p.get("key_env"),
+                      "why": why, "key_info": key_info(name)})
     if any(x["has_key"] for x in provs):
         for x in provs:
             if x["has_key"]:

@@ -85,6 +85,20 @@ def has_key(name: str) -> bool:
         return False
 
 
+def ready_why(name: str) -> Optional[str]:
+    """v69.3 쓸 수 없는 까닭 한 줄 (쓸 수 있으면 None). Gemini 통로는 키가 아니라 상한·로그인 때문에 막히므로 그 까닭을 그대로
+    (병철 2026-12-04 'vertex 키가 없다고 제미나이 모델을 사용할 수 없는데' — 실제로는 하루 상한에 닿은 것이었음)."""
+    try:
+        k = kind(name)
+        if k:
+            from app.modules.chat import gemini_chat as G
+            ok, why = G.kind_ready(k)
+            return None if ok else (why or "준비 안 됨")
+        return None if api_key(name) else f".env 에 {get(name).get('key_env')} 가 없음"
+    except Exception as e:   # noqa: BLE001
+        return str(e)[:200]
+
+
 def auto_ok(name: str) -> bool:
     """v60: Jev 자동 고르기 후보에 넣어도 되는 통로인가 — Gemini 통로(크레딧·유료 키)는 병철이 드롭다운에서 고를 때만."""
     try:
