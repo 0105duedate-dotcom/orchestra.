@@ -65,6 +65,8 @@ v59 Step 4 (2026-12-01). 금융 근거 파이프라인을 셋이 나눠 맡는 �
 | `/ackman_add <URL 또는 글>` | (v65) 유튜브 주소(대기열 → 워터폴 판독) · 기사 주소(본문 → 추출) · 복사한 X 스레드 글 → 에크먼 코퍼스 |
 | `/ingest_ackman` | (v65) `inbox/ackman` 의 주주서한·발표 덱 PDF 판독 → 코퍼스, 원본은 `inbox/ackman/processed` 로 |
 | `/code <할 일>` | (v66.1) 의도 분류 없이 바로 코드 작업 — build_tasks.json 에 `adhoc` 단계로 붙여 Claude 구현 → Gemini 검수. v66.2: 빌드 중이어도 지시로 섞지 않고 맨 뒤 새 단계로 줄 세움(지금 단계 다음 차례) |
+| `/queue` | (v67) 작업 큐 — 지나간 단계 수 · 지금 단계(Step 번호·상태 RUNNING/WAITING_RATE_LIMIT/WAITING_FOR_USER/PAUSED·재작업·연속 실패·경과 시간·내용 앞부분) · 남은 대기 단계 전부(순번·제목). 짧은 글 '작업 목록' · '대기열 보여줘' 도 같음(고쳐·추가 같은 말이 섞이면 코드 작업으로 둠). `/status` 끝에도 같은 큐가 붙음 |
+| `/cancel <Step번호>` | (v67) 대기 중인 단계만 build_tasks.json 에서 뺌 — 이미 끝난 단계·지금 도는 단계는 🔒 거절. 뒤 단계 번호가 하나씩 당겨짐 |
 | 일반 글 (DONE) | (v66.1) 먼저 **코드 작업 우선 규칙**(`code_priority`): 개발 지시 낱말(버그·고쳐·구현·DOM·폴링·아코디언·드롭다운·.py 등, 또는 '화면/버튼/메뉴…' + '추가/수정/개선…')이 있거나 100자 이상의 긴 지시면 에크먼·티커·Gemini 분류보다 먼저 CODE_TASK. 단 '고칠 수 있니?' 처럼 묻기만 하거나, 개발 낱말 없이 물음으로 끝나는 긴 글은 질문으로 둔다. 그다음 Gemini(3.8 Flash 우선, 안 되면 낱말 규칙)가 의도 분류 RUN_NEWS · INGEST_IB · QUERY_TICKER · ASK_GEMINI · CHECK_HEALTH · CODE_TASK → 앞의 다섯은 바로 실행, **CODE_TASK 만** build_tasks.json 에 `adhoc` 단계로 붙여 Claude 구현 → Gemini 검수 → 로컬 커밋(push 없음) → app/·config/ 를 바꿨으면 웹 서버만 다시 켬 |
 
 - 감독 코드(auto_supervisor.py · supervisor_ops.py)가 바뀌면 쉬는 틈에 스스로 다시 켠다 (상태는 build_state.json 에서 이어감).
@@ -73,6 +75,9 @@ v59 Step 4 (2026-12-01). 금융 근거 파이프라인을 셋이 나눠 맡는 �
   (대화창의 Claude 세션이 이미 구현·커밋한 묶음). REVISE 면 그때부터 보통처럼 Claude 가 고침. `"restart_on_done": true` 단계가 통과하면 웹 서버를 다시 켬.
 - v66.1: 티커 찾기(`find_tickers`)는 개발·웹 약어(DOM · API · CSS · HTML · JS · HTTP · SQL · UI · UX · GPU …, `DEV_STOPWORDS`)를 티커로 보지 않는다 (RSS · MCP · LLM · JSON · URL · PDF 포함).
 - v66.2: '버그 · 수정 · 개선 · 추가해 · 고쳐 · 메뉴' 중 하나만 있어도(명사 짝 없이) `code_priority` 가 코드 작업으로 먼저 분류 — 종목 조회·에크먼·Gemini 분류보다 앞. '고칠 수 있니?' 처럼 100자 미만 물음은 질문으로 둔다.
+- v67 큐 브리핑: 코드 작업(/code · 자연어 CODE_TASK)을 build_tasks.json 에 붙이면 바로 '📋 작업 큐 접수 완료' — ▶️ 지금 단계(없으면 '즉시 실행 시작') + ⏳ 대기 목록(방금 받은 것 🆕)을 회신.
+  단계가 통과(PASS)·승인·건너뛰기로 넘어가면 '⏭️ 다음 대기 작업 시작: [Step M/전체] 제목 (남은 대기 K건)' 한 줄을 붙임.
+  경과 시간은 build_state.json 의 `started_step` · `step_started`(그 단계를 처음 시작한 시각, 재작업·재시도 동안은 이어서 잼). 새 환경변수 없음.
 - `scripts/supervisor_announce.txt` 가 있으면 켤 때 그 글을 한 번 보내고 지운다.
 
 ## 4. 돈 안전장치 (바꾸지 않는다)

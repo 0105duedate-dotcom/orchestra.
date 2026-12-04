@@ -148,6 +148,8 @@ DEFAULT_STATE: dict[str, Any] = {
     "rate_until": None,          # 한도 해제를 다시 볼 시각
     "last_summary": "",
     "last_reviewer": "",
+    "started_step": None,        # v67 큐 브리핑: 경과 시간을 재는 단계 번호(0부터)
+    "step_started": None,        # v67 그 단계가 처음 시작된 시각
     "tg_offset": None,
     "history": [],
     "updated_at": None,
@@ -188,6 +190,41 @@ class State:
 def load_tasks() -> list[dict]:
     data = json.loads(TASKS_FILE.read_text(encoding="utf-8"))
     return data["tasks"] if isinstance(data, dict) else data
+
+
+TASKS_LOCK = threading.RLock()   # v67: build_tasks.json 쓰기(접수·/cancel)를 한 번에 하나만
+
+# v67: '작업 목록' · '대기열 보여줘' 같은 짧은 물음 = /queue (고치라는 말이 섞이면 코드 작업으로 둠)
+QUEUE_ASK_RE = re.compile(r"(작업\s*목록|대기\s*열|대기\s*작업|작업\s*큐|큐\s*(현황|보여|상태)|^\s*queue\s*$)", re.I)
+QUEUE_EDIT_RE = re.compile(r"(고쳐|수정|추가|바꿔|구현|개선|버그|삭제|빼)")
+
+
+def is_queue_query(text: str) -> bool:
+    t = (text or "").strip()
+    return bool(t) and not t.startswith("/") and len(t) <= 40 and bool(QUEUE_ASK_RE.search(t)) and not QUEUE_EDIT_RE.search(t)
+
+
+def task_brief(task: dict, n: int = 70) -> str:
+    """대기 작업 1줄 요약 — 제목 그대로(길면 자름)."""
+    t = " ".join(str(task.get("title") or task.get("id") or "(제목 없음)").split())
+    return t if len(t) <= n else t[: n - 1] + "…"
+
+
+def task_detail(task: dict, n: int = 300) -> str:
+    """지금 단계의 상세 내용 — goal 앞부분 (텔레그램 요청 머리말은 뺌)."""
+    g = str(task.get("goal") or "").replace("병철이 텔레그램으로 요청한 코드 작업:", "").strip()
+    g = " ".join(g.split())
+    return g if len(g) <= n else g[: n - 1] + "…"
+
+
+def fmt_elapsed(since: Optional[str]) -> str:
+    try:
+        sec = int((datetime.now() - datetime.strptime(str(since), "%Y-%m-%d %H:%M:%S")).total_seconds())
+    except (TypeError, ValueError):
+        return "알 수 없음"
+    sec = max(0, sec)
+    h, m = divmod(sec // 60, 60)
+    return (f"{h}시간 {m}분" if h else f"{m}분") if sec >= 60 else f"{sec}초"
 
 
 # ---------------------------------------------------------------- 텔레그램 (Long-Polling)
@@ -619,25 +656,133 @@ class Supervisor:
 
     def queue_code_task(self, task_text: str, original: str) -> None:
         import supervisor_ops as OPS
-        data = json.loads(TASKS_FILE.read_text(encoding="utf-8"))
-        tasks = data["tasks"] if isinstance(data, dict) else data
         task = OPS.code_task(task_text)
-        tasks.append(task)
-        tmp = TASKS_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, TASKS_FILE)
+        with TASKS_LOCK:
+            data = json.loads(TASKS_FILE.read_text(encoding="utf-8"))
+            tasks = data["tasks"] if isinstance(data, dict) else data
+            tasks.append(task)
+            tmp = TASKS_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, TASKS_FILE)
+        new_idx = len(tasks) - 1
         if self.st["status"] != "DONE" or self.busy:
             # v66.2: 다른 단계가 도는 중이면 지시로 섞지 않고 build_tasks.json 맨 뒤에 새 단계로 줄 세움
             # (지금 단계가 끝나면 advance → 차례로, DONE 이면 resume_new_tasks 가 집어 감)
             return self.say(f"🛠 코드 작업으로 접수했습니다 — Step {len(tasks)}/{len(tasks)} {task['title']}\n"
-                            f"지금 {self.task_name()} 이 진행 중이라 그 뒤 차례로 돌립니다.")
+                            + self.queue_brief(new_idx, header="📋 작업 큐 접수 완료"))
         try:
             head = git("rev-parse", "HEAD").strip()
         except RuntimeError:
             head = None
-        self.st.set(step=len(tasks) - 1, status="RUNNING", revise=0, fails=0, feedback=[], pending=None, base_head=head)
-        self.say(f"🛠 코드 작업으로 접수했습니다 — {task['title']}\nClaude 가 구현 → Gemini 검수(최대 3번 재작업) → 통과하면 로컬 커밋 후 보고합니다."
-                 " 멈추려면 /pause.")
+        self.st.set(step=new_idx, status="RUNNING", revise=0, fails=0, feedback=[], pending=None, base_head=head)
+        self.say(f"🛠 코드 작업으로 접수했습니다 — {task['title']}\n"
+                 + self.queue_brief(new_idx, header="📋 작업 큐 접수 완료", starting=True)
+                 + "\nClaude 가 구현 → Gemini 검수(최대 3번 재작업) → 통과하면 로컬 커밋 후 보고합니다. 멈추려면 /pause.")
+
+    # ----- v67 작업 큐 브리핑
+    def queue_view(self) -> dict:
+        """지금 단계(current, 0부터 · 없으면 None)와 대기 단계 번호들, 전체 개수."""
+        try:
+            tasks = load_tasks()
+        except (OSError, ValueError, KeyError):
+            tasks = []
+        n = len(tasks)
+        step = int(self.st["step"] or 0)
+        status = self.st["status"]
+        cur = step if (status != "DONE" and 0 <= step < n) else None
+        start = step + 1 if cur is not None else step
+        return {"tasks": tasks, "n": n, "current": cur, "pending": list(range(max(0, start), n)),
+                "done": min(step, n), "status": status}
+
+    def _cur_line(self, v: dict, prefix: str = "▶️ 현재 진행 중") -> str:
+        i, n, d = v["current"], v["n"], self.st
+        state = d["status"] + (" · 작업 중" if self.busy else "")
+        if d["status"] == "PAUSED" and d["paused_from"]:
+            state += f" (멈추기 전 {d['paused_from']})"
+        return (f"{prefix}: [Step {i + 1}/{n}] {task_brief(v['tasks'][i])}\n"
+                f"   상태 {state} · 재작업 {d['revise'] or 0}/{MAX_REVISE} · 연속 실패 {d['fails'] or 0}/{MAX_FAILS}")
+
+    def _pending_lines(self, v: dict, new_idx: Optional[int] = None, limit: int = 30) -> list[str]:
+        p = v["pending"]
+        if not p:
+            return ["⏳ 대기 중인 작업 없음"]
+        out = [f"⏳ 대기 중인 작업 (총 {len(p)}건):"]
+        for k, i in enumerate(p[:limit], 1):
+            out.append(f"  {k}. [Step {i + 1}] {task_brief(v['tasks'][i])}" + (" 🆕" if i == new_idx else ""))
+        if len(p) > limit:
+            out.append(f"  … 외 {len(p) - limit}건")
+        return out
+
+    def queue_brief(self, new_idx: Optional[int] = None, header: str = "📋 작업 큐", starting: bool = False) -> str:
+        """작업 접수 직후 자동 안내 — 지금 도는 단계 + 대기 목록 (방금 접수한 것은 🆕)."""
+        v = self.queue_view()
+        lines = [header]
+        if v["current"] is None:
+            lines.append("▶️ 현재 진행 중인 작업 없음")
+        elif starting and v["current"] == new_idx:
+            lines.append(f"▶️ 즉시 실행 시작: [Step {new_idx + 1}/{v['n']}] {task_brief(v['tasks'][new_idx])} 🆕")
+        else:
+            lines.append(self._cur_line(v))
+        lines += self._pending_lines(v, new_idx)
+        return "\n".join(lines)
+
+    def queue_text(self) -> str:
+        """/queue · /status 상세 — 완료 건수, 지금 단계 상세·경과·재시도, 남은 대기 목록 전부."""
+        v = self.queue_view()
+        d = self.st
+        lines = [f"📋 작업 큐 — 지나간 단계 {v['done']}/{v['n']}건 · 대기 {len(v['pending'])}건"]
+        if v["current"] is None:
+            lines.append("▶️ 현재 진행 중인 작업 없음" + (" (운영 모드)" if v["status"] == "DONE" else ""))
+        else:
+            i = v["current"]
+            lines.append(self._cur_line(v))
+            if d["started_step"] == i and d["step_started"]:
+                lines.append(f"   경과 {fmt_elapsed(d['step_started'])} (시작 {d['step_started']})")
+            else:
+                lines.append("   경과: 아직 시작 전")
+            det = task_detail(v["tasks"][i])
+            if det:
+                lines.append(f"   내용: {det}")
+            if d["status"] == "WAITING_RATE_LIMIT" and d["rate_until"]:
+                lines.append(f"   한도 대기 — {d['rate_until']} 에 다시 확인")
+        lines += self._pending_lines(v)
+        if v["pending"]:
+            lines.append("잘못 들어간 대기 작업은 /cancel <Step번호> 로 뺄 수 있습니다.")
+        return "\n".join(lines)
+
+    def next_line(self) -> str:
+        """단계가 넘어간 직후 한 줄: ⏭️ 다음 대기 작업 시작 … (남은 대기 K건)."""
+        v = self.queue_view()
+        if v["current"] is None:
+            return "⏹ 남은 대기 작업 없음"
+        i = v["current"]
+        head = "⏭️ 다음 대기 작업 시작" if v["status"] != "PAUSED" else "⏸ 다음 대기 작업(일시 정지 중 — /resume 으로 시작)"
+        return f"{head}: [Step {i + 1}/{v['n']}] {task_brief(v['tasks'][i])} (남은 대기 {len(v['pending'])}건)"
+
+    def cancel_task(self, arg: str) -> str:
+        """/cancel <Step번호> — 대기(PENDING) 단계만 build_tasks.json 에서 뺀다. 끝났거나 지금 도는 단계는 보호."""
+        m = re.match(r"^\s*(?:step\s*)?(\d+)\s*$", arg or "", re.I)
+        if not m:
+            return "뺄 Step 번호를 함께 보내 주세요. 예: /cancel 21 (/queue 로 번호 확인)"
+        num = int(m.group(1))
+        with TASKS_LOCK:
+            v = self.queue_view()
+            idx = num - 1
+            if not (0 <= idx < v["n"]):
+                return f"Step {num} 은(는) 없습니다 (전체 {v['n']}단계)."
+            if idx == v["current"] or (self.busy and idx == int(self.st["step"] or 0)):
+                return f"🔒 Step {num} 은(는) 지금 진행 중이라 뺄 수 없습니다. 멈추려면 /pause, 넘기려면 /skip."
+            if idx not in v["pending"]:
+                return f"🔒 Step {num} 은(는) 이미 끝난 단계라 뺄 수 없습니다. 대기 중인 작업만 뺄 수 있습니다."
+            data = json.loads(TASKS_FILE.read_text(encoding="utf-8"))
+            tasks = data["tasks"] if isinstance(data, dict) else data
+            gone = tasks.pop(idx)
+            tmp = TASKS_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, TASKS_FILE)
+        log(f"대기 작업 취소: Step {num} · {gone.get('id')} · {gone.get('title')}")
+        return (f"🗑 대기 작업을 뺐습니다 — Step {num} · {task_brief(gone)}\n(뒤의 대기 단계 번호가 하나씩 당겨집니다)\n\n"
+                + self.queue_text())
 
     # ----- 알림
     def say(self, text: str) -> None:
@@ -674,6 +819,9 @@ class Supervisor:
             lines.append(f"반영할 병철 지시 {len(fb)}건")
         if d["last_summary"]:
             lines.append(f"최근 검수({d['last_reviewer']}):\n{d['last_summary']}")
+        lines.append("")
+        lines.append(self.queue_text())   # v67: 지금 단계 상세·경과·재시도 + 남은 대기 목록
+        lines.append("")
         lines.append(self.spend_text())
         return "\n".join(lines)
 
@@ -690,7 +838,7 @@ class Supervisor:
             return self.say("즉시 실행: /news 오늘 신문 생성 · /ask <질문> · /ingest inbox 리포트 판독 · /health 파이프라인·지출 · /ticker <티커>\n"
                             "에크먼: /ackman <티커> 렌즈 분석 · /ackman_add <URL|글> 코퍼스에 넣기 · /ingest_ackman 주주서한·덱 PDF 판독\n"
                             "코드 작업: /code <할 일> — 분류 없이 바로 Claude 구현 → Gemini 검수로 등록\n"
-                            "빌드 관리: /status · /pause · /resume · /approve · /skip\n"
+                            "빌드 관리: /status · /queue 작업 큐(진행·대기 목록) · /cancel <Step번호> 대기 작업 빼기 · /pause · /resume · /approve · /skip\n"
                             "일반 글: 빌드가 끝난 상태면 Gemini 가 의도를 나눠 바로 실행(코드 수정 요청만 Claude 에게), 빌드 중이면 그 단계의 최우선 지시")
         import supervisor_ops as OPS
         arg = text.split(maxsplit=1)[1].strip() if len(text.split(maxsplit=1)) > 1 else ""
@@ -720,6 +868,10 @@ class Supervisor:
             return self.queue_code_task(arg, arg)
         if cmd == "/status":
             return self.say(self.status_text())
+        if cmd == "/queue" or is_queue_query(text):   # v67: '작업 목록' · '대기열 보여줘' 도
+            return self.say(self.queue_text())
+        if cmd == "/cancel":
+            return self.say(self.cancel_task(arg))
         if cmd == "/pause":
             if d["status"] == "PAUSED":
                 return self.say("이미 일시 정지 상태입니다.")
@@ -748,7 +900,7 @@ class Supervisor:
                 return self.say("모든 단계가 끝났습니다.")
             sha = self.commit(f"[병철 승인] {self.task_name()}", d["last_summary"] or "텔레그램 /approve 로 승인")
             self.advance("승인")
-            return self.say(f"✅ 승인 — {'커밋 ' + sha[:8] if sha else '바뀐 것 없음'}. 다음: {self.task_name()}")
+            return self.say(f"✅ 승인 — {'커밋 ' + sha[:8] if sha else '바뀐 것 없음'}. 다음: {self.task_name()}\n{self.next_line()}")
         if cmd == "/skip":
             if self.busy:
                 return self.say("작업 중이라 끝난 뒤 다시 보내 주세요.")
@@ -756,7 +908,7 @@ class Supervisor:
             dirty = bool(git("status", "--porcelain").strip())
             self.advance("건너뜀")
             return self.say(f"⏭ {name} 건너뜀." + (" (커밋하지 않은 변경이 남아 다음 단계 diff 에 함께 보입니다)" if dirty else "")
-                            + f"\n다음: {self.task_name()}")
+                            + f"\n다음: {self.task_name()}\n{self.next_line()}")
         # v60: 빌드가 다 끝났으면(DONE) 일반 글도 바로 실행 — 의도 분류는 Gemini 를 부르므로 일꾼에서
         if d["status"] == "DONE" and not cmd.startswith("/"):
             if d["feedback"]:
@@ -822,7 +974,7 @@ class Supervisor:
                     status="DONE" if done else ("PAUSED" if d["status"] == "PAUSED" else "RUNNING"))
         tasks_now = load_tasks()
         if done and 0 <= d["step"] < len(tasks_now) and tasks_now[d["step"]].get("adhoc"):
-            self.say("🟢 운영 모드로 돌아왔습니다. /news /ask /ingest /health /ticker /ackman /ackman_add /ingest_ackman /code 를 쓸 수 있습니다.")
+            self.say("🟢 운영 모드로 돌아왔습니다. /news /ask /ingest /health /ticker /ackman /ackman_add /ingest_ackman /code /queue 를 쓸 수 있습니다.")
         elif done:
             self.say("🎉 build_tasks.json 의 모든 단계를 마쳤습니다.\n" + "\n".join(
                 f"Step {h['step']}: {h['result']}" for h in hist[-len(load_tasks()):]) + "\n\n" + self.spend_text())
@@ -844,6 +996,8 @@ class Supervisor:
             self.st.set(base_head=git("rev-parse", "HEAD").strip())
         base = self.st["base_head"]
         revise = self.st["revise"]
+        if self.st["started_step"] != i or not self.st["step_started"]:   # v67: 경과 시간 기준 (재작업·재시도는 이어서 잼)
+            self.st.set(started_step=i, step_started=now_s())
         if revise == 0 and self.st["fails"] == 0:
             self.say(f"▶ {self.task_name()} 시작")
         env_hash = file_hash(ROOT / ".env")
@@ -921,7 +1075,7 @@ class Supervisor:
             if task.get("restart_on_done"):   # v65 묶음의 마지막 단계 — 서버를 새 코드로 다시 켬
                 restart_server()
             self.say(f"✅ {name} 통과 — 커밋 {sha[:8] if sha else '(바뀐 것 없음)'}\n{summary}\n검수: {reviewer}"
-                     + ("" if self.st["status"] == "DONE" else f"\n다음: {self.task_name()}"))
+                     + ("" if self.st["status"] == "DONE" else f"\n{self.next_line()}"))
         elif v == "REVISE":
             if revise >= MAX_REVISE:
                 self.wait_user("재작업 3회 초과", f"{MAX_REVISE}번 고쳐도 통과하지 못했습니다.\n요약:\n{summary}\n\n남은 수정 지시:\n{fix[:1500]}")
@@ -964,7 +1118,7 @@ class Supervisor:
         if self.st["status"] == "DONE":
             if self.st["feedback"]:
                 self.st.set(feedback=[])   # 빌드 때 쌓였던 지시는 운영 모드에서 쓰지 않음
-            self.say(f"🤖 orchestra 감독 켜짐 ({socket.gethostname()}) — 운영 모드\n/news · /ask <질문> · /ingest · /health · /ticker <티커> · /ackman <티커> · /ackman_add · /ingest_ackman · /code <할 일> · 일반 글도 됩니다 (/help)")
+            self.say(f"🤖 orchestra 감독 켜짐 ({socket.gethostname()}) — 운영 모드\n/news · /ask <질문> · /ingest · /health · /ticker <티커> · /ackman <티커> · /ackman_add · /ingest_ackman · /code <할 일> · /queue · 일반 글도 됩니다 (/help)")
         else:
             self.say(f"🤖 orchestra 감독 켜짐 ({socket.gethostname()})\n상태 {self.st['status']} · {self.task_name()}\n"
                      + ("/resume 을 누르면 시작합니다." if self.st["status"] == "PAUSED" else "이어서 진행합니다."))
