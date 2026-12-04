@@ -104,3 +104,63 @@ def test_merge_extra_same_symbol_follows_toss_price(monkeypatch):
     out = portfolio.merge_extra(_cur(), manual, now=datetime(2026, 12, 5, 1, 0))
     it = out["items"][0]
     assert it["qty"] == 2.0 and it["value"] == 240.0 and it["extra_qty"] == 1.0
+
+
+# ---- v67.2 토스 조회가 막혔을 때 · 화면 자동 새로고침
+
+def _toss_item():
+    return {"symbol": "AAPL", "market": "US", "currency": "USD", "qty": 2.0, "cost": 200.0, "value": 240.0, "last": 120.0,
+            "day_rate": 0.0, "pl": 40.0, "pl_rate": 20.0}
+
+
+def test_force_close_still_uses_live_quote_in_regular_session(monkeypatch):
+    monkeypatch.setattr(portfolio, "market_is_regular", lambda mk, now=None: True)
+    monkeypatch.setattr(collect, "fetch_live_quote", lambda sym: {"last": 130.0, "prev_close": 125.0, "move": 4.0, "src": "Yahoo 현재가"})
+    monkeypatch.setattr(portfolio, "_last_regular_session", lambda *a: pytest.fail("정규장 현재가가 있으면 종가를 찾지 않음"))
+    items = [_toss_item()]
+    pb = portfolio.apply_price_basis(items, now=datetime(2026, 12, 5, 1, 0), force_close=True)
+    it = items[0]
+    assert it["price_basis"] == "live" and it["last"] == 130.0 and it["value"] == 260.0
+    assert it["day_rate"] == 4.0 and it["pl_rate"] == 30.0 and it["last_toss"] == 120.0
+    assert pb["mode"] == "live" and pb["live"] == ["AAPL"]
+
+
+def test_force_close_falls_back_to_close_without_quote(monkeypatch):
+    monkeypatch.setattr(portfolio, "market_is_regular", lambda mk, now=None: True)
+    monkeypatch.setattr(collect, "fetch_live_quote", lambda sym: None)
+    monkeypatch.setattr(portfolio, "_last_regular_session",
+                        lambda sym, mk, now: {"date": "2026-12-03", "close": 110.0, "move": 0.0, "src": "토스 일봉"})
+    items = [_toss_item()]
+    pb = portfolio.apply_price_basis(items, now=datetime(2026, 12, 5, 1, 0), force_close=True)
+    assert items[0]["price_basis"] == "close" and items[0]["last"] == 110.0 and pb["mode"] == "close"
+
+
+def test_portfolio_keeps_toss_holdings_when_toss_fails(monkeypatch):
+    """토스 조회가 막혀도 다른 계좌만 남지 않고, 마지막 토스 보유(가격은 다시 계산) + 다른 계좌를 합친다."""
+    manual = [{"symbol": "HANA1", "qty": 1.0, "avg": 40.0, "currency": "USD", "buy_fx": 1400.0}]
+    settings = {"portfolio_manual": manual, "portfolio_at": {"at": "2026-12-05 00:00:00", "error": "토스 막힘"}}
+    monkeypatch.setattr(portfolio, "_setting", lambda k: settings.get(k))
+    monkeypatch.setattr(collect, "toss_ready", lambda: True)
+
+    def fail():
+        raise portfolio.FinanceError("토스 막힘")
+    monkeypatch.setattr(portfolio, "refresh_holdings", fail)
+    snap = {**_cur(), "day": "2026-12-04", "taken_at": "2026-12-04 23:00:00"}
+    monkeypatch.setattr(portfolio, "latest_snapshot", lambda source=None: snap)
+    monkeypatch.setattr(portfolio, "compute_manual", lambda: pytest.fail("토스 기록이 있으면 다른 계좌만 그리지 않음"))
+    monkeypatch.setattr(portfolio, "reprice_stale", lambda s: {**s, "repriced_at": "x"})
+    monkeypatch.setattr(portfolio, "with_basis", lambda s, i: (s, i))
+    monkeypatch.setattr(portfolio, "merge_extra", lambda cur, m: {**cur, "merged": [x["symbol"] for x in m]})
+    monkeypatch.setattr(portfolio, "history", lambda days=400: [])
+    out = portfolio.portfolio("now")
+    assert "토스 막힘" in out["error"]
+    assert out["current"]["merged"] == ["HANA1"] and out["current"]["repriced_at"] == "x"
+    assert out["current"]["items"][0]["symbol"] == "AAPL"
+
+
+def test_screen_polls_even_when_opened_before_market_open():
+    from pathlib import Path
+    js = (Path(__file__).resolve().parents[1] / "app" / "static" / "fin_portfolio.js").read_text(encoding="utf-8")
+    body = js[js.index("async function loadPortfolio"):js.index("function drawPortfolio")]
+    assert "60000" in body and "300000" in body
+    assert 'if (mode === "live" || mode === "mixed") {' not in body   # 장외에 연 화면도 타이머를 단다

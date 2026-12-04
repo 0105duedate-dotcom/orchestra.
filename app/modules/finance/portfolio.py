@@ -514,15 +514,35 @@ def _last_regular_session(sym: str, market: str, now: datetime) -> Optional[dict
 
 
 def apply_price_basis(items: list[dict], now: Optional[datetime] = None, force_close: bool = False) -> dict:
-    """장외 종목을 최근 정규장 종가로 바꾼다(items 를 고침). → summary.price_basis. force_close = 정규장이어도 종가로(토스 현재가를 못 받았을 때)."""
+    """장외 종목을 최근 정규장 종가로 바꾼다(items 를 고침). → summary.price_basis. force_close = 토스 계좌 현재가를 못 받았을 때
+    (v67.2: 그래도 정규장인 종목은 collect.fetch_live_quote 현재가로 — 못 구하면 예전처럼 종가)."""
     now = now or collect._kst_now()
     live, closed, missing, dates = [], [], [], {}
     for it in items:
         mk = "KR" if (it.get("market") == "KR" or it.get("currency") == "KRW") else "US"
-        if not force_close and market_is_regular(mk, now):
+        regular = market_is_regular(mk, now)
+        if not force_close and regular:
             it["price_basis"] = "live"
             live.append(it["symbol"])
             continue
+        if regular and it.get("qty"):   # v67.2 토스 계좌를 못 받았어도 정규장이면 현재가 (하나증권 종목과 같은 길)
+            try:
+                lq = collect.fetch_live_quote(it["symbol"])
+            except Exception:   # noqa: BLE001 — 못 받으면 아래 종가로
+                lq = None
+            if lq and lq.get("last") and lq.get("prev_close"):
+                qty, cost, old_v = it["qty"], it.get("cost"), it.get("value")
+                value = qty * lq["last"]
+                it["last_toss"] = it.get("last")
+                it.update(last=round(lq["last"], 4), value=value, day_pl=qty * (lq["last"] - lq["prev_close"]),
+                          day_rate=round((lq["last"] / lq["prev_close"] - 1) * 100, 2), price_basis="live", live_src=lq.get("src"))
+                if cost:
+                    it["pl"] = value - cost
+                    it["pl_rate"] = round((value / cost - 1) * 100, 2)
+                if it.get("pl_rate_after_cost") is not None and old_v:
+                    it["pl_rate_after_cost"] = round(((1 + it["pl_rate_after_cost"] / 100) * value / old_v - 1) * 100, 2)
+                live.append(it["symbol"])
+                continue
         s = None
         try:
             s = _last_regular_session(it["symbol"], mk, now)
@@ -846,7 +866,7 @@ def _kst_today() -> str:
 def reprice_stale(snap: dict) -> dict:
     """v53.1 (병철 2026-11-17 '히트맵 등락률이 실제랑 다르다' — 토스가 IP 를 막은 동안 화면이 금요일 기록을 그대로 그림).
     토스 계좌를 새로 받지 못했을 때: 보유 수량·평균 단가는 마지막 기록 그대로 두고, 가격만 끝난 최근 정규장 종가(토스 일봉 → Yahoo)로 다시 계산한다.
-    정규장 중이라도 현재가를 받을 길이 없으므로 모두 종가 기준. 계좌 수익률은 v51 과 같은 식으로 평가 변화 비율만큼 옮긴다."""
+    정규장 중인 종목은 v67.2 부터 fetch_live_quote 현재가(못 구하면 종가). 계좌 수익률은 v51 과 같은 식으로 평가 변화 비율만큼 옮긴다."""
     items = [dict(it) for it in snap.get("items") or []]
     old_sum = dict(snap.get("summary") or {})
     try:
@@ -895,8 +915,8 @@ def portfolio(refresh: str = "auto") -> dict:
             meta = _setting("portfolio_at") or {}
     err = err or meta.get("error")
     snap = latest_snapshot("toss") if toss else None
-    if snap and not err:
-        cur = {**snap, "source": "toss"}
+    if snap and (not err or manual):   # v67.2 토스 조회가 막혀도 마지막 토스 보유 + 다른 계좌를 합쳐 그림 (전에는 다른 계좌만 남았음)
+        cur = snap if err else {**snap, "source": "toss"}
     elif manual:
         cur = compute_manual()
     else:
