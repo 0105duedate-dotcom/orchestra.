@@ -234,11 +234,36 @@ def _pick(t: str) -> dict:
     return r[0]
 
 
-def add_pick(ticker: str, note: Optional[str] = None, created_by: str = "byeong") -> dict:
-    """분석할 종목을 더한다(늘 '분석 중'). 이미 있으면 그대로 돌려줌."""
-    t = _sym(ticker)
+def resolve_name(q: str) -> dict:
+    """v69 티커 또는 기업 이름 → 티커 (company_search.resolve). 후보가 여럿이면 candidates."""
+    from app.modules.finance import company_search as CS
+    return CS.resolve(q)
+
+
+def _to_ticker(q: str) -> str:
+    r = resolve_name(q)
+    if r["ticker"]:
+        t = _sym(r["ticker"])
+        if r.get("name") and r["via"] in ("naver", "yahoo") and t not in store.company_names():
+            store.set_company_name(t, r["name"])        # 화면·신문에 이름이 보이게 (웹에서 처음 찾은 회사만)
+        return t
+    if r["candidates"]:
+        c = " · ".join(f"{x['name']}({x['ticker']})" for x in r["candidates"][:8])
+        raise FinanceError(f"'{q.strip()}' 에 맞는 회사가 여럿입니다 — 하나를 골라 주세요: {c}")
+    raise FinanceError(f"'{q.strip()}' 를 찾지 못했습니다 — 정확한 회사 이름이나 티커(미국 예 NVDA, 국내 6자리 예 005930)로 적어 주세요")
+
+
+def add_pick(ticker: str, note: Optional[str] = None, created_by: str = "byeong",
+             order: bool = False, start: Optional[str] = None) -> dict:
+    """분석할 종목을 더한다(늘 '분석 중'). 이미 있으면 그대로 돌려줌.
+    v69: ticker 자리에 기업 이름(한글·영문)도 됨 · order=True 면 더하자마자 이 종목만 4일 분석 주문(start 비우면 오늘부터)."""
+    t = _to_ticker(ticker)
     if not _q("SELECT 1 FROM fin_picks WHERE ticker = ?", (t,)):
         _x("INSERT INTO fin_picks (ticker, note, created_by) VALUES (?, ?, ?)", (t, _clean(note, 400), created_by))
+    if order:
+        g = get_plan(t)
+        if not (g and g["state"] == "진행"):
+            order_plan(t, start)
     return get_pick(t)
 
 

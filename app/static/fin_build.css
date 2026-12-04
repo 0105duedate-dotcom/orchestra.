@@ -249,3 +249,9 @@ tr.bd-cp.dn td { background: color-mix(in srgb, var(--indigo) 10%, transparent);
 .cs-mark b { position: absolute; top: 26px; left: 50%; transform: translateX(-50%); font-size: 12px; white-space: nowrap; }
 .cs-mark.up b { color: var(--clay); } .cs-mark.down b { color: var(--indigo); }
 .cs-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 22px; }
+/* v69 개별 4일 분석 주문 · 이름으로 더하기 */
+.bd-order1 { cursor: pointer; }
+.bd-order1:hover { background: var(--warn, #c98a00); color: var(--bg, #fff); }
+.bd-addorder { gap: 10px; align-items: center; margin: 4px 0 2px; }
+.bd-addorder label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+.bd-cands { flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }

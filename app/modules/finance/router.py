@@ -698,8 +698,10 @@ def duel_set_issues(symbol: str, body: DuelIssuesIn):
 # ---- ③ 기업 분석 · 포트폴리오 구성 (v57, build.py)
 
 class PickIn(BaseModel):
-    ticker: str = Field(min_length=1, max_length=12)
+    ticker: str = Field(min_length=1, max_length=60)            # v69 티커 또는 기업 이름
     note: Optional[str] = Field(default=None, max_length=400)
+    order: bool = False                                          # v69 더하자마자 이 종목 4일 분석 주문
+    start: Optional[str] = None
 
 
 class DecideIn(BaseModel):
@@ -755,7 +757,13 @@ def build_picks():
 
 @router.post("/build/picks", status_code=201)
 def build_add(r: PickIn):
-    return _guard(build.add_pick, r.ticker, r.note, "byeong")
+    return _guard(build.add_pick, r.ticker, r.note, "byeong", r.order, r.start)
+
+
+@router.get("/build/resolve")
+def build_resolve(q: str = Query("", max_length=60)):
+    """v69 티커·기업 이름 → 티커 (후보가 여럿이면 candidates)."""
+    return build.resolve_name(q)
 
 
 @router.get("/build/picks/{ticker}")

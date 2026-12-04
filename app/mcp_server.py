@@ -1595,10 +1595,11 @@ def build_plan() -> dict:
 
 @mcp.tool()
 def add_build_pick(
-    ticker: Annotated[str, Field(description="티커 (미국 예 NVDA, 국내 6자리)")],
+    ticker: Annotated[str, Field(description="티커(미국 예 NVDA, 국내 6자리) 또는 기업 이름(한글·영문, 예 '엔비디아', 'Palantir')")],
     note: Annotated[Optional[str], Field(description="왜 관심을 갖게 됐나 한 줄")] = None,
 ) -> dict:
-    """기업 분석 목록에 종목을 더한다(늘 '분석 중'). 매수 결정·보류·뺌은 병철이 화면 버튼으로만 한다 — 이 도구로는 못 바꿈."""
+    """기업 분석 목록에 종목을 더한다(늘 '분석 중'). 이름이면 티커로 바꿔 등록하고, 후보가 여럿이면 오류에 후보를 적어 돌려준다.
+    4일 분석 주문은 병철이 화면에서 한다. 매수 결정·보류·뺌은 병철이 화면 버튼으로만 한다 — 이 도구로는 못 바꿈."""
     return _fin(fin_build.add_pick, ticker, note, authors.current())
 
 

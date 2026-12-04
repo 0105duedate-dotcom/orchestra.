@@ -689,3 +689,11 @@
 - 면 구성(PARTS): front · night · biz · econ + **desk(장표 브리핑 · 애널리스트 의견)**. 재료 대조(fidelity)는 새 면에도 똑같이.
 - 클라우드: Cloud Scheduler 기본 `0 11 * * *`(Asia/Seoul, deploy/gcp/deploy_runjob.sh) — 주말·휴장일은 코드가 신문을 쉰다. 배포 스크립트를 다시 돌려야 GCP 쪽 시각이 바뀜.
 - 테스트 tests/test_paper_v67.py (14개 — 시각·Neon 호출 모양·3.1 Pro 폴백·Vertex 꺼짐·장부 단가·말말말 제거·장표 근거·의견표·클라우드 HTML·화면 틀).
+
+## v69 (2026-12-04) ③ 기업 분석 — 종목 하나씩 4일 분석 주문 · 기업 이름으로 더하기
+병철: '기업 분석을 개별로 4일 계획으로 시행할 수 있게, 티커가 아니라 기업이름으로 써도 등록되도록'.
+- 이름 → 티커: company_search.resolve(q) — ① 티커 그대로 ② 이름이 딱 맞음(한글·영문, 대소문자·띄어쓰기·Inc/Corp 꼬리 무시) ③ 이름 일부가 하나뿐 ④ 목록 밖이면 웹(한글 = 네이버 증권 자동완성, 그 밖 = Yahoo 검색, 미국·한국만).
+  후보가 여럿이면 candidates. '005930'·'005930.KS' 는 한 회사로. 웹에서 처음 찾은 회사 이름은 fin_names 에 적음(이름이 이미 있으면 안 건드림).
+- build.add_pick(ticker=이름도 됨, order, start): order=True 면 더하자마자 그 종목만 order_plan. API POST /build/picks {ticker, note, order, start} · GET /build/resolve?q. MCP add_build_pick 도 이름을 받음(주문은 화면에서만).
+- 화면(?v=69a): 입력칸 '티커 또는 기업 이름' + 자동완성(/company-search) · [더하고 바로 4일 분석 주문] 체크(기본 켬)+시작일 · 후보가 여럿이면 고르기 단추.
+  목록의 '주문 기다림' 배지 → [▶ 4일 분석 주문] 단추(누르면 그 종목만 오늘부터). [모두 4일 분석 주문]은 그대로.

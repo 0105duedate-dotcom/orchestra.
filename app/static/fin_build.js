@@ -79,11 +79,17 @@
           <div class="panel bd-listpanel">
             <div class="row"><b class="ptitle">고르는 중인 종목</b></div>
             <form class="row bd-add" id="bd-addform">
-              <input id="bd-addt" placeholder="티커 (예 NVDA)" maxlength="12" style="width:110px" required>
+              <input id="bd-addt" placeholder="티커 또는 기업 이름 (NVDA · 엔비디아)" maxlength="60" style="width:200px" list="bd-addlist" autocomplete="off" required>
+              <datalist id="bd-addlist"></datalist>
               <input id="bd-addn" placeholder="왜 관심이 생겼나 (선택)" maxlength="400" style="flex:1;min-width:120px">
               <button type="submit" class="send">더하기</button>
             </form>
+            <div class="row bd-addorder tiny">
+              <label title="더하자마자 이 종목만 4일 분석 일정을 엽니다"><input type="checkbox" id="bd-addo" checked> 더하고 바로 4일 분석 주문</label>
+              <input type="date" id="bd-addd" title="시작일 (오늘이면 지금부터)">
+            </div>
             <div id="bd-adderr" class="error"></div>
+            <div id="bd-addcands"></div>
             <div id="bd-orderall"></div>
             <div id="bd-list"></div>
             <p class="tiny" style="margin-top:10px">점 여섯 개 = 1단계 관점(해자 · 패러다임 · 호재·악재 · 배당·재무 · 업황 · 이해관계·지정학) 중 채운 것. 오른쪽 숫자 = 2단계 기대 수익(지수 대비).</p>
@@ -92,8 +98,15 @@
         </div>`;
       box.dataset.ready = "1";
       $("bd-addform").addEventListener("submit", addPick);
+      $("bd-addd").value = today(); $("bd-addd").min = today();
+      $("bd-addt").addEventListener("input", suggest);
+      $("bd-addcands").addEventListener("click", (e) => { const b = e.target.closest("[data-cand]"); if (b) addResolved(b.dataset.cand); });
       $("bd-flowbox").addEventListener("click", flowClick);
-      $("bd-list").addEventListener("click", (e) => { const b = e.target.closest("[data-pick]"); if (b) openPick(b.dataset.pick); });
+      $("bd-list").addEventListener("click", (e) => {
+        const o = e.target.closest("[data-order1]");
+        if (o) { e.stopPropagation(); orderOne(o.dataset.order1); return; }
+        const b = e.target.closest("[data-pick]"); if (b) openPick(b.dataset.pick);
+      });
       $("bd-orderall").addEventListener("click", orderAll);
     }
     await loadList();
@@ -112,11 +125,11 @@
           ${p.plan && p.plan.state === "진행" ? (p.plan.days[0] && p.plan.days[0].date > today()
             ? `<span class="tiny bd-reserved" title="4일 분석 예약">예약 ${esc(p.plan.days[0].date.slice(5).replace("-", "/"))}</span>`
             : `<span class="tiny" title="4일 일정">일정 ${p.plan.done}/${p.plan.total}</span>`) : ""}
-          ${!p.plan && p.stage === "분석 중" ? `<span class="tiny bd-waitorder" title="[4일 분석 주문]을 누르면 그때부터 4일 일정이 열립니다">주문 기다림</span>` : ""}
+          ${!p.plan && p.stage === "분석 중" ? `<span class="tiny bd-waitorder bd-order1" data-order1="${esc(p.ticker)}" role="button" title="누르면 이 종목만 오늘부터 4일 분석 일정을 엽니다">▶ 4일 분석 주문</span>` : ""}
           ${p.expected != null ? `<span class="tiny ${cls(p.excess)}" title="기대 수익 (지수 대비)">${sgn(p.expected)} <small>(${sgn(p.excess, "%p")})</small></span>` : ""}
           ${p.weak ? `<span class="bd-st 약화" title="약화·깨짐 전제">⚠${p.weak}</span>` : ""}
         </span>
-      </button>`).join("") : `<p class="tiny">아직 없습니다. 위에 티커를 적어 더하세요.</p>`;
+      </button>`).join("") : `<p class="tiny">아직 없습니다. 위에 티커나 기업 이름을 적어 더하세요.</p>`;
     const wait = list.filter(p => !p.plan && p.stage === "분석 중");
     $("bd-orderall").innerHTML = wait.length ? `<div class="row bd-orderrow">
         <span class="tiny">주문 기다리는 종목 <b>${wait.length}</b> (${wait.map(p => esc(p.ticker)).join(" · ")})</span>
@@ -139,16 +152,54 @@
     } catch (er) { alert(er.message); }
   }
 
-  async function addPick(e) {
-    e.preventDefault();
-    $("bd-adderr").textContent = "";
+  // v69 (병철 2026-12-04 '개별로 4일 계획 · 티커가 아니라 기업이름으로 써도 등록')
+  async function orderOne(t) {
     try {
-      const p = await api("/build/picks", { method: "POST", body: { ticker: $("bd-addt").value.trim(), note: $("bd-addn").value.trim() || null } });
-      $("bd-addt").value = ""; $("bd-addn").value = "";
+      await api(`/build/picks/${encodeURIComponent(t)}/order`, { method: "POST", body: { start: null } });
+      cur = t; await loadList(); openPick(t, true);
+    } catch (er) { alert(er.message); }
+  }
+
+  let sugT = null;
+  function suggest() {
+    clearTimeout(sugT);
+    const q = $("bd-addt").value.trim();
+    if (q.length < 1) { $("bd-addlist").innerHTML = ""; return; }
+    sugT = setTimeout(async () => {
+      try {
+        const items = (await api(`/company-search?q=${encodeURIComponent(q)}&limit=8`)).items || [];
+        $("bd-addlist").innerHTML = items.map(c => `<option value="${esc(c.ticker)}">${esc([c.name_ko, c.name_en].filter(Boolean).join(" · ") || c.ticker)}</option>`).join("");
+      } catch (_) { /* 자동완성은 없어도 등록은 됨 */ }
+    }, 200);
+  }
+
+  async function addResolved(t) {
+    $("bd-adderr").textContent = ""; $("bd-addcands").innerHTML = "";
+    try {
+      const p = await api("/build/picks", { method: "POST", body: {
+        ticker: t, note: $("bd-addn").value.trim() || null,
+        order: $("bd-addo").checked, start: $("bd-addd").value || null } });
+      $("bd-addt").value = ""; $("bd-addn").value = ""; $("bd-addlist").innerHTML = "";
       cur = p.ticker;
       await loadList();
       openPick(p.ticker);
-    } catch (er) { $("bd-adderr").textContent = er.message; }
+    } catch (er) { $("bd-adderr").textContent = er.message; await loadList(); }
+  }
+
+  async function addPick(e) {
+    e.preventDefault();
+    $("bd-adderr").textContent = ""; $("bd-addcands").innerHTML = "";
+    const q = $("bd-addt").value.trim();
+    if (!q) return;
+    let r;
+    try { r = await api(`/build/resolve?q=${encodeURIComponent(q)}`); } catch (er) { $("bd-adderr").textContent = er.message; return; }
+    if (r.ticker) return addResolved(r.ticker);
+    if (r.candidates && r.candidates.length) {
+      $("bd-addcands").innerHTML = `<div class="row tiny bd-cands">'${esc(q)}' 후보가 여럿입니다 — 고르세요:
+        ${r.candidates.map(c => `<button type="button" class="mini" data-cand="${esc(c.ticker)}">${esc(c.name)} <small>${esc(c.ticker)}</small></button>`).join("")}</div>`;
+      return;
+    }
+    $("bd-adderr").textContent = `'${q}' 를 찾지 못했습니다 — 정확한 회사 이름이나 티커(미국 예 NVDA, 국내 6자리 예 005930)로 적어 주세요`;
   }
 
   // ---------------------------------------------------------------- 기업 분석: 한 종목
