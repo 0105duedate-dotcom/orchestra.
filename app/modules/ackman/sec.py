@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 import xml.etree.ElementTree as ET
 from typing import Any, Callable, Optional
@@ -47,11 +48,30 @@ def user_agent() -> str:
     return ua or "orchestra personal-research (set SEC_USER_AGENT in .env: name email)"
 
 
+MIN_GAP = 0.15                 # 요청 사이 최소 간격(초) — 초당 약 6.7번 (SEC 한도 10번)
+_GATE = threading.Lock()
+_last = [0.0]
+
+
+def _pace(gap: float = MIN_GAP) -> None:
+    """v67: 여러 갈래(퍼싱 sec.py · 유명 투자자 37곳)가 동시에 불러도 프로세스 전체에서 초당 10번을 넘지 않게 한 줄로 세움."""
+    with _GATE:
+        wait = _last[0] + gap - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _last[0] = time.monotonic()
+
+
 def fetch(url: str) -> bytes:
-    """주소 하나 (SEC 규칙대로 User-Agent · 천천히). 테스트는 이 함수를 바꾼다."""
+    """주소 하나 (SEC 규칙대로 User-Agent · 천천히). 429·503(너무 잦음·잠시 막힘)은 2·4초 쉬고 두 번까지 다시. 테스트는 이 함수를 바꾼다."""
     import httpx
-    time.sleep(0.15)
-    r = httpx.get(url, headers={"User-Agent": user_agent(), "Accept-Encoding": "gzip, deflate"}, timeout=40, follow_redirects=True)
+    for attempt in range(3):
+        _pace()
+        r = httpx.get(url, headers={"User-Agent": user_agent(), "Accept-Encoding": "gzip, deflate"}, timeout=60, follow_redirects=True)
+        if r.status_code in (429, 503) and attempt < 2:
+            time.sleep(2 * (attempt + 1))
+            continue
+        break
     if r.status_code == 403:
         raise RuntimeError("SEC 403 — User-Agent 가 막힘. .env 에 SEC_USER_AGENT='이름 이메일' 을 넣어 주세요")
     if r.status_code >= 400:

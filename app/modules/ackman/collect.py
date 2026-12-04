@@ -8,6 +8,8 @@
   B   즉시 투입 (POST /api/ackman/add) : 유튜브 주소 · 기사 주소 · 복사한 X 스레드 글
   C   PDF 드롭박스 (inbox/ackman/)  : 주주서한·발표 덱 PDF → IB 판독기(ib_collect.read_document)를 다른 질문으로 재사용 → processed/ 로 옮김
 갈래마다 격리 — 하나가 무너져도 나머지는 돈다. 성공·실패·폐기는 health_log(source='ackman.*').
+v67: A-2·A-3·B 는 segments.py 로 세그먼트(시각·문단·문장)마다 라벨 → NOISE_* 만 버림 (섞인 영상·기사를 통째로 버리지 않음).
+     C(inbox) 는 병철이 고른 1차 자료라 거르지 않고 꼭지 전부 저장 (쪽 범위 나눠 읽기 · 재시도 · 가벼운 모델 폴백).
 """
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ from typing import Any, Callable, Optional
 
 from app.core.db import ROOT_DIR
 from app.modules.ackman import llm as L
+from app.modules.ackman import segments as SG
 from app.modules.ackman import store as A
 
 NEWS_QUERY = ('("Bill Ackman" OR "Pershing Square") (stock OR stake OR short OR Fed OR yields OR letter OR presentation) when:7d')
@@ -78,10 +81,11 @@ def prefilter(text: str) -> str:
 
 
 FILTER_PROMPT = """아래는 빌 애크먼(Bill Ackman)·퍼싱 스퀘어(Pershing Square)에 관한 {kind} 목록입니다.
-투자·종목·지분·숏·포트폴리오·시장·매크로(연준·금리·국채 수익률·경기) 이야기면 keep=true,
-정치·선거·대학·캠퍼스·사회 논쟁·개인사면 keep=false 입니다 (둘이 섞여 있으면 투자 내용이 중심일 때만 keep).
+투자·종목·지분·숏·포트폴리오·시장·매크로(연준·금리·국채 수익률·경기) 이야기가 조금이라도 들어 있으면 keep=true 입니다
+(정치·대학 이야기와 섞여 있어도 keep=true — 섞인 부분은 다음 단계에서 세그먼트로 나눠 정치·대학 부분만 버립니다).
+정치·선거·대학·캠퍼스·사회 논쟁·개인사'만' 있을 때 keep=false 입니다.
 JSON 하나로만: {{"items": [{{"i": 번호, "keep": true|false, "category": "macro|company|valuation|governance|post_mortem",
- "tickers": [미국 티커, 없으면 []], "summary_ko": "한국어 한 문장 요약 (지어내지 말 것)", "why": "짧은 이유"}}]}}
+ "tickers": [미국 티커, 없으면 []], "summary_ko": "투자·매크로 부분만 한국어 한 문장 요약 (정치·대학 부분은 빼고, 지어내지 말 것)", "why": "짧은 이유"}}]}}
 목록:
 {rows}"""
 
@@ -138,21 +142,34 @@ def run_news(get: Optional[Fetch] = None, run_id: Optional[str] = None) -> dict:
     ask = [{"i": i, "text": f"{it['title']} — {it.get('summary') or ''} ({it.get('publisher') or ''})"}
            for i, it in enumerate(fresh) if pre[i] != "discard"]
     dec = llm_filter(ask, "뉴스 제목")
+    out["segmented"] = 0
     for i, it in enumerate(fresh):
         d = dec.get(i)
         keep = pre[i] == "keep" if d is None else bool(d.get("keep")) and pre[i] != "discard"
         key = "news:" + it["url"]
+        text = f"{it['title']} — {it.get('summary') or ''}".strip(" —")
+        seg_log, clean = None, ""
+        if pre[i] == "maybe" and (keep or d is None):
+            # v67: 투자와 정치·대학이 섞인 기사 → 문장 세그먼트로 나눠 NOISE_* 만 버림 (기사 통째로 버리거나 통째로 담지 않음)
+            res = SG.refine(SG.split_sentences(text), "뉴스 기사(제목·요약)")
+            seg_log = {"labels": res["labels"], "items": res["log"]}
+            out["segmented"] += 1
+            if res["kept"]:
+                keep, clean = True, " ".join(s["text"] for s in res["kept"])
+            elif res["llm"] or not (d and d.get("keep")):
+                keep = False          # 분류 모델이 전부 노이즈라 했거나, 모델 없이 규칙으로도 투자 문장을 못 찾음
+            E.log_health(SRC_NEWS, "info", f"섞인 기사 세그먼트 정제{'' if keep else '(남은 것 없음 → 아래에서 폐기)'}: {SG.summary_line(res)} — {it['title'][:100]}",
+                         {"url": it["url"]}, run_id=run_id)
         if not keep:
             out["discarded"] += 1
             A.mark(key, "news", "discard", {"title": it["title"]})
             E.log_health(SRC_NEWS, "discard", f"비투자(정치·대학·사회) 기사 폐기: {it['title'][:120]}", {"url": it["url"]}, run_id=run_id)
             continue
         out["kept"] += 1
-        text = f"{it['title']} {it.get('summary') or ''}"
-        r = A.add_entry(it["title"], "news_quote", summary=str((d or {}).get("summary_ko") or it.get("summary") or it["title"]),
-                        published_at=it.get("published"), tickers=(d or {}).get("tickers") or IB.find_tickers(text, {}),
-                        category=_cat((d or {}).get("category"), text), outcome="na",
-                        key_quotes=[], source_url_or_path=it["url"], origin="news", dedup_key="news:" + it["url"])
+        r = A.add_entry(it["title"], "news_quote", summary=str((d or {}).get("summary_ko") or clean or it.get("summary") or it["title"]),
+                        published_at=it.get("published"), tickers=(d or {}).get("tickers") or IB.find_tickers(clean or text, {}),
+                        category=_cat((d or {}).get("category"), clean or text), outcome="na",
+                        key_quotes=[], source_url_or_path=it["url"], origin="news", dedup_key="news:" + it["url"], segments=seg_log)
         out["made"] += int(r["created"])
         A.mark(key, "news", "done", {"title": it["title"], "corpus_id": r["id"]})
     E.log_health(SRC_NEWS, "info", f"뉴스 {out['seen']}건 → 저장 {out['made']} · 폐기 {out['discarded']}", run_id=run_id)
@@ -243,7 +260,9 @@ def screen_videos(cands: list[dict], run_id: Optional[str] = None, limit: Option
                       for i, c in enumerate(left) if pre[i] != "discard"], "유튜브 영상 제목·설명")
     for i, c in enumerate(left):
         d = dec.get(i)
-        keep = pre[i] == "keep" if d is None else bool(d.get("keep")) and pre[i] != "discard"
+        # v67: 투자와 정치·대학이 섞인 영상(maybe)은 통째로 버리지 않고 대기열로 — 판독 뒤 세그먼트 정제가 노이즈만 버린다.
+        #      투자 낱말이 전혀 없는 영상(discard)이나, 모델이 '투자 이야기가 전혀 없다'고 한 영상만 여기서 폐기.
+        keep = False if pre[i] == "discard" else (True if d is None else bool(d.get("keep")))
         if not keep:
             out["offtopic"] += 1
             A.mark("yt:" + c["video_id"], "yt", "discard", {"title": c["title"], "why": "offtopic"})
@@ -251,7 +270,7 @@ def screen_videos(cands: list[dict], run_id: Optional[str] = None, limit: Option
             continue
         if limit is not None and out["queued"] >= limit:
             break
-        A.mark("yt:" + c["video_id"], "yt", "queued", {**c, "category": (d or {}).get("category")})
+        A.mark("yt:" + c["video_id"], "yt", "queued", {**c, "category": (d or {}).get("category"), "mixed": pre[i] == "maybe"})
         out["queued"] += 1
     return out
 
@@ -287,19 +306,29 @@ def summarize_video(vid: str, note: str) -> tuple[dict, dict]:
 
 
 VIDEO_NOTE = ("빌 애크먼(퍼싱 스퀘어) 인터뷰·발표. 그의 투자 논리(종목·밸류에이션·매크로·지배구조), 숫자, 과거 실수에 대한 반성, "
-              "그가 직접 한 말(정확한 문장)을 중심으로. 정치·대학·사회 이야기는 빼고 요약.")
+              "그가 직접 한 말(정확한 문장)을 중심으로. sections 는 주제가 바뀔 때마다 시각(t)과 함께 나누고, "
+              "정치·대학·사회 이야기가 나오면 투자 이야기와 한 섹션에 섞지 말고 따로 짧은 섹션으로 두기 (뒤에서 그 섹션만 걸러냄).")
 
 
-def entry_from_video(vid: str, d: dict, info: dict) -> dict:
+def entry_from_video(vid: str, d: dict, info: dict, res: Optional[dict] = None) -> dict:
+    """v67: 판독 결과를 세그먼트(시각별 sections + 그가 한 말 claims)로 나눠 NOISE_* 를 버리고 남은 것만 코퍼스 한 줄로.
+    남은 세그먼트가 없으면 {"id": None, "created": False, "discarded": True}."""
     m = d.get("_meta") or {}
     title = info.get("title") or m.get("title") or d.get("title_ko") or vid
-    text = " ".join([title, d.get("summary") or "", " ".join(map(str, d.get("claims") or []))])
-    return A.add_entry(title, "interview", summary=(d.get("one_line") + "\n" if d.get("one_line") else "") + (d.get("summary") or ""),
-                       published_at=info.get("published") or m.get("published"), tickers=d.get("tickers"),
-                       category=_cat(info.get("category"), text), outcome="na",
-                       key_quotes=[str(c if not isinstance(c, dict) else c.get("text") or c.get("claim") or json.dumps(c, ensure_ascii=False))
-                                   for c in (d.get("claims") or [])][:8],
-                       source_url_or_path=f"https://www.youtube.com/watch?v={vid}", origin="youtube", dedup_key="yt:" + vid)
+    res = res or SG.refine(SG.split_video(d), "인터뷰 영상", default_keep=True)
+    body = [s for s in res["kept"] if s.get("kind") != "claim"]
+    if not body:
+        return {"id": None, "created": False, "discarded": True, "segments": res}
+    noisy = bool(res["dropped"])
+    one = d.get("one_line") if d.get("one_line") and not noisy else ""      # 한 줄 요약에 정치 이야기가 섞였을 수 있어 노이즈가 있으면 뺌
+    summary = (one + "\n" if one else "") + SG.joined(body)
+    quotes = [s["text"] for s in res["kept"] if s.get("kind") == "claim"][:8]
+    cat = info.get("category") if info.get("category") in A.CATEGORIES else SG.main_category(body, _cat(None, summary))
+    r = A.add_entry(title, "interview", summary=summary, published_at=info.get("published") or m.get("published"), tickers=d.get("tickers"),
+                    category=_cat(cat, summary), outcome="na", key_quotes=quotes,
+                    source_url_or_path=f"https://www.youtube.com/watch?v={vid}", origin="youtube", dedup_key="yt:" + vid,
+                    segments={"labels": res["labels"], "items": res["log"]})
+    return {**r, "segments": res}
 
 
 def process_videos(limit: int = 2, run_id: Optional[str] = None, summarize: Callable = None) -> dict:
@@ -312,11 +341,19 @@ def process_videos(limit: int = 2, run_id: Optional[str] = None, summarize: Call
         try:
             d, use = summarize(vid, VIDEO_NOTE)
             got = entry_from_video(vid, d, r["info"])
-            A.mark(r["key"], "yt", "done", {**r["info"], "corpus_id": got["id"], "via": use.get("via"), "model": use.get("model")})
+            seg = got.get("segments") or {}
+            if got.get("discarded"):
+                A.mark(r["key"], "yt", "discard", {**r["info"], "why": "all_noise", "labels": seg.get("labels")})
+                out["discarded"] = out.get("discarded", 0) + 1
+                E.log_health(SRC_YT, "discard", f"영상 세그먼트가 모두 노이즈 → 저장 안 함: {SG.summary_line(seg)} — {r['info'].get('title', '')[:80]}",
+                             {"video": vid}, run_id=run_id)
+                continue
+            A.mark(r["key"], "yt", "done", {**r["info"], "corpus_id": got["id"], "via": use.get("via"), "model": use.get("model"),
+                                            "labels": seg.get("labels")})
             out["done"] += 1
             out["ids"].append(got["id"])
-            E.log_health(SRC_YT, "info", f"영상 판독 → 코퍼스 #{got['id']} ({use.get('via')}, {use.get('model')}): {r['info'].get('title', '')[:80]}",
-                         {"video": vid}, run_id=run_id)
+            E.log_health(SRC_YT, "info", f"영상 판독 → 코퍼스 #{got['id']} ({use.get('via')}, {use.get('model')}) · {SG.summary_line(seg)}: "
+                         f"{r['info'].get('title', '')[:80]}", {"video": vid}, run_id=run_id)
         except Exception as e:   # noqa: BLE001 — 한 편이 망가져도 다음 편은 계속
             fails = int(r.get("tries") or 0) + 1
             A.mark(r["key"], "yt", "queued" if fails < 3 else "failed", None, f"{type(e).__name__}: {str(e)[:300]}", bump=True)
@@ -355,8 +392,17 @@ def verified_quotes(quotes: Any, text: str) -> list[str]:
 
 def extract_entry(text: str, hint: str, source: str, *, source_type: str, origin: str, published: Optional[str] = None,
                   title_hint: Optional[str] = None) -> dict:
-    """글 → LLM 추출 → 코퍼스 한 줄. LLM 이 막히면 규칙으로 (제목·앞부분 요약)."""
+    """글 → (v67) 문단 세그먼트 정제(NOISE_* 만 버림) → LLM 추출 → 코퍼스 한 줄. LLM 이 막히면 규칙으로 (제목·앞부분 요약)."""
     E = _E()
+    res = SG.refine(SG.split_text(text), hint, default_keep=True)
+    seg_log = {"labels": res["labels"], "items": res["log"]}
+    if not res["kept"]:
+        E.log_health(SRC_ADD, "discard", f"세그먼트가 모두 노이즈(정치·대학·사회) → 저장 안 함: {SG.summary_line(res)} — {(title_hint or text)[:100]}",
+                     {"source": source[:200]})
+        return {"id": None, "created": False, "discarded": True, "labels": res["labels"]}
+    if res["dropped"]:
+        text = "\n\n".join(s["text"] for s in res["kept"])      # 투자·매크로·기업·지배구조 문단만 남긴 글로 추출
+        E.log_health(SRC_ADD, "info", f"섞인 글 세그먼트 정제: {SG.summary_line(res)} — {(title_hint or text)[:80]}", {"source": source[:200]})
     body = L.opt(L.light_json, EXTRACT_PROMPT.format(hint=hint, text=text[:60000]), what=f"에크먼 자료 추출 {hint}",
                  task="ackman.extract")
     d = (body[0] if isinstance(body, tuple) else body) if body else None
@@ -370,8 +416,9 @@ def extract_entry(text: str, hint: str, source: str, *, source_type: str, origin
                     published_at=str(d.get("published") or published or "")[:10] or None,
                     tickers=d.get("tickers") or [], category=_cat(d.get("category"), text),
                     outcome=str(d.get("outcome") or "na"), key_quotes=verified_quotes(d.get("key_quotes"), text),
-                    source_url_or_path=source, origin=origin, dedup_key=A.make_key(origin, source if source.startswith("http") else text[:2000]))
-    return {**r, "llm": bool(body)}
+                    source_url_or_path=source, origin=origin, dedup_key=A.make_key(origin, source if source.startswith("http") else text[:2000]),
+                    segments=seg_log)
+    return {**r, "llm": bool(body), "labels": res["labels"]}
 
 
 YT_URL = re.compile(r"(?:youtube\.com/(?:watch\?v=|shorts/|live/|embed/)|youtu\.be/)([A-Za-z0-9_-]{11})")
@@ -418,13 +465,67 @@ def add(url: Optional[str] = None, text: Optional[str] = None, title: Optional[s
 
 
 # ---------------------------------------------------------------- C PDF 드롭박스
-READ_PROMPT = """첨부는 빌 애크먼의 퍼싱 스퀘어 주주서한(letter) 또는 투자 발표 덱(deck) 입니다. 문서에 실제로 있는 것만 뽑으세요 — 지어내지 말 것.
+READ_PROMPT = """첨부는 빌 애크먼의 퍼싱 스퀘어 주주서한(letter) · 연간/분기 보고서 · 투자 발표 덱(deck) 입니다.
+병철이 직접 골라 넣은 1차 원천 자료이므로 아무것도 거르지 말고, 문서의 의미 있는 꼭지를 '전부' 빠짐없이 옮기세요 — 지어내지는 말 것.
+꼭지(section) 종류: philosophy(투자 철학·원칙) · portfolio_review(포트폴리오 리뷰·성과·비중 변화) · company(개별 기업 논리) ·
+macro(매크로 견해·금리·헤지) · risk(리스크·불확실성 설명) · governance(지배구조·행동주의·경영진) · post_mortem(실수·반성) · other(그 밖의 의미 있는 내용).
 JSON 하나로만 답하세요:
 {"doc_type": "letter" | "deck", "title": 문서 제목(원문), "published": "YYYY-MM-DD" 또는 "",
- "entries": [{"title": 한국어 제목, "tickers": [미국 티커], "category": "macro|company|valuation|governance|post_mortem",
+ "entries": [{"title": 한국어 제목, "section": 위 꼭지 종류 하나, "tickers": [미국 티커], "category": "macro|company|valuation|governance|post_mortem",
               "outcome": "win|loss|ongoing|na" (이미 끝난 투자의 결과를 서술할 때만 win/loss — 실수·반성 서술은 post_mortem+loss),
-              "summary": 한국어 3~6문장 (논리·숫자·근거), "key_quotes": [원문 그대로 짧은 인용, 최대 4개]}]}
-종목 하나·주제 하나 = entry 하나, 최대 12개. 매크로 전망·헤지·지배구조 논의도 entry 로."""
+              "summary": 한국어 3~8문장 (논리·숫자·근거 빠짐없이), "key_quotes": [원문 그대로 짧은 인용, 최대 4개]}]}
+종목 하나·주제 하나 = entry 하나, 최대 40개. 투자 철학·포트폴리오 리뷰·매크로·리스크·지배구조 논의도 모두 entry 로 (폐기 없음)."""
+READ_PROMPT_LIGHT = """첨부는 빌 애크먼의 퍼싱 스퀘어 주주서한·보고서·발표 덱입니다 (가벼운 모델로 다시 읽기). 거르지 말고 꼭지마다 하나씩 옮기세요 — 지어내지 말 것.
+JSON 하나로만: {"doc_type": "letter"|"deck", "title": 원문 제목, "published": "YYYY-MM-DD" 또는 "",
+ "entries": [{"title": 한국어 제목, "section": "philosophy|portfolio_review|company|macro|risk|governance|post_mortem|other",
+              "tickers": [티커], "category": "macro|company|valuation|governance|post_mortem", "outcome": "win|loss|ongoing|na",
+              "summary": 한국어 2~5문장, "key_quotes": []}]}  entry 최대 25개."""
+PAGES_PER_PASS = 20        # 긴 PDF 는 이 쪽수씩 나눠 여러 번 읽음 (한 번에 다 담다 답이 잘리거나 JSON 이 깨지는 것 막기)
+MAX_PASSES = 8
+MAX_ENTRIES = 200
+SECTION_CATEGORY = {"philosophy": "valuation", "portfolio_review": "company", "company": "company", "macro": "macro",
+                    "risk": "macro", "governance": "governance", "post_mortem": "post_mortem"}
+
+
+def pdf_pages(data: bytes) -> int:
+    """PDF 쪽수 어림 (/Type /Page 개수 — 압축된 PDF 면 0, 그땐 한 번에 읽음)."""
+    return len(re.findall(rb"/Type\s*/Page(?![a-zA-Z])", data or b""))
+
+
+def page_ranges(n: int, per: int = PAGES_PER_PASS) -> list[Optional[tuple[int, int]]]:
+    if n <= per:
+        return [None]
+    return [(a, min(n, a + per - 1)) for a in range(1, n + 1, per)][:MAX_PASSES]
+
+
+def _read_once(reader: Callable, data: bytes, mime: str, name: str, prompt: str, what: str, light: bool) -> tuple[dict, str]:
+    kw = {"models_first": L.LIGHT_MODELS, "max_tokens": 8192} if light else {"max_tokens": 16384}
+    try:
+        body, lane = reader(data, mime, name, prompt=prompt, what=what, **kw)
+    except TypeError:      # 옛 모양 판독기(prompt·what 만 받음)
+        body, lane = reader(data, mime, name, prompt=prompt, what=what)
+    if not isinstance(body, dict):
+        raise RuntimeError("답이 JSON 이 아님")
+    return body, f"{lane}{'·light' if light else ''}"
+
+
+def read_with_retry(reader: Callable, data: bytes, mime: str, name: str, rng: Optional[tuple[int, int]] = None,
+                    run_id: Optional[str] = None) -> tuple[dict, str, list[str]]:
+    """한 덩어리(쪽 범위) 판독: ① 기본 판독 ② 같은 것 한 번 더 ③ 가벼운 모델(Hydrogen → Flash)로 짧게. → (답, 통로, 실패 기록). 모두 막히면 RuntimeError."""
+    scope = f"\n\n이번에는 {rng[0]}~{rng[1]}쪽만 읽으세요 (다른 쪽은 따로 읽습니다)." if rng else ""
+    errs: list[str] = []
+    for attempt, light in ((1, False), (2, False), (3, True)):
+        try:
+            body, lane = _read_once(reader, data, mime, name, (READ_PROMPT_LIGHT if light else READ_PROMPT) + scope,
+                                    f"에크먼 inbox {name}{f' p{rng[0]}-{rng[1]}' if rng else ''}{' (가벼운 모델)' if light else ''}", light)
+            if body.get("entries") or attempt == 3:
+                return body, lane, errs
+            errs.append(f"{attempt}차: entries 가 비었음")
+        except Exception as e:   # noqa: BLE001 — 다음 시도
+            errs.append(f"{attempt}차: {type(e).__name__}: {str(e)[:200]}")
+            _E().log_health(SRC_INBOX, "warn", f"{name}{f' {rng[0]}~{rng[1]}쪽' if rng else ''} 판독 {attempt}차 실패 → "
+                            f"{ {1: '다시', 2: '가벼운 모델로'}.get(attempt, '포기')}: {str(e)[:200]}", {"file": name}, run_id=run_id)
+    raise RuntimeError("판독 3번 모두 실패 — " + " / ".join(errs))
 
 
 def inbox_files(folder: Optional[Path] = None) -> list[Path]:
@@ -461,25 +562,69 @@ def process_pdf(p: Path, reader: Optional[Callable] = None, run_id: Optional[str
     if reader is None:
         from app.modules.evidence import ib_collect as IB
         reader = IB.read_document
-    body, lane = reader(data, FILE_TYPES[p.suffix.lower()], p.name, prompt=READ_PROMPT, what=f"에크먼 inbox {p.name}")
-    doc = str(body.get("doc_type") or "").lower()
+    # v67: 병철이 직접 넣은 1차 자료 → 비투자 노이즈 거르기(세그먼트 정제) 없이 의미 있는 꼭지 전부 저장.
+    #      긴 PDF 는 쪽 범위로 나눠 여러 번 읽고, 덩어리마다 ① 기본 ② 다시 ③ 가벼운 모델 순으로 자동 재시도.
+    mime = FILE_TYPES[p.suffix.lower()]
+    ranges = page_ranges(pdf_pages(data)) if mime == "application/pdf" else [None]
+    bodies, lanes, fails = [], [], []
+    for rng in ranges:
+        try:
+            body, lane, errs = read_with_retry(reader, data, mime, p.name, rng, run_id)
+            bodies.append((rng, body))
+            lanes.append(lane)
+            if errs:
+                fails.extend(errs)
+        except Exception as e:   # noqa: BLE001 — 한 덩어리가 끝내 실패해도 다른 덩어리는 저장
+            fails.append(f"{rng}: {str(e)[:300]}")
+            if len(ranges) == 1:
+                raise
+    if not bodies:
+        raise RuntimeError(f"모든 쪽 범위 판독 실패 — {' / '.join(fails)[:400]}")
+    head = bodies[0][1]
+    doc = str(head.get("doc_type") or "").lower()
     st = doc if doc in ("letter", "deck") else ("deck" if "deck" in p.name.lower() or "present" in p.name.lower() else "letter")
+    published = str(next((b.get("published") for _, b in bodies if b.get("published")), "") or "")[:10] or None
+    doc_title = str(next((b.get("title") for _, b in bodies if b.get("title")), "") or p.stem)
     rel = f"inbox/ackman/{DONE_DIR_NAME}/{p.name}"
     made = existed = 0
-    for i, e in enumerate((body.get("entries") or [])[:12]):
-        if not isinstance(e, dict) or not str(e.get("title") or "").strip():
-            continue
-        r = A.add_entry(str(e["title"]), st, summary=str(e.get("summary") or ""), published_at=str(body.get("published") or "")[:10] or None,
-                        tickers=e.get("tickers") or [], category=_cat(e.get("category"), str(e.get("summary") or "")),
-                        outcome=str(e.get("outcome") or "na"), key_quotes=e.get("key_quotes") or [], source_url_or_path=rel,
-                        origin="inbox", dedup_key=f"file:{sha}:{i}")
+    sections: dict[str, int] = {}
+    n = 0
+    for k, (rng, body) in enumerate(bodies):
+        for i, e in enumerate(body.get("entries") or []):
+            if n >= MAX_ENTRIES:
+                break
+            if not isinstance(e, dict):
+                continue
+            summary = str(e.get("summary") or "").strip()
+            title = str(e.get("title") or "").strip() or (f"{doc_title} — {summary[:40]}" if summary else "")
+            if not title:
+                continue      # 제목도 내용도 없는 빈칸만 건너뜀 (거르기가 아님)
+            sec_v = str(e.get("section") or "").strip().lower()
+            sec_v = sec_v if sec_v in A.SECTIONS else "other"
+            cat = e.get("category") if e.get("category") in A.CATEGORIES else SECTION_CATEGORY.get(sec_v)
+            r = A.add_entry(title, st, summary=summary, published_at=published, tickers=e.get("tickers") or [],
+                            category=_cat(cat, summary), outcome=str(e.get("outcome") or "na"), key_quotes=e.get("key_quotes") or [],
+                            source_url_or_path=rel + (f"#p{rng[0]}-{rng[1]}" if rng else ""), origin="inbox",
+                            dedup_key=f"file:{sha}:{i}" if k == 0 else f"file:{sha}:{k}:{i}", section=sec_v)
+            n += 1
+            made += int(r["created"])
+            existed += int(not r["created"])
+            sections[sec_v] = sections.get(sec_v, 0) + 1
+    if not n:
+        # 꼭지를 하나도 못 뽑았어도 문서 자체는 남김 (전량 저장 — 폐기하지 않음)
+        r = A.add_entry(doc_title, st, summary=str(head.get("summary") or f"{p.name} — 판독기가 꼭지를 나누지 못함. 원문 파일: {rel}"),
+                        published_at=published, source_url_or_path=rel, origin="inbox", dedup_key=f"file:{sha}:doc", section="other")
         made += int(r["created"])
         existed += int(not r["created"])
+        sections["other"] = 1
+    lane = ", ".join(dict.fromkeys(lanes))
     moved = _move_done(p)
-    A.mark(key, "file", "done", {"name": p.name, "entries": made + existed, "lane": lane, "moved_to": moved})
-    E.log_health(SRC_INBOX, "info" if made + existed else "discard",
-                 f"{p.name}: {st} → 코퍼스 {made}줄 새로 (이미 {existed}) · {lane}", {"file": p.name}, run_id=run_id)
-    return {"file": p.name, "status": "done", "doc_type": st, "made": made, "existed": existed, "lane": lane, "moved_to": moved}
+    A.mark(key, "file", "done", {"name": p.name, "entries": made + existed, "lane": lane, "moved_to": moved, "sections": sections,
+                                 "passes": len(ranges), "retries": fails[:6]})
+    E.log_health(SRC_INBOX, "info", f"{p.name}: {st} → 코퍼스 {made}줄 새로 (이미 {existed}) · 꼭지 {sections} · {len(ranges)}번에 나눠 읽음 · {lane}",
+                 {"file": p.name, "retries": fails[:6]}, run_id=run_id)
+    return {"file": p.name, "status": "done", "doc_type": st, "made": made, "existed": existed, "lane": lane, "moved_to": moved,
+            "sections": sections, "passes": len(ranges)}
 
 
 def run_inbox(folder: Optional[Path] = None, reader: Optional[Callable] = None, run_id: Optional[str] = None) -> dict:

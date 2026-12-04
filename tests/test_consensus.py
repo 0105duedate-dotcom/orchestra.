@@ -112,7 +112,8 @@ def test_consensus_combines_13f_ackman_and_evidence():
 def test_consensus_api_and_collect_track():
     from app.modules.ackman import router as R
     assert R.consensus("AAPL")["ticker"] == "AAPL"
-    assert {i["key"] for i in R.superinvestors()["investors"]} == {"buffett", "ackman", "druckenmiller", "tepper", "klarman", "burry"}
+    keys = {i["key"] for i in R.superinvestors()["investors"]}
+    assert {"buffett", "ackman", "druckenmiller", "tepper", "klarman", "burry"} <= keys and len(keys) >= 30   # v67: 37명
     from fastapi import HTTPException
     with pytest.raises(HTTPException):
         R.consensus("TOO-LONG-TICKER-X")

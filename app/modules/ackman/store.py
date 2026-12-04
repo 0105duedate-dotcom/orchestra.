@@ -120,9 +120,18 @@ def now() -> str:
     return datetime.now().strftime(TS)
 
 
+SECTIONS = ("philosophy", "portfolio_review", "company", "macro", "risk", "governance", "post_mortem", "other")
+# v67 칸 더하기 (기존 줄은 NULL 그대로) — section: 서한·보고서 안의 어느 꼭지인지 · segments: 인터뷰·기사에서 남긴/버린 세그먼트 기록(JSON)
+_ADD_COLS = (("section", "TEXT"), ("segments", "TEXT"))
+
+
 def _setup(conn) -> Optional[str]:
     with conn:
         conn.executescript(SCHEMA)
+        have_cols = {r[1] for r in conn.execute("PRAGMA table_info(ackman_corpus)").fetchall()}
+        for col, typ in _ADD_COLS:
+            if col not in have_cols:
+                conn.execute(f"ALTER TABLE ackman_corpus ADD COLUMN {col} {typ}")
     fts = None
     have = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'ackman_corpus_fts'").fetchone()
     if have:
@@ -233,13 +242,20 @@ def corpus_row(r: dict) -> dict:
             d[k] = json.loads(d.get(k) or "[]")
         except ValueError:
             d[k] = []
+    if d.get("segments"):
+        try:
+            d["segments"] = json.loads(d["segments"])
+        except (TypeError, ValueError):
+            d["segments"] = None
     return d
 
 
 def add_entry(title: str, source_type: str, *, summary: str = "", published_at: Optional[str] = None, tickers: Any = None,
               category: str = "company", outcome: str = "na", key_quotes: Any = None, source_url_or_path: Optional[str] = None,
-              origin: str = "manual", dedup_key: Optional[str] = None) -> dict:
-    """코퍼스에 한 줄. 같은 dedup_key(기본: 출처 주소 + 제목)가 있으면 넣지 않고 그 줄을 돌려줌 → {"id", "created"}."""
+              origin: str = "manual", dedup_key: Optional[str] = None, section: Optional[str] = None,
+              segments: Any = None) -> dict:
+    """코퍼스에 한 줄. 같은 dedup_key(기본: 출처 주소 + 제목)가 있으면 넣지 않고 그 줄을 돌려줌 → {"id", "created"}.
+    v67: section(서한 안의 꼭지 — SECTIONS) · segments(인터뷰·기사에서 남긴/버린 세그먼트 기록, JSON) 는 있으면 함께."""
     title = (title or "").strip()[:300]
     if not title:
         raise ValueError("제목이 비었습니다")
@@ -255,6 +271,10 @@ def add_entry(title: str, source_type: str, *, summary: str = "", published_at: 
             (st, (published_at or None) and str(published_at)[:19], title, json.dumps(norm_tickers(tickers)), cat, out,
              (summary or "").strip()[:6000], json.dumps(_quotes(key_quotes), ensure_ascii=False),
              (source_url_or_path or None) and str(source_url_or_path)[:600], origin, key, now()))
+    sec_v = section if section in SECTIONS else None
+    if sec_v or segments is not None:
+        x("UPDATE ackman_corpus SET section = ?, segments = ? WHERE id = ?",
+          (sec_v, None if segments is None else json.dumps(segments, ensure_ascii=False)[:20000], nid))
     return {"id": nid, "created": True}
 
 

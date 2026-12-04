@@ -8,9 +8,9 @@ PSH 사이트 봇 크롤링)는 빼고 접근성이 확실한 3-트랙으로."
 ```
 [Track A-1] SEC EDGAR 공식 API ──────────────→ ackman_13f (분기 보유·비중·신규/증액/감액/전량 매도 · 13D)
 [Track A-2] 구글 뉴스 RSS ─┐
-[Track A-3] 유튜브 API ────┼─ 거르기(정치·대학·사회 폐기) ─→ ackman_corpus (+ FTS5 전문 검색)
-[Track B]   POST /api/ackman/add ─┤                              ↑ 시드: 대표 성공·실패 사례 8건
-[Track C]   inbox/ackman PDF ─────┘
+[Track A-3] 유튜브 API ────┼─ (v67) 세그먼트로 나눠 NOISE_* 만 버림 ─→ ackman_corpus (+ FTS5 전문 검색)
+[Track B]   POST /api/ackman/add ─┘                                   ↑ 시드: 대표 성공·실패 사례 8건
+[Track C]   inbox/ackman PDF ── (v67) 거르기 없이 꼭지 전부 ──────────┘
                                    ↓
           ackman_analyst.py: 근거 카드 + orchestra 숫자 + 코퍼스 + 13F → Gemini 4 Neon(추론 high)
                                    ↓
@@ -111,3 +111,50 @@ tests/test_ackman.py (코퍼스·FTS·SEC 가짜 공시·뉴스/유튜브 거르
   ④ 에서 판을 열거나(fincompany) 에크먼 분석이 끝나면(finackman) 바로 다시 읽는다.
 
 테스트: tests/test_consensus.py (점수 방향 · 가짜 SEC 수집과 실패 격리 · 컨센서스 + 근거 카드 · 검색 · 연동 줄 · 화면 코드 모양).
+
+## v67 (2026-12-04, 병철 텔레그램 요청) — inbox 전량 저장 · 세그먼트 정제 · 컨센서스 37명
+
+### 1. inbox/ackman 서한·보고서 = 거르지 않고 전량 저장 (collect.process_pdf)
+- 병철이 직접 넣은 연간·분기 보고서·주주서한·발표 덱은 이미 골라 넣은 1차 자료 → 비투자 노이즈 거르기(아래 2번)를 **거치지 않는다**.
+- 판독 질문(READ_PROMPT)이 꼭지(section)마다 하나씩 '전부' 옮기라고 함: philosophy(투자 철학) · portfolio_review(포트폴리오 리뷰) · company(기업 논리) ·
+  macro · risk(리스크) · governance · post_mortem · other. 예전 12줄 상한 → 판독 한 번에 40줄, 파일당 200줄. 제목이 비면 '문서 제목 — 앞부분'으로 채워 저장(버리지 않음).
+  꼭지를 하나도 못 나눠도 문서 한 줄은 남긴다.
+- 긴 PDF: 쪽수(/Type /Page 개수)가 20쪽을 넘으면 20쪽씩 나눠 여러 번 읽음(최대 8번) — 한 번에 담다 답이 잘리거나 JSON 이 깨지는 것 막기.
+- 자동 재시도: 덩어리마다 ① 기본 판독(답 16384 토큰) ② 한 번 더 ③ 가벼운 모델(Gemini 4 Hydrogen → Flash, strict — 비싼 Pro 로 새지 않음).
+  재시도는 health_log `ackman.inbox` warn. 한 덩어리가 끝내 실패해도 나머지 덩어리는 저장. 돈은 그대로 vertex.generate → google_spend 장부·상한.
+- `ib_collect.read_document` 에 선택 인자 `models_first`·`max_tokens` 추가 (기본값은 예전 그대로 — IB 리포트 판독은 바뀌지 않음).
+- 표 칸 추가(ALTER ADD COLUMN, 기존 줄 보존): `ackman_corpus.section`(꼭지) · `ackman_corpus.segments`(아래 2번 기록 JSON).
+
+### 2. 인터뷰·기사 세그먼트 정제 — 투자 vs 정치·대학 노이즈 (app/modules/ackman/segments.py)
+한 영상·기사 안에 투자 이야기와 대학·정치 이야기가 섞여 있으면, 통째로 버리지도 통째로 담지도 않는다.
+- **1단계 나누기**: 유튜브 = 요약기가 돌려준 `sections`(영상 시각 t · 소제목 · 내용) 하나하나 + 그가 한 말(`claims`) 하나하나.
+  판독 메모(VIDEO_NOTE)가 '정치·대학 이야기는 투자 이야기와 한 섹션에 섞지 말고 따로' 나누게 한다. 기사·글 = 문단(길면 약 900자 문장 묶음), 뉴스 제목+요약 = 문장.
+- **2단계 라벨**: 남김 `INVESTMENT · MACRO · COMPANY · GOVERNANCE` / 버림 `NOISE_POLITICS · NOISE_CAMPUS · NOISE_OTHER`.
+  분류 모델 = Gemini 4 Hydrogen → Flash(llm.light_json, 추론 low) → 무료 LLM(Jev 일 `ackman.segment`) → 그래도 막히면 낱말 규칙(한글·영어).
+  규칙만으로는 한 세그먼트에 투자·정치 낱말이 함께 있으면 가를 수 없어 보수적으로 버림.
+- NOISE_* 만 버리고 남은 세그먼트만 코퍼스로: 영상 요약 = `[4:10] 소제목 내용` 줄들, 인용(key_quotes) = 남은 claims 만, category = 남은 라벨 중 가장 많은 것.
+  한 줄 요약(one_line)은 노이즈가 하나라도 있었으면 뺌. 모든 세그먼트가 노이즈면 저장하지 않고 ackman_seen = discard.
+  무엇을 왜 버렸는지는 `segments` 칸(labels 개수 · 세그먼트마다 라벨·누가 붙였나·앞 160자)과 health_log 에.
+- 적용 곳: 유튜브 판독(process_videos) · 뉴스 레이더의 섞인 기사(run_news, 규칙이 '섞임'이라 본 것) · 즉시 투입 기사·글(extract_entry).
+- 유튜브 탐색 단계: 제목·설명이 섞인 영상은 이제 폐기하지 않고 대기열로(info.mixed=true) — 투자 낱말이 전혀 없거나 모델이 '투자 이야기가 전혀 없다'고 한 영상만 폐기.
+  뉴스 거르기 질문(FILTER_PROMPT)도 '투자 이야기가 조금이라도 있으면 keep, 요약은 투자 부분만'으로 바뀜.
+
+### 3. 컨센서스 유명 투자자 6명 → 37명 (superinvestors.INVESTORS)
+- 가치: 버핏 · 클라만(바우포스트) · 리 루(히말라야) · 파브라이(Dalal Street) · 가이 스파이어(아쿠아마린) · 테리 스미스(Fundsmith) · 도지 앤 콕스 ·
+  하워드 마크스(오크트리) · 빌 밀러 · 게이너(마켈) · 토머스 루소 · 척 애크리 · 메이슨 호킨스(Southeastern) · 와이츠 · 퍼스트 이글
+- 성장: 캐시 우드(ARK) · 론 배런(SEC 이름 BAMCO) · 맨델(론 파인) · 체이스 콜먼(타이거 글로벌) · 라퐁(코튜) · 할보르센(바이킹)
+- 매크로: 드러켄밀러(듀케인) · 테퍼(아팔루사) · 달리오(브리지워터) · 소로스 펀드 · 폴 튜더 존스 · 마이클 버리(사이언)
+- 행동주의: 애크먼(퍼싱) · 크리스 혼(TCI) · 데이비드 아인혼(지금은 DME Capital Management 0001489933 로 13F) · 댄 롭(서드포인트) · 폴 싱어(엘리엇) ·
+  칼 아이칸 · 밸류액트 · 스타보드 · 넬슨 펠츠(트라이언)
+- 멀티 전략: 케네스 그리핀(시타델) · 스티브 코헨(포인트72)
+- CIK 는 2026-12-04 SEC submissions JSON 이름과 맞춰 확인. 수집 때도 SEC 이름이 회사·사람 이름과 한 낱말도 안 겹치면 받지 않고 health_log error(잘못 적은 CIK 막기).
+- 공시를 멈춘 곳(아쿠아마린 2022 · 사이언 2025): 마지막 분기가 270일보다 오래되면 `stale`(화면 '오래됨' 표시) — 보유는 보여 주되 점수·컨센서스 평균엔 13F 몫을 넣지 않음.
+- 근거 카드 이름 맞추기: 영문 별칭은 낱말 경계로('ARK' 가 'market' 에 걸리지 않게), 한글은 그대로.
+- SEC 예절: User-Agent(.env SEC_USER_AGENT) 그대로 · 요청 간격을 프로세스 전체에서 0.15초 이상(초당 약 6.7번, 한도 10번)으로 줄 세움(sec._pace, 스레드 안전) ·
+  429/503 은 2·4초 쉬고 두 번까지 다시. 첫 수집은 투자자마다 최근 2분기(2026 Q2·Q3), 그 뒤 새 13F 만. 시타델처럼 수만 줄인 13F 는 연결 하나·트랜잭션 하나로 넣음.
+  37곳 첫 수집은 요청 약 190번(1~2분). 바로 돌리려면 `POST /api/ackman/collect?track=superinvestors`.
+- 화면(③ 컨센서스): 신호(보유·발언) 있는 투자자만 점수 큰 순으로 표에, 나머지는 '신호 없는 투자자 N명' 접는 칸. 이름 옆 스타일 배지(가치·성장·매크로·행동주의·멀티 전략).
+- API: consensus 의 투자자마다 `style · style_ko · stale` 추가, `/api/ackman/superinvestors` 에 `style · stale · count` 추가 (기존 칸은 그대로).
+
+새 환경변수 없음. 테스트: tests/test_ackman_v67.py (세그먼트 나누기·LLM 라벨·규칙 폴백·섞인 영상 대기열·섞인 기사·글 · inbox 전량·재시도·가벼운 모델·쪽 범위·마이그레이션 ·
+투자자 37명 CIK 이름 대조·잘못된 CIK·오래된 13F·별칭 경계·SEC 간격).

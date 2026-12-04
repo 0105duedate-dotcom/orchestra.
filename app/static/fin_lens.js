@@ -91,18 +91,25 @@
     try { d = await j(`/api/ackman/consensus/${encodeURIComponent(t)}`); } catch (e) { el.innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
     if (el.dataset.t !== t) return;
     const CH = { new: "신규", increase: "증액", same: "유지", decrease: "감액", exit: "전량 매도" };
-    const rows = d.investors.map(i => `<tr class="${side(i.score)}">
-        <td><b>${esc(i.name)}</b><div class="tiny">${esc(i.firm)}</div></td>
-        <td>${i.period ? esc(i.period) : `<span class="tiny">아직 안 받음</span>`}</td>
+    // v67: 투자자 37명 — 신호(보유·발언)가 있는 사람을 위에(점수 큰 순), 없는 사람은 아래 접는 칸으로
+    const sig = d.investors.filter(i => i.score != null || i.holds).sort((a, b) => (b.score ?? -999) - (a.score ?? -999));
+    const quiet = d.investors.filter(i => !(i.score != null || i.holds));
+    const row = i => `<tr class="${side(i.score)}">
+        <td><b>${esc(i.name)}</b>${i.style_ko ? ` <span class="badge">${esc(i.style_ko)}</span>` : ""}<div class="tiny">${esc(i.firm)}</div></td>
+        <td>${i.period ? esc(i.period) + (i.stale ? ` <span class="badge" title="공시를 멈춰 마지막 13F 가 오래됨 — 점수에서 13F 몫은 뺌">오래됨</span>` : "") : `<span class="tiny">아직 안 받음</span>`}</td>
         <td>${i.holds ? pct(i.weight) : "–"}<div class="tiny">${i.holds ? usd(i.value_usd) : ""}</div></td>
         <td>${esc(i.holds ? (CH[i.change] || i.change_ko || "–") : "보유 없음")}${i.change_pct != null && i.change !== "exit" && i.change ? ` <span class="tiny">${i.change_pct > 0 ? "+" : ""}${Number(i.change_pct).toFixed(1)}%</span>` : ""}</td>
         <td>${(i.options || []).map(o => `<span class="badge">${esc(o.put_call)} ${esc(CH[o.change] || o.change_ko || "")}</span>`).join(" ") || "–"}</td>
         <td>${(i.cards || []).map(c => `<div class="tiny">${c.stance === "bear" ? "숏" : c.stance === "bull" ? "롱" : "중립"} — ${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.claim)}</a>` : esc(c.claim)}</div>`).join("") || "–"}</td>
-        <td><b>${sg(i.score)}</b><div class="tiny">${esc(i.label)}</div></td></tr>`).join("");
+        <td><b>${sg(i.score)}</b><div class="tiny">${esc(i.label)}</div></td></tr>`;
+    const rows = sig.map(row).join("") || `<tr><td colspan="7" class="tiny">이 종목을 들고 있거나 공개 발언한 유명 투자자가 아직 없습니다.</td></tr>`;
+    const quietBox = quiet.length ? `<details class="howto"><summary class="tiny">이 종목 신호 없는 투자자 ${quiet.length}명 (보유·발언 없음)</summary>
+        <p class="tiny">${quiet.map(i => `${esc(i.name)}(${esc(i.firm)}${i.period ? " · " + esc(i.period) : " · 아직 안 받음"})`).join(" · ")}</p></details>` : "";
     const html = `<div class="row"><b class="ptitle">컨센서스 ${d.consensus == null ? "— 신호 없음" : `<span class="${side(d.consensus)}">${sg(d.consensus)} · ${esc(d.label)}</span>`}</b>
         <span class="tiny">신호 있는 투자자 ${d.n_signals}명의 평균 · 13F 마지막 수집 ${esc((d.last_run || "아직").slice(0, 16))}</span></div>
       ${spectrum(d)}
       <div class="tscroll"><table class="ftable cs-tab" data-nofold><thead><tr><th>투자자</th><th>분기</th><th>비중 (그 투자자 포트폴리오 안)</th><th>직전 분기 대비</th><th>옵션</th><th>공개 발언 (근거 카드)</th><th>점수</th></tr></thead><tbody>${rows}</tbody></table></div>
+      ${quietBox}
       <details class="howto"><summary class="tiny">점수는 어떻게 매기나</summary><p class="tiny">
         투자자마다 −100(강한 숏) ~ +100(강한 롱). 보통주를 들고 있으면 롱 쪽(+35, 그 투자자 포트폴리오 비중이 클수록 최대 +30 더) · 직전 분기보다 신규 +25 · 증액 +15 · 감액 −30.
         전량 매도 −50 · 풋옵션(값이 내리면 버는 계약) −60 이하 · 콜옵션(값이 오르면 버는 계약) +45 이상. 근거 카드에 그 사람 이름이 나오는 롱 발언 +10 · 공개 숏 발언 −25.

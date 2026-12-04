@@ -128,7 +128,7 @@ RSS = b"""<rss><channel>
 
 def test_news_rules_only_when_llm_blocked():
     out = C.run_news(get=lambda url: RSS)
-    assert out == {"seen": 3, "kept": 1, "discarded": 2, "made": 1}     # 정치+투자 섞인 3번은 LLM 이 없으면 보수적으로 폐기
+    assert out == {"seen": 3, "kept": 1, "discarded": 2, "made": 1, "segmented": 1}   # 섞인 3번은 문장 세그먼트로 나눴지만 LLM 없이 가를 수 없어 폐기
     assert A.search("Uber")[0]["source_type"] == "news_quote"
     assert C.run_news(get=lambda url: RSS)["seen"] == 0                    # 본 기사는 다시 안 봄
     assert E.pipeline_health(1)["sources"]["ackman.news"]["discard"] == 2

@@ -469,11 +469,13 @@ def _lanes() -> list[str]:
 
 
 def read_document(data: bytes, mime: str, name: str, prompt: Optional[str] = None, what: Optional[str] = None,
-                  lanes: Optional[list[str]] = None) -> tuple[Any, str]:
+                  lanes: Optional[list[str]] = None, models_first: Optional[list[str]] = None,
+                  max_tokens: int = 8192) -> tuple[Any, str]:
     """Gemini 로 파일 하나 판독 → (답 JSON, 통로). 통로마다 막히면 다음, 모두 막히면 RuntimeError.
     돈이 드는 통로: vertex = vertex.generate(ready() → google_spend.allow('vertex'), 끝나면 add) ·
                      paid = youtube store 유료 키(google_spend.allow/add 'yt_paid').
-    v65: prompt·what·lanes 를 주면 다른 모듈(에크먼 inbox)도 같은 판독기를 쓴다 — 기본은 IB 리포트 그대로."""
+    v65: prompt·what·lanes 를 주면 다른 모듈(에크먼 inbox)도 같은 판독기를 쓴다 — 기본은 IB 리포트 그대로.
+    v67: models_first(가벼운 모델로 다시 읽기 — 에크먼 inbox 폴백, strict 라 비싼 Pro 로 새지 않음) · max_tokens(긴 서한 전량 판독)."""
     prompt = prompt or READ_PROMPT
     parts = [{"inline_data": {"mime_type": mime, "data": base64.b64encode(data).decode("ascii")}}, {"text": prompt}]
     errs = []
@@ -481,8 +483,9 @@ def read_document(data: bytes, mime: str, name: str, prompt: Optional[str] = Non
         try:
             if lane == "vertex":
                 from app.modules.chat import vertex as V
-                body, _ = V.generate(prompt, "", parts=parts[:1], max_tokens=8192, json_mode=True, timeout=300,
-                                     what=(what or f"IB inbox {name}")[:120])
+                extra = {"models_first": models_first, "strict": True, "thinking_level": "low"} if models_first else {}
+                body, _ = V.generate(prompt, "", parts=parts[:1], max_tokens=max(8192, max_tokens), json_mode=True, timeout=300,
+                                     what=(what or f"IB inbox {name}")[:120], **extra)
                 if isinstance(body, str):
                     from app.modules.reference import free_llm as FL
                     body = FL._json_from(body)
@@ -494,10 +497,10 @@ def read_document(data: bytes, mime: str, name: str, prompt: Optional[str] = Non
                     if not ok:
                         raise RuntimeError(f"유료 키 상한: {why}")
                     with S.paid_lane(True):
-                        body, _ = S._gemini_lane(parts, paid=True, json_mode=True, max_tokens=8000, low_res=False,
+                        body, _ = S._gemini_lane(parts, paid=True, json_mode=True, max_tokens=max(8000, max_tokens), low_res=False,
                                                  timeout=300, model=None, published=None)
                 else:   # 무료 키만 (paid_lane 을 켜지 않았으니 유료 키로 넘어가지 않음)
-                    body, _ = S.gemini(parts, json_mode=True, max_tokens=8000, low_res=False, timeout=300)
+                    body, _ = S.gemini(parts, json_mode=True, max_tokens=max(8000, max_tokens), low_res=False, timeout=300)
             if isinstance(body, dict):
                 return body, lane
             raise RuntimeError("답이 JSON 이 아님")

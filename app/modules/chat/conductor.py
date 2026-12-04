@@ -100,6 +100,8 @@ TASKS: dict[str, dict] = {
                            "desc": "Classify a text or name a theme in short JSON. Simple; cheap and fast is fine."},
     "ackman.filter": {"ko": "에크먼 기사·영상 거르기 (투자·매크로만)", "weight": "cheap", "claude": False,
                       "desc": "From short English news titles or YouTube titles/descriptions about Bill Ackman / Pershing Square, keep only those about investing, stocks, positions, markets or macro (Fed, rates, economy) and drop politics, universities and social issues. Return JSON per item. Short; cheap and fast is fine."},
+    "ackman.segment": {"ko": "에크먼 인터뷰·기사 세그먼트 라벨 (투자 vs 정치·대학 노이즈)", "weight": "cheap", "claude": False,
+                       "desc": "Label each numbered segment of a Bill Ackman interview or article (topic/timestamp chunks) as INVESTMENT, MACRO, COMPANY, GOVERNANCE, NOISE_POLITICS, NOISE_CAMPUS or NOISE_OTHER. Return JSON {segments:[{i,label,why}]}. Short; cheap and fast is fine."},
     "ackman.extract": {"ko": "에크먼 자료 → 코퍼스 한 줄", "weight": "balanced", "claude": False,
                        "desc": "Read one article, interview summary or copied social-media thread by or about Bill Ackman and write a Korean JSON entry: title, tickers, category (macro/company/valuation/governance/post_mortem), outcome, summary and short verbatim key quotes copied exactly from the text. Never invent quotes or numbers."},
     "ackman.analysis": {"ko": "에크먼 렌즈 종목 분석 (Vertex 가 막힐 때만)", "weight": "quality", "claude": True,
