@@ -4,7 +4,7 @@
 (노트북이 새벽에 꺼져 있었으면 켜진 뒤 첫 확인 때). 미국 주요 지수 종가는 3시간마다 따로 확인한다
 (미국 장이 끝나고 FRED·토스에 종가가 올라오는 시각이 날마다 조금씩 달라서) — 이때 지수 캔들(ETF 일봉)과
 내 계좌(토스증권 보유 종목)도 함께 새로 받는다(v20). 끄기: .env ORCHESTRA_FIN_AUTO=0
-v44 아침 흐름: 7시 뒤 호재·악재 정리(news) → 8시 뒤 섹터 내러티브 살피기(narrative) → 9시 아침 신문(paper).
+v44 아침 흐름: 7시 뒤 호재·악재 정리(news) → 8시 뒤 섹터 내러티브 살피기(narrative) → 아침 신문(paper — v68 부터 MORNING_PAPER_TIME, 기본 11:00).
   셋은 같은 무료 LLM 을 쓰므로 겹치지 않게 차례로 돌고(narrative.due·paper.due 가 앞의 것이 도는 동안 기다림), 9시에는 정각에 맞춰 깬다(_wait).
 화면의 [새로 받기]도 같은 run() 을 뒤에서 돌린다 (한 번에 하나만).
 """
@@ -193,7 +193,7 @@ def _wait() -> float:
         if news.STATE["running"] or narrative.STATE["running"] or briefing.STATE["running"] or paper.waiting():
             return 120
         h = news._kst().hour
-        if 7 <= h < 11 or (h < 15 and briefing.prio_waiting()):   # v45: 아침 흐름 동안은 5분마다 본다 · v47: 위폴 아침 방송 요약을 기다리는 동안에도(늦으면 추가판)
+        if 7 <= h <= paper.paper_desk.paper_time()[0] or (h < 15 and briefing.prio_waiting()):   # v68: 신문 시각(MORNING_PAPER_TIME, 기본 11:00)까지   # v45: 아침 흐름 동안은 5분마다 본다 · v47: 위폴 아침 방송 요약을 기다리는 동안에도(늦으면 추가판)
             return max(30, min(300, paper.seconds_to_next()))
         return max(30, min(30 * 60, paper.seconds_to_next()))
     except Exception:   # noqa: BLE001

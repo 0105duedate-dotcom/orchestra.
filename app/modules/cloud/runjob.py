@@ -1,6 +1,6 @@
 """Cloud Run Job — 하루 한 번 깨어나 장표 아침 신문을 만들고 텔레그램으로 보낸 뒤 꺼지는 무인 워커 (v66).
 
-    python -m app.modules.cloud.runjob            # Cloud Scheduler 가 매일 08:50(한국) 에 Job 을 깨움 (deploy/gcp/deploy_runjob.sh)
+    python -m app.modules.cloud.runjob            # Cloud Scheduler 가 매일 11:00(한국, v68 — 0 11 * * * Asia/Seoul) 에 Job 을 깨움 (deploy/gcp/deploy_runjob.sh)
     python -m app.modules.cloud.runjob --dry      # 임대·저장소만 보고 끝 (배포 확인용)
 
 차례 (한 번 실행 = 아래를 순서대로, 다 하면 꺼짐 — 컨테이너 디스크는 매번 새것):

@@ -144,3 +144,12 @@ HTML(장표 SVG·그림·사라팔라 없음·기사 없는 날) · 텔레그램
 - Job 이 도는 동안(최대 50분) 노트북을 켜면 노트북은 Job 이 끝나 열쇠를 놓을 때까지 기다린다(v62 와 같은 규칙).
 - 텔레그램 HTML 파일은 휴대폰에서 '브라우저로 열기'로 봐야 장표가 보인다. 저장소의 `papers/` 는 비공개(공개 주소 없음).
 - 배포 스크립트는 실제 GCP 에서 돌려 보지 못했다(테스트는 파일 모양만 확인) — 처음 돌릴 때 gcloud 출력 확인 필요.
+
+## v68 (2026-12-04, 병철 텔레그램 요청) — 신문 11시
+- Cloud Scheduler `orchestra-paper-morning` 기본을 **매일 11:00 한국 시각**(`0 11 * * *`, `--time-zone=Asia/Seoul`)으로. 주말·휴장일은 runjob 이 사전 정리·신문·배달을 쉰다(호재·악재·지수는 돎).
+  매일 깨므로 한 달 최대 약 30회 × 50분 ≈ 25시간 — 무료 50시간 안. 평일만 원하면 `RUNJOB_SCHEDULE="0 11 * * 1-5"` 로 배포.
+  **GCP 쪽 시각은 `bash deploy/gcp/deploy_runjob.sh <프로젝트ID> <버킷>` 을 다시 돌려야 바뀐다**(이 저장소 변경만으로는 안 바뀜).
+- 배달 `delivery.due`: '11시가 지나면 있는 그대로' → **신문 시각 + 2시간(`late_hour()`, 기본 13시)**. 신문 시각은 `MORNING_PAPER_TIME`(finance.md v68).
+- 클라우드 HTML(`render_html`)에 장표 브리핑 · 기사마다 [장표 근거 박스] · '밤 사이 애널리스트 & 금융전문가 의견' 표를 더함. 옛 '말말말'은 클라우드 HTML 에 원래 없었음.
+- `worker.env.example` 에 `MORNING_PAPER_TIME=11:00` · `PAPER_MODEL` · `PAPER_FALLBACK_MODEL` 칸(값 없는 양식 — Vertex 는 여전히 `ENABLE_VERTEX=0` 이 기본).
+- 위폴 아침 생방송(10:15 까지 기다림)은 이제 신문(11:00) 전에 끝나 Job 판에도 보통 실린다.

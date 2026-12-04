@@ -339,7 +339,8 @@ def test_due_rules(monkeypatch):
     assert delivery.enabled() and delivery.due(now)
     _paper(story={**STORY, "missing": ["경제면"]}, tries=1)       # 못 쓴 면이 남음 → 다시 쓰기를 기다림
     assert not delivery.due(now)
-    assert delivery.due(datetime(2026, 12, 3, 11, 5))          # 11시가 지나면 있는 그대로
+    assert not delivery.due(datetime(2026, 12, 3, 11, 5))      # v68: 신문이 11:00 이라 11시대엔 아직 다시 쓰기를 기다림
+    assert delivery.due(datetime(2026, 12, 3, 13, 5))          # 신문 시각 + 2시간(13시)이 지나면 있는 그대로
     _paper(story={**STORY, "missing": ["경제면"]}, tries=paper.STORY_TRIES)
     assert delivery.due(now)
     assert not delivery.due(datetime(2026, 12, 4, 9, 30))      # 그날 호가 없음

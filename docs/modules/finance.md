@@ -666,3 +666,26 @@
 - 구멍 3 (`apply_price_basis(force_close=True)`, 토스 계좌를 못 받았을 때): 정규장이어도 늘 종가였다 → 정규장인 종목은 fetch_live_quote 현재가(price_basis "live", live_src, last_toss = 지난 토스 값), 못 구하면 예전처럼 종가.
 - 남은 한계: 토스·다른 계좌 둘 다 가진 종목은 토스 계좌 값(최대 5분 전)을 따른다. 미국 휴장일은 달력이 없어 '정규장'으로 볼 수 있지만 그날은 현재가 = 지난 종가라 결과는 같다.
 - 테스트 tests/test_portfolio_live.py 에 4개 더(11개).
+
+## v68 (2026-12-04, 병철 텔레그램 요청) — 아침 신문 11시 · Gemini 4 Neon 조판 · 장표 근거 · '말말말' → 애널리스트 & 금융전문가 의견
+- **시각**: 새 환경변수 `MORNING_PAPER_TIME`(코드 기본 `11:00`, 한국 시각). paper.due·seconds_to_next·waiting, scheduler(아침엔 신문 시각까지 5분마다 확인),
+  클라우드 배달(delivery.late_hour = 신문 시각 + 2시간 → 13시가 지나면 못 쓴 면이 남아도 보냄)이 모두 이 값을 본다. 앞의 흐름(7시 호재·악재 → 8시 내러티브 → 사전 정리)은 그대로.
+  위폴 아침 생방송은 10:15 까지 기다리던 것이 이제 신문 전에 끝나 보통 1판에 실린다. `.env` 는 손대지 않았다 — 다른 시각을 쓰려면 병철이 `.env` 에 `MORNING_PAPER_TIME=HH:MM`.
+  윈도우 절전 해제 스크립트(scripts/register_morning_task.ps1)는 저장소에 없어 만들지 않았다(노트북 잠 막기는 core/awake.py 그대로).
+- **조판 모델**(새 파일 `app/modules/finance/paper_desk.py`): 면마다 Vertex **Gemini 4 Neon**(추론 깊이 medium, 답 칸 8192 토큰 이상) → 안 되면 **Gemini 3.1 Pro Preview** →
+  Vertex 가 꺼졌거나(ENABLE_VERTEX)·하루/전체 상한·장애면 예전 무료 통로(Jev 배차 finance.paper). 돈은 vertex.generate 안의 google_spend.allow/add 를 그대로 거침
+  (Neon 단가 $3 입력 / $15 출력 per 1M 토큰 — 하루 $6 · 전체 $270 · 2027-02-28 상한 그대로). 한 번 부를 때마다 Jev 실적 장부(conductor_calls, 일 이름 finance.paper)에 성공·실패가 남음.
+  Neon 이 쓴 면이 너무 짧으면(min_chars) 무료 통로에도 한 번 맡겨 긴 쪽을 싣는다. 환경변수(코드 기본값): `PAPER_MODEL=gemini-4-neon` · `PAPER_FALLBACK_MODEL=gemini-3.1-pro-preview` ·
+  `PAPER_USE_VERTEX=1`(0 이면 신문은 무료 통로만). 대략 한 호에 다섯 면 × 한 번 ≈ $1 안팎(재료 길이에 따라).
+- **장표 근거**(data.chart_cards, LLM 없이 조회): 우선 채널(위폴·김단테·모건스탠리·골드만삭스) 영상 장표를 Gemini 가 읽은 결과(yt_charts) + 근거 카드
+  (IB 리포트 PDF·inbox 장표 ib_report/chart · IB 인용 레이더 news_quote · 공개 IB 피드 ib_public · 수치가 있는 유튜브 카드). 내 종목 · 수치 있는 것 · PDF 먼저, 한 호 16개까지.
+  → 새 면 **장표 브리핑**(desk 면 글 chart_brief + 근거 전체 목록) · 기사마다 **[장표 근거 박스]**(story.boxes: 모델이 고른 자리(picks) 먼저, 빈 기사는 규칙 —
+  내 종목 → 그 기업 기사, 종목 없음/거시 → 경제, 그 밖 종목 → 월가, 1면은 수치 있는 근거 둘). 박스는 출처·기준일·수치·원문 링크를 함께.
+- **'말말말'(밤사이 나온 말 전부) 삭제**: 신문 재료(_brief)·면 프롬프트·화면(fin_paper.js voices)·클라우드 HTML 에서 뺌. 사전 정리의 '발언 그대로' 갈래(briefing quotes)는
+  리포트 대결의 검증된 의견(opinions.py ②) 재료라 계속 모은다(신문에는 안 실림 — 빠져도 '사전 정리본이 빠진 갈래'에 안 뜸).
+- **새 코너 '밤 사이 애널리스트 & 금융전문가 의견'**(data.analysts, 최근 24시간 · 월요일 72시간): IB 카드(news_quote·ib_public·ib_report) · fin_views(증권사 견해) ·
+  에크먼 코퍼스 · 원문 대조를 마친 발언 가운데 IB 이름이나 이름난 투자 대가(paper_desk.GURUS — 에크먼·드러켄밀러·하워드 막스·버핏·테퍼·클라만·버리 등)가 말한 것만.
+  표 [전문가/기관 | 대상 자산·종목 | 핵심 의견(Long/Short/Neutral) | 근거 수치] + 핵심 논리 한 줄 — 숫자·이름은 모은 그대로, LLM(desk 면)은 머리글(analysts)만 씀.
+- 면 구성(PARTS): front · night · biz · econ + **desk(장표 브리핑 · 애널리스트 의견)**. 재료 대조(fidelity)는 새 면에도 똑같이.
+- 클라우드: Cloud Scheduler 기본 `0 11 * * *`(Asia/Seoul, deploy/gcp/deploy_runjob.sh) — 주말·휴장일은 코드가 신문을 쉰다. 배포 스크립트를 다시 돌려야 GCP 쪽 시각이 바뀜.
+- 테스트 tests/test_paper_v67.py (14개 — 시각·Neon 호출 모양·3.1 Pro 폴백·Vertex 꺼짐·장부 단가·말말말 제거·장표 근거·의견표·클라우드 HTML·화면 틀).

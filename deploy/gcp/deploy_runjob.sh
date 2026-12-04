@@ -10,7 +10,7 @@
 #   - 서비스 계정 orchestra-job : 이 버킷 읽고 쓰기 · 이 비밀 읽기 · 이 Job 실행만 (키 파일 없음)
 #   - Cloud Run Job orchestra-paper : 1 vCPU · 2GiB · 한 번 최대 50분 · 다시 시도 0 → 하루 한 번이면 한 달 약 25시간
 #       (무료: 한 달 vCPU 50시간 · 메모리 2GiB 기준 50시간)
-#   - Cloud Scheduler 'orchestra-paper-morning' : 평일 08:50 한국 시각에 Job 을 깨움 (무료 3개 중 1개)
+#   - Cloud Scheduler 'orchestra-paper-morning' : 매일 11:00 한국 시각(0 11 * * *, Asia/Seoul)에 Job 을 깨움 (v68) (무료 3개 중 1개)
 #   - 이미지 저장소(cloud-run-source-deploy) : 최근 2개만 남김 (무료 0.5GB)
 # 비밀값: 이 스크립트는 노트북 .env 를 읽지 않는다. $HOME/.orchestra/worker.env (양식 deploy/gcp/worker.env.example) 만 비밀로 올린다.
 #   TELEGRAM_BOT_TOKEN · TELEGRAM_CHAT_ID 를 그 파일에 넣어야 텔레그램으로 온다.
@@ -20,7 +20,7 @@ PROJECT="${1:?GCP 프로젝트 ID 를 주세요}"
 BUCKET="${2:?버킷 이름을 주세요}"
 REGION="${CLOUD_REGION:-us-central1}"
 JOB="${RUNJOB_NAME:-orchestra-paper}"
-SCHED="${RUNJOB_SCHEDULE:-50 8 * * 1-5}"            # 평일 08:50 (휴장일은 코드가 쉼)
+SCHED="${RUNJOB_SCHEDULE:-0 11 * * *}"             # v68: 매일 11:00 한국 시각 (휴장일·주말은 코드가 신문을 쉼 — closes.is_kr_trading_day)
 CPU="${RUNJOB_CPU:-1}"
 MEM="${RUNJOB_MEMORY:-2Gi}"
 TIMEOUT="${RUNJOB_TIMEOUT:-3000}"                    # 초

@@ -27,7 +27,13 @@ KEY = "paper_delivered"
 FAIL_KEY = "paper_delivery_fail"
 MAX_FAILS = 3
 KEEP = 40                  # 배달 기록을 남기는 날 수
-LATE_HOUR = 11             # 이 시각이 지나면 못 쓴 면이 남아도 있는 그대로 보냄
+LATE_HOUR = 11             # (옛 값 — v68 부터는 late_hour(): 신문 시각 + LATE_AFTER_H)
+LATE_AFTER_H = 2           # v68: 신문 시각(MORNING_PAPER_TIME, 기본 11:00)에서 이만큼 지나면 못 쓴 면이 남아도 있는 그대로 보냄
+
+
+def late_hour() -> int:
+    from app.modules.finance import paper_desk
+    return min(23, paper_desk.paper_time()[0] + LATE_AFTER_H)
 TG_LIMIT = 3900
 STATE = {"running": False, "last": None}
 
@@ -207,7 +213,48 @@ CSS = ("body{font-family:'Noto Serif KR','Apple SD Gothic Neo',serif;max-width:7
        "h3{font-size:16px;margin-bottom:2px}figure{margin:14px 0;padding:8px;border:1px solid #ddd;background:#fff}figure img{max-width:100%}"
        "table{border-collapse:collapse;width:100%;font-size:14px}td,th{border-bottom:1px solid #e3e3e3;padding:3px 6px;text-align:left}"
        ".mast{display:flex;justify-content:space-between;font-size:13px;color:#555}.one{font-size:17px;font-weight:bold;background:#f1efe6;padding:8px}"
-       "small{color:#666}")
+       "small{color:#666}.evbox{border:1px solid #b9b2a0;background:#f6f3ea;padding:6px 10px;margin:10px 0;font-size:14px}"
+       ".evbox b.h{display:block;font-size:13px;letter-spacing:.05em}.L{color:#b4402a}.S{color:#2a4fb4}.N{color:#666}")
+
+
+def evidence_box(data: dict, ids: list) -> str:
+    """v68 [장표 근거 박스] — 기사 옆에 붙는 장표·차트 수치 (출처 포함)."""
+    cc = {x["id"]: x for x in data.get("chart_cards") or []}
+    rows = [cc[i] for i in ids or [] if i in cc]
+    if not rows:
+        return ""
+    li = "".join(f"<li><b>{_e(x.get('source'))}</b> <small>{_e(x.get('kind_ko'))}{(' · 기준 ' + _e(x['as_of'])) if x.get('as_of') else ''}</small><br>"
+                 f"{_e(x.get('title') + ' — ' if x.get('title') else '')}{_e(x.get('claim'))}"
+                 + (f"<br><small>수치: {_e(' · '.join(x.get('numbers') or []))}</small>" if x.get("numbers") else "")
+                 + (f" <a href=\"{_e(x['url'])}\">원문</a>" if x.get("url") else "") + "</li>" for x in rows)
+    return f"<div class='evbox'><b class='h'>[장표 근거 박스]</b><ul>{li}</ul></div>"
+
+
+def analysts_table(data: dict, st: dict) -> str:
+    """v68 '밤 사이 애널리스트 & 금융전문가 의견' — [전문가/기관 | 대상 자산·종목 | 핵심 의견 | 근거 수치]."""
+    a = data.get("analysts") or {}
+    rows = a.get("rows") or []
+    art = st.get("analysts") if isinstance(st.get("analysts"), dict) else None
+    if not rows and not art:
+        return ""
+    cls = {"Long": "L", "Short": "S"}
+    tr = "".join(f"<tr><td><b>{_e(r.get('who'))}</b>{('<br><small>' + _e(r['org']) + '</small>') if r.get('org') else ''}</td><td>{_e(r.get('target'))}</td>"
+                 f"<td class='{cls.get(r.get('view'), 'N')}'><b>{_e(r.get('view'))}</b>{(' · ' + _e(r['action'])) if r.get('action') else ''}<br><small>{_e(r.get('logic'))}</small></td>"
+                 f"<td>{_e(r.get('numbers'))}</td></tr>" for r in rows)
+    return (f"<section><h2>밤 사이 애널리스트 &amp; 금융전문가 의견" + (f" — {_e(art.get('title'))}" if art and art.get("title") else "") + "</h2>"
+            + (_paras(art["body"]) if art and art.get("body") else "")
+            + (f"<table><tr><th>전문가/기관</th><th>대상 자산·종목</th><th>핵심 의견</th><th>근거 수치</th></tr>{tr}</table>" if tr else "")
+            + f"<small>최근 {a.get('hours', 24)}시간 IB 리서치 노트·투자 대가 코멘트만 — 모두 '주장'이며 사거나 팔라는 뜻이 아닙니다.</small></section>")
+
+
+def chart_brief(data: dict, st: dict) -> str:
+    """v68 장표 브리핑 — 장표 근거 전체 + 모델이 쓴 브리핑 글."""
+    cc = data.get("chart_cards") or []
+    art = st.get("chart_brief") if isinstance(st.get("chart_brief"), dict) else None
+    if not cc and not art:
+        return ""
+    return (f"<section><h2>장표 브리핑" + (f" — {_e(art.get('title'))}" if art and art.get("title") else "") + "</h2>"
+            + (_paras(art["body"]) if art and art.get("body") else "") + evidence_box(data, [x["id"] for x in cc]) + "</section>")
 
 
 def render_html(day: Optional[str] = None, row: Optional[dict] = None) -> Optional[str]:
@@ -233,26 +280,33 @@ def render_html(day: Optional[str] = None, row: Optional[dict] = None) -> Option
            f"<h1>{_e(st.get('headline') or 'orchestra 아침 신문')}</h1>"]
     if st.get("one_line"):
         out.append(f"<p class='one'>{_e(st['one_line'])}</p>")
+    boxes = st.get("boxes") or {}
+
+    def box(place: str) -> str:
+        return evidence_box(data, boxes.get(place) or [])
+
     if st.get("lead"):
-        out.append(f"<section>{_paras(st['lead'])}{pics('lead')}</section>")
+        out.append(f"<section>{_paras(st['lead'])}{pics('lead')}{box('lead')}</section>")
     elif not st:
         out.append("<p><b>오늘은 기사를 쓰지 못해 재료만 싣습니다.</b></p>")
     out.append(_board(data))
     for key, title in (("wallstreet", "월가"), ("market_map", "시장 지도 읽기"), ("macro", "경제"), ("broadcast", "아침 방송가")):
         a = st.get(key)
         if isinstance(a, dict) and a.get("body"):
-            out.append(f"<section><h2>{title} — {_e(a.get('title'))}</h2>{_paras(a['body'])}{pics(key)}"
+            out.append(f"<section><h2>{title} — {_e(a.get('title'))}</h2>{_paras(a['body'])}{pics(key)}{box(key)}"
                        + (_heatmap(data.get("heatmap")) if key == "market_map" else "") + "</section>")
     if not (isinstance(st.get("market_map"), dict) and st["market_map"].get("body")):
         out.append(_heatmap(data.get("heatmap")))
+    out.append(chart_brief(data, st))       # v68 장표 브리핑
+    out.append(analysts_table(data, st))    # v68 밤 사이 애널리스트 & 금융전문가 의견 (옛 말말말 자리)
     comps = [c for c in st.get("companies") or [] if isinstance(c, dict)]
     if comps:
         out.append("<section><h2>내 종목</h2>" + "".join(
-            f"<h3>{_e(c.get('symbol'))} — {_e(c.get('title'))}</h3>{_paras(c.get('body'))}{pics('company:' + str(c.get('symbol')))}" for c in comps) + "</section>")
+            f"<h3>{_e(c.get('symbol'))} — {_e(c.get('title'))}</h3>{_paras(c.get('body'))}{pics('company:' + str(c.get('symbol')))}{box('company:' + str(c.get('symbol')))}" for c in comps) + "</section>")
     secs = [s for s in st.get("sectors") or [] if isinstance(s, dict)]
     if secs:
         out.append("<section><h2>산업</h2>" + "".join(
-            f"<h3>{_e(s.get('etf'))} — {_e(s.get('title'))}</h3>{_paras(s.get('body'))}{pics('sector:' + str(s.get('etf')))}" for s in secs) + "</section>")
+            f"<h3>{_e(s.get('etf'))} — {_e(s.get('title'))}</h3>{_paras(s.get('body'))}{pics('sector:' + str(s.get('etf')))}{box('sector:' + str(s.get('etf')))}" for s in secs) + "</section>")
     shown = {f[0]["id"] for f in placed.values()}
     rest = "".join(_figure(f) for f in data.get("figures") or [] if f["id"] not in shown)
     if rest:
@@ -396,7 +450,7 @@ def deliver(day: Optional[str] = None, force: bool = False, backend=None, telegr
 
 
 def due(now: Optional[datetime] = None) -> bool:
-    """오늘 호가 다 써졌거나(못 쓴 면 없음 · 쓰기 시도를 다 씀 · 11시가 지남) 아직 안 보냈으면 True."""
+    """오늘 호가 다 써졌거나(못 쓴 면 없음 · 쓰기 시도를 다 씀 · 신문 시각 + 2시간이 지남) 아직 안 보냈으면 True."""
     if STATE["running"] or not enabled() or not _token() or not _chat():
         return False
     from app.modules.finance import paper
@@ -409,7 +463,7 @@ def due(now: Optional[datetime] = None) -> bool:
         return False
     st = paper._j(r[0]["story"], None)
     whole = isinstance(st, dict) and not st.get("missing")
-    return whole or r[0]["tries"] >= paper.STORY_TRIES or now.hour >= LATE_HOUR
+    return whole or r[0]["tries"] >= paper.STORY_TRIES or now.hour >= late_hour()
 
 
 def maybe() -> Optional[dict]:

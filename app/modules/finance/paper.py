@@ -15,6 +15,8 @@
 언제: scheduler 가 9시에 맞춰 깨움. 그때 호재·악재 정리(7시)·내러티브 살피기(8시)가 아직 돌고 있거나 밀려 있으면 끝나기를 45분까지 기다린다.
   노트북이 9시에 꺼져 있었으면 켜진 뒤 처음 확인 때 낸다 — 그 호의 '마감'은 실제로 만든 시각으로 적는다.
 표 fin_paper(하루 한 줄: data · story). 400일 둔다. 화면 금융 ① 아침 신문(fin_paper.js). [다시 만들기] = 지금까지의 정보로 그날 호를 새로.
+v68 (2026-12-04): 신문 시각은 MORNING_PAPER_TIME(기본 11:00) · 면마다 Vertex Gemini 4 Neon → 3.1 Pro → 무료 통로 · 장표 브리핑(desk 면)과 기사마다 [장표 근거 박스]
+  · '말말말'은 신문에서 빼고 '밤 사이 애널리스트 & 금융전문가 의견' 표로 — 세부는 paper_desk.py · docs/modules/finance.md v68.
 규칙: 사라·팔라 없음. 결정(kind=결정) 기록 없음. 계좌 금액·수량은 재료에도 LLM 에도 넣지 않는다(등락률·비중 순서만). MCP 도구 없음(계좌 종목이 담김).
 """
 from __future__ import annotations
@@ -26,11 +28,11 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from app.core.db import get_conn
-from app.modules.finance import briefing, closes, heatmap, narrative, news
+from app.modules.finance import briefing, closes, heatmap, narrative, news, paper_desk
 from app.modules.finance import portfolio as P
 from app.modules.finance.collect import FinanceError
 
-PAPER_HOUR = 9
+PAPER_HOUR = paper_desk.paper_time()[0]   # v68: MORNING_PAPER_TIME (기본 11:00) — 판단은 paper_desk.paper_time() 을 그때그때 읽음
 WAIT_MIN = 80              # 9시에 모으기가 아직 돌고 있으면 기다리는 최대 분 (v47: 위폴 아침 생방송 요약을 10:15 까지 기다리느라 75 → 80)
 SUPPLEMENT_UNTIL = 15      # v47: 위폴 아침 방송 요약이 신문보다 늦게 들어오면 이 시각 전까지는 '추가판'으로 방송가·경제면을 다시 쓴다
 STORY_RETRY_MIN = 45
@@ -455,6 +457,16 @@ def gather(since: str, cutoff: str) -> dict:
     except Exception as e:   # noqa: BLE001
         data["shows"] = {"items": []}
         data.setdefault("errors", []).append(f"방송면: {type(e).__name__} {e}"[:200])
+    try:   # v68: 장표 근거 (근거 카드 · 우선 채널 영상 장표 판독) → 장표 브리핑 면 + 기사마다 [장표 근거 박스]
+        data["chart_cards"] = paper_desk.chart_cards(since, cutoff, {h["symbol"] for h in comps})
+    except Exception as e:   # noqa: BLE001
+        data["chart_cards"] = []
+        data.setdefault("errors", []).append(f"장표 근거: {type(e).__name__} {e}"[:200])
+    try:   # v68: 밤 사이 애널리스트 & 금융전문가 의견 (최근 24시간, 월요일 72시간) — 옛 '말말말' 자리
+        data["analysts"] = paper_desk.analysts(cutoff, data.get("briefing"))
+    except Exception as e:   # noqa: BLE001
+        data["analysts"] = {"hours": 24, "rows": []}
+        data.setdefault("errors", []).append(f"전문가 의견표: {type(e).__name__} {e}"[:200])
     try:
         data["figures"] = figures(data, since, cutoff)
     except Exception as e:   # noqa: BLE001 — 그림이 없어도 신문은 낸다
@@ -471,7 +483,7 @@ def gather(since: str, cutoff: str) -> dict:
                       "narratives": sum(len(s["narratives"]) for s in data["narratives"]),
                       "macro_items": len(data["macro"]["items"]), "videos": len(data["videos"]), "views": len(data["views"]),
                       "briefings": sum(1 for k, v in bf.items() if k in briefing.KINDS and v.get("body")), "briefings_all": len(briefing.KINDS),
-                      "voices": len(((bf.get("quotes") or {}).get("body") or {}).get("quotes") or []) or len(((bf.get("experts") or {}).get("body") or {}).get("voices") or []),
+                      "analysts": len((data.get("analysts") or {}).get("rows") or []), "chart_cards": len(data.get("chart_cards") or []),
                       "events": len(((bf.get("events") or {}).get("body") or {}).get("events") or []),
                       "pictures": sum(1 for f in data["figures"] if f["kind"] != "own")}
     return data
@@ -515,17 +527,6 @@ def _brief(data: dict) -> str:
         L += [f"- [{x['cat']} · {x['dir']} · {(x.get('when') or '')[5:]}] {x['what']}" + (f" — {x['why']}" if x.get("why") else "") + (f" (영향: {', '.join(x['who'])})" if x.get("who") else "")
               + (f" 〔엇갈린 보도 — 가장 새 보도를 적음. {x['conflict']}〕" if x.get("conflict") else "")
               for x in ev.get("events") or []]
-    qt = (bf.get("quotes") or {}).get("body")
-    if qt:
-        L.append("\n[발언 그대로 — 사전 정리본 (기사 본문·인터뷰 자막에서 원문 그대로 가져온 말과 번역. 모두 그 사람의 '주장')]")
-        L += [f"- {x['who']}" + (f" ({', '.join(v for v in (x.get('role'), x.get('org')) if v)})" if x.get("role") or x.get("org") else "") + f" [{x.get('tone') or x['stance']}] {x.get('topic') or ''}: “{x['ko'] or x['quote']}”"
-              + (f" — 자리: {x['context']}" if x.get("context") else "") + (f" / 요지: {x['point']}" if x.get("point") else "") for x in qt.get("quotes") or []]
-    e = (bf.get("experts") or {}).get("body")
-    if e:
-        L.append("\n[미국 전문가 코멘트 — 사전 정리본 (발언 기사들을 다른 LLM 이 미리 정리한 것, 모두 '주장')]")
-        L += [f"- {' · '.join(x for x in (v.get('who'), v.get('org')) if x)} [{v.get('stance')}] ({v.get('topic') or ''}): {v['said']}" for v in e.get("voices") or []]
-        if e.get("summary"):
-            L.append(f"- 종합: {e['summary']}")
     k = (bf.get("kr_morning") or {}).get("body")
     if k:
         L.append("\n[한국 아침 방송·매체 — 사전 정리본 (오늘 아침까지의 유튜브 요약·시황 기사를 다른 LLM 이 미리 정리한 것, 모두 '주장')]")
@@ -583,6 +584,7 @@ def _brief(data: dict) -> str:
     if data["calendar"]:
         L.append("\n[일정]")
         L += [f"- {c['date']}: {c['what']}" for c in data["calendar"]]
+    L += paper_desk.brief_lines(data)   # v68 장표 근거 · 전문가·기관 의견표
     if data.get("figures"):
         L.append("\n[실을 수 있는 그림 — 모두 금융·통계 장표]")
         L += [f"- id {g['id']}: {g['title']} — {g.get('what') or ''}" + (f" / 읽는 법: {g['reading'][:200]}" if g.get("reading") else "")
@@ -596,17 +598,21 @@ PARTS = {   # v46.2: 한 번에 다 쓰게 하면 글이 짧아져서(머리기�
     "night": {"label": "밤사이 뉴욕 · 시장 지도", "prefer": "gemma", "keys": ("wallstreet", "market_map"), "max_tokens": 7000, "alt": "gemini", "min_chars": 1600},
     "biz": {"label": "기업면", "prefer": "mistral", "keys": ("companies",), "max_tokens": 9000, "alt": "gemma", "min_chars": 2400},
     "econ": {"label": "산업 · 경제 · 방송가", "prefer": "openrouter", "keys": ("sectors", "macro", "broadcast"), "max_tokens": 9000, "alt": "gemini", "min_chars": 2600},
+    # v68: 장표 브리핑 + 밤 사이 애널리스트 & 금융전문가 의견 (옛 '말말말' 자리)
+    "desk": {"label": "장표 브리핑 · 애널리스트 & 금융전문가 의견", "prefer": "openrouter", "keys": ("chart_brief", "analysts"), "max_tokens": 7000, "alt": "gemini",
+             "min_chars": 900},
 }
 
 
 # 면마다 재료를 골라 준다(머리말에 든 낱말 → 그 면에 주는 글자 수, 없으면 그 면에는 안 줌). 재료를 통째로 세 번 주면 무료 LLM 의 분당 한도에 걸린다(2026-11-12 — 3만 자 × 3번).
-BRIEF_CAPS = {
-    "night": {"시세판": 2500, "시장 지도": 3500, "밤사이 미국 시장": 2500, "밤사이 사건": 6000, "발언 그대로": 5000, "미국 전문가": 1500},
-    "front": {"시세판": 2500, "시장 지도": 2500, "밤사이 미국 시장": 2000, "밤사이 사건": 5000, "발언 그대로": 4500, "미국 전문가": 1500, "한국 아침": 1500, "보유 종목": 3000,
-              "섹터 내러티브": 2000, "거시경제": 1500, "유튜브": 800, "일정": 600, "그림": 1500},
-    "biz": {"시세판": 1200, "시장 지도": 1500, "밤사이 사건": 3500, "발언 그대로": 2500, "보유 종목": 12000, "견해": 1500, "일정": 600},
-    "econ": {"시세판": 2500, "시장 지도": 2500, "밤사이 미국 시장": 1200, "밤사이 사건": 4000, "발언 그대로": 2000, "한국 아침": 2500, "섹터 내러티브": 7000, "거시경제": 4000,
-             "견해": 1200, "유튜브": 1200, "내러티브 수명": 1800},
+BRIEF_CAPS = {   # v68: '발언 그대로'·'미국 전문가'(말말말 재료)는 신문에서 뺌 · 장표 근거 · 의견표를 면마다
+    "night": {"시세판": 2500, "시장 지도": 3500, "밤사이 미국 시장": 2500, "밤사이 사건": 6000, "장표 근거": 2500, "의견표": 2500},
+    "front": {"시세판": 2500, "시장 지도": 2500, "밤사이 미국 시장": 2000, "밤사이 사건": 5000, "한국 아침": 1500, "보유 종목": 3000,
+              "섹터 내러티브": 2000, "거시경제": 1500, "유튜브": 800, "일정": 600, "그림": 1500, "장표 근거": 2500, "의견표": 1500},
+    "biz": {"시세판": 1200, "시장 지도": 1500, "밤사이 사건": 3500, "보유 종목": 12000, "견해": 1500, "일정": 600, "장표 근거": 3500, "의견표": 2500},
+    "econ": {"시세판": 2500, "시장 지도": 2500, "밤사이 미국 시장": 1200, "밤사이 사건": 4000, "한국 아침": 2500, "섹터 내러티브": 7000, "거시경제": 4000,
+             "견해": 1200, "유튜브": 1200, "내러티브 수명": 1800, "장표 근거": 2500},
+    "desk": {"시세판": 1200, "밤사이 사건": 2000, "보유 종목": 1500, "장표 근거": 9000, "의견표": 8000},
 }
 BRIEF_CAPS["front"]["내러티브 수명"] = 1200
 
@@ -644,7 +650,9 @@ def _prompt(data: dict, part: str = "front") -> str:
             "companies": '"companies": [{"symbol": "MSFT", "title": "...", "body": "..."}]', "sectors": '"sectors": [{"etf": "XLK", "title": "...", "body": "..."}]',
             "macro": '"macro": {"title": "...", "body": "..."}', "wallstreet": '"wallstreet": {"title": "...", "body": "..."}',
             "market_map": '"market_map": {"title": "...", "body": "..."}', "broadcast": '"broadcast": {"title": "...", "body": "..."}', "watch": '"watch": ["..."]',
-            "figures": '"figures": [{"id": "own:index", "place": "lead", "caption": "..."}]'}
+            "figures": '"figures": [{"id": "own:index", "place": "lead", "caption": "..."}]',
+            "chart_brief": '"chart_brief": {"title": "...", "body": "...", "picks": [{"id": "ev:1", "place": "macro", "why": "..."}]}',
+            "analysts": '"analysts": {"title": "...", "body": "..."}'}
     material = "\n" + _trim(tail.split("\n===== 끝 =====", 1)[0].lstrip("\n"), part)
     return (head + f"이번에는 신문의 '{PARTS[part]['label']}' 만 씁니다 (다른 면은 다른 편집자가 씁니다). 적힌 문장 수를 꼭 채우세요 — 줄여 쓰지 말고, "
             "재료에 있는 숫자·이름·사건·발언을 하나하나 구체적으로 넣으세요. 문단이 길면 줄바꿈으로 나눕니다.\n쓸 것:\n" + "\n".join(lines)
@@ -664,27 +672,35 @@ def _prompt_all(data: dict, stocks: list) -> str:
         "- '사라·팔라·매수 추천·비중을 늘려라' 같은 말은 쓰지 않습니다. 대신 '다음에 확인할 것'을 적습니다.\n"
         "- 새 소식이 없는 종목은 지난 거래일 주가만 한 문장으로. 억지로 길게 쓰지 마세요.\n"
         "- 시세판과 내 계좌 숫자는 모두 '끝난 지난 거래일의 종가'입니다(미국 것은 지난 미국 장, 한국 것은 지난 한국 장). '기준일보다 오래된 값'이라고 적힌 것은 쓰지 않거나 날짜를 밝히세요. 주간 정리는 그 주를 밝히세요.\n"
-        "- '사전 정리본'(밤사이 미국 시장 · 미국 전문가 코멘트 · 한국 아침 방송·매체)은 다른 모델이 미리 정리해 둔 재료입니다. 머리기사와 각 기사에 녹여 쓰되, 전문가·방송의 말은 누가 말했는지 밝혀 '주장'으로 옮기세요.\n"
+        "- '사전 정리본'(밤사이 미국 시장 · 밤사이 사건 · 한국 아침 방송·매체)은 다른 모델이 미리 정리해 둔 재료입니다. 머리기사와 각 기사에 녹여 쓰되, 방송·기관의 말은 누가 말했는지 밝혀 '주장'으로 옮기세요.\n"
+        "- '장표 근거'(유튜브 우선 채널 장표 판독 · IB 리포트 PDF · 공개 IB 피드 · IB 인용 레이더)의 수치·지표 비교는 기사마다 적극 인용하고, 인용할 때 출처(기관·채널)와 기준일을 밝히세요. "
+        "기사 옆의 [장표 근거 박스]는 화면이 붙이니 본문에 표를 다시 그리지 마세요.\n"
+        "- 일반 커뮤니티 글·화제성 코멘트는 쓰지 않습니다. 사람의 의견은 '전문가·기관 의견표'(IB 애널리스트 · 이름난 투자 대가)에 있는 것만, 누가 말했는지 밝혀 옮기세요.\n"
         "쓸 것:\n"
         "- headline: 1면 머리기사 제목 (30자 안팎, 오늘 가장 중요한 한 가지 — 내 종목·섹터·거시 중에서)\n"
         "- lead: 1면 머리기사 본문 10~14문장, 문단 2~3개(문단 사이는 줄바꿈). 오늘 재료 전체를 꿰는 큰 그림 — ① 밤사이 시장이 어떻게 끝났고 무엇이 움직였나(지수 숫자 · 시장 지도의 섹터 · 밤사이 사건) "
-        "② 왜 그랬나(사건과 전문가 발언을 누가 말했는지 밝혀 엮기) ③ 내 종목·섹터에는 어떻게 닿았나 ④ 오늘 이후 무엇이 남았나. 재료에 있는 숫자·이름·발언을 아끼지 말고 구체적으로.\n"
+        "② 왜 그랬나(사건과 장표 근거의 수치·IB 의견을 출처를 밝혀 엮기) ③ 내 종목·섹터에는 어떻게 닿았나 ④ 오늘 이후 무엇이 남았나. 재료에 있는 숫자·이름·발언을 아끼지 말고 구체적으로.\n"
         "- one_line: 바쁜 날 이것만 읽어도 되는 한 문장\n"
         f"- companies: 보유 종목마다 하나씩({', '.join(h['symbol'] for h in stocks)}) — symbol, title(20자 안팎), body(6~9문장: 지난 거래일 주가와 지수 대비 → 핵심 호재·악재 → 새로 들어온 호재·악재를 하나하나 구체적으로(무슨 일·왜 호재/악재인지) → 밤사이 사건·발언·섹터 흐름 중 이 회사에 닿는 것 → 확인할 것)\n"
         "- sectors: 재료에 내러티브 기록이 있는 섹터마다 하나씩 — etf, title, body(5~7문장: 시장 지도에서 그 섹터가 어땠나(등락률·끌어올린/내린 종목) → 어떤 이야기가 도는지 → "
         "그 이야기가 며칠째 이어지는지·끊겼다가 다시 나온 것인지('내러티브 수명'에 적힌 대로 — 오래 이어진 이야기와 막 나온 이야기를 구분) → 방향이 좋아졌는지 나빠졌는지 → 내 종목과 어떻게 닿는지). 기록이 없으면 빈 목록\n"
         "- macro: title, body(7~10문장: 지수·금리·환율·유가 숫자 → 밤사이 사건 가운데 경제지표·연준·정책·지정학 → 주간 정리·새 자료가 말하는 것 → 내 종목에 닿는 길). 재료가 시세판뿐이면 숫자 중심으로 짧게\n"
-        "- wallstreet: 밤사이 뉴욕 증시 기사 — title, body(7~10문장: 지수가 어떻게 끝났나 → 시장이 꼽는 이유 → 밤사이 사건을 중요한 순서로 → '발언 그대로'의 말을 2~4개 옮기기(누가·어떤 자리에서 한 말인지와 그 요지를 함께, 번역문을 따옴표로) → 말이 모이는 곳·갈리는 곳). 사전 정리본이 없으면 null\n"
+        "- wallstreet: 밤사이 뉴욕 증시 기사 — title, body(7~10문장: 지수가 어떻게 끝났나 → 시장이 꼽는 이유 → 밤사이 사건을 중요한 순서로 → 장표 근거의 수치와 IB·투자 대가 의견 가운데 시장 전체에 닿는 것 2~4개(누가·무엇을 근거로) → 의견이 모이는 곳·갈리는 곳). 사전 정리본이 없으면 null\n"
         "- market_map: 시장 지도(finviz 히트맵) 읽기 — title, body(6~9문장: 오른 종목·내린 종목 수 → 가장 강한 섹터와 약한 섹터, 각 섹터를 끌어올린·끌어내린 종목 → 왜 그런 그림이 나왔는지(사건·내러티브와 잇기) → 내 종목이 속한 섹터는 어디에 섰나). 시장 지도 재료가 없으면 null\n"
         "- broadcast: 아침 방송·매체가 짚은 것 — title, body(6~10문장, 문단 2~3개: ★ 가 붙은 우선 채널 방송이 재료에 있으면 ★ 순위대로 먼저(위폴 아침 생방송 → 김단테 → 모건스탠리), "
         "방송마다 '무엇을 짚었고 → 까닭을 무엇으로 봤고 → 무엇을 보라고 했는지' 흐름을 살려서 → 그다음 다른 방송·매체들이 함께 짚은 것과 서로 다른 해석 → 오늘 한국장에서 볼 것). 사전 정리본이 없으면 null\n"
         "- watch: 오늘·이번 주에 확인할 것 2~5개 (각 한 문장, 날짜가 있으면 날짜부터)\n"
         "- figures: '실을 수 있는 그림' 가운데 기사와 맞는 것을 골라 어디에 실을지 0~5개 — id(목록의 id 그대로), place(lead | wallstreet | macro | broadcast | company:종목코드 | sector:ETF코드 중 하나, 한 자리에 하나), "
-        "caption(그림이 무엇을 보여 주고 왜 이 기사 옆에 있는지 한두 문장 — 그림 설명에 있는 것만). 맞는 그림이 없으면 빈 목록\n\n"
+        "caption(그림이 무엇을 보여 주고 왜 이 기사 옆에 있는지 한두 문장 — 그림 설명에 있는 것만). 맞는 그림이 없으면 빈 목록\n"
+        "- chart_brief: 장표 브리핑 — title, body(6~10문장, 문단 2~3개: '장표 근거'의 수치·지표 비교를 주제별로 묶어 '무엇을 보여 주나 → 숫자가 말하는 것 → 출처마다 같은 곳·다른 곳 → 내 종목·섹터에 닿는 길' 순서로, 수치는 출처·기준일과 함께), "
+        "picks(장표 근거 id 를 어느 기사 옆 [장표 근거 박스]에 붙일지 0~12개 — id(목록 그대로), place(lead | wallstreet | macro | company:종목코드 | sector:ETF코드), why(한 문장)). 장표 근거가 없으면 null\n"
+        "- analysts: 밤 사이 애널리스트 & 금융전문가 의견 — title, body(4~7문장: '전문가·기관 의견표'에서 등급 상향·하향·목표가 변경과 투자 대가의 코멘트 가운데 중요한 것을 골라 "
+        "누가 · 무엇에 대해 · Long/Short/Neutral 중 어느 쪽 · 근거 수치 · 핵심 논리를 엮고, 의견이 모이는 곳과 갈리는 곳을 짚기). 표 자체는 화면이 그리니 글로만. 의견표가 비었으면 null\n\n"
         "===== 재료 =====\n" + _brief(data) + "\n===== 끝 =====\n\n"
         'JSON 으로만 답하세요: {"headline": "...", "lead": "...", "one_line": "...", "companies": [{"symbol": "MSFT", "title": "...", "body": "..."}], '
         '"sectors": [{"etf": "XLK", "title": "...", "body": "..."}], "macro": {"title": "...", "body": "..."}, "wallstreet": {"title": "...", "body": "..."}, '
-        '"market_map": {"title": "...", "body": "..."}, "broadcast": {"title": "...", "body": "..."}, "watch": ["..."], "figures": [{"id": "own:index", "place": "lead", "caption": "..."}]}'
+        '"market_map": {"title": "...", "body": "..."}, "broadcast": {"title": "...", "body": "..."}, "watch": ["..."], "figures": [{"id": "own:index", "place": "lead", "caption": "..."}], '
+        '"chart_brief": {"title": "...", "body": "...", "picks": [{"id": "ev:1", "place": "macro", "why": "..."}]}, "analysts": {"title": "...", "body": "..."}}'
     )
 
 
@@ -726,7 +742,7 @@ def _check_story(story: dict, data: dict) -> dict:
         fix(c, "body", c.get("symbol"))
     for x in story.get("sectors") or []:
         fix(x, "body", x.get("etf"))
-    for key, where in (("macro", "경제"), ("wallstreet", "월가"), ("broadcast", "방송가"), ("market_map", "시장 지도")):
+    for key, where in (("macro", "경제"), ("wallstreet", "월가"), ("broadcast", "방송가"), ("market_map", "시장 지도"), ("chart_brief", "장표 브리핑"), ("analysts", "전문가 의견")):
         fix(story.get(key), "body", where)
     w2 = []
     for w in story.get("watch") or []:
@@ -747,11 +763,21 @@ def write_story(data: dict, prev: Optional[dict] = None, prev_model: Optional[st
         if prev and isinstance(prev.get("missing"), list) and cfg["label"] not in prev["missing"]:
             body.update({k: prev.get(k) for k in cfg["keys"]})   # 이미 쓴 면
             continue
-        STATE["progress"] = f"기사 쓰는 중 — {cfg['label']} (무료 LLM)"
         got, last, got_model = None, None, None
-        for prefer in (cfg["prefer"], cfg.get("alt")):   # 먼저 맡긴 통로의 글이 비었거나 너무 짧으면 다른 통로에 한 번 더 — 더 긴 쪽을 싣는다
+        prompt = _prompt(data, part)
+        try:   # v68: 조판은 Vertex Gemini 4 Neon(추론 깊이 medium) → 3.1 Pro Preview 먼저 — 꺼졌거나 막히면 아래 무료 통로
+            STATE["progress"] = f"기사 쓰는 중 — {cfg['label']} (Gemini 4 Neon)"
+            raw, use = paper_desk.vertex_write(prompt, max_tokens=max(cfg["max_tokens"] * 2, paper_desk.MIN_OUT), what=f"아침 신문 {cfg['label']}")
+            if isinstance(raw, dict) and any(raw.get(k) for k in cfg["keys"]):
+                got, got_model = raw, (use or {}).get("model") or "vertex"
+            else:
+                last = "Vertex 빈 답"
+        except Exception as e:   # noqa: BLE001
+            last = str(e)[:200]
+        STATE["progress"] = f"기사 쓰는 중 — {cfg['label']} (무료 LLM)"
+        for prefer in ((cfg["prefer"], cfg.get("alt")) if got is None or _weight(got, cfg["keys"]) < cfg["min_chars"] else ()):   # 먼저 맡긴 통로의 글이 비었거나 너무 짧으면 다른 통로에 한 번 더 — 더 긴 쪽을 싣는다
             try:
-                raw, use = textllm.text_llm(_prompt(data, part), max_tokens=cfg["max_tokens"], use_gemini=True, prefer=prefer, task="finance.paper")
+                raw, use = textllm.text_llm(prompt, max_tokens=cfg["max_tokens"], use_gemini=True, prefer=prefer, task="finance.paper")
             except Exception as e:   # noqa: BLE001 — 모두 막힘: 바로 다시 불러도 같음
                 last = str(e)[:200]
                 break
@@ -796,9 +822,11 @@ def write_story(data: dict, prev: Optional[dict] = None, prev_model: Optional[st
     if isinstance(m, dict) and _txt(m.get("body"), 3000):
         story["macro"] = {"title": _txt(m.get("title"), 60), "body": _txt(m.get("body"), 3000)}
     story["watch"] = [w for w in (_txt(w, 240) for w in (body.get("watch") or [])[:6]) if w]
-    for key in ("wallstreet", "broadcast", "market_map"):   # v45: 사전 정리본으로 쓰는 기사 · v46: 시장 지도 읽기
+    for key in ("wallstreet", "broadcast", "market_map", "chart_brief", "analysts"):   # v45: 사전 정리본으로 쓰는 기사 · v46: 시장 지도 읽기 · v68 장표 브리핑 · 전문가 의견
         m = body.get(key)
         story[key] = {"title": _txt(m.get("title"), 60), "body": _txt(m.get("body"), 3000)} if isinstance(m, dict) and _txt(m.get("body"), 3000) else None
+    cb = body.get("chart_brief") if isinstance(body.get("chart_brief"), dict) else {}
+    story["boxes"] = paper_desk.place_boxes(story, data, cb.get("picks") if isinstance(cb.get("picks"), list) else [])   # v68 [장표 근거 박스] 자리
     ids = {g["id"] for g in data.get("figures") or []}
     places = {"lead", "wallstreet", "macro", "broadcast"}   # 시장 지도 그림은 늘 산업면 머리에 실린다 | {f"company:{x}" for x in syms} | {f"sector:{x}" for x in etfs}
     story["figures"], used_id, used_place = [], set(), set()
@@ -811,7 +839,7 @@ def write_story(data: dict, prev: Optional[dict] = None, prev_model: Optional[st
             story["figures"].append({"id": gid, "place": place, "caption": _txt(g.get("caption"), 300)})
     story["fidelity"] = _check_story(story, data)   # v52 재료 대조 — 재료에 없는 숫자·이름이 든 문장은 뺀다
     story["missing"] = missing
-    return story, (use or {}).get("model"), (f"못 쓴 면: {' · '.join(missing)} (무료 LLM 이 막힘) — 그 면은 재료만 실었습니다. [다시 만들기]로 다시 쓸 수 있습니다." if missing else None)
+    return story, (use or {}).get("model"), (f"못 쓴 면: {' · '.join(missing)} (LLM 이 막힘) — 그 면은 재료만 실었습니다. [다시 만들기]로 다시 쓸 수 있습니다." if missing else None)
 
 
 # ---------------------------------------------------------------- 한 호 내기
@@ -917,7 +945,7 @@ def due() -> bool:
     if STATE["running"]:
         return False
     now = _kst()
-    if now.hour < PAPER_HOUR:
+    if (now.hour, now.minute) < paper_desk.paper_time():   # v68: MORNING_PAPER_TIME (기본 11:00)
         _wait_since = None
         return False
     row = _q("SELECT story, tries, updated_at FROM fin_paper WHERE day = ?", (now.strftime("%Y-%m-%d"),))
@@ -966,18 +994,19 @@ def due() -> bool:
 
 
 def seconds_to_next() -> float:
-    """다음 9시까지 남은 초 (scheduler 가 그때 맞춰 깨려고)."""
+    """다음 신문 시각(MORNING_PAPER_TIME, 기본 11:00)까지 남은 초 (scheduler 가 그때 맞춰 깨려고)."""
     now = _kst()
-    t = now.replace(hour=PAPER_HOUR, minute=0, second=20, microsecond=0)
+    h, m = paper_desk.paper_time()
+    t = now.replace(hour=h, minute=m, second=20, microsecond=0)
     if t <= now:
         t += timedelta(days=1)
     return (t - now).total_seconds()
 
 
 def waiting() -> bool:
-    """9시는 지났는데 오늘 호가 아직 없다(모으기가 끝나기를 기다리는 중) — scheduler 가 자주 확인하려고."""
+    """신문 시각은 지났는데 오늘 호가 아직 없다(모으기가 끝나기를 기다리는 중) — scheduler 가 자주 확인하려고."""
     now = _kst()
-    return (now.hour >= PAPER_HOUR and not STATE["running"] and closes.is_kr_trading_day(now)
+    return ((now.hour, now.minute) >= paper_desk.paper_time() and not STATE["running"] and closes.is_kr_trading_day(now)
             and not _q("SELECT 1 FROM fin_paper WHERE day = ?", (now.strftime("%Y-%m-%d"),)))
 
 
@@ -986,7 +1015,7 @@ def waiting() -> bool:
 def view(day: Optional[str] = None) -> dict:
     days = [r["day"] for r in _q("SELECT day FROM fin_paper ORDER BY day DESC LIMIT 120")]
     row = _q("SELECT * FROM fin_paper WHERE day = ?", (day,)) if day else _q("SELECT * FROM fin_paper ORDER BY day DESC LIMIT 1")
-    out = {"days": days, "state": dict(STATE), "hour": PAPER_HOUR, "not_advice": NOT_ADVICE, "today": _kst().strftime("%Y-%m-%d"), "paper": None,
+    out = {"days": days, "state": dict(STATE), "hour": paper_desk.paper_time()[0], "time": paper_desk.time_label(), "not_advice": NOT_ADVICE, "today": _kst().strftime("%Y-%m-%d"), "paper": None,
            "closed_today": not closes.is_kr_trading_day(), "closed_before": closes.closed_days_before(),
            "pre": {"state": dict(briefing.STATE), "prio_waiting": briefing.prio_waiting(),
                    "kinds": {k: {"label": v["label"], "at": f"{v['at'][0]:02d}:{v['at'][1]:02d}", "prefer": v["prefer"]} for k, v in briefing.KINDS.items()}}}
