@@ -212,7 +212,14 @@ def resolve(q: str) -> dict:
     if not raw:
         return {"ticker": None, "name": None, "via": None, "candidates": []}
     qn, qc = _norm(raw), _core(raw)
-    cs = _dedup(companies())
+    allc = _dedup(companies())
+    # v69.1 관계도용으로 이름만 적어 둔 비상장 회사(KNOWN_NAMES 의 '앤트로픽(비상장)' 같은 것)는 등록 후보에서 뺀다
+    priv = {c["ticker"]: c for c in allc if "비상장" in (c.get("name_ko") or "") + (c.get("name_en") or "")}
+    for c in priv.values():
+        names = [_core(re.sub(r"\(비상장\)", "", c.get("name_ko") or "")), _core(c.get("name_en") or "")]
+        if c["ticker"].lower() == qn or (qc and any(n and (n == qc or n.startswith(qc)) for n in names)):
+            return {"ticker": None, "name": _label(c), "via": "known", "candidates": [], "unlisted": True}
+    cs = [c for c in allc if c["ticker"] not in priv]
     # 1) 티커 그대로
     for c in cs:
         if c["ticker"].lower() == qn or _norm(c["ticker"]) == qn:
@@ -225,7 +232,7 @@ def resolve(q: str) -> dict:
         return {"ticker": None, "name": None, "via": "name",
                 "candidates": [{"ticker": c["ticker"], "name": _label(c)} for c in exact[:8]]}
     # 3) 이름 일부 — 하나뿐이면 그것
-    part = _dedup(search(raw, 12))[:8]
+    part = [c for c in _dedup(search(raw, 12)) if c["ticker"] not in priv][:8]
     if len(part) == 1:
         return {"ticker": part[0]["ticker"], "name": _label(part[0]), "via": "name", "candidates": []}
     if len(part) > 1:
@@ -243,6 +250,6 @@ def resolve(q: str) -> dict:
     if web:
         return {"ticker": None, "name": None, "via": web[0]["via"],
                 "candidates": [{"ticker": w["ticker"], "name": w["name"] or w["ticker"]} for w in web[:8]]}
-    if re.match(r"^[A-Za-z0-9][A-Za-z0-9.\-]{0,11}$", raw):
-        return {"ticker": raw.upper(), "name": None, "via": "ticker", "candidates": []}
-    return {"ticker": None, "name": None, "via": None, "candidates": []}
+    # v69.1 (병철 '앤트로픽이 비상장으로 뜨는데?') — 상장 목록·웹 어디에도 없는 긴 이름을 티커로 받아 주지 않는다
+    #   (예전엔 'Anthropic' 이 'ANTHROPIC' 이라는 없는 티커로 등록됐음). 비상장 회사일 가능성이 큼.
+    return {"ticker": None, "name": None, "via": None, "candidates": [], "unlisted": True}

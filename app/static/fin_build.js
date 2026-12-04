@@ -199,7 +199,7 @@
         ${r.candidates.map(c => `<button type="button" class="mini" data-cand="${esc(c.ticker)}">${esc(c.name)} <small>${esc(c.ticker)}</small></button>`).join("")}</div>`;
       return;
     }
-    $("bd-adderr").textContent = `'${q}' 를 찾지 못했습니다 — 정확한 회사 이름이나 티커(미국 예 NVDA, 국내 6자리 예 005930)로 적어 주세요`;
+    $("bd-adderr").textContent = `'${q}' 는 상장 종목에서 찾지 못했습니다 — 비상장 회사(예: Anthropic·OpenAI)는 주가·재무가 없어 기업 분석에 넣을 수 없습니다. 상장 회사라면 정확한 이름이나 티커(미국 예 NVDA, 국내 6자리 예 005930)로 적어 주세요`;
   }
 
   // ---------------------------------------------------------------- 기업 분석: 한 종목

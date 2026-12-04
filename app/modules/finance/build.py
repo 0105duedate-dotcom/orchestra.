@@ -250,7 +250,10 @@ def _to_ticker(q: str) -> str:
     if r["candidates"]:
         c = " · ".join(f"{x['name']}({x['ticker']})" for x in r["candidates"][:8])
         raise FinanceError(f"'{q.strip()}' 에 맞는 회사가 여럿입니다 — 하나를 골라 주세요: {c}")
-    raise FinanceError(f"'{q.strip()}' 를 찾지 못했습니다 — 정확한 회사 이름이나 티커(미국 예 NVDA, 국내 6자리 예 005930)로 적어 주세요")
+    if r.get("name") and r.get("unlisted"):
+        raise FinanceError(f"{r['name']} — 비상장 회사라 주가·재무가 없어 기업 분석에 넣을 수 없습니다 (상장하면 그때 더하세요)")
+    raise FinanceError(f"'{q.strip()}' 는 상장 종목에서 찾지 못했습니다 — 비상장 회사(예: Anthropic·OpenAI)는 주가·재무가 없어 기업 분석에 넣을 수 없습니다. "
+                       "상장 회사라면 정확한 이름이나 티커(미국 예 NVDA, 국내 6자리 예 005930)로 적어 주세요")
 
 
 def add_pick(ticker: str, note: Optional[str] = None, created_by: str = "byeong",

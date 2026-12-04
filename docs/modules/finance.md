@@ -697,3 +697,5 @@
 - build.add_pick(ticker=이름도 됨, order, start): order=True 면 더하자마자 그 종목만 order_plan. API POST /build/picks {ticker, note, order, start} · GET /build/resolve?q. MCP add_build_pick 도 이름을 받음(주문은 화면에서만).
 - 화면(?v=69a): 입력칸 '티커 또는 기업 이름' + 자동완성(/company-search) · [더하고 바로 4일 분석 주문] 체크(기본 켬)+시작일 · 후보가 여럿이면 고르기 단추.
   목록의 '주문 기다림' 배지 → [▶ 4일 분석 주문] 단추(누르면 그 종목만 오늘부터). [모두 4일 분석 주문]은 그대로.
+- v69.1(같은 날, 병철 '앤트로픽이 비상장으로 뜨는데?'): 관계도용 KNOWN_NAMES 의 '앤트로픽(비상장)'·'OpenAI(비상장)' 가짜 티커(ANTHROPIC·OPENAI)가 이름 검색에 걸려 등록됐음.
+  resolve 가 이름에 '비상장'이 든 회사를 후보에서 빼고 unlisted 로 돌려주며, add_pick 은 '비상장이라 넣을 수 없음' 오류. 목록·웹 어디에도 없는 긴 이름을 티커로 받아 주던 마지막 길도 막음(짧은 티커 꼴만 예전처럼).
