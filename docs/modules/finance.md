@@ -723,3 +723,31 @@
   밤사이 발언 재료(연준 인사 v70 추가 · IB 애널리스트 · 투자 대가 — paper_desk.analysts)는 1면·뉴욕·기업·경제 면 재료로 나눠 주고,
   조판 프롬프트가 '그 이슈의 기사 본문 안에 근거·인용·반론으로 녹이고, 어느 기사에도 닿지 않는 말은 버리라'고 시킴. 숫자 data.counts.analysts 는 '본문에 녹인 발언 재료' 수.
 - 새 환경변수 없음. 테스트 tests/test_paper_v70.py. 한계: 방송가 면 장표(영상 장면)와 시장 지도는 예전 설명 그대로(Neon 해설 없음) · 모델이 기관 이름을 안 쓰면 배지도 없음.
+
+## v71 (2026-12-10, 병철 텔레그램 요청 · 자동 감독 Step 23) — 포트폴리오 최적화 엔진 portfolio_optimizer.py
+요청에 적힌 `portfolio_optimizer.py` 는 저장소에 없어 새로 만듦(옛 optimizer.py · rebalance.py(3단계)는 그대로). 화면 static/fin_popt.js, ③ 포트폴리오 구성 메뉴에 두 칸 더함.
+- **후보**: 보유 종목(평가금액 큰 20개, 토스+다른 계좌) + 매수 결정 종목(개별주 = Satellite) + 인덱스 펀드 풀(기본 VOO·QQQ·SCHD·TLT·069500 KODEX 200 = Core).
+  풀과 '인덱스 전체 최소 비중'(기본 30%)은 화면에서 더하고 빼며 fin_settings `popt_settings` 에 남음. 알려진 ETF(SPY·JEPQ 등 INDEX_NAMES)는 보유해도 '인덱스'로 셈.
+- **0% 배제**: 모든 후보에 하한 min_weight(기본 3%, 화면 1~10%)·상한 max_weight(기본 25%) — 합 1·상자 안 투영(project_box). 후보 수 × 하한이 100% 를 넘으면 하한을 자동으로 낮추고 알림.
+  선형 바닥(인덱스 전체 최소 · 목표 배당)은 벌점 + 마지막 맞춤(enforce). 낼 수 없는 목표면 낼 수 있는 최대로 맞추고 notes 에 적음.
+- **Ledoit–Wolf 수축**: 1년(252거래일) 일간 로그 수익률의 표본 공분산을 '같은 분산·상관 0' 쪽으로 δ 만큼 당김(δ 는 자료가 정함, 결과 shrinkage). 순수 파이썬(numpy 없음).
+- **방법 넷**: 최대 샤프(γ 를 바꿔 가며 '기대 수익 − γ/2 분산' 최대 → 샤프 최고) · 최소 변동성 · 리스크 패리티(위험 몫 같게) · 상관 분산형(분산 비율 = Σwσ / 포트폴리오 σ 최대).
+- **배당**: fin_div_yield(symbol, yield, src, note, at) — 최근 1년 배당 합 ÷ 지금 가격. yfinance 가 설치돼 있으면 그것, 없으면 같은 Yahoo 차트 주소(events=div)를 직접(requirements 에 넣지 않음).
+  20시간에 한 번만 새로, 못 받으면 옛 값 또는 0% + health_log(source finance.popt). 25% 넘는 값은 특별 배당으로 보고 버림.
+  총 기대 수익 = 가격 기대(무위험 + β×ERP 5%p − S&P 500 배당, 2단계 '기대 수익(연)'을 믿음(기본 0.5)만큼 섞음, 투자 근거 약화 → 믿음 절반 · 깨짐 → 0) + 그 종목 배당.
+  옵션: 목표 최소 배당(화면 1~4% 슬라이더, 끄면 없음) · 배당 가중치(배당 1%p 를 기대 수익에 더 쳐 주는 배수, 0~3).
+- **권장 비중 지도(트리맵)**: tiles[{ticker, name, kind 개별주|인덱스, current(후보 안에서 다시 100%), target, delta(권장−지금), div, state}].
+  넓이 = 권장 비중(squarified), 색 = 지금 − 권장: +1.5%p 넘으면 붉게(과다) · ±1.5%p 안 초록(적정) · −1.5%p 밑 푸르게(부족), 차이가 클수록 진함. 인덱스는 굵은 테두리. 블록·툴팁에 티커 · 현재 → 권장 (Δ%p) · 배당 · 자산구분.
+- **상관 두 겹** (표 portfolio_corr_baseline_snap · portfolio_corr_baseline(snap_id, a<b, rho, rho_manual, memo) · portfolio_corr_daily(day, window '60'|'252', a, b, rho)):
+  ① 전제 = [전제 상관 스냅숏 저장] 때 후보 전체의 252거래일 원래 수익률 상관. 짝 칸을 눌러 손 보정(rho_manual)·메모 — 새 스냅숏에도 같은 짝이면 옮겨짐, [보정 지우기].
+     전제가 하나도 없으면 첫 일일 기록 때 '처음 기준(자동)'. (v61 fin_corr_premise(베타 보정, 매수 결정 종목)는 2단계 신호용으로 그대로 — 둘은 별개)
+  ② 일일 = scheduler part `poptcorr`(아침 7시 뒤 하루 한 번, corr_daily 다음) — 최근 60·252거래일 상관, 처음엔 20거래일 거슬러(추이 미니 차트용), 800일 지나면 지움.
+  경고: |현재(60일) − 전제| ≥ 0.25 또는 전제 음(−) → 현재 양(+). 화면 맨 위 '상관관계 전제 이탈 경고' + 짝마다 SVG 추이(점선 = 전제).
+  화면 3단 탭 [전제 상관관계] [현재 상관관계] [괴리(현재 − 전제) 히트맵], 현재 창 60/252 선택.
+- **텔레그램**: 경고가 있으면 일일 기록 뒤 한 번(같은 날·같은 짝 묶음이면 다시 안 보냄, fin_settings popt_corr_tg) — 새 환경변수 `CORR_ALERT_TELEGRAM`(코드 기본 1, 0 이면 끔),
+  TELEGRAM_BOT_TOKEN·TELEGRAM_CHAT_ID 가 있을 때만. 아침 신문 텔레그램 요약(delivery.summary_text)에도 경고 줄(최대 5짝)을 붙임 — 없으면 아무것도 안 붙음.
+- API: GET /popt/meta · PUT /popt/pool {symbols, index_min %} · POST /popt/run {method, min_weight %, max_weight %, div_target %, div_weight, index_min %, include_index, trust}
+  · GET /popt/corr?view=baseline|daily|diff&window=60|252 · POST /popt/corr/baseline · PUT /popt/corr/baseline/{a}/{b} {rho, memo, clear} · GET /popt/corr/pair/{a}/{b} · POST /popt/corr/daily.
+- 돈: LLM·Vertex 호출 없음(Yahoo·토스 무료 자료만) — google_spend 상한 그대로. 결정(kind=결정)은 만들지 않음. MCP 도구는 더하지 않음.
+- 테스트 tests/test_portfolio_optimizer.py (20개 — 투영·수축·바닥·네 방법 0% 배제·총수익·배당 목표·인덱스 최소·트리맵 색·배당 실패·부호 반전 경고·텔레그램 한 번·손 보정·API·화면 연결).
+- 한계: 가격은 토스 일봉(없으면 Yahoo) — yfinance 패키지는 설치하지 않음. KODEX 200 과 미국 종목은 함께 거래된 날만 씀(양국 휴장일 빠짐). 원화·달러 환율 효과는 상관·위험에 넣지 않음.

@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Optional
 
 from app.core import cloud_gate
-from app.modules.finance import briefing, collect, corr_daily, duel, markets, narrative, news, optimizer, paper, portfolio, report_hunt, store
+from app.modules.finance import briefing, collect, corr_daily, duel, markets, narrative, news, optimizer, paper, portfolio, portfolio_optimizer, report_hunt, store
 
 state = {"enabled": False, "running": None, "last_result": None, "last_error": None}
 _lock = threading.Lock()
@@ -25,7 +25,9 @@ PARTS = {"all": collect.refresh_all, "macro": collect.refresh_macro,
          "prices": collect.refresh_prices, "companies": collect.refresh_companies,
          "consensus": collect.refresh_consensus, "indices": markets.refresh_market_all,
          "candles": portfolio.refresh_extras, "markets": markets.refresh_all,
-         "optuni": optimizer.nightly, "corrdaily": corr_daily.run}   # optuni = ⑦ 구성기 후보(S&P 500·SPY·국채 ETF) 일봉 이어 받기 (v24, 처음 받기는 화면 버튼)
+         "optuni": optimizer.nightly, "corrdaily": corr_daily.run,
+         "poptcorr": portfolio_optimizer.run_daily}   # poptcorr = v71 전제 상관 vs 일일 상관(60·252거래일) 기록 + 이탈 경고
+# optuni = ⑦ 구성기 후보(S&P 500·SPY·국채 ETF) 일봉 이어 받기 (v24, 처음 받기는 화면 버튼)
 # corrdaily = 매일 상관계수 기록 (v35, 아침 7시 뒤 하루 한 번 — 미국 장 마감 뒤)
 # indices = 지수 종가 + 지수 캔들(ETF 일봉) + 내 계좌 (v20) + 시장 지표(지수·원자재·환율·금리, v23)
 INDEX_EVERY_HOURS = 3
@@ -38,6 +40,9 @@ def _summary(part: str, res: dict) -> dict:
                "기업": len(res["companies"]["companies"]),
                "컨센서스": f"{len((res.get('consensus') or {}).get('done') or [])}번 받음, "
                            f"남은 일 {(res.get('consensus') or {}).get('left')}"}
+    elif part == "poptcorr":
+        errs = res.get("errors", [])
+        got = {"일일 상관 줄": res.get("rows", 0), "전제 이탈 경고": res.get("alerts", 0)}
     elif part == "corrdaily":
         errs = res.get("errors", [])
         got = {"상관 기록": sum(d.get("added", 0) for d in res.get("done") or []), "묶음": len(res.get("done") or [])}
@@ -148,6 +153,11 @@ def _loop() -> None:
                 run("corrdaily")
         except Exception as e:
             state["last_error"] = f"상관 기록: {type(e).__name__}: {e}"
+        try:   # v71: 전제 상관 vs 일일 상관 (60·252거래일) — 아침 7시 뒤 하루 한 번, 경고가 있으면 텔레그램
+            if portfolio_optimizer.daily_due() and not state["running"]:
+                run("poptcorr")
+        except Exception as e:
+            state["last_error"] = f"일일 상관(v71): {type(e).__name__}: {e}"
         try:   # v43: 보유 종목 호재·악재 정리 — 아침 7시·저녁 7시 뒤 한 번씩, 자기 잠금으로 따로 돈다
             if news.due():
                 news.run_background()

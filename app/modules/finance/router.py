@@ -877,6 +877,81 @@ def build_corr_premise_reset():
     return _guard(rebalance.save_snapshot, "병철이 새 기준", "byeong", True)
 
 
+# ---- v71 포트폴리오 최적화 엔진 (portfolio_optimizer.py): 권장 비중 지도 · 전제 상관 vs 일일 상관 · 하한/상한·배당·인덱스 펀드
+class PoptRunIn(BaseModel):
+    method: Literal["max_sharpe", "min_vol", "risk_parity", "max_div"] = "max_sharpe"
+    min_weight: float = Field(3.0, ge=1, le=10)          # %
+    max_weight: float = Field(25.0, ge=5, le=100)        # %
+    div_target: Optional[float] = Field(default=None, ge=0, le=10)   # 목표 최소 배당수익률 %
+    div_weight: float = Field(0.0, ge=0, le=3)
+    index_min: Optional[float] = Field(default=None, ge=0, le=90)   # 인덱스 전체 최소 %
+    include_index: bool = True
+    trust: float = Field(0.5, ge=0, le=1)
+
+
+class PoptPoolIn(BaseModel):
+    symbols: Optional[list[str]] = None
+    index_min: Optional[float] = Field(default=None, ge=0, le=90)   # %
+
+
+class PoptPairIn(BaseModel):
+    rho: Optional[float] = Field(default=None, ge=-1, le=1)
+    memo: Optional[str] = Field(default=None, max_length=1000)
+    clear: bool = False
+
+
+@router.get("/popt/meta")
+def popt_meta():
+    from app.modules.finance import portfolio_optimizer as PO
+    return PO.meta()
+
+
+@router.put("/popt/pool")
+def popt_pool(r: PoptPoolIn):
+    from app.modules.finance import portfolio_optimizer as PO
+    return _guard(PO.set_index_pool, r.symbols, r.index_min / 100 if r.index_min is not None else None)
+
+
+@router.post("/popt/run")
+def popt_run(r: PoptRunIn):
+    from app.modules.finance import portfolio_optimizer as PO
+    return _guard(PO.optimize, r.method, r.min_weight / 100, r.max_weight / 100,
+                  r.div_target / 100 if r.div_target else None, r.div_weight,
+                  r.index_min / 100 if r.index_min is not None else None, r.include_index, r.trust)
+
+
+@router.get("/popt/corr")
+def popt_corr(view: Literal["baseline", "daily", "diff"] = "daily", window: Literal["60", "252"] = "60"):
+    from app.modules.finance import portfolio_optimizer as PO
+    return _guard(PO.corr_view, view, window)
+
+
+@router.post("/popt/corr/baseline")
+def popt_corr_snapshot():
+    """[전제 상관 스냅숏 저장] — 지금 1년 상관을 새 전제로 (손 보정·메모는 옮김)."""
+    from app.modules.finance import portfolio_optimizer as PO
+    return _guard(PO.snapshot_baseline, "병철이 스냅숏 저장", "byeong")
+
+
+@router.put("/popt/corr/baseline/{a}/{b}")
+def popt_corr_pair(a: str, b: str, r: PoptPairIn):
+    from app.modules.finance import portfolio_optimizer as PO
+    return _guard(PO.set_baseline_pair, a, b, r.rho, r.memo, r.clear)
+
+
+@router.get("/popt/corr/pair/{a}/{b}")
+def popt_corr_series(a: str, b: str, window: Literal["60", "252"] = "60", days: int = Query(120, ge=10, le=800)):
+    from app.modules.finance import portfolio_optimizer as PO
+    return {"a": a.upper(), "b": b.upper(), "window": window, "series": PO.pair_series(a.upper(), b.upper(), window, days)}
+
+
+@router.post("/popt/corr/daily", status_code=202)
+def popt_corr_daily():
+    from app.modules.finance import portfolio_optimizer as PO
+    _guard(PO.run_daily_background)
+    return {"started": True}
+
+
 @router.post("/build/check", status_code=202)
 def build_check():
     return build.check_background(force=True)

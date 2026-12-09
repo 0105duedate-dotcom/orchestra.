@@ -728,7 +728,9 @@
     const box = $("bd-pf");
     if (!box.dataset.ready) {
       box.innerHTML = `
-        <div class="bd-subnav bd-pfnav" id="bd-pfnav"><button type="button" data-pf="corr" aria-pressed="true">1단계 · 기간별 상관</button><button type="button" data-pf="prem" aria-pressed="false">2단계 · 전제와 신호</button><button type="button" data-pf="opt" aria-pressed="false">3단계 · 비중 찾기</button></div>
+        <div class="bd-subnav bd-pfnav" id="bd-pfnav"><button type="button" data-pf="corr" aria-pressed="true">1단계 · 기간별 상관</button><button type="button" data-pf="prem" aria-pressed="false">2단계 · 전제와 신호</button><button type="button" data-pf="opt" aria-pressed="false">3단계 · 비중 찾기</button><button type="button" data-pf="map" aria-pressed="false" title="v71 전체 자산 대비 권장 비중 지도 — 하한·상한·배당·인덱스 펀드">4단계 · 권장 비중 지도</button><button type="button" data-pf="cdrift" aria-pressed="false" title="v71 전제 상관 vs 일일 상관 · 이탈 경고">상관 전제 vs 현재</button></div>
+        <div class="panel" data-pfsub="map" hidden><div id="pp-map"></div></div>
+        <div class="panel" data-pfsub="cdrift" hidden><div id="pp-cdrift"></div></div>
         <div class="panel" data-pfsub="corr">
           <div class="row"><b class="ptitle">1단계 · 기간별로 매수 결정한 종목들의 상관</b>
             <label class="field">잴 기간 <select id="pc-period"><option value="3m">3개월</option><option value="6m">6개월</option><option value="1y" selected>1년</option><option value="3y">3년</option></select></label>
@@ -820,6 +822,8 @@
   function pfSub(v) {
     for (const b of $("bd-pfnav").querySelectorAll("[data-pf]")) b.setAttribute("aria-pressed", b.dataset.pf === v);
     for (const el of $("bd-pf").querySelectorAll("[data-pfsub]")) el.hidden = el.dataset.pfsub !== v;
+    if (v === "map") window.finPopt?.mountMap($("pp-map"));   // v71 fin_popt.js
+    if (v === "cdrift") window.finPopt?.mountCorr($("pp-cdrift"));
   }
 
   async function loadCorr() {

@@ -405,6 +405,13 @@ def summary_text(r: dict) -> str:
         lines += ["", "내 종목"] + [f"· {c.get('symbol')} — {c['title']}" for c in comps[:12]]
     if st.get("watch"):
         lines += ["", "오늘 볼 것"] + [f"· {w}" for w in st["watch"][:5]]
+    try:   # v71: 상관관계 전제 이탈 경고가 있으면 함께 (없으면 아무것도 안 붙음)
+        from app.modules.finance import portfolio_optimizer
+        warn = portfolio_optimizer.alert_lines(5)
+        if warn:
+            lines += [""] + warn
+    except Exception:   # noqa: BLE001 — 경고를 못 읽어도 신문은 그대로
+        pass
     lines += ["", "사거나 팔라는 뜻이 아닙니다 · 전문은 첨부 HTML (장표 포함)"]
     return "\n".join(lines)[:TG_LIMIT]
 
