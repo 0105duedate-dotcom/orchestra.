@@ -898,6 +898,15 @@ class PoptPairIn(BaseModel):
     rho: Optional[float] = Field(default=None, ge=-1, le=1)
     memo: Optional[str] = Field(default=None, max_length=1000)
     clear: bool = False
+    adjust: Optional[Literal["raw", "beta"]] = None    # v72 어느 전제를 고칠지 (없으면 화면에서 고른 방식)
+
+
+class PoptTrackIn(BaseModel):
+    """v72 상관 추적 종목·지수 보정 방식 (화면 버튼)."""
+    symbols: Optional[list[str]] = None
+    reset: bool = False                                 # True = 후보 전체(기본)로
+    adjust: Optional[Literal["raw", "beta"]] = None
+    refresh: bool = True                                # 바꾼 뒤 일일 상관을 바로 다시 기록
 
 
 @router.get("/popt/meta")
@@ -921,9 +930,32 @@ def popt_run(r: PoptRunIn):
 
 
 @router.get("/popt/corr")
-def popt_corr(view: Literal["baseline", "daily", "diff"] = "daily", window: Literal["60", "252"] = "60"):
+def popt_corr(view: Literal["baseline", "daily", "diff"] = "daily", window: Literal["60", "252"] = "60",
+              adjust: Optional[Literal["raw", "beta"]] = None):
     from app.modules.finance import portfolio_optimizer as PO
-    return _guard(PO.corr_view, view, window)
+    return _guard(PO.corr_view, view, window, adjust)
+
+
+@router.get("/popt/corr/track")
+def popt_corr_track():
+    from app.modules.finance import portfolio_optimizer as PO
+    return _guard(PO.track_info)
+
+
+@router.put("/popt/corr/track")
+def popt_corr_track_set(r: PoptTrackIn):
+    """v72 추적 종목을 직접 고르고(더하기·빼기·빠른 고르기) 지수 보정 방식을 바꾼다. 종목을 바꾸면 일일 상관을 뒤에서 다시 기록."""
+    from app.modules.finance import portfolio_optimizer as PO
+    before = PO.corr_settings()["symbols"]
+    out = _guard(PO.set_corr_settings, r.symbols, r.adjust, r.reset)
+    out["refresh"] = None
+    if r.refresh and (r.symbols is not None or r.reset) and PO.corr_settings()["symbols"] != before:
+        try:
+            PO.run_daily_background()
+            out["refresh"] = "started"
+        except Exception as e:   # noqa: BLE001 — 이미 도는 중이면 그 결과를 기다림
+            out["refresh"] = str(e)
+    return out
 
 
 @router.post("/popt/corr/baseline")
@@ -936,13 +968,15 @@ def popt_corr_snapshot():
 @router.put("/popt/corr/baseline/{a}/{b}")
 def popt_corr_pair(a: str, b: str, r: PoptPairIn):
     from app.modules.finance import portfolio_optimizer as PO
-    return _guard(PO.set_baseline_pair, a, b, r.rho, r.memo, r.clear)
+    return _guard(PO.set_baseline_pair, a, b, r.rho, r.memo, r.clear, r.adjust or PO.corr_settings()["adjust"])
 
 
 @router.get("/popt/corr/pair/{a}/{b}")
-def popt_corr_series(a: str, b: str, window: Literal["60", "252"] = "60", days: int = Query(120, ge=10, le=800)):
+def popt_corr_series(a: str, b: str, window: Literal["60", "252"] = "60", days: int = Query(120, ge=10, le=800),
+                     adjust: Literal["raw", "beta"] = "raw"):
     from app.modules.finance import portfolio_optimizer as PO
-    return {"a": a.upper(), "b": b.upper(), "window": window, "series": PO.pair_series(a.upper(), b.upper(), window, days)}
+    return {"a": a.upper(), "b": b.upper(), "window": window, "adjust": adjust,
+            "series": PO.pair_series(a.upper(), b.upper(), window, days, adjust)}
 
 
 @router.post("/popt/corr/daily", status_code=202)

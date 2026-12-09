@@ -176,7 +176,7 @@
   });
 
   // ================================================================ 2) 상관 전제 vs 현재
-  let cview = "daily", cwin = "60";
+  let cview = "daily", cwin = "60", cadj = null;   // cadj null = 서버에 남은 방식(기본 지수 보정)
 
   function spark(series, base, w = 150, h = 34) {
     const v = series.map(p => p.rho).filter(x => x != null);
@@ -201,22 +201,60 @@
           <p class="tiny"><b>전제 상관</b> — 포트폴리오를 확정할 때 [전제 상관 스냅숏 저장]을 누르면 그때 1년(252거래일) 수익률로 잰 짝마다의 상관이 남습니다. 짝을 눌러 값을 손으로 보정하거나 메모를 달 수 있습니다(예: '둘은 서로 헤지 — −0.3 이하 기대').</p>
           <p class="tiny"><b>현재 상관</b> — 매일 아침 7시 뒤(미국 장 마감 뒤) 최근 60거래일(단기)·252거래일(중기)로 새로 잽니다.</p>
           <p class="tiny"><b>괴리</b> — 현재 − 전제. 0.25 이상 벌어졌거나 음(−)이던 짝이 양(+)으로 바뀌면 '전제 이탈 경고' — 서로 받쳐 주던 종목이 같이 움직이기 시작했다는 뜻이라 분산 효과가 줄어듭니다. 경고는 텔레그램(아침 신문 요약 포함)으로도 갑니다.</p>
+          <p class="tiny"><b>지수 보정</b> — 주식은 시장 전체가 오르내릴 때 다 같이 움직여서 상관이 높게 나오기 쉽습니다. 종목마다 '지수(미국 S&P 500 · 국내 코스피 200)와 함께 움직이는 몫'을 빼고 남은 움직임끼리 재면 종목끼리의 고유한 관계만 보입니다. 지수와 거의 똑같이 움직이는 인덱스 펀드는 보정하면 남는 게 잡음뿐이라 빠집니다.</p>
+          <p class="tiny"><b>추적 종목</b> — 기본은 권장 비중 지도의 후보 전체(보유 + 매수 결정 + 인덱스 풀)입니다. 아래 칸에서 직접 더하고 빼거나 [매수 결정 종목만]처럼 빠르게 고를 수 있고, 바꾸면 일일 상관을 다시 기록합니다.</p>
         </details>
-        <div id="pq-alerts"></div>
+        <div class="row pp-pool"><span class="tiny"><b>추적 종목</b> <span id="pq-tmode"></span></span><span id="pq-tchips"></span>
+          <input id="pq-tadd" placeholder="티커 (AAPL · 005930)" maxlength="12" style="width:140px"><button type="button" class="mini" id="pq-taddb">더하기</button>
+          <button type="button" class="mini" data-preset="decided" title="2단계에서 매수 결정한 종목만">매수 결정 종목만</button>
+          <button type="button" class="mini" data-preset="held_decided" title="보유 + 매수 결정 (인덱스 펀드 빼고)">보유 + 결정</button>
+          <button type="button" class="mini" data-preset="reset" title="권장 비중 지도의 후보 전체">후보 전체(기본)</button><span class="error" id="pq-terr"></span></div>
         <div class="row"><span class="seg pseg" id="pq-tabs" role="group" aria-label="상관 보기">
             <button type="button" data-v="baseline" aria-pressed="false">전제 상관관계</button><button type="button" data-v="daily" aria-pressed="true">현재 상관관계</button><button type="button" data-v="diff" aria-pressed="false">괴리 (현재 − 전제)</button></span>
           <label class="field">현재 창 <select id="pq-win"><option value="60">60거래일 (단기)</option><option value="252">252거래일 (중기)</option></select></label>
+          <label class="field">수익률 <select id="pq-adj"><option value="beta">지수 보정 (r − β×지수)</option><option value="raw">원래 수익률</option></select></label>
           <span class="tiny" id="pq-info"></span></div>
         <div id="pq-mat"></div>
         <form class="row pp-pairform" id="pq-form" hidden>
-          <b id="pq-pair"></b><label class="field">전제 상관 보정 <input type="number" id="pq-rho" min="-1" max="1" step="0.01" style="width:80px"></label>
+          <b id="pq-pair"></b><label class="field"><span id="pq-rlab">전제 상관 보정</span> <input type="number" id="pq-rho" min="-1" max="1" step="0.01" style="width:80px"></label>
           <input id="pq-memo" placeholder="메모 (왜 이 값을 전제로 하나)" maxlength="1000" style="flex:1;min-width:200px">
           <button type="submit" class="send">남기기</button><button type="button" class="mini" id="pq-clear">보정 지우기</button><button type="button" class="mini" id="pq-close">닫기</button><span class="error" id="pq-err"></span>
         </form>
+        <h5 class="bd-ph">비중 조절 검토 신호 — 상관관계 전제 이탈</h5>
+        <div id="pq-alerts"></div>
         <p class="tiny" id="pq-reads"></p>`;
       const q = (id) => box.querySelector(`#${id}`);
       q("pq-tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (b) { cview = b.dataset.v; loadCorr(box); } });
       q("pq-win").onchange = () => { cwin = q("pq-win").value; loadCorr(box); };
+      q("pq-adj").onchange = async () => {
+        cadj = q("pq-adj").value;
+        try { await api("/popt/corr/track", { method: "PUT", body: { adjust: cadj } }); } catch (e) { q("pq-terr").textContent = e.message; }
+        loadCorr(box);
+      };
+      const track = async (body) => {
+        q("pq-terr").textContent = "";
+        try {
+          const r = await api("/popt/corr/track", { method: "PUT", body });
+          q("pq-terr").textContent = r.refresh === "started" ? "일일 상관을 다시 기록 중… (잠시 뒤 표가 바뀝니다)" : "";
+          if (r.refresh === "started") setTimeout(() => loadCorr(box), 9000);
+          loadCorr(box);
+        } catch (e) { q("pq-terr").textContent = e.message; }
+      };
+      q("pq-tchips").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-rm]");
+        if (b) track({ symbols: (lastCorr?.track?.symbols || []).filter(x => x !== b.dataset.rm) });
+      });
+      q("pq-taddb").onclick = () => {
+        const v = q("pq-tadd").value.trim().toUpperCase();
+        if (v) { q("pq-tadd").value = ""; track({ symbols: [...(lastCorr?.track?.symbols || []), v] }); }
+      };
+      box.querySelectorAll("[data-preset]").forEach(b => b.onclick = () => {
+        const p = b.dataset.preset;
+        if (p === "reset") return track({ reset: true });
+        const list = lastCorr?.track?.presets?.[p] || [];
+        if (list.length < 2) { q("pq-terr").textContent = "고를 종목이 둘이 안 됩니다"; return; }
+        track({ symbols: list });
+      });
       q("pq-snap").onclick = async () => {
         if (!confirm("지금 1년 상관을 새 '전제 상관'으로 저장합니다. 지난 스냅숏은 기록으로 남고, 손 보정·메모는 같은 짝이면 옮겨집니다.")) return;
         q("pq-snap").textContent = "저장 중…";
@@ -239,7 +277,7 @@
       });
       const send = async (body) => {
         const f = q("pq-form");
-        try { await api(`/popt/corr/baseline/${encodeURIComponent(f.dataset.a)}/${encodeURIComponent(f.dataset.b)}`, { method: "PUT", body }); f.hidden = true; loadCorr(box); }
+        try { await api(`/popt/corr/baseline/${encodeURIComponent(f.dataset.a)}/${encodeURIComponent(f.dataset.b)}`, { method: "PUT", body: { ...body, adjust: cadj } }); f.hidden = true; loadCorr(box); }
         catch (e) { q("pq-err").textContent = e.message; }
       };
       q("pq-form").addEventListener("submit", (e) => { e.preventDefault(); send({ rho: q("pq-rho").value === "" ? null : Number(q("pq-rho").value), memo: q("pq-memo").value }); });
@@ -255,10 +293,15 @@
     for (const b of q("pq-tabs").querySelectorAll("[data-v]")) b.setAttribute("aria-pressed", b.dataset.v === cview);
     q("pq-mat").innerHTML = `<p class="tiny">불러오는 중…</p>`;
     let c;
-    try { c = await api(`/popt/corr?view=${cview}&window=${cwin}`); } catch (e) { q("pq-mat").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    try { c = await api(`/popt/corr?view=${cview}&window=${cwin}${cadj ? `&adjust=${cadj}` : ""}`); } catch (e) { q("pq-mat").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
     lastCorr = c;
+    cadj = c.adjust; q("pq-adj").value = c.adjust;
+    const tr = c.track || { symbols: c.symbols, custom: false };
+    q("pq-tmode").textContent = tr.custom ? `(직접 고름 ${tr.symbols.length}개)` : `(후보 전체 ${tr.symbols.length}개 — 기본)`;
+    q("pq-tchips").innerHTML = tr.symbols.map(s => `<span class="pp-chip">${esc(s)}<button type="button" data-rm="${esc(s)}" title="추적에서 빼기">×</button></span>`).join("");
+    q("pq-rlab").textContent = `전제 상관 보정 (${c.adjust === "beta" ? "지수 보정" : "원래"})`;
     const al = c.alerts || [];
-    q("pq-alerts").innerHTML = al.length ? `<div class="pp-alerts"><b>⚠ 상관관계 전제 이탈 경고 ${al.length}짝</b> <span class="tiny">(현재 ${esc(cwin)}거래일 · ${esc(c.day || "")} · |Δρ| ≥ ${c.threshold} 또는 음→양 반전)</span>
+    q("pq-alerts").innerHTML = al.length ? `<div class="pp-alerts"><b>⚠ 상관관계 전제 이탈 경고 ${al.length}짝</b> <span class="tiny">(${esc(c.adjust_label)} · 현재 ${esc(cwin)}거래일 · ${esc(c.day || "")} · |Δρ| ≥ ${c.threshold} 또는 음→양 반전)</span>
         ${al.map(x => `<div class="pp-alert${x.flip ? " flip" : ""}"><b>${esc(x.a)} · ${esc(x.b)}</b>
           <span>전제 ${sg(x.base, 2, "")}${x.manual ? " <small>(손 보정)</small>" : ""} → 현재 ${sg(x.now, 2, "")} <b>(${sg(x.diff, 2, "")})</b>${x.mid != null ? ` <small>· 252일 ${sg(x.mid, 2, "")}</small>` : ""}</span>
           ${spark(x.series || [], x.base)}<span class="tiny">${esc(x.why)}${x.memo ? ` · 메모: ${esc(x.memo)}` : ""}</span></div>`).join("")}</div>`
@@ -266,7 +309,11 @@
     const b = c.baseline;
     q("pq-info").textContent = `${b ? `전제: ${b.end} 기준 ${b.window}거래일 · ${b.reason} (${String(b.created_at).slice(0, 16)})` : "전제 스냅숏 없음 — [전제 상관 스냅숏 저장]"} · ${c.day ? `현재: ${c.day}` : "일일 기록 없음 — [지금 일일 상관 기록]"}${c.state?.running ? " · 기록 중…" : ""}`;
     q("pq-reads").textContent = c.reads;
-    if (!c.symbols.length) { q("pq-mat").innerHTML = `<p class="tiny">아직 상관 기록이 없습니다.</p>`; return; }
+    const extra = [];
+    if (c.adjust === "beta" && c.beta_skipped?.length) extra.push(`지수와 거의 같이 움직여 지수 보정에서 뺀 것: ${c.beta_skipped.join(", ")}`);
+    if (c.not_yet?.length) extra.push(`아직 기록 없음(일일 상관을 기록하면 들어감): ${c.not_yet.join(", ")}`);
+    const extraHtml = extra.length ? `<p class="tiny">${extra.map(esc).join(" · ")}</p>` : "";
+    if (!c.symbols.length) { q("pq-mat").innerHTML = `<p class="tiny">아직 상관 기록이 없습니다.</p>${extraHtml}`; return; }
     const color = (r) => {
       if (r == null) return "";
       const k = cview === "diff" ? Math.min(Math.abs(r) / 0.5, 1) : Math.abs(r);
@@ -281,7 +328,7 @@
         const m = c.memos[key];
         return `<td class="num${flagged.has(key) ? " pp-flag" : ""}${m ? " pp-memo" : ""}" style="${color(r)}" data-a="${esc(s)}" data-b="${esc(c.symbols[j])}" title="${esc(`${s}·${c.symbols[j]}${m?.manual != null ? ` · 손 보정 ${m.manual} (잰 값 ${m.rho})` : ""}${m?.memo ? ` · ${m.memo}` : ""} — 누르면 전제 보정·메모`)}">${cview === "diff" && r != null ? sg(r, 2, "") : num(r, 2)}</td>`;
       }).join("")}</tr>`).join("")}</tbody></table></div>
-      <p class="tiny">칸을 누르면 그 짝의 전제 상관을 손으로 보정하거나 메모를 남깁니다 · 빨간 테두리 = 경고 짝 · 점 = 보정·메모가 있는 짝</p>`;
+      <p class="tiny">칸을 누르면 그 짝의 전제 상관을 손으로 보정하거나 메모를 남깁니다 · 빨간 테두리 = 경고 짝(아래 신호) · 점 = 보정·메모가 있는 짝</p>${extraHtml}`;
   }
 
   window.finPopt = { mountMap, mountCorr };

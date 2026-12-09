@@ -161,7 +161,8 @@ def test_div_yield_failure_keeps_going(fake, monkeypatch):
 
 
 def test_baseline_daily_alerts_and_flip(fake):
-    # 전제: 앞쪽 자료로 스냅숏 (TLT 는 시장과 반대)
+    # 전제: 앞쪽 자료로 스냅숏 (TLT 는 시장과 반대) — 이 시험은 '원래 수익률' 경고 (v72 기본은 지수 보정)
+    PO.set_corr_settings(adjust="raw")
     fake["closes"] = _fake_closes(flip_after=None)
     snap = PO.snapshot_baseline("test", "byeong")
     assert snap["ok"] and snap["pairs"] > 10
@@ -185,6 +186,7 @@ def test_baseline_daily_alerts_and_flip(fake):
 
 
 def test_manual_baseline_override_and_views(fake):
+    PO.set_corr_settings(adjust="raw")
     PO.snapshot_baseline("test", "byeong")
     PO.run_daily()
     p = PO.set_baseline_pair("voo", "aaa", rho=-0.9, memo="헤지 기대")

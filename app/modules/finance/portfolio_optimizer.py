@@ -56,6 +56,12 @@ KEEP_DAYS = 800
 RUN_HOUR = 7              # 아침 7시 뒤 (미국 장 마감 뒤, corr_daily 와 같음)
 DIV_TTL_H = 20
 BAND = 1.5                # |지금 − 권장| 이 1.5%p 안이면 '적정'
+# v72 상관 추적: 지수 보정 · 추적 종목 직접 고르기
+ADJUST = {"raw": "원래 수익률", "beta": "지수 보정 (r − β×지수)"}
+ADJUST_DEFAULT = "beta"   # 병철 요청 2026-12-10 — 추적·경고는 지수 보정이 기본 (화면에서 바꿈)
+US_BENCH, KR_BENCH = "SPY", "069500"   # 지수 보정에 쓰는 지수: 미국 종목 S&P 500, 국내 종목 코스피 200
+R2_SKIP = 0.95            # 지수와 거의 같이 움직이는 것(인덱스 펀드)은 지수 보정 상관에서 뺌 — 남는 건 잡음뿐
+MAX_TRACK = 30
 NOT_ADVICE = ("과거 일봉·배당과 병철이 적은 기대 수익으로 계산한 결과일 뿐 앞으로도 같다는 뜻이 아니며, 사거나 팔라는 추천이 아닙니다. "
               "하한·상한·인덱스 최소 비중은 '쏠림을 막는 울타리'이지 정답이 아닙니다.")
 
@@ -106,7 +112,20 @@ _lock = threading.Lock()
 def _conn():
     c = get_conn()
     c.executescript(SCHEMA)
+    _migrate(c)
     return c
+
+
+def _migrate(c) -> None:
+    """v72: 전제 상관에 '지수 보정' 값·손 보정 칸을 더함 (기존 행은 그대로, 새 칸은 NULL)."""
+    have = {r[1] for r in c.execute("PRAGMA table_info(portfolio_corr_baseline)").fetchall()}
+    for col in ("rho_beta", "rho_manual_beta"):
+        if col not in have:
+            try:
+                c.execute(f"ALTER TABLE portfolio_corr_baseline ADD COLUMN {col} REAL")
+                c.commit()
+            except Exception:   # noqa: BLE001 — 동시에 두 곳이 더했으면 이미 있음
+                pass
 
 
 def _q(sql: str, params=()) -> list[dict]:
@@ -660,10 +679,125 @@ def optimize(method: str = "max_sharpe", min_weight: float = MIN_W, max_weight: 
 
 
 # ================================================================ 상관 두 겹: 전제(baseline) · 일일(daily)
+# v72 (병철 텔레그램 2026-12-10): ① 지수 보정 — 원래 수익률 상관과 함께 '지수와 함께 움직이는 몫을 뺀' 상관(r − α − β×지수)도 잰다.
+#   미국 종목은 S&P 500(SPY), 국내 종목은 코스피 200(KODEX 200) 기준. 지수와 거의 같이 움직이는 인덱스 펀드(R² ≥ 0.95)는 보정 상관에서 뺀다.
+#   ② 추적 종목을 직접 고른다 — 권장 비중 지도의 후보(인덱스 풀 등)가 그대로 따라오지 않게. 고르지 않았으면 예전처럼 후보 전체.
+
+def _wkey(window: str, adjust: str) -> str:
+    """portfolio_corr_daily.window 칸 값: 원래 = '60'|'252', 지수 보정 = '60b'|'252b' (옛 행은 그대로 '원래')."""
+    return str(window) + ("b" if adjust == "beta" else "")
+
+
+def _adj(adjust: Optional[str]) -> str:
+    a = adjust or corr_settings()["adjust"]
+    if a not in ADJUST:
+        raise FinanceError(f"adjust 는 {list(ADJUST)} 중 하나")
+    return a
+
+
+def corr_settings() -> dict:
+    s = P._setting("popt_corr_settings") or {}
+    syms = s.get("symbols")
+    return {"symbols": syms if isinstance(syms, list) and syms else None,
+            "adjust": s.get("adjust") if s.get("adjust") in ADJUST else ADJUST_DEFAULT}
+
+
+def _clean_list(symbols: list[str]) -> list[str]:
+    out = []
+    for x in symbols or []:
+        x = (x or "").strip()
+        if not x:
+            continue
+        s = P.clean_symbol(x.split(".")[0] if x.upper().endswith((".KS", ".KQ")) else x)
+        if s and s not in out:
+            out.append(s)
+    return out
+
+
+def set_corr_settings(symbols: Optional[list[str]] = None, adjust: Optional[str] = None, reset: bool = False) -> dict:
+    """추적 종목·보정 방식을 바꾼다 (화면 버튼). reset=True 면 추적 종목을 '후보 전체(기본)'로 되돌림."""
+    cur = corr_settings()
+    if reset:
+        cur["symbols"] = None
+    elif symbols is not None:
+        clean = _clean_list(symbols)
+        if len(clean) == 1:
+            raise FinanceError("상관은 두 종목 이상이어야 잴 수 있습니다")
+        if len(clean) > MAX_TRACK:
+            raise FinanceError(f"추적 종목은 {MAX_TRACK}개까지")
+        cur["symbols"] = clean or None
+    if adjust is not None:
+        if adjust not in ADJUST:
+            raise FinanceError(f"adjust 는 {list(ADJUST)} 중 하나")
+        cur["adjust"] = adjust
+    P._set_setting("popt_corr_settings", cur)
+    return track_info()
+
+
+def tracked_symbols() -> list[str]:
+    s = corr_settings()["symbols"]
+    return list(s) if s else _corr_universe()
+
 
 def _corr_universe() -> list[str]:
     U = universe()
     return U["symbols"]
+
+
+def track_info() -> dict:
+    """화면 '추적 종목' 칸: 지금 추적 목록 + 빠른 고르기(매수 결정만 · 보유+결정 · 후보 전체)."""
+    st = corr_settings()
+    presets = {}
+    try:
+        U = universe()
+        presets["all"] = U["symbols"]
+        held = [h["symbol"] for h in sorted(_current_holdings(), key=lambda x: -x["value_krw"])[:P.MAX_BASKET]]
+        dec = [p["ticker"] for p in _decided()]
+        presets["decided"] = list(dict.fromkeys(dec))
+        presets["held_decided"] = [s for s in dict.fromkeys(held + dec) if U["kind"].get(s) != "인덱스"]
+    except Exception as e:   # noqa: BLE001 — 계좌를 못 읽어도 목록은 보임
+        _health("warn", f"추적 종목 빠른 고르기 목록 실패: {type(e).__name__} {e}")
+    syms = st["symbols"] or presets.get("all") or []
+    return {"custom": st["symbols"] is not None, "symbols": syms, "adjust": st["adjust"], "adjust_labels": ADJUST,
+            "presets": presets, "max": MAX_TRACK}
+
+
+def _bench_of(sym: str) -> str:
+    from app.modules.finance import collect
+    return KR_BENCH if collect.is_kr_symbol(sym) else US_BENCH
+
+
+def _load(symbols: list[str], days: int) -> dict:
+    """추적 종목 + 지수 보정에 쓸 지수의 일봉 → 수익률. 지수는 필요한 나라 것만 (국내 종목이 없으면 KODEX 200 을 안 섞음 — 함께 거래된 날이 줄지 않게)."""
+    benches = list(dict.fromkeys(_bench_of(s) for s in symbols))
+    R = _returns(list(dict.fromkeys(symbols + benches)), days)
+    by = dict(zip(R["use"], R["rets"]))
+    tracked = [s for s in symbols if s in by]
+    return {"tracked": tracked, "by": by, "dates": R["dates"],
+            "dropped": [s for s in R["dropped"] if s in symbols],
+            "bench_missing": [b for b in benches if b not in by]}
+
+
+def _pairs_window(L: dict, lo: int, hi: int, adjust: str) -> tuple[dict, list[str]]:
+    """수익률 [lo:hi] 구간의 짝마다 상관. adjust='beta' 면 종목마다 자기 나라 지수로 r − α − β×지수 를 만든 뒤 잰다. → (pairs, 뺀 종목)"""
+    if adjust == "raw":
+        syms = L["tracked"]
+        return _pairs_from(syms, corr_matrix([L["by"][s][lo:hi] for s in syms])), []
+    keep, series, skipped = [], [], []
+    for s in L["tracked"]:
+        bm = _bench_of(s)
+        if bm == s or bm not in L["by"]:
+            skipped.append(s)
+            continue
+        e, mm = P.adjust_returns(L["by"][s][lo:hi], L["by"][bm][lo:hi], "beta")
+        if mm["r2"] >= R2_SKIP:
+            skipped.append(s)
+            continue
+        keep.append(s)
+        series.append(e)
+    if len(keep) < 2:
+        return {}, skipped
+    return _pairs_from(keep, corr_matrix(series)), skipped
 
 
 def _pairs_from(use: list[str], M) -> dict:
@@ -676,27 +810,42 @@ def _pairs_from(use: list[str], M) -> dict:
 
 
 def snapshot_baseline(reason: str = "병철이 스냅숏 저장", by: str = "byeong", window: int = 252) -> dict:
-    """지금 후보(보유 + 매수 결정 + 인덱스 풀)의 최근 window 거래일 상관을 새 '전제 상관'으로 남긴다.
+    """지금 추적 종목의 최근 window 거래일 상관(원래 · 지수 보정 둘 다)을 새 '전제 상관'으로 남긴다.
     이전 스냅숏의 손 보정·메모는 같은 짝이면 그대로 옮긴다(지우지 않음)."""
-    syms = _corr_universe()
-    R = _returns(syms, window)
-    pairs = _pairs_from(R["use"], corr_matrix(R["rets"]))
+    L = _load(tracked_symbols(), window)
+    if len(L["tracked"]) < 2:
+        raise FinanceError("일봉을 받은 추적 종목이 둘이 안 됩니다")
+    n = len(L["dates"]) - 1
+    raw, _s = _pairs_window(L, 0, n, "raw")
+    beta, skipped = _pairs_window(L, 0, n, "beta")
     prev = active_baseline()
     c = _conn()
     try:
         with c:
             sid = c.execute("INSERT INTO portfolio_corr_baseline_snap (symbols, window, end, reason, by_who) VALUES (?,?,?,?,?)",
-                            (json.dumps(R["use"]), window, R["dates"][-1], reason, by)).lastrowid
-            for (a, b), r in pairs.items():
+                            (json.dumps(L["tracked"]), window, L["dates"][-1], reason, by)).lastrowid
+            for key in dict.fromkeys(list(raw) + list(beta)):
+                a, b = key
                 old = (prev.get("pairs") or {}).get(f"{a}|{b}") or {}
-                c.execute("INSERT INTO portfolio_corr_baseline (snap_id, a, b, rho, rho_manual, memo, updated_at) VALUES (?,?,?,?,?,?,?)",
-                          (sid, a, b, r, old.get("rho_manual"), old.get("memo"), _now() if old.get("memo") or old.get("rho_manual") is not None else None))
+                touched = old.get("memo") or old.get("rho_manual") is not None or old.get("rho_manual_beta") is not None
+                c.execute("INSERT INTO portfolio_corr_baseline (snap_id, a, b, rho, rho_manual, memo, updated_at, rho_beta, rho_manual_beta) "
+                          "VALUES (?,?,?,?,?,?,?,?,?)",
+                          (sid, a, b, raw.get(key), old.get("rho_manual"), old.get("memo"), _now() if touched else None,
+                           beta.get(key), old.get("rho_manual_beta")))
     finally:
         c.close()
-    return {"ok": True, "snap_id": sid, "symbols": R["use"], "dropped": R["dropped"], "end": R["dates"][-1], "pairs": len(pairs)}
+    return {"ok": True, "snap_id": sid, "symbols": L["tracked"], "dropped": L["dropped"], "end": L["dates"][-1],
+            "pairs": len(raw), "pairs_beta": len(beta), "beta_skipped": skipped}
 
 
-def active_baseline() -> dict:
+def _eff(r: dict, adjust: str):
+    if adjust == "beta":
+        return r.get("rho_manual_beta") if r.get("rho_manual_beta") is not None else r.get("rho_beta")
+    return r.get("rho_manual") if r.get("rho_manual") is not None else r.get("rho")
+
+
+def active_baseline(adjust: str = "raw") -> dict:
+    """가장 최근 전제 스냅숏. 짝마다 eff = 그 보정 방식의 전제(손 보정이 있으면 그것), manual_eff = 그 방식의 손 보정."""
     s = _q("SELECT * FROM portfolio_corr_baseline_snap ORDER BY id DESC LIMIT 1")
     if not s:
         return {"snap": None, "pairs": {}}
@@ -704,19 +853,26 @@ def active_baseline() -> dict:
     snap["symbols"] = json.loads(snap["symbols"])
     pairs = {}
     for r in _q("SELECT * FROM portfolio_corr_baseline WHERE snap_id = ?", (snap["id"],)):
-        r["eff"] = r["rho_manual"] if r["rho_manual"] is not None else r["rho"]
+        r["eff"] = _eff(r, adjust)
+        r["eff_raw"], r["eff_beta"] = _eff(r, "raw"), _eff(r, "beta")
+        r["manual_eff"] = r.get("rho_manual_beta") if adjust == "beta" else r.get("rho_manual")
         pairs[f"{r['a']}|{r['b']}"] = r
     return {"snap": snap, "pairs": pairs}
 
 
-def set_baseline_pair(a: str, b: str, rho: Optional[float] = None, memo: Optional[str] = None, clear: bool = False) -> dict:
-    """짝 하나의 전제 상관을 손으로 보정(rho)·메모. clear=True 면 보정을 지우고 잰 값으로. 스냅숏이 없으면 오류."""
+def set_baseline_pair(a: str, b: str, rho: Optional[float] = None, memo: Optional[str] = None, clear: bool = False,
+                      adjust: str = "raw") -> dict:
+    """짝 하나의 전제 상관을 손으로 보정(rho)·메모. adjust 로 '원래'·'지수 보정' 중 어느 전제를 고칠지.
+    clear=True 면 그 방식의 보정을 지우고 잰 값으로. 스냅숏이 없으면 오류."""
+    if adjust not in ADJUST:
+        raise FinanceError(f"adjust 는 {list(ADJUST)} 중 하나")
+    col = "rho_manual_beta" if adjust == "beta" else "rho_manual"
     a, b = _pair(P.clean_symbol(a), P.clean_symbol(b))
     if a == b:
         raise FinanceError("서로 다른 두 종목이어야 합니다")
     if rho is not None and not -1.0 <= float(rho) <= 1.0:
         raise FinanceError("상관계수는 −1 ~ 1")
-    base = active_baseline()
+    base = active_baseline(adjust)
     if not base["snap"]:
         raise FinanceError("먼저 [전제 상관 스냅숏 저장]을 눌러 주세요")
     sid = base["snap"]["id"]
@@ -725,44 +881,88 @@ def set_baseline_pair(a: str, b: str, rho: Optional[float] = None, memo: Optiona
     try:
         with c:
             if old is None:
-                c.execute("INSERT INTO portfolio_corr_baseline (snap_id, a, b, rho, rho_manual, memo, updated_at) VALUES (?,?,?,?,?,?,?)",
+                c.execute(f"INSERT INTO portfolio_corr_baseline (snap_id, a, b, rho, {col}, memo, updated_at) VALUES (?,?,?,?,?,?,?)",
                           (sid, a, b, None, None if clear else rho, memo, _now()))
             else:
-                new_r = None if clear else (float(rho) if rho is not None else old["rho_manual"])
+                new_r = None if clear else (float(rho) if rho is not None else old[col])
                 new_m = memo if memo is not None else old["memo"]
-                c.execute("UPDATE portfolio_corr_baseline SET rho_manual = ?, memo = ?, updated_at = ? WHERE snap_id = ? AND a = ? AND b = ?",
+                c.execute(f"UPDATE portfolio_corr_baseline SET {col} = ?, memo = ?, updated_at = ? WHERE snap_id = ? AND a = ? AND b = ?",
                           (new_r, new_m, _now(), sid, a, b))
     finally:
         c.close()
-    return active_baseline()["pairs"].get(f"{a}|{b}") or {}
+    return active_baseline(adjust)["pairs"].get(f"{a}|{b}") or {}
+
+
+def _fill_baseline(L: dict) -> int:
+    """추적 종목을 새로 더했거나 옛 스냅숏에 지수 보정 값이 없으면, 빈 짝만 지금 1년 값으로 채운다(있는 값·손 보정은 그대로).
+    → 채운 짝 수."""
+    base = active_baseline()
+    if not base["snap"]:
+        return 0
+    n = len(L["dates"]) - 1
+    lo = max(0, n - LOOKBACK)
+    raw, _s = _pairs_window(L, lo, n, "raw")
+    beta, _s2 = _pairs_window(L, lo, n, "beta")
+    sid = base["snap"]["id"]
+    done = 0
+    c = _conn()
+    try:
+        with c:
+            for key in dict.fromkeys(list(raw) + list(beta)):
+                a, b = key
+                old = base["pairs"].get(f"{a}|{b}")
+                if old is None:
+                    c.execute("INSERT INTO portfolio_corr_baseline (snap_id, a, b, rho, rho_beta, memo, updated_at) VALUES (?,?,?,?,?,?,?)",
+                              (sid, a, b, raw.get(key), beta.get(key), None, None))
+                    done += 1
+                elif (old.get("rho") is None and raw.get(key) is not None) or (old.get("rho_beta") is None and beta.get(key) is not None):
+                    c.execute("UPDATE portfolio_corr_baseline SET rho = COALESCE(rho, ?), rho_beta = COALESCE(rho_beta, ?) "
+                              "WHERE snap_id = ? AND a = ? AND b = ?", (raw.get(key), beta.get(key), sid, a, b))
+                    done += 1
+            syms = list(dict.fromkeys(base["snap"]["symbols"] + L["tracked"]))
+            if syms != base["snap"]["symbols"]:
+                c.execute("UPDATE portfolio_corr_baseline_snap SET symbols = ? WHERE id = ?", (json.dumps(syms), sid))
+    finally:
+        c.close()
+    return done
 
 
 def run_daily(backfill: Optional[int] = None) -> dict:
-    """매일 장 마감 뒤: 후보 종목 짝마다 최근 60·252거래일 상관을 portfolio_corr_daily 에. 처음엔 BACKFILL 거래일을 거슬러."""
+    """매일 장 마감 뒤: 추적 종목 짝마다 최근 60·252거래일 상관(원래 · 지수 보정)을 portfolio_corr_daily 에.
+    처음(또는 새 종목·새 보정 방식이 생기면) BACKFILL 거래일을 거슬러."""
     if not _lock.acquire(blocking=False):
         raise FinanceError("일일 상관 기록이 이미 도는 중입니다")
     try:
         STATE.update(running=True, error=None)
-        syms = _corr_universe()
-        R = _returns(syms, max(CORR_WINDOWS.values()) + BACKFILL + 2)
-        use, dates, rets = R["use"], R["dates"], R["rets"]
+        syms = tracked_symbols()
+        L = _load(syms, max(CORR_WINDOWS.values()) + BACKFILL + 2)
+        use, dates = L["tracked"], L["dates"]
+        if len(use) < 2:
+            raise FinanceError("일봉을 받은 추적 종목이 둘이 안 됩니다")
         have = {(r["day"], r["window"]) for r in _q("SELECT DISTINCT day, window FROM portfolio_corr_daily")}
-        back = backfill if backfill is not None else (BACKFILL if not have else 5)
-        rows = []
+        seen_w = {w for _d, w in have}
+        prev_syms = set((P._setting("popt_corr_at") or {}).get("symbols") or [])
+        fresh = (not have) or bool(set(use) - prev_syms) or any(_wkey(w, a) not in seen_w for w in CORR_WINDOWS for a in ADJUST)
+        back = backfill if backfill is not None else (BACKFILL if fresh else 5)
+        rows, skipped = [], set()
         for k in range(back, -1, -1):
             end_i = len(dates) - 1 - k          # 날짜 인덱스, 마지막 수익률 = rets[end_i - 1]
             if end_i < 21:
                 continue
             day = dates[end_i]
             for wk, win in CORR_WINDOWS.items():
-                if (day, wk) in have and k > 0:
-                    continue
                 lo_ = max(0, end_i - win)
                 if end_i - lo_ < 20:
                     continue
-                M = corr_matrix([r[lo_:end_i] for r in rets])
-                for (a, b), r in _pairs_from(use, M).items():
-                    rows.append((day, wk, a, b, r, end_i - lo_))
+                for adj in ADJUST:
+                    key = _wkey(wk, adj)
+                    if (day, key) in have and k > 0 and not fresh:
+                        continue
+                    pairs, sk = _pairs_window(L, lo_, end_i, adj)
+                    if k == 0:
+                        skipped.update(sk)
+                    for (a, b), r in pairs.items():
+                        rows.append((day, key, a, b, r, end_i - lo_))
         c = _conn()
         try:
             with c:
@@ -770,20 +970,28 @@ def run_daily(backfill: Optional[int] = None) -> dict:
                 c.execute("DELETE FROM portfolio_corr_daily WHERE day < date('now', ?)", (f"-{KEEP_DAYS} days",))
         finally:
             c.close()
+        filled = 0
         if not active_baseline()["snap"]:   # 전제가 하나도 없으면 첫 기준을 자동으로 (병철이 언제든 다시 저장)
             try:
                 snapshot_baseline("처음 기준(자동) — 이때의 1년 상관", "프로그램")
             except Exception as e:   # noqa: BLE001
                 _health("warn", f"첫 전제 상관 자동 저장 실패: {e}")
+        else:
+            try:
+                filled = _fill_baseline(L)
+            except Exception as e:   # noqa: BLE001
+                _health("warn", f"새 추적 종목 전제 채우기 실패: {e}")
         al = alerts()
         sent = None
         try:
             sent = notify_alerts(al)
         except Exception as e:   # noqa: BLE001 — 알림이 막혀도 기록은 끝남
             _health("warn", f"상관 경고 텔레그램 실패: {e}")
+        errs = [f"일봉 없음: {s}" for s in L["dropped"]] + [f"지수 일봉 없음(지수 보정 못 함): {b}" for b in L["bench_missing"]]
         res = {"at": _now(), "day": datetime.now().strftime("%Y-%m-%d"), "last_end": dates[-1], "symbols": use,
-               "dropped": R["dropped"], "rows": len(rows), "alerts": len(al["alerts"]), "telegram": sent,
-               "done": [{"added": len(rows)}], "errors": [f"일봉 없음: {s}" for s in R["dropped"]]}
+               "dropped": L["dropped"], "rows": len(rows), "alerts": len(al["alerts"]), "telegram": sent,
+               "adjust": al.get("adjust"), "beta_skipped": sorted(skipped), "baseline_filled": filled,
+               "done": [{"added": len(rows)}], "errors": errs}
         P._set_setting("popt_corr_at", res)
         _health("info", f"일일 상관 {len(rows)}줄 · 경고 {len(al['alerts'])}")
         STATE.update(last=res)
@@ -816,27 +1024,34 @@ def daily_due() -> bool:
     return (P._setting("popt_corr_at") or {}).get("day") != now.strftime("%Y-%m-%d")
 
 
-def _daily_latest(window: str) -> tuple[Optional[str], dict]:
-    r = _q("SELECT MAX(day) AS d FROM portfolio_corr_daily WHERE window = ?", (window,))
+def _daily_latest(window: str, adjust: str = "raw") -> tuple[Optional[str], dict]:
+    w = _wkey(window, adjust)
+    r = _q("SELECT MAX(day) AS d FROM portfolio_corr_daily WHERE window = ?", (w,))
     d = r[0]["d"] if r else None
     if not d:
         return None, {}
-    return d, {f"{x['a']}|{x['b']}": x["rho"] for x in _q("SELECT a, b, rho FROM portfolio_corr_daily WHERE window = ? AND day = ?", (window, d))}
+    return d, {f"{x['a']}|{x['b']}": x["rho"] for x in _q("SELECT a, b, rho FROM portfolio_corr_daily WHERE window = ? AND day = ?", (w, d))}
 
 
-def pair_series(a: str, b: str, window: str = "60", days: int = 120) -> list[dict]:
+def pair_series(a: str, b: str, window: str = "60", days: int = 120, adjust: str = "raw") -> list[dict]:
     a, b = _pair(a, b)
-    rows = _q("SELECT day, rho FROM portfolio_corr_daily WHERE a = ? AND b = ? AND window = ? ORDER BY day DESC LIMIT ?", (a, b, window, days))
+    rows = _q("SELECT day, rho FROM portfolio_corr_daily WHERE a = ? AND b = ? AND window = ? ORDER BY day DESC LIMIT ?",
+              (a, b, _wkey(window, adjust), days))
     return rows[::-1]
 
 
-def alerts(window: str = "60") -> dict:
-    """전제 대비 이탈한 짝: |현재 − 전제| ≥ 0.25 또는 전제 음(−) → 현재 양(+). 짝마다 추이(최근 60일 · 단기 창)."""
-    base = active_baseline()
-    day, now = _daily_latest(window)
-    _d2, mid = _daily_latest("252")
+def alerts(window: str = "60", adjust: Optional[str] = None) -> dict:
+    """전제 대비 이탈한 짝(= 비중 조절 검토 신호): |현재 − 전제| ≥ 0.25 또는 전제 음(−) → 현재 양(+).
+    추적 종목 안의 짝만. adjust 를 안 주면 화면에서 고른 방식(기본 지수 보정)."""
+    adjust = _adj(adjust)
+    base = active_baseline(adjust)
+    day, now = _daily_latest(window, adjust)
+    _d2, mid = _daily_latest("252", adjust)
+    track = set(tracked_symbols())
     out = []
     for key, p in base["pairs"].items():
+        if p["a"] not in track or p["b"] not in track:
+            continue
         r0, r1 = p["eff"], now.get(key)
         if r0 is None or r1 is None:
             continue
@@ -849,10 +1064,11 @@ def alerts(window: str = "60") -> dict:
             if flip:
                 why.append("음(−)에서 양(+)으로 부호 반전 — 서로 받쳐 주던 짝이 같이 움직이기 시작")
             out.append({"a": p["a"], "b": p["b"], "base": round(r0, 3), "now": round(r1, 3), "mid": mid.get(key),
-                        "diff": round(d, 3), "flip": flip, "manual": p["rho_manual"] is not None, "memo": p["memo"],
-                        "why": " · ".join(why), "series": pair_series(p["a"], p["b"], window, 60)})
+                        "diff": round(d, 3), "flip": flip, "manual": p["manual_eff"] is not None, "memo": p["memo"],
+                        "why": " · ".join(why), "series": pair_series(p["a"], p["b"], window, 60, adjust)})
     out.sort(key=lambda x: (-int(x["flip"]), -abs(x["diff"])))
-    return {"window": window, "day": day, "baseline": base["snap"], "alerts": out, "threshold": ALERT_DIFF}
+    return {"window": window, "adjust": adjust, "adjust_label": ADJUST[adjust], "day": day, "baseline": base["snap"],
+            "alerts": out, "threshold": ALERT_DIFF}
 
 
 def alert_lines(limit: int = 8) -> list[str]:
@@ -863,7 +1079,7 @@ def alert_lines(limit: int = 8) -> list[str]:
         return []
     if not al["alerts"]:
         return []
-    lines = [f"⚠ 상관관계 전제 이탈 {len(al['alerts'])}짝 (최근 60거래일, {al['day']})"]
+    lines = [f"⚠ 상관관계 전제 이탈 {len(al['alerts'])}짝 (최근 60거래일 · {al['adjust_label']}, {al['day']})"]
     for x in al["alerts"][:limit]:
         lines.append(f"· {x['a']}–{x['b']}: {x['why']}")
     return lines
@@ -882,7 +1098,7 @@ def notify_alerts(al: Optional[dict] = None) -> Optional[str]:
     from app.modules.cloud import delivery
     if not delivery._token() or not delivery._chat():
         return None
-    key = sorted(f"{x['a']}-{x['b']}" for x in al["alerts"])
+    key = sorted(f"{x['a']}-{x['b']}" for x in al["alerts"]) + [al.get("adjust") or "raw"]
     last = P._setting("popt_corr_tg") or {}
     today = datetime.now().strftime("%Y-%m-%d")
     if last.get("day") == today or last.get("pairs") == key:
@@ -893,19 +1109,22 @@ def notify_alerts(al: Optional[dict] = None) -> Optional[str]:
     return "sent"
 
 
-def corr_view(view: str = "daily", window: str = "60") -> dict:
-    """화면 3단 탭: baseline(전제) | daily(현재) | diff(현재 − 전제). 행렬 + 경고 + 기록 상태."""
+def corr_view(view: str = "daily", window: str = "60", adjust: Optional[str] = None) -> dict:
+    """화면 3단 탭: baseline(전제) | daily(현재) | diff(현재 − 전제). 행렬(위) + 비중 조절 신호(아래) + 기록 상태.
+    행·열 = 추적 종목(병철이 고른 목록, 없으면 후보 전체)."""
     if view not in ("baseline", "daily", "diff"):
         raise FinanceError("view 는 baseline · daily · diff")
     if window not in CORR_WINDOWS:
         raise FinanceError(f"window 는 {list(CORR_WINDOWS)}")
-    base = active_baseline()
-    day, now = _daily_latest(window)
-    syms = list(base["snap"]["symbols"]) if base["snap"] else []
-    for k in now:
-        for s in k.split("|"):
-            if s not in syms:
-                syms.append(s)
+    adjust = _adj(adjust)
+    base = active_baseline(adjust)
+    day, now = _daily_latest(window, adjust)
+    track = tracked_symbols()
+    seen = set()
+    for k in list(now) + list(base["pairs"]):
+        seen.update(k.split("|"))
+    syms = [s for s in track if s in seen]
+    missing = [s for s in track if s not in seen]
     n = len(syms)
 
     def val(i, j):
@@ -921,19 +1140,24 @@ def corr_view(view: str = "daily", window: str = "60") -> dict:
             return r1
         return round(r1 - r0, 3) if r0 is not None and r1 is not None else None
     M = [[val(i, j) for j in range(n)] for i in range(n)]
-    memos = {k: {"memo": p["memo"], "manual": p["rho_manual"], "rho": p["rho"]} for k, p in base["pairs"].items()
-             if p["memo"] or p["rho_manual"] is not None}
+    memos = {k: {"memo": p["memo"], "manual": p["manual_eff"], "rho": p["rho_beta"] if adjust == "beta" else p["rho"]}
+             for k, p in base["pairs"].items() if p["memo"] or p["manual_eff"] is not None}
     names = {}
     try:
         names = P._names(syms)
     except Exception:   # noqa: BLE001
         pass
-    return {"ok": True, "view": view, "window": window, "symbols": syms, "names": [names.get(s) or INDEX_NAMES.get(s) or s for s in syms],
-            "matrix": M, "day": day, "baseline": base["snap"], "memos": memos, "alerts": alerts(window)["alerts"],
-            "threshold": ALERT_DIFF, "last_run": P._setting("popt_corr_at"), "state": dict(STATE),
+    last_run = P._setting("popt_corr_at")
+    return {"ok": True, "view": view, "window": window, "adjust": adjust, "adjust_label": ADJUST[adjust],
+            "symbols": syms, "names": [names.get(s) or INDEX_NAMES.get(s) or s for s in syms],
+            "matrix": M, "day": day, "baseline": base["snap"], "memos": memos, "alerts": alerts(window, adjust)["alerts"],
+            "threshold": ALERT_DIFF, "last_run": last_run, "state": dict(STATE), "track": track_info(), "not_yet": missing,
+            "beta_skipped": (last_run or {}).get("beta_skipped") or [],
             "reads": ("전제 상관 = 포트폴리오를 정할 때(스냅숏 버튼) 1년(252거래일) 수익률로 잰 짝마다의 상관 — 손으로 보정한 짝은 그 값. "
                       "현재 상관 = 매일 아침 최근 60거래일(단기)·252거래일(중기)로 새로 잰 값. "
-                      f"괴리 = 현재 − 전제. |괴리| ≥ {ALERT_DIFF} 또는 음→양 부호 반전이면 경고.")}
+                      "지수 보정 = 종목마다 '지수(미국 S&P 500 · 국내 코스피 200)와 함께 움직이는 몫'을 빼고 남은 움직임끼리 잰 상관 — "
+                      "시장 전체가 같이 오르내려서 생기는 상관을 걷어 낸 '종목끼리의 고유한 관계'. 지수와 거의 똑같이 움직이는 인덱스 펀드는 여기서 빠짐. "
+                      f"괴리 = 현재 − 전제. |괴리| ≥ {ALERT_DIFF} 또는 음→양 부호 반전이면 비중 조절 검토 신호(경고).")}
 
 
 def meta() -> dict:
@@ -941,4 +1165,5 @@ def meta() -> dict:
                                               "div_target": None, "div_weight": 0.0, "trust": TRUST},
             "min_weight_range": [MIN_W_RANGE[0] * 100, MIN_W_RANGE[1] * 100], "settings": settings(),
             "default_pool": DEFAULT_INDEX_POOL, "index_names": INDEX_NAMES, "alert_diff": ALERT_DIFF, "windows": list(CORR_WINDOWS),
-            "last": P._setting("popt_last"), "corr_at": P._setting("popt_corr_at")}
+            "last": P._setting("popt_last"), "corr_at": P._setting("popt_corr_at"),
+            "corr_settings": corr_settings(), "adjust_labels": ADJUST}
