@@ -214,11 +214,70 @@ def _first_sentence(s: str, n: int = 240) -> str:
     return (m.group(1) if m else s)[:n]
 
 
+# ---- v70 (병철 2026-12-10 'IB 소식 실제 유입 점검') — DB 를 보니 ① 공개 피드(구글 뉴스 검색)가 2023·2025년 옛 글을 새 카드로 넣고
+#      ② 같은 제목이 주소만 달리 두 번 들어오고 ③ 'Thoughts on the Market' 검색이 그 기관과 상관없는 일반 기사를 끌어왔다.
+#      → 신선도 게이트(평일 24시간 · 월요일 72시간 + 여유 FRESH_SLACK_H) · 같은 제목 막기 · 구글 뉴스 검색 피드는 기관 이름이 있어야.
+FRESH_SLACK_H = 12            # 수집 주기(몇 시간)만큼 여유 — 창 끝에 걸린 글을 놓치지 않게
+
+
+def _clock() -> datetime:
+    """지금 시각 (테스트가 바꿔 끼운다)."""
+    return datetime.now()
+
+
+def fresh_cutoff(now: Optional[datetime] = None) -> str:
+    """이보다 먼저 게시된 글은 '옛 글'로 버린다 — 'YYYY-MM-DD HH:MM' (한국 시각)."""
+    from app.modules.evidence.houses import window_hours
+    now = now or _clock()
+    return (now - timedelta(hours=window_hours(now) + FRESH_SLACK_H)).strftime("%Y-%m-%d %H:%M")
+
+
+def _stale(published: Optional[str], cutoff: str) -> bool:
+    """게시 시각이 있고 창보다 오래됐으면 True (시각을 모르면 버리지 않음)."""
+    return bool(published) and str(published)[:16] < cutoff
+
+
+def _norm_title(t: str) -> str:
+    return re.sub(r"[^a-z0-9가-힣]+", " ", (t or "").lower()).strip()
+
+
+def _title_seen(source_type: str, title: str, days: int = 14) -> bool:
+    """같은 종류 카드 가운데 같은 제목(대소문자·문장부호 무시)이 최근 days 일 안에 이미 있나."""
+    n = _norm_title(title)
+    if len(n) < 12:
+        return False
+    since = (_clock() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    conn = E._conn()
+    try:
+        rows = conn.execute("SELECT claim, raw_excerpt FROM evidence_cards WHERE source_type = ? AND collected_at > ? ORDER BY id DESC LIMIT 400",
+                            (source_type, since)).fetchall()
+    finally:
+        conn.close()
+    return any(_norm_title(str(r["claim"] or "")).startswith(n) or _norm_title(str(r["raw_excerpt"] or "")) == n for r in rows)
+
+
 def collect_feed(feed: dict, run_id: Optional[str] = None) -> dict:
-    """공개 피드 하나 → 카드. 예외는 밖으로 던진다 (run_public 이 격리)."""
+    """공개 피드 하나 → 카드. 예외는 밖으로 던진다 (run_public 이 격리).
+    v70: 옛 글(신선도 창 밖) · 이미 실은 같은 제목 · (구글 뉴스 검색 피드에서) 기관 이름이 없는 일반 기사는 버림 — 까닭은 health_log 에 개수로."""
+    from app.modules.evidence.houses import house_of, houses_in
     items = _feed_items(feed)
-    made = existed = 0
+    cut = fresh_cutoff()
+    need_house = (feed.get("kind") or "rss").lower() == "google_news" and feed.get("need_house", True)
+    feed_house = house_of(feed["name"])
+    made = existed = stale = dup = noise = 0
+    seen: set[str] = set()
     for it in items:
+        if _stale(it.get("published"), cut):
+            stale += 1
+            continue
+        nt = _norm_title(it["title"])
+        if nt in seen or _title_seen("ib_public", it["title"]):
+            dup += 1
+            continue
+        seen.add(nt)
+        if need_house and feed_house and feed_house not in houses_in(f"{it['title']} {it.get('summary') or ''} {it.get('publisher') or ''}"):
+            noise += 1
+            continue
         lead = _first_sentence(it.get("summary") or "")
         claim = it["title"] if not lead else f"{it['title']} — {lead}"
         got = E.add_card(claim[:400], "ib_public", tickers=find_tickers(f"{it['title']} {it.get('summary') or ''}"),
@@ -228,10 +287,11 @@ def collect_feed(feed: dict, run_id: Optional[str] = None) -> dict:
                          dedup_key=E.make_dedup_key("ib_public", feed["name"], it["url"], it["title"]))
         made += int(got["created"])
         existed += int(not got["created"])
+    drop = f" · 버림: 옛 글 {stale} · 같은 제목 {dup} · 기관 무관 일반 기사 {noise}" if stale + dup + noise else ""
     E.log_health(SRC_PUBLIC, "info" if items else "discard",
-                 f"{feed['name']}: 새 카드 {made} (이미 있음 {existed})" if items else f"{feed['name']}: 글이 없음",
-                 {"feed": feed["name"]}, run_id=run_id)
-    return {"feed": feed["name"], "items": len(items), "made": made, "existed": existed}
+                 f"{feed['name']}: 새 카드 {made} (이미 있음 {existed}){drop}" if items else f"{feed['name']}: 글이 없음",
+                 {"feed": feed["name"], "stale": stale, "dup": dup, "noise": noise}, run_id=run_id)
+    return {"feed": feed["name"], "items": len(items), "made": made, "existed": existed, "stale": stale, "dup": dup, "noise": noise}
 
 
 def run_public(feeds: Optional[list[dict]] = None, run_id: Optional[str] = None) -> dict:
@@ -278,7 +338,8 @@ def _money(s: str) -> Optional[float]:
 def parse_quote(title: str, summary: str = "", ib_names: Optional[dict] = None, names: Optional[dict] = None) -> Optional[dict]:
     """기사 제목 → {ib, tickers, action, rating, target, target_from, stance} — 증권사와 (의견 또는 목표가)가 없으면 None."""
     text = f"{title} {summary}".strip()
-    ib = ib_in(text, ib_names)
+    by = re.search(r"\bby\s+(.{2,40}?)(?:\s+(?:with|to|on|at|after|amid|as|for|from)\b|[,;:]|$)", title or "", re.I)
+    ib = (ib_in(by.group(1), ib_names) if by else None) or ib_in(text, ib_names)   # v70: 'Wells Fargo upgraded by Barclays' → Barclays
     if not ib:
         return None
     low = text.lower()
@@ -292,10 +353,12 @@ def parse_quote(title: str, summary: str = "", ib_names: Optional[dict] = None, 
         m = re.search(r"\$\s?(\d[\d,]*(?:\.\d+)?)\s*(?:price )?target", low)
         if m:
             target = _money(m.group(1))
-    if target and target_from and not action:
+    if target and target_from and action in (None, "reiterate"):   # v70: 'Adjusts PT to $55 From $75, Keeps Buy' 은 의견 유지가 아니라 목표가 하향
         action = "raise_target" if target > target_from else "cut_target" if target < target_from else "reiterate"
     if not action and target is None:
         return None
+    if not action and not re.search(r"price target|target price|\bpt\b|rating|coverage|analyst", low):
+        return None   # v70: 증권사 이름 + 달러 숫자만 있는 일반 기사(예: 'Goldman ... $500 million deal')는 버림
     rating = next((r for r in _RATINGS if re.search(r"(?<![a-z])" + re.escape(r) + r"(?![a-z])", low)), None)
     stance = {"upgrade": "bull", "raise_target": "bull", "downgrade": "bear", "cut_target": "bear"}.get(action or "")
     if not stance:
@@ -305,8 +368,49 @@ def parse_quote(title: str, summary: str = "", ib_names: Optional[dict] = None, 
             stance = "bear"
         else:
             stance = "neutral"
-    return {"ib": ib, "tickers": find_tickers(text, names), "action": action, "rating": rating,
-            "target": target, "target_from": target_from, "stance": stance}
+    out = {"ib": ib, "tickers": find_tickers(text, names), "action": action, "rating": rating,
+           "target": target, "target_from": target_from, "stance": stance}
+    comp = company_in(title)
+    if comp:
+        out["company"] = comp
+    return out
+
+
+# v70: 제목 속 회사 이름 — 티커를 못 찾은 인용(DB 의 절반)도 '어느 회사'인지 남기고, 같은 사건을 다른 매체가 전한 것을 하나로 묶으려고
+_COMPANY_PATS = [
+    r"initiat\w*\s+(?:coverage\s+(?:of|on)\s+)?(?P<c>.+?)\s+(?:at|with)\b",
+    r"adjusts\s+price\s+target\s+on\s+(?P<c>.+?)\s+to\b",
+    r"adjusts\s+(?P<c>.+?)\s+price\s+target\b",
+    r"(?:raises|lifts|boosts|cuts|lowers|trims|reduces|hikes)\s+(?:price\s+target\s+on\s+)?(?P<c>.+?)(?:'s|’s)?\s+(?:price\s+target|target|pt)\b",
+    r"(?:raises|lifts|boosts|cuts|lowers|trims|reduces)\s+price\s+target\s+on\s+(?P<c>.+?)\s+to\b",
+    r"(?:upgrades|downgrades|maintains|reiterates\s+\w+\s+rating\s+on|reiterates|keeps)\s+(?P<c>.+?)\s+(?:to|at|with|as)\b",
+    r"^(?P<c>.+?)(?:\s+stock)?\s+(?:upgraded|downgraded|initiated|coverage initiated|price target (?:raised|cut|lowered))\b",
+]
+_NOT_COMPANY = re.compile(r"\b(?:goldman|morgan stanley|jpmorgan|j\.p\.|bank of america|bofa|citi|ubs|barclays|jefferies|bernstein|wells fargo|"
+                          r"deutsche|evercore|mizuho|nomura|analyst|analysts)\b", re.I)
+
+
+def company_in(title: str) -> Optional[str]:
+    t = re.sub(r"\s+", " ", title or "").strip()
+    for p in _COMPANY_PATS:
+        m = re.search(p, t, re.I)
+        if m:
+            c = re.sub(r"^(?:the|shares of)\s+", "", m.group("c").strip(" ,.'\""), flags=re.I)
+            c = re.sub(r"\s*\((?:[A-Z]+:\s*)?[A-Z.]{1,6}\)\s*$", "", c)
+            if 1 < len(c) <= 60 and not _NOT_COMPANY.search(c) and not re.search(r"\$|\d{2,}", c):
+                return c
+    return None
+
+
+_SUFFIX = re.compile(r"\b(?:inc|corp|corporation|co|company|ltd|plc|holdings?|group|international|laboratories|labs|technologies|technology|"
+                     r"systems|the|stock|shares|class [ab])\b\.?", re.I)
+
+
+def company_key(name: Optional[str]) -> str:
+    """같은 회사를 매체마다 다르게 쓴 이름을 한 열쇠로 — 'Bio-Rad Laboratories' · 'Bio-Rad Labs' → 'bio-rad'."""
+    s = _SUFFIX.sub(" ", (name or "").lower())
+    words = [w for w in re.split(r"[^a-z0-9&\-]+", s) if w]
+    return " ".join(words[:2])
 
 
 QUOTE_PROMPT = """아래는 증권사(IB) 의견을 전하는 영어 뉴스 제목 목록입니다. 제목마다 실제 적힌 것만 뽑으세요(지어내지 말 것).
@@ -367,23 +471,38 @@ def run_quotes(queries: Optional[list[str]] = None, run_id: Optional[str] = None
         queries = (cfg.get("queries") or []) if cfg.get("enabled", True) else []
     per = int(cfg.get("per_query") or 40)
     out = {"ok": [], "errors": []}
+    cut = fresh_cutoff()
     for q in queries:
         try:
             items = parse_feed(_fetch(google_news_url(q)))[:per]
-            rows, dropped = [], 0
+            rows, dropped, stale, dup = [], 0, 0, 0
+            seen: set[str] = set()
             for it in items:
+                if _stale(it.get("published"), cut):   # v70: 신선도 게이트 (평일 24시간 · 월요일 72시간 + 여유)
+                    stale += 1
+                    continue
                 pq = parse_quote(it["title"], it.get("summary") or "")
-                if pq:
-                    rows.append({"q": pq, **it})
-                else:
+                if not pq:
                     dropped += 1
+                    continue
+                who = ",".join(pq["tickers"]) or company_key(pq.get("company")) or _norm_title(it["title"])
+                k = f"{pq['ib']}|{who}|{pq.get('action') or ''}|{(it.get('published') or '')[:10]}"
+                if k in seen:                           # v70: 같은 사건을 다른 매체가 또 전함 (한 번 안에서)
+                    dup += 1
+                    continue
+                seen.add(k)
+                rows.append({"q": pq, **it})
             filled = _llm_fill(rows)
             made = existed = 0
             for r in rows:
                 pq = r["q"]
                 day = (r.get("published") or "")[:10]
-                key = hashlib.sha1("|".join(["news_quote", pq["ib"], ",".join(pq["tickers"]) or re.sub(r"\W+", " ", r["title"].lower()).strip(),
-                                             pq.get("action") or "", str(pq.get("target")), day]).encode("utf-8")).hexdigest()
+                if _title_seen("news_quote", r["title"], days=3):   # v70: 열쇠를 바꾸기 전에 넣은 같은 기사
+                    existed += 1
+                    continue
+                # v70: 열쇠 = 증권사 · (티커 → 회사 이름 → 제목) · 조치 · 날짜 — 목표가 숫자를 빼 같은 사건을 매체마다 따로 넣지 않게
+                who = ",".join(pq["tickers"]) or company_key(pq.get("company")) or re.sub(r"\W+", " ", r["title"].lower()).strip()
+                key = hashlib.sha1("|".join(["news_quote.v70", pq["ib"], who, pq.get("action") or "", day]).encode("utf-8")).hexdigest()
                 metrics = {k: pq[k] for k in ("action", "rating", "target", "target_from", "company") if pq.get(k) is not None}
                 metrics["ib"] = pq["ib"]
                 if r.get("publisher"):
@@ -395,8 +514,9 @@ def run_quotes(queries: Optional[list[str]] = None, run_id: Optional[str] = None
                 made += int(got["created"])
                 existed += int(not got["created"])
             E.log_health(SRC_QUOTE, "info" if rows else "discard",
-                         f"기사 {len(items)}개 → 인용 {len(rows)} (새 카드 {made}, 이미 {existed}, 증권사 의견 아님 {dropped}, LLM 보충 {filled})",
-                         {"query": q[:200]}, run_id=run_id)
+                         f"기사 {len(items)}개 → 인용 {len(rows)} (새 카드 {made}, 이미 {existed}, 증권사 의견 아님 {dropped}, LLM 보충 {filled}"
+                         + (f", 옛 기사 {stale}" if stale else "") + (f", 같은 사건 다른 매체 {dup}" if dup else "") + ")",
+                         {"query": q[:200], "stale": stale, "dup": dup, "not_ib": dropped}, run_id=run_id)
             out["ok"].append({"query": q, "items": len(items), "quotes": len(rows), "made": made, "existed": existed})
         except Exception as e:   # noqa: BLE001 — 검색어 하나가 막혀도 다음 검색어는 계속
             out["errors"].append({"query": q, "error": _fail(SRC_QUOTE, {"kind": "query", "q": q}, e, run_id)})

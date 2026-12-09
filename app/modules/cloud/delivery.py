@@ -170,7 +170,14 @@ def _img_b64(fig: dict) -> Optional[str]:
         return None
 
 
-def _figure(fig: dict, caption: str = "") -> str:
+def _note(n: Optional[dict]) -> str:
+    """v70 장표 해설 블록 — 모든 본문 장표 바로 아래."""
+    if not n or not n.get("note"):
+        return ""
+    return f"<div class='cnote'><b>장표 해설</b> {_e(n['note'])} <small>— {_e(n.get('by') or '')}</small></div>"
+
+
+def _figure(fig: dict, caption: str = "", note: Optional[dict] = None) -> str:
     if fig.get("kind") == "own":
         pic = svg_lines(fig.get("series") or []) if fig.get("type") == "lines" else svg_bars(fig.get("series") or [], fig.get("unit") or "")
     else:
@@ -181,7 +188,56 @@ def _figure(fig: dict, caption: str = "") -> str:
     cap = caption or fig.get("reading") or fig.get("what") or ""
     return (f'<figure><figcaption><b>{_e(fig.get("title"))}</b></figcaption>{pic}'
             f'<figcaption>{_e(cap)}<br><small>출처: {_e(fig.get("source"))}' + (f' · <a href="{_e(fig.get("url"))}">원본</a>' if fig.get("url") else "")
-            + "</small></figcaption></figure>")
+            + "</small></figcaption>" + _note(note) + "</figure>")
+
+
+def _inline_img(spec: dict) -> Optional[str]:
+    """본문 장표 그림 → data: 주소 (inbox 그림 ev:n · 유튜브 장표 yt:n). 못 읽으면 None."""
+    ref = str(spec.get("img_ref") or "")
+    try:
+        if ref.startswith("ev:"):
+            from app.modules.finance import paper_charts
+            p = paper_charts.card_file_path(int(ref[3:]))
+            if not p:
+                return None
+            raw = p.read_bytes()
+            if len(raw) > 2_500_000:
+                return None
+            mime = "image/png" if raw[:4] == b"\x89PNG" else "image/jpeg"
+            return f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
+        if ref.startswith("yt:"):
+            return _img_b64({"id": ref})
+    except Exception:   # noqa: BLE001
+        return None
+    return None
+
+
+def inline_chart(spec: dict) -> str:
+    """v70 기사 본문 속 장표 한 장 (story.inline) — 그림 · 표(+막대) · 주장 한 줄, 그리고 장표 해설."""
+    body = ""
+    if spec.get("type") == "img":
+        src = _inline_img(spec)
+        body = f'<img src="{src}" alt="{_e(spec.get("title"))}">' if src else f"<blockquote>{_e(spec.get('claim'))}</blockquote>"
+    elif spec.get("type") == "table":
+        head = "".join(f"<th>{_e(c)}</th>" for c in spec.get("columns") or [])
+        rows = "".join("<tr>" + "".join(f"<td>{_e(c)}</td>" for c in r) + "</tr>" for r in spec.get("rows") or [])
+        body = f"<table><tr>{head}</tr>{rows}</table>" + (svg_bars(spec["series"], spec.get("unit") or "") if spec.get("series") else "")
+    else:
+        body = f"<blockquote>{_e(spec.get('claim'))}</blockquote>"
+    src = f"<small>자료: {_e(spec.get('source'))}" + (f" · {_e(spec['kind_ko'])}" if spec.get("kind_ko") else "") + (f" · {_e(spec['as_of'])} 기준" if spec.get("as_of") else "") \
+        + (f' · <a href="{_e(spec["url"])}">원문</a>' if spec.get("url") else "") + "</small>"
+    return (f"<figure><figcaption><b>{_e(spec.get('title') or '장표')}</b></figcaption>{body}<figcaption>{src}</figcaption>"
+            + _note({"note": spec.get("note"), "by": spec.get("note_by")}) + "</figure>")
+
+
+def ib_bar(data: dict, st: dict) -> str:
+    """v70 'IB 반영: Goldman Sachs(2) · …' 한 줄 — 최근 창 신규 유입 0 이면 경고."""
+    b = st.get("ib_bar") if isinstance(st.get("ib_bar"), dict) else None
+    if not b:
+        return ""
+    items = " · ".join(f"{_e(x['name'])}({int(x.get('used') or 0)})" for x in b.get("items") or [])
+    warn = " <span class='warn'>⚠ 신규 유입 0건</span>" if b.get("warn") else ""
+    return f"<p class='ibbar'><b>IB 반영:</b> {items} <small>· 최근 {_e(b.get('hours') or 24)}시간 새 IB 자료 {int(b.get('intake_total') or 0)}건</small>{warn}</p>"
 
 
 def _heatmap(hm: Optional[dict]) -> str:
@@ -214,7 +270,9 @@ CSS = ("body{font-family:'Noto Serif KR','Apple SD Gothic Neo',serif;max-width:7
        "table{border-collapse:collapse;width:100%;font-size:14px}td,th{border-bottom:1px solid #e3e3e3;padding:3px 6px;text-align:left}"
        ".mast{display:flex;justify-content:space-between;font-size:13px;color:#555}.one{font-size:17px;font-weight:bold;background:#f1efe6;padding:8px}"
        "small{color:#666}.evbox{border:1px solid #b9b2a0;background:#f6f3ea;padding:6px 10px;margin:10px 0;font-size:14px}"
-       ".evbox b.h{display:block;font-size:13px;letter-spacing:.05em}.L{color:#b4402a}.S{color:#2a4fb4}.N{color:#666}")
+       ".evbox b.h{display:block;font-size:13px;letter-spacing:.05em}.L{color:#b4402a}.S{color:#2a4fb4}.N{color:#666}"
+       ".cnote{background:#f6f1e1;border-left:4px solid #b08a2e;padding:6px 10px;margin-top:6px;font-size:14px}"
+       ".ibbar{border-top:1px solid #aaa;border-bottom:1px solid #aaa;padding:4px 0;font-size:14px}.warn{background:#b3261e;color:#fff;padding:0 6px;border-radius:3px}")
 
 
 def evidence_box(data: dict, ids: list) -> str:
@@ -253,6 +311,12 @@ def chart_brief(data: dict, st: dict) -> str:
     art = st.get("chart_brief") if isinstance(st.get("chart_brief"), dict) else None
     if not cc and not art:
         return ""
+    if isinstance(st.get("inline"), dict):   # v70: 어느 기사에도 안 실린 장표만 — 실제 장표 + 해설
+        xs = st["inline"].get("chart_brief") or []
+        if not xs and not art:
+            return ""
+        return (f"<section><h2>장표 브리핑" + (f" — {_e(art.get('title'))}" if art and art.get("title") else "") + "</h2>"
+                + (_paras(art["body"]) if art and art.get("body") else "") + "".join(inline_chart(x) for x in xs) + "</section>")
     return (f"<section><h2>장표 브리핑" + (f" — {_e(art.get('title'))}" if art and art.get("title") else "") + "</h2>"
             + (_paras(art["body"]) if art and art.get("body") else "") + evidence_box(data, [x["id"] for x in cc]) + "</section>")
 
@@ -269,20 +333,26 @@ def render_html(day: Optional[str] = None, row: Optional[dict] = None) -> Option
         if isinstance(f, dict) and f.get("id") in figs and f.get("place"):
             placed.setdefault(f["place"], (figs[f["id"]], f.get("caption") or ""))
 
+    fig_notes = st.get("fig_notes") if isinstance(st.get("fig_notes"), dict) else {}
+
     def pics(place: str) -> str:
         x = placed.get(place)
-        return _figure(*x) if x else ""
+        return _figure(x[0], x[1], fig_notes.get(x[0]["id"])) if x else ""
 
     out = [f"<!doctype html><html lang='ko'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
            f"<title>orchestra 아침 신문 {_e(r['day'])}</title><style>{CSS}</style></head><body>",
            f"<div class='mast'><span>제 {r['edition']}호 · {_e(r['day'])}</span><span>마감 {_e(str(r['cutoff'])[11:16])} (한국 시각)"
            + (f" · {_e(r.get('model'))}" if r.get("model") else "") + "</span></div>",
            f"<h1>{_e(st.get('headline') or 'orchestra 아침 신문')}</h1>"]
+    out.append(ib_bar(data, st))   # v70 IB 반영 바 (머리 아래 한 줄)
     if st.get("one_line"):
         out.append(f"<p class='one'>{_e(st['one_line'])}</p>")
     boxes = st.get("boxes") or {}
+    inline = st.get("inline") if isinstance(st.get("inline"), dict) else None
 
     def box(place: str) -> str:
+        if inline is not None:   # v70: 기사 본문 속 실제 장표 + 장표 해설
+            return "".join(inline_chart(x) for x in inline.get(place) or [])
         return evidence_box(data, boxes.get(place) or [])
 
     if st.get("lead"):
@@ -298,7 +368,7 @@ def render_html(day: Optional[str] = None, row: Optional[dict] = None) -> Option
     if not (isinstance(st.get("market_map"), dict) and st["market_map"].get("body")):
         out.append(_heatmap(data.get("heatmap")))
     out.append(chart_brief(data, st))       # v68 장표 브리핑
-    out.append(analysts_table(data, st))    # v68 밤 사이 애널리스트 & 금융전문가 의견 (옛 말말말 자리)
+    # v70 (병철 2026-12-10): '밤 사이 애널리스트 & 금융전문가 의견' 표는 신문에서 뺌 — 발언은 기사 본문에 녹임 (analysts_table 은 부르지 않음)
     comps = [c for c in st.get("companies") or [] if isinstance(c, dict)]
     if comps:
         out.append("<section><h2>내 종목</h2>" + "".join(
@@ -308,7 +378,8 @@ def render_html(day: Optional[str] = None, row: Optional[dict] = None) -> Option
         out.append("<section><h2>산업</h2>" + "".join(
             f"<h3>{_e(s.get('etf'))} — {_e(s.get('title'))}</h3>{_paras(s.get('body'))}{pics('sector:' + str(s.get('etf')))}{box('sector:' + str(s.get('etf')))}" for s in secs) + "</section>")
     shown = {f[0]["id"] for f in placed.values()}
-    rest = "".join(_figure(f) for f in data.get("figures") or [] if f["id"] not in shown)
+    shown |= {x.get("img_ref") for xs in (inline or {}).values() if isinstance(xs, list) for x in xs if x.get("img_ref")}
+    rest = "".join(_figure(f, "", fig_notes.get(f["id"])) for f in data.get("figures") or [] if f["id"] not in shown)
     if rest:
         out.append(f"<section><h2>장표</h2>{rest}</section>")
     if st.get("watch"):

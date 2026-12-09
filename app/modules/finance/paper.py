@@ -462,11 +462,17 @@ def gather(since: str, cutoff: str) -> dict:
     except Exception as e:   # noqa: BLE001
         data["chart_cards"] = []
         data.setdefault("errors", []).append(f"장표 근거: {type(e).__name__} {e}"[:200])
-    try:   # v68: 밤 사이 애널리스트 & 금융전문가 의견 (최근 24시간, 월요일 72시간) — 옛 '말말말' 자리
+    try:   # v68 → v70: 밤사이 발언 재료 (연준 · IB 애널리스트 · 투자 대가, 최근 24시간 · 월요일 72시간) — 따로 싣지 않고 기사 본문에 녹임
         data["analysts"] = paper_desk.analysts(cutoff, data.get("briefing"))
     except Exception as e:   # noqa: BLE001
         data["analysts"] = {"hours": 24, "rows": []}
-        data.setdefault("errors", []).append(f"전문가 의견표: {type(e).__name__} {e}"[:200])
+        data.setdefault("errors", []).append(f"발언 재료: {type(e).__name__} {e}"[:200])
+    try:   # v70: 기관별 IB 신규 유입 (신문 머리 아래 'IB 반영' 바 · 0건이면 경고)
+        from app.modules.evidence import houses
+        data["ib_intake"] = houses.intake(now=datetime.fromisoformat(str(cutoff)[:19]))
+    except Exception as e:   # noqa: BLE001
+        data["ib_intake"] = None
+        data.setdefault("errors", []).append(f"IB 유입 집계: {type(e).__name__} {e}"[:200])
     try:
         data["figures"] = figures(data, since, cutoff)
     except Exception as e:   # noqa: BLE001 — 그림이 없어도 신문은 낸다
@@ -483,7 +489,8 @@ def gather(since: str, cutoff: str) -> dict:
                       "narratives": sum(len(s["narratives"]) for s in data["narratives"]),
                       "macro_items": len(data["macro"]["items"]), "videos": len(data["videos"]), "views": len(data["views"]),
                       "briefings": sum(1 for k, v in bf.items() if k in briefing.KINDS and v.get("body")), "briefings_all": len(briefing.KINDS),
-                      "analysts": len((data.get("analysts") or {}).get("rows") or []), "chart_cards": len(data.get("chart_cards") or []),
+                      "analysts": len((data.get("analysts") or {}).get("rows") or []),   # v70: 기사 본문에 녹이는 발언 재료 수
+                      "ib_new": int((data.get("ib_intake") or {}).get("total") or 0), "chart_cards": len(data.get("chart_cards") or []),
                       "events": len(((bf.get("events") or {}).get("body") or {}).get("events") or []),
                       "pictures": sum(1 for f in data["figures"] if f["kind"] != "own")}
     return data
@@ -598,21 +605,23 @@ PARTS = {   # v46.2: 한 번에 다 쓰게 하면 글이 짧아져서(머리기�
     "night": {"label": "밤사이 뉴욕 · 시장 지도", "prefer": "gemma", "keys": ("wallstreet", "market_map"), "max_tokens": 7000, "alt": "gemini", "min_chars": 1600},
     "biz": {"label": "기업면", "prefer": "mistral", "keys": ("companies",), "max_tokens": 9000, "alt": "gemma", "min_chars": 2400},
     "econ": {"label": "산업 · 경제 · 방송가", "prefer": "openrouter", "keys": ("sectors", "macro", "broadcast"), "max_tokens": 9000, "alt": "gemini", "min_chars": 2600},
-    # v68: 장표 브리핑 + 밤 사이 애널리스트 & 금융전문가 의견 (옛 '말말말' 자리)
-    "desk": {"label": "장표 브리핑 · 애널리스트 & 금융전문가 의견", "prefer": "openrouter", "keys": ("chart_brief", "analysts"), "max_tokens": 7000, "alt": "gemini",
-             "min_chars": 900},
+    # v68: 장표 브리핑 (+ 옛 '밤 사이 애널리스트 & 금융전문가 의견' — v70 병철 2026-12-10: 따로 쓰지 않고 기사마다 본문에 녹임)
+    "desk": {"label": "장표 브리핑", "prefer": "openrouter", "keys": ("chart_brief",), "max_tokens": 7000, "alt": "gemini",
+             "min_chars": 600},
 }
+OLD_LABELS = {"장표 브리핑 · 애널리스트 & 금융전문가 의견": "장표 브리핑"}   # v70 전 호의 '못 쓴 면' 이름 → 지금 이름
 
 
 # 면마다 재료를 골라 준다(머리말에 든 낱말 → 그 면에 주는 글자 수, 없으면 그 면에는 안 줌). 재료를 통째로 세 번 주면 무료 LLM 의 분당 한도에 걸린다(2026-11-12 — 3만 자 × 3번).
-BRIEF_CAPS = {   # v68: '발언 그대로'·'미국 전문가'(말말말 재료)는 신문에서 뺌 · 장표 근거 · 의견표를 면마다
-    "night": {"시세판": 2500, "시장 지도": 3500, "밤사이 미국 시장": 2500, "밤사이 사건": 6000, "장표 근거": 2500, "의견표": 2500},
+BRIEF_CAPS = {   # v68: '발언 그대로'·'미국 전문가'(말말말 재료)는 신문에서 뺌 · 장표 근거를 면마다
+    # v70: '밤사이 발언 재료'(연준·IB·투자 대가)는 따로 쓰는 면이 없고, 기사를 쓰는 면마다 나눠 줘 본문에 녹이게 함
+    "night": {"시세판": 2500, "시장 지도": 3500, "밤사이 미국 시장": 2500, "밤사이 사건": 6000, "장표 근거": 2500, "발언 재료": 3500},
     "front": {"시세판": 2500, "시장 지도": 2500, "밤사이 미국 시장": 2000, "밤사이 사건": 5000, "한국 아침": 1500, "보유 종목": 3000,
-              "섹터 내러티브": 2000, "거시경제": 1500, "유튜브": 800, "일정": 600, "그림": 1500, "장표 근거": 2500, "의견표": 1500},
-    "biz": {"시세판": 1200, "시장 지도": 1500, "밤사이 사건": 3500, "보유 종목": 12000, "견해": 1500, "일정": 600, "장표 근거": 3500, "의견표": 2500},
+              "섹터 내러티브": 2000, "거시경제": 1500, "유튜브": 800, "일정": 600, "그림": 1500, "장표 근거": 2500, "발언 재료": 3000},
+    "biz": {"시세판": 1200, "시장 지도": 1500, "밤사이 사건": 3500, "보유 종목": 12000, "견해": 1500, "일정": 600, "장표 근거": 3500, "발언 재료": 3500},
     "econ": {"시세판": 2500, "시장 지도": 2500, "밤사이 미국 시장": 1200, "밤사이 사건": 4000, "한국 아침": 2500, "섹터 내러티브": 7000, "거시경제": 4000,
-             "견해": 1200, "유튜브": 1200, "내러티브 수명": 1800, "장표 근거": 2500},
-    "desk": {"시세판": 1200, "밤사이 사건": 2000, "보유 종목": 1500, "장표 근거": 9000, "의견표": 8000},
+             "견해": 1200, "유튜브": 1200, "내러티브 수명": 1800, "장표 근거": 2500, "발언 재료": 3000},
+    "desk": {"시세판": 1200, "밤사이 사건": 2000, "보유 종목": 1500, "장표 근거": 9000},
 }
 BRIEF_CAPS["front"]["내러티브 수명"] = 1200
 
@@ -651,8 +660,7 @@ def _prompt(data: dict, part: str = "front") -> str:
             "macro": '"macro": {"title": "...", "body": "..."}', "wallstreet": '"wallstreet": {"title": "...", "body": "..."}',
             "market_map": '"market_map": {"title": "...", "body": "..."}', "broadcast": '"broadcast": {"title": "...", "body": "..."}', "watch": '"watch": ["..."]',
             "figures": '"figures": [{"id": "own:index", "place": "lead", "caption": "..."}]',
-            "chart_brief": '"chart_brief": {"title": "...", "body": "...", "picks": [{"id": "ev:1", "place": "macro", "why": "..."}]}',
-            "analysts": '"analysts": {"title": "...", "body": "..."}'}
+            "chart_brief": '"chart_brief": {"title": "...", "body": "...", "picks": [{"id": "ev:1", "place": "macro", "why": "..."}]}'}
     material = "\n" + _trim(tail.split("\n===== 끝 =====", 1)[0].lstrip("\n"), part)
     return (head + f"이번에는 신문의 '{PARTS[part]['label']}' 만 씁니다 (다른 면은 다른 편집자가 씁니다). 적힌 문장 수를 꼭 채우세요 — 줄여 쓰지 말고, "
             "재료에 있는 숫자·이름·사건·발언을 하나하나 구체적으로 넣으세요. 문단이 길면 줄바꿈으로 나눕니다.\n쓸 것:\n" + "\n".join(lines)
@@ -674,8 +682,11 @@ def _prompt_all(data: dict, stocks: list) -> str:
         "- 시세판과 내 계좌 숫자는 모두 '끝난 지난 거래일의 종가'입니다(미국 것은 지난 미국 장, 한국 것은 지난 한국 장). '기준일보다 오래된 값'이라고 적힌 것은 쓰지 않거나 날짜를 밝히세요. 주간 정리는 그 주를 밝히세요.\n"
         "- '사전 정리본'(밤사이 미국 시장 · 밤사이 사건 · 한국 아침 방송·매체)은 다른 모델이 미리 정리해 둔 재료입니다. 머리기사와 각 기사에 녹여 쓰되, 방송·기관의 말은 누가 말했는지 밝혀 '주장'으로 옮기세요.\n"
         "- '장표 근거'(유튜브 우선 채널 장표 판독 · IB 리포트 PDF · 공개 IB 피드 · IB 인용 레이더)의 수치·지표 비교는 기사마다 적극 인용하고, 인용할 때 출처(기관·채널)와 기준일을 밝히세요. "
-        "기사 옆의 [장표 근거 박스]는 화면이 붙이니 본문에 표를 다시 그리지 마세요.\n"
-        "- 일반 커뮤니티 글·화제성 코멘트는 쓰지 않습니다. 사람의 의견은 '전문가·기관 의견표'(IB 애널리스트 · 이름난 투자 대가)에 있는 것만, 누가 말했는지 밝혀 옮기세요.\n"
+        "기사 본문 안의 장표(그림·표·막대)와 장표 해설은 화면이 기사 속에 바로 그려 넣으니 본문에 표를 다시 그리지 마세요.\n"
+        "- 일반 커뮤니티 글·화제성 코멘트는 쓰지 않습니다. 사람의 말은 '밤사이 발언 재료'(연준 인사 · IB 애널리스트 · 이름난 투자 대가)에 있는 것만 씁니다.\n"
+        "- 발언·의견을 따로 모은 목록·코너·'말말말' 식 나열은 만들지 마세요. 각 발언은 그 이슈를 다루는 기사 본문 안에서 근거(왜 그런가)·인용(누가 무엇을 근거로 말했나)·"
+        "반론(다른 쪽은 어떻게 보나)으로 자연스럽게 녹입니다 — 연준 인사 발언은 주로 경제·밤사이 뉴욕·1면, IB 목표가·투자의견은 그 종목의 기업 기사, 투자 대가 의견은 관련 기사에. "
+        "어느 기사에도 이어지지 않는 단편적인 말은 버리세요. 증권사를 인용할 때는 기관 이름(골드만삭스·모건스탠리·JP모건 …)을 문장 안에 꼭 밝히세요(화면이 [GS] 같은 출처 배지를 붙입니다).\n"
         "쓸 것:\n"
         "- headline: 1면 머리기사 제목 (30자 안팎, 오늘 가장 중요한 한 가지 — 내 종목·섹터·거시 중에서)\n"
         "- lead: 1면 머리기사 본문 10~14문장, 문단 2~3개(문단 사이는 줄바꿈). 오늘 재료 전체를 꿰는 큰 그림 — ① 밤사이 시장이 어떻게 끝났고 무엇이 움직였나(지수 숫자 · 시장 지도의 섹터 · 밤사이 사건) "
@@ -693,14 +704,12 @@ def _prompt_all(data: dict, stocks: list) -> str:
         "- figures: '실을 수 있는 그림' 가운데 기사와 맞는 것을 골라 어디에 실을지 0~5개 — id(목록의 id 그대로), place(lead | wallstreet | macro | broadcast | company:종목코드 | sector:ETF코드 중 하나, 한 자리에 하나), "
         "caption(그림이 무엇을 보여 주고 왜 이 기사 옆에 있는지 한두 문장 — 그림 설명에 있는 것만). 맞는 그림이 없으면 빈 목록\n"
         "- chart_brief: 장표 브리핑 — title, body(6~10문장, 문단 2~3개: '장표 근거'의 수치·지표 비교를 주제별로 묶어 '무엇을 보여 주나 → 숫자가 말하는 것 → 출처마다 같은 곳·다른 곳 → 내 종목·섹터에 닿는 길' 순서로, 수치는 출처·기준일과 함께), "
-        "picks(장표 근거 id 를 어느 기사 옆 [장표 근거 박스]에 붙일지 0~12개 — id(목록 그대로), place(lead | wallstreet | macro | company:종목코드 | sector:ETF코드), why(한 문장)). 장표 근거가 없으면 null\n"
-        "- analysts: 밤 사이 애널리스트 & 금융전문가 의견 — title, body(4~7문장: '전문가·기관 의견표'에서 등급 상향·하향·목표가 변경과 투자 대가의 코멘트 가운데 중요한 것을 골라 "
-        "누가 · 무엇에 대해 · Long/Short/Neutral 중 어느 쪽 · 근거 수치 · 핵심 논리를 엮고, 의견이 모이는 곳과 갈리는 곳을 짚기). 표 자체는 화면이 그리니 글로만. 의견표가 비었으면 null\n\n"
+        "picks(장표 근거 id 를 어느 기사 본문 안에 장표로 실을지 0~12개 — id(목록 그대로), place(lead | wallstreet | macro | company:종목코드 | sector:ETF코드), why(한 문장)). 장표 근거가 없으면 null\n\n"
         "===== 재료 =====\n" + _brief(data) + "\n===== 끝 =====\n\n"
         'JSON 으로만 답하세요: {"headline": "...", "lead": "...", "one_line": "...", "companies": [{"symbol": "MSFT", "title": "...", "body": "..."}], '
         '"sectors": [{"etf": "XLK", "title": "...", "body": "..."}], "macro": {"title": "...", "body": "..."}, "wallstreet": {"title": "...", "body": "..."}, '
         '"market_map": {"title": "...", "body": "..."}, "broadcast": {"title": "...", "body": "..."}, "watch": ["..."], "figures": [{"id": "own:index", "place": "lead", "caption": "..."}], '
-        '"chart_brief": {"title": "...", "body": "...", "picks": [{"id": "ev:1", "place": "macro", "why": "..."}]}, "analysts": {"title": "...", "body": "..."}}'
+        '"chart_brief": {"title": "...", "body": "...", "picks": [{"id": "ev:1", "place": "macro", "why": "..."}]}}'
     )
 
 
@@ -742,7 +751,7 @@ def _check_story(story: dict, data: dict) -> dict:
         fix(c, "body", c.get("symbol"))
     for x in story.get("sectors") or []:
         fix(x, "body", x.get("etf"))
-    for key, where in (("macro", "경제"), ("wallstreet", "월가"), ("broadcast", "방송가"), ("market_map", "시장 지도"), ("chart_brief", "장표 브리핑"), ("analysts", "전문가 의견")):
+    for key, where in (("macro", "경제"), ("wallstreet", "월가"), ("broadcast", "방송가"), ("market_map", "시장 지도"), ("chart_brief", "장표 브리핑")):
         fix(story.get(key), "body", where)
     w2 = []
     for w in story.get("watch") or []:
@@ -759,6 +768,8 @@ def write_story(data: dict, prev: Optional[dict] = None, prev_model: Optional[st
     prev = 같은 재료로 먼저 쓴 기사(못 쓴 면이 있던 것) — 이미 쓴 면은 그대로 두고 못 쓴 면만 다시 쓴다."""
     from app.modules.youtube import textllm
     body, models, missing = {}, ([prev_model] if prev and prev_model else []), []
+    if prev and isinstance(prev.get("missing"), list):   # v70: 옛 면 이름 → 지금 이름
+        prev["missing"] = [OLD_LABELS.get(x, x) for x in prev["missing"]]
     for part, cfg in PARTS.items():
         if prev and isinstance(prev.get("missing"), list) and cfg["label"] not in prev["missing"]:
             body.update({k: prev.get(k) for k in cfg["keys"]})   # 이미 쓴 면
@@ -822,7 +833,7 @@ def write_story(data: dict, prev: Optional[dict] = None, prev_model: Optional[st
     if isinstance(m, dict) and _txt(m.get("body"), 3000):
         story["macro"] = {"title": _txt(m.get("title"), 60), "body": _txt(m.get("body"), 3000)}
     story["watch"] = [w for w in (_txt(w, 240) for w in (body.get("watch") or [])[:6]) if w]
-    for key in ("wallstreet", "broadcast", "market_map", "chart_brief", "analysts"):   # v45: 사전 정리본으로 쓰는 기사 · v46: 시장 지도 읽기 · v68 장표 브리핑 · 전문가 의견
+    for key in ("wallstreet", "broadcast", "market_map", "chart_brief"):   # v45: 사전 정리본으로 쓰는 기사 · v46: 시장 지도 읽기 · v68 장표 브리핑 (v70: 전문가 의견 면은 없앰 — 본문에 녹임)
         m = body.get(key)
         story[key] = {"title": _txt(m.get("title"), 60), "body": _txt(m.get("body"), 3000)} if isinstance(m, dict) and _txt(m.get("body"), 3000) else None
     cb = body.get("chart_brief") if isinstance(body.get("chart_brief"), dict) else {}
@@ -838,6 +849,12 @@ def write_story(data: dict, prev: Optional[dict] = None, prev_model: Optional[st
             used_id.add(gid); used_place.add(place)
             story["figures"].append({"id": gid, "place": place, "caption": _txt(g.get("caption"), 300)})
     story["fidelity"] = _check_story(story, data)   # v52 재료 대조 — 재료에 없는 숫자·이름이 든 문장은 뺀다
+    try:   # v70: 기사 본문 속 장표(그림·표·막대) + 장표 해설(Neon) + IB 출처 배지 + IB 반영 바
+        from app.modules.finance import paper_charts
+        STATE["progress"] = "장표 해설 쓰는 중 (Gemini 4 Neon)"
+        paper_charts.attach(story, data)
+    except Exception as e:   # noqa: BLE001 — 장표가 없어도 신문은 낸다
+        paper_desk._health("warn", f"본문 장표·IB 배지 실패: {type(e).__name__}: {e}")
     story["missing"] = missing
     return story, (use or {}).get("model"), (f"못 쓴 면: {' · '.join(missing)} (LLM 이 막힘) — 그 면은 재료만 실었습니다. [다시 만들기]로 다시 쓸 수 있습니다." if missing else None)
 

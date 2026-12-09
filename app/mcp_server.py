@@ -1914,6 +1914,11 @@ def get_pipeline_health(
         h["cards"] = st
         h["ib"] = {"running": IB.state["running"], "last_at": IB.state["last_at"],
                    "inbox_waiting": [p.name for p in IB.inbox_files()][:20]}
+        try:   # v70: 기관별(GS · MS · JPM · BofA · UBS · BLK …) 최근 새 IB 카드 수
+            from app.modules.evidence import houses as HS
+            h["ib_houses"] = HS.intake(hours=hours)
+        except Exception:   # noqa: BLE001
+            pass
         return h
     except Exception as e:  # noqa: BLE001
         _ev_fail("get_pipeline_health", e)

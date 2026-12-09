@@ -133,3 +133,15 @@ Claude 와 Gemini CLI 가 같은 MCP 서버(`app/mcp_server.py`)로 파이프라
 
 ## v62 — 클라우드 워커 (2026-12-02)
 health_log 소스 `cloud.bridge`(노트북↔워커 열쇠 교대·사본 올리기/받기·저장소 오류) · `cloud.worker`(워커에서 일 시작 실패). 자세히는 docs/modules/cloud.md.
+
+## v70 — IB 유입 점검·보수 · 기관별 집계 (2026-12-10, 병철 텔레그램 요청)
+DB 를 보니 ① 공개 피드(구글 뉴스 검색)가 2023·2025년 옛 글을 새 카드로 넣고 ② 같은 제목·같은 사건이 주소·매체만 달리 여러 번 ③ 기관과 상관없는 일반 기사('$500 million deal')가 들어왔다.
+- 신선도 게이트: 평일 24시간 · 월요일 72시간 + 여유 12시간(FRESH_SLACK_H)보다 오래된 글은 버림 (ib.public · ib.quote 모두, 게시 시각이 없으면 둠).
+- 같은 제목(대소문자·문장부호 무시) 막기 · 인용 레이더 열쇠 = 증권사·(티커→회사 이름→제목)·조치·날짜 ('news_quote.v70' — 목표가 숫자를 빼 같은 사건을 매체마다 따로 넣지 않음).
+- 구글 뉴스 검색 피드는 기관 이름이 글에 있어야 · 인용은 '목표가·의견·커버리지' 말 없이 달러 숫자만 있으면 버림 · 'X upgraded by Barclays' 는 Barclays · 'Adjusts PT … Keeps Buy' 는 목표가 하향/상향.
+- 버린 까닭은 health_log 에 개수로(옛 기사 · 같은 제목 · 같은 사건 다른 매체 · 기관 무관).
+- evidence/houses.py: 기관 약호(GS·MS·JPM·BofA·UBS·BLK·Citi·BARC·JEF·BERN·WFC·DB·EVR·MIZ·NOM) · intake(hours) 기관별 새 IB 카드 수.
+  `/api/evidence/health` 에 `ib_houses`(새 필드, 예전 필드 그대로) · MCP get_pipeline_health 의 `ib_houses` · 텔레그램 /health 에 '🏦 IB 신규 수집 … GS n · MS n …'(0건이면 ⚠).
+- 2026-12-10 실제 DB(읽기만): 최근 24시간 IB 카드 215장(인용 203 · 공개 피드 12) — GS 14 · MS 42 · JPM 17 · BofA 2 · UBS 19 · BLK 2 · Wells Fargo 71(헬스케어 커버리지 개시 묶음) …, 기관 모름 0.
+- `/api/evidence/cards/{id}/file`: inbox 리포트·장표 원본(신문 본문 그림용, inbox 밖 경로 거절).
+- 테스트 시계: ib_collect._clock 을 바꿔 끼움(tests/test_ib_collect.py · scripts/evidence_dryrun.py 는 가짜 기사 날짜 2026-12-01 에 맞춤).

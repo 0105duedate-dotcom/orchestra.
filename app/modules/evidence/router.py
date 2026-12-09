@@ -24,7 +24,24 @@ def recent(source_type: Optional[str] = None, limit: int = Query(50, ge=1, le=50
 
 @router.get("/health")
 def health(hours: int = Query(24, ge=1, le=24 * 30)):
-    return store.pipeline_health(hours=hours)
+    out = store.pipeline_health(hours=hours)
+    try:   # v70 새 필드: 기관별 새 IB 카드 수 (예전 필드는 그대로)
+        from app.modules.evidence import houses
+        out["ib_houses"] = houses.intake(hours=hours)
+    except Exception:   # noqa: BLE001
+        pass
+    return out
+
+
+@router.get("/cards/{card_id}/file")
+def card_file(card_id: int):
+    """v70: inbox/ib_reports 에서 읽은 장표 그림·리포트 PDF 원본 (신문 본문에 그림을 바로 싣기 위해). inbox 밖 경로는 거절."""
+    from fastapi.responses import FileResponse
+    from app.modules.finance import paper_charts
+    p = paper_charts.card_file_path(card_id)
+    if not p:
+        raise HTTPException(404, "파일 없음")
+    return FileResponse(str(p), media_type=paper_charts.MIME.get(p.suffix.lower(), "application/octet-stream"))
 
 
 # ---- v59 Step 3 글로벌 IB 리서치 & 장표 Inbox

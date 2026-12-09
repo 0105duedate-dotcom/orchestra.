@@ -253,6 +253,15 @@ def health_report(hours: int = 24) -> str:
         lines.append("최근 실패:")
         lines += [f"  - {str(e['at'])[5:16]} {e['source']}: {_cut(e.get('reason'), 140)}" for e in errs]
     lines.append(f"근거 카드 {st['total']}장 (" + ", ".join(f"{k} {v}" for k, v in st["by_source"].items()) + f") · 마지막 수집 {st['last_collected_at']}")
+    try:   # v70: 기관별 최근 24시간 새 IB 카드 (공개 피드 · 인용 레이더 · inbox 리포트·장표)
+        from app.modules.evidence import houses as HS
+        ib = HS.intake(hours=hours)
+        lines.append(("⚠ " if not ib["total"] else "🏦 ") + f"IB 신규 수집 (최근 {ib['hours']}시간) {ib['total']}건 — {HS.intake_line(ib)}"
+                     + (f" · 기관 모름 {ib['unknown']}" if ib["unknown"] else ""))
+        if ib["by_source"]:
+            lines.append("   종류별: " + ", ".join(f"{k} {v}" for k, v in sorted(ib["by_source"].items())))
+    except Exception as e:   # noqa: BLE001
+        lines.append(f"IB 기관별 집계 실패 ({type(e).__name__})")
     try:
         from app.modules.evidence import ib_collect as IB
         waiting = [p.name for p in IB.inbox_files()]

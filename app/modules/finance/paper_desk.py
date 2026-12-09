@@ -5,10 +5,11 @@
   2) 장표 근거 — 근거 카드(evidence_cards: 유튜브 · 공개 IB 피드 · IB 인용 레이더 · inbox/ib_reports PDF·그림)와
      우선 채널(위폴·김단테·모건스탠리·골드만삭스) 영상 장표를 Gemini 가 읽은 결과(yt_charts)를 한 모양으로 모음 (LLM 없이 조회만).
      → 신문 '장표 브리핑' 면 + 기사마다 [장표 근거 박스] (place_boxes 가 자리를 정함 — 모델이 고른 자리 먼저, 빈 기사는 규칙으로 채움).
-  3) 밤 사이 애널리스트 & 금융전문가 의견 — 최근 24시간(월요일 72시간) IB 리서치 노트(등급 상향·하향, 목표가 변경, 핵심 논리)와
-     이름난 투자 대가·금융전문가(빌 에크먼·드러켄밀러·하워드 막스 …)의 코멘트만 골라 표 한 줄씩:
-     [전문가/기관 | 대상 자산·종목 | 핵심 의견(Long/Short/Neutral) | 근거 수치]. 숫자·이름은 모은 그대로 (LLM 은 머리글만 씀).
-     옛 '말말말'(밤사이 나온 말 전부)은 신문에서 뺐다 — 사전 정리(briefing quotes)는 리포트 대결의 검증된 의견 재료로 계속 모은다.
+  3) 밤사이 발언 재료 — 최근 24시간(월요일 72시간) IB 리서치 노트(등급 상향·하향, 목표가 변경, 핵심 논리) · 연준 인사의 발언 ·
+     이름난 투자 대가·금융전문가(빌 에크먼·드러켄밀러·하워드 막스 …)의 코멘트만 골라 모은다 (LLM 없이 조회만).
+     v70 (병철 2026-12-10): 예전 '밤 사이 애널리스트 & 금융전문가 의견' 표·코너는 신문에서 완전히 뺐다 — 이 재료는 조판 모델이
+     관련 기사 본문 안에 근거·인용·반론으로 녹여 쓰고, 어느 기사에도 닿지 않는 단편 발언은 버린다 (따로 목록으로 남기지 않음).
+     옛 '말말말'(밤사이 나온 말 전부)도 신문에서 뺐다 — 사전 정리(briefing quotes)는 리포트 대결의 검증된 의견 재료로 계속 모은다.
   4) 조판 모델 — 면마다 Vertex Gemini 4 Neon(추론 깊이 medium, 답 8192 토큰 이상) → 안 되면 Gemini 3.1 Pro Preview →
      Vertex 가 꺼졌거나(ENABLE_VERTEX) 상한·장애면 예전 무료 LLM 통로(Jev 배차 finance.paper). 돈은 vertex.generate 안의
      google_spend.allow/add (하루 $6 · 전체 $270 · 2027-02-28, Neon 단가 $3/$15 per 1M) 를 그대로 거친다. 결과는 Jev 실적 장부(conductor_calls)에.
@@ -152,6 +153,17 @@ def _guru(text: str) -> Optional[str]:
     return None
 
 
+# v70: 연준 인사 — 이름·기관이 나온 발언만 발언 재료에 (Williams·Cook 처럼 흔한 이름은 기관 말이 함께 있을 때만)
+FED_KEYS = ("federal reserve", "fomc", "연준", "연방준비", "powell", "파월", "waller", "월러", "jefferson", "제퍼슨", "bowman", "보우먼",
+            "goolsbee", "굴스비", "kashkari", "카시카리", "bostic", "보스틱", "mary daly", "메리 데일리", "lorie logan", "로리 로건", "hammack", "해맥",
+            "musalem", "무살렘", "schmid", "슈미드", "barkin", "바킨", "harker", "하커", "miran", "미란")
+
+
+def _fed(text: str) -> bool:
+    low = (text or "").lower()
+    return any(k in low for k in FED_KEYS) or bool(re.search(r"(?<![a-z])fed(?![a-z])", low))
+
+
 def _ib(text: str) -> bool:
     low = (text or "").lower()
     return any(h in low for h in IB_HOUSES)
@@ -206,6 +218,9 @@ def chart_cards(since: str, cutoff: str, holdings: set, now: Optional[datetime] 
                               "claim": _clean(r.get("claim"), 360), "numbers": nums, "tickers": _j(r.get("ticker_list"), [])[:6],
                               "stance": r.get("stance") or "neutral", "theme": None, "as_of": (r.get("published_at") or "")[:10] or None,
                               "at": r.get("collected_at"), "url": r.get("source_url_or_path") if str(r.get("source_url_or_path") or "").startswith("http") else None,
+                              # v70: 본문 장표(paper_charts) — 목표가 표·막대를 그릴 수치 · inbox 그림 파일 자리
+                              "metrics": {k: v for k, v in met.items() if k not in ("publisher",)} if isinstance(met, dict) else {},
+                              "path": r.get("source_url_or_path") if r["source_type"] in ("ib_report", "chart") and not str(r.get("source_url_or_path") or "").startswith("http") else None,
                               "_rank": {"ib_report": 1, "chart": 1, "news_quote": 2, "ib_public": 3, "youtube": 4}.get(r["source_type"], 5)})
     except Exception as e:   # noqa: BLE001
         _health("warn", f"장표 근거(근거 카드) 못 읽음: {type(e).__name__}: {e}")
@@ -232,7 +247,7 @@ def _ts_ok(s) -> bool:
         return False
 
 
-# ---------------------------------------------------------------- 3) 밤 사이 애널리스트 & 금융전문가 의견
+# ---------------------------------------------------------------- 3) 밤사이 발언 재료 (v70: 따로 싣지 않고 기사 본문에 녹임)
 
 def analysts(cutoff: str, briefing_data: Optional[dict] = None, now: Optional[datetime] = None) -> dict:
     """→ {hours, since, rows:[{who, org, kind, target, view, action, numbers, logic, source, url, at}]}. 조회·정리만 (LLM 없음)."""
@@ -283,11 +298,12 @@ def analysts(cutoff: str, briefing_data: Optional[dict] = None, now: Optional[da
         for x in qb.get("quotes") or []:
             hay = f"{x.get('who') or ''} {x.get('org') or ''} {x.get('role') or ''}"
             g = _guru(hay)
-            if not g and not _ib(hay):
+            fed = not g and _fed(hay)
+            if not g and not fed and not _ib(hay):
                 continue
             s = src.get(x.get("n")) or {}
             rows.append({"who": g or _clean(x.get("who"), 60), "org": _clean(x.get("org") or x.get("role") or "", 60),
-                         "kind": "투자 대가" if g else "IB 리서치", "target": _clean(x.get("topic") or "시장", 60),
+                         "kind": "투자 대가" if g else "연준" if fed else "IB 리서치", "target": _clean(x.get("topic") or "시장", 60),
                          "view": view_of(x.get("tone") or x.get("stance")), "action": "",
                          "numbers": " · ".join(re.findall(r"[-+]?\$?\d[\d,.]*\s*(?:%|bp|배|달러|조|억)?", x.get("quote") or "")[:4]) or "–",
                          "logic": _clean(x.get("ko") or x.get("quote"), 300), "source": "발언 원문 대조", "at": x.get("when") or s.get("published"),
@@ -297,15 +313,16 @@ def analysts(cutoff: str, briefing_data: Optional[dict] = None, now: Optional[da
         for v in eb.get("voices") or []:
             hay = f"{v.get('who') or ''} {v.get('org') or ''}"
             g = _guru(hay)
-            if not g and not _ib(hay):
+            fed = not g and _fed(hay)
+            if not g and not fed and not _ib(hay):
                 continue
-            rows.append({"who": g or _clean(v.get("who") or v.get("org"), 60), "org": _clean(v.get("org") or "", 60), "kind": "투자 대가" if g else "IB 리서치",
+            rows.append({"who": g or _clean(v.get("who") or v.get("org"), 60), "org": _clean(v.get("org") or "", 60), "kind": "투자 대가" if g else "연준" if fed else "IB 리서치",
                          "target": _clean(v.get("topic") or "시장", 60), "view": view_of(v.get("stance")), "action": "", "numbers": "–",
                          "logic": _clean(v.get("said"), 300), "source": "전문가 코멘트 정리", "at": None, "url": (esrc.get(v.get("n")) or {}).get("url")})
     except Exception as e:   # noqa: BLE001
         _health("warn", f"의견표(사전 정리본) 못 읽음: {type(e).__name__}: {e}")
     seen, out = set(), []
-    rows.sort(key=lambda r: (r["kind"] != "투자 대가", r["numbers"] == "–", r["view"] == "Neutral"))
+    rows.sort(key=lambda r: (r["kind"] not in ("투자 대가", "연준"), r["numbers"] == "–", r["view"] == "Neutral"))
     for r in rows:
         k = (r["who"].lower(), r["target"].lower(), r["logic"][:60])
         if k in seen or not r["logic"]:
@@ -332,9 +349,13 @@ def brief_lines(data: dict) -> list[str]:
                      + (f" / 기준 {x['as_of']}" if x.get("as_of") else ""))
     an = (data.get("analysts") or {}).get("rows") or []
     if an:
-        L.append(f"\n[밤사이 전문가·기관 의견표 — 최근 {(data.get('analysts') or {}).get('hours', 24)}시간 IB 리서치 노트와 투자 대가 코멘트 (모두 '주장')]")
+        from app.modules.evidence.houses import house_of
+        L.append(f"\n[밤사이 발언 재료 — 최근 {(data.get('analysts') or {}).get('hours', 24)}시간 연준 인사 · IB 애널리스트 · 이름난 투자 대가가 한 말·의견 (모두 '주장'). "
+                 "따로 목록·코너로 쓰지 말고, 그 이슈를 다루는 기사 본문 안에 근거·인용·반론으로 녹일 것 — 어느 기사에도 닿지 않는 말은 버릴 것]")
         for r in an:
-            L.append(f"- {r['id']} {r['who']}" + (f" ({r['org']})" if r.get("org") else "") + f" | {r['target']} | {r['view']}" + (f" · {r['action']}" if r.get("action") else "")
+            code = house_of(f"{r['who']} {r.get('org') or ''}")
+            L.append(f"- {r['id']} [{r['kind']}] {r['who']}" + (f" ({r['org']})" if r.get("org") else "") + (f" 〔배지 [{code}]〕" if code else "")
+                     + f" | {r['target']} | {r['view']}" + (f" · {r['action']}" if r.get("action") else "")
                      + f" | 수치 {r['numbers']} | 논리: {r['logic']}")
     return L
 

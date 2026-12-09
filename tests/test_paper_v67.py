@@ -125,13 +125,16 @@ def _data(**extra):
 
 def test_brief_has_charts_and_analysts_but_no_quotes():
     text = paper._brief(_data())
-    assert "[장표 근거" in text and "id ev:1" in text and "의견표" in text and "Bill Ackman" in text
+    assert "[장표 근거" in text and "id ev:1" in text and "발언 재료" in text and "Bill Ackman" in text
     assert "발언 그대로" not in text and "QUOTE_SHOULD_NOT_APPEAR" not in text and "EXPERT_SHOULD_NOT_APPEAR" not in text
     for part in paper.PARTS:
         pr = paper._prompt(_data(), part)
         assert "발언 그대로" not in pr and "QUOTE_SHOULD_NOT_APPEAR" not in pr
+        assert "- analysts:" not in pr and '"analysts"' not in pr          # v70: 의견 코너는 스키마에서 빠짐
     desk = paper._prompt(_data(), "desk")
-    assert "- chart_brief:" in desk and "- analysts:" in desk and "id ev:1" in desk
+    assert "- chart_brief:" in desk and "id ev:1" in desk
+    for part in ("front", "night", "biz", "econ"):                         # v70: 발언 재료는 기사를 쓰는 면마다 — 본문에 녹이라고
+        assert "Bill Ackman" in paper._prompt(_data(), part)
 
 
 def test_write_story_neon_first_with_boxes_and_new_corner(monkeypatch):
@@ -139,6 +142,8 @@ def test_write_story_neon_first_with_boxes_and_new_corner(monkeypatch):
 
     def fake_vw(prompt, *, max_tokens, what):
         assert max_tokens >= 8192
+        if "장표 해설" in what:   # v70 장표 해설 한 번
+            return {"notes": []}, {"model": "vertex:google/gemini-4-neon"}
         return {"headline": "머리", "lead": long, "one_line": "한 줄", "watch": [], "figures": [], "wallstreet": {"title": "월가", "body": long},
                 "market_map": None, "companies": [{"symbol": "MSFT", "title": "마소", "body": long}], "sectors": [], "macro": {"title": "경제", "body": long},
                 "broadcast": None, "chart_brief": {"title": "장표", "body": long, "picks": [{"id": "ytc:2", "place": "macro", "why": "금리"}]},
@@ -151,8 +156,9 @@ def test_write_story_neon_first_with_boxes_and_new_corner(monkeypatch):
     monkeypatch.setattr(textllm, "text_llm", no_free)
     story, model, err = paper.write_story(_data())
     assert story and err is None and "gemini-4-neon" in model
-    assert story["chart_brief"]["title"] == "장표" and story["analysts"]["title"] == "의견"
+    assert story["chart_brief"]["title"] == "장표" and "analysts" not in story   # v70: 모델이 옛 칸을 써 와도 싣지 않음
     assert "ev:1" in story["boxes"]["company:MSFT"] and "ytc:2" in story["boxes"]["macro"] and story["boxes"].get("lead")
+    assert story["inline"]["company:MSFT"] and all(s.get("note") for xs in story["inline"].values() for s in xs)
 
 
 def test_write_story_falls_back_to_free_llm(monkeypatch):
@@ -210,12 +216,13 @@ def test_cloud_html_has_boxes_and_analysts_no_quotes():
           "chart_brief": {"title": "장표", "body": "브리핑"}, "analysts": {"title": "의견", "body": "의견 글"},
           "boxes": {"company:MSFT": ["ev:1"], "macro": ["ytc:2"], "lead": ["ev:1"]}}
     html = delivery.render_html(row={"day": "2026-12-04", "edition": 3, "cutoff": "2026-12-04 11:00:00", "model": "vertex:google/gemini-4-neon", "data": d, "story": st})
-    assert html.count("[장표 근거 박스]") >= 4      # 1면 · 기업 · 경제 · 장표 브리핑
-    assert "밤 사이 애널리스트 &amp; 금융전문가 의견" in html and "Bill Ackman" in html and "Long" in html
+    assert html.count("[장표 근거 박스]") >= 4      # 1면 · 기업 · 경제 · 장표 브리핑 (v70 전 호 — story.inline 없음)
+    assert "애널리스트 &amp; 금융전문가 의견" not in html     # v70: 의견 코너는 옛 호에서도 싣지 않음
     assert "말말말" not in html and "QUOTE_SHOULD_NOT_APPEAR" not in html
 
 
 def test_ui_template_dropped_voices():
     js = (ROOT / "app" / "static" / "fin_paper.js").read_text(encoding="utf-8")
     assert "function voices(" not in js and "말말말 <small>" not in js
-    assert "밤 사이 애널리스트 &amp; 금융전문가 의견" in js and "[장표 근거 박스]" in js
+    assert "an = analystsCorner(" not in js and "an = \"\"" in js          # v70: 의견 코너를 그리지 않음
+    assert "[장표 근거 박스]" in js and "장표 해설" in js and "ibBar(D, S)" in js and "inlineChart" in js

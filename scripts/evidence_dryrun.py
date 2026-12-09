@@ -149,6 +149,8 @@ def run(workdir: Path, fail: str = "ib.public") -> dict:
         P(S, "_post", _no_money)
         # 가짜 소스
         P(IB, "_fetch", fake_fetch)
+        # v70 신선도 게이트: 가짜 기사 날짜(2026-12-01)에 맞춘 시계 — 실제 날짜가 흘러도 dry-run 이 '옛 글'로 버리지 않게
+        P(IB, "_clock", lambda: __import__("datetime").datetime(2026, 12, 1, 18, 0))
         P(IB, "config", lambda: cfg)
         P(IB, "INBOX_DIR", inbox)
         P(IB, "read_document", fake_read)

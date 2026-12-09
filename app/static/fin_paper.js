@@ -24,7 +24,12 @@
   const ud = (v) => v == null ? "" : v > 0 ? "g" : v < 0 ? "b" : "";
   const arrow = (v, d = 2) => v == null ? "–" : `${v > 0 ? "▲" : v < 0 ? "▼" : ""}${Math.abs(v).toFixed(d)}%`;
   const sgn = (v, u = "%", d = 2) => v == null ? "–" : `${v > 0 ? "+" : ""}${v.toFixed(d)}${u}`;
-  const paras = (s) => String(s || "").split(/\n+/).map(x => x.trim()).filter(Boolean).map(x => `<p>${esc(x)}</p>`).join("");
+  // v70: 본문 속 IB 출처 배지 — 서버가 IB 이름이 나온 문장 끝에 붙인 [GS] · [MS] … 를 작은 배지로
+  const IBN = { GS: "Goldman Sachs", MS: "Morgan Stanley", JPM: "JPMorgan", BofA: "Bank of America", UBS: "UBS", BLK: "BlackRock", Citi: "Citi", BARC: "Barclays",
+    JEF: "Jefferies", BERN: "Bernstein", WFC: "Wells Fargo", DB: "Deutsche Bank", EVR: "Evercore", MIZ: "Mizuho", NOM: "Nomura" };
+  const IBRE = new RegExp(`\\[(${Object.keys(IBN).join("|")})\\]`, "g");
+  const ibBadges = (h) => h.replace(IBRE, (_, c) => `<span class="ppib" title="출처: ${IBN[c]}">${c}</span>`);
+  const paras = (s) => String(s || "").split(/\n+/).map(x => x.trim()).filter(Boolean).map(x => `<p>${ibBadges(esc(x))}</p>`).join("");
   const link = (x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title_ko || x.title)}</a>`;
   const srcLinks = (ns, sources) => (Array.isArray(ns) ? ns : [ns]).map(n => (sources || []).find(s => s.n === n)).filter(Boolean)
     .map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener" title="${esc(s.title)}">${esc(s.publisher || (s.kind === "영상" ? "영상" : "기사"))}</a>`).join(" · ");
@@ -69,6 +74,28 @@
       ${f.kind === "own" ? `<div class="ppfig-t">${esc(f.title)}</div>` : ""}${pic}
       <figcaption><b>▲ ${esc(f.kind === "own" ? "그래픽" : f.title)}</b> ${esc(cap)}
         <span class="ppsrc">자료: ${f.url ? `<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.source || "")}</a>` : esc(f.source || "")}${f.as_of ? ` · ${esc(f.as_of)} 기준` : ""}</span></figcaption>
+      ${chartNote(CURS?.fig_notes?.[f.id])}
+    </figure>`;
+  }
+  // v70 장표 해설 — 모든 본문 장표 바로 아래 (Gemini 4 Neon 이 쓴 2~3문장, 못 받으면 규칙 요약)
+  function chartNote(n) {
+    if (!n?.note) return "";
+    return `<div class="ppcnote"><b>장표 해설</b> ${ibBadges(esc(n.note))}<span class="tiny"> — ${esc(n.by || "")}</span></div>`;
+  }
+  // v70 본문 장표 한 장 (story.inline[자리] — 서버 paper_charts.build_inline): 그림 → <img> · 수치 → <table> + 막대 · 그 밖 → 주장 한 줄. 누르지 않아도 펼친 채로.
+  function inlineChart(s) {
+    let body = "";
+    if (s.type === "img") body = `<img src="${esc(s.img)}" alt="${esc(s.title || "장표")}" loading="lazy">`;
+    else if (s.type === "table") body = `<div class="tscroll"><table class="ppquotes ppitable" data-nofold><thead><tr>${(s.columns || []).map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead>
+        <tbody>${(s.rows || []).map(r => `<tr>${r.map((c, i) => { const v = String(c ?? ""), m = v.match(/^[+-]\d/);
+          return `<td class="${i && m ? `n ${v.startsWith("-") ? "b" : "g"}` : ""}">${ibBadges(esc(v))}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>
+      ${(s.series || []).length >= 1 ? svgBars({ title: s.title, series: s.series, unit: s.unit || "" }) : ""}`;
+    else body = `<blockquote class="ppiclaim">${ibBadges(esc(s.claim || ""))}</blockquote>`;
+    const hs = (s.houses || []).map(h => `<span class="ppib" title="${esc(IBN[h] || h)}">${esc(h)}</span>`).join("");
+    return `<figure class="ppfig ppinline ${esc(s.type)}">
+      <div class="ppfig-t">${esc(s.title || "장표")} ${hs}</div>${body}
+      <figcaption>${s.type !== "fact" && s.claim && s.type !== "table" ? `${esc(s.claim)} ` : ""}<span class="ppsrc">자료: ${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.source || "")}</a>` : esc(s.source || "")}${s.kind_ko ? ` · ${esc(s.kind_ko)}` : ""}${s.as_of ? ` · ${esc(s.as_of)} 기준` : ""}${s.file ? ` · <a href="${esc(s.file)}" target="_blank" rel="noopener">리포트 원본</a>` : ""}</span></figcaption>
+      ${chartNote({ note: s.note, by: s.note_by })}
     </figure>`;
   }
 
@@ -267,14 +294,16 @@
   }
   // v68 (병철 2026-12-04): 옛 '말말말'(밤사이 나온 말 전부) 칸은 신문에서 뺌 → '밤 사이 애널리스트 & 금융전문가 의견' 표 ·
   //   장표 브리핑 · 기사마다 [장표 근거 박스]. 서버 paper_desk.py 가 재료(chart_cards · analysts)를 모으고, 박스 자리는 story.boxes.
-  let CUR = null;   // 지금 그리는 호의 재료 (기사 함수들이 [장표 근거 박스]를 찾으려고)
+  let CUR = null, CURS = null;   // 지금 그리는 호의 재료 · 기사 (기사 함수들이 본문 장표·해설을 찾으려고)
   const VIEW = { Long: "g", Short: "b", Neutral: "m" };
   function evItems(ids) {
     const cc = Object.fromEntries((CUR?.chart_cards || []).map(x => [x.id, x]));
     return (ids || []).map(i => cc[i]).filter(Boolean);
   }
   function evBox(S, place) {
-    const xs = evItems((S?.boxes || {})[place]);
+    // v70 (병철 2026-12-10 '장표를 누르지 않고 기사 본문 안에서 바로'): story.inline 이 있는 호는 실제 장표 + 장표 해설을 본문에 펼쳐 둠
+    if (S?.inline) { const xs = S.inline[place] || []; return xs.length ? `<div class="ppinlines">${xs.map(inlineChart).join("")}</div>` : ""; }
+    const xs = evItems((S?.boxes || {})[place]);   // v70 전 호 — 예전 [장표 근거 박스]
     if (!xs.length) return "";
     return `<aside class="ppevbox"><b class="ppevbox-h">[장표 근거 박스]</b><ul>${xs.map(x => `<li>
       <span class="tiny">${esc(x.kind_ko)}${x.as_of ? ` · 기준 ${esc(x.as_of)}` : ""}</span> <b>${esc(x.source)}</b>${x.title ? ` 「${esc(x.title)}」` : ""}
@@ -284,6 +313,13 @@
   function chartBrief(D, S) {
     const cc = D.chart_cards || [], art = S?.chart_brief;
     if (!cc.length && !art) return "";
+    if (S?.inline) {   // v70: 어느 기사에도 안 실린 장표만 이 면에 — 실제 장표 + 해설로
+      const xs = S.inline.chart_brief || [];
+      if (!xs.length && !art) return "";
+      return `<h3 class="ppsect"><span>장표 브리핑</span></h3>
+        <article class="ppart">${art?.title ? `<h4>${esc(art.title)}</h4>` : ""}${art?.body ? `<div class="ppbody ppcols">${paras(art.body)}</div>` : ""}
+          ${xs.length ? `<div class="ppinlines grid">${xs.map(inlineChart).join("")}</div>` : `<p class="tiny">모은 장표는 모두 관련 기사 본문 안에 실었습니다.</p>`}</article>`;
+    }
     return `<h3 class="ppsect"><span>장표 브리핑</span></h3>
       <article class="ppart">${art?.title ? `<h4>${esc(art.title)}</h4>` : ""}${art?.body ? `<div class="ppbody ppcols">${paras(art.body)}</div>` : `<p class="tiny">브리핑 글은 아직 못 썼습니다 — 아래는 모은 장표 근거 그대로입니다.</p>`}
         ${cc.length ? `<aside class="ppevbox wide"><b class="ppevbox-h">장표 근거 ${cc.length}건 — 유튜브 우선 채널 장표 판독 · IB 리포트 PDF · 공개 IB 피드 · IB 인용 레이더</b><ul>${evItems(cc.map(x => x.id)).map(x => `<li>
@@ -291,6 +327,16 @@
           ${(x.numbers || []).length ? `<div class="ppevnum">${x.numbers.map(n => `<i>${esc(n)}</i>`).join("")}</div>` : ""}${x.url ? `<a class="tiny" href="${esc(x.url)}" target="_blank" rel="noopener">원문</a>` : ""}</li>`).join("")}</ul></aside>` : ""}
       </article>`;
   }
+  // v70 IB 반영 바 — 신문 머리 아래 한 줄: 오늘 신문에 실제 반영된 IB(본문 배지 문장 + 본문 장표). 최근 창 신규 유입이 0 이면 경고 배지.
+  function ibBar(D, S) {
+    const b = S?.ib_bar, ink = D.ib_intake;
+    if (!b && !ink) return "";
+    const items = b?.items || Object.entries(ink?.by_house || {}).map(([code, n]) => ({ code, name: IBN[code] || code, used: 0, intake: n }));
+    const hours = b?.hours ?? ink?.hours ?? 24, intake = b ? b.intake_total : (ink?.total || 0);
+    return `<div class="ppibbar"><b>IB 반영:</b> ${items.map(x => `<span class="${x.used ? "on" : "off"}" title="최근 ${hours}시간 새로 모인 ${esc(x.name)} 자료 ${x.intake}건">${esc(x.name)}(${x.used})</span>`).join(" · ")}
+      <span class="tiny">· 최근 ${hours}시간 새 IB 자료 ${intake}건</span>${!intake ? ` <span class="ppwarn" title="공개 IB 피드 · IB 인용 레이더 · inbox 리포트에서 최근 창 안에 새로 들어온 것이 없습니다 — /health 에서 수집 상태 확인">⚠ 신규 유입 0건</span>` : ""}</div>`;
+  }
+  // v70 (병철 2026-12-10): '밤 사이 애널리스트 & 금융전문가 의견' 코너는 신문에서 완전히 뺌 — 발언은 기사 본문에 녹임. 아래 함수는 더 부르지 않음(옛 코드 보존).
   function analystsCorner(D, S) {
     const a = D.analysts || {}, rows = a.rows || [], art = S?.analysts;
     if (!rows.length && !art) return "";
@@ -394,7 +440,7 @@
       return;
     }
     const D = P.data, S = P.story, C = D.counts || {};
-    CUR = D;
+    CUR = D; CURS = S;
     const stocks = (D.holdings || []).filter(h => !h.etf), etfs = (D.holdings || []).filter(h => h.etf);
     // 그림 자리: 기사를 쓴 모델이 고른 자리 → 남은 자리는 정해 둔 순서로
     const figs = D.figures || [], byId = Object.fromEntries(figs.map(f => [f.id, f])), at = {}, used = new Set();
@@ -405,7 +451,8 @@
     take("companies", f => f.id === "own:moves"); take("sectors", f => f.id === "own:sectors");
     take("macro", f => f.kind !== "own");
     const inShows = new Set((D.shows?.items || []).flatMap(x => x.parts.flatMap(p => (p.charts || []).map(c => `yt:${c.id}`))));
-    const rest = figs.filter(f => !used.has(f.id) && !inShows.has(f.id));
+    const inBody = new Set(Object.values(S?.inline || {}).flat().map(s => s.img_ref).filter(Boolean));   // v70: 기사 본문에 이미 실린 그림은 갤러리에서 빼기
+    const rest = figs.filter(f => !used.has(f.id) && !inShows.has(f.id) && !inBody.has(f.id));
     const M = D.macro || {};
     const lead = S?.lead
       ? `<h2 class="pphead">${esc(S.headline || "오늘의 머리기사")}</h2>${S.one_line ? `<p class="ppdeck">${esc(S.one_line)}</p>` : ""}
@@ -414,15 +461,16 @@
       : `<h2 class="pphead">${esc(md(D.since))} ~ ${esc(md(D.cutoff))} 사이 — 새 호재 ${C.good ?? 0} · 새 악재 ${C.bad ?? 0} · 핵심 ${C.key ?? 0}</h2>
          <p class="ppdeck">기사는 아직 쓰지 못했습니다(무료 LLM 이 막힘). 아래는 모은 재료와 사전 정리본 그대로입니다 — 45분 뒤부터 자동으로 다시 씁니다.</p>
          ${at.lead ? figure(at.lead.f, at.lead.caption, "lead") : ""}`;
-    const ws =wallstreet(D, S, at.wallstreet), bc = broadcast(D, S, at.broadcast, isToday), an = analystsCorner(D, S), evs = events(D), hmap = heatmap(D.heatmap), secs = sectorBlocks(D, S, at);
+    const ws =wallstreet(D, S, at.wallstreet), bc = broadcast(D, S, at.broadcast, isToday), an = "", evs = events(D), hmap = heatmap(D.heatmap), secs = sectorBlocks(D, S, at);
     $("pp-paper").innerHTML = `<div class="panel paper">
       <div class="ppmast">
         <div class="ppmeta"><span>제 ${P.edition} 호</span><span>${esc(longDay(P.day))}</span><span>${esc(hm(P.cutoff))} 마감</span></div>
         <div class="ppname"><div class="ppear left"><span class="k">오늘 한 줄</span><span>${esc(S?.one_line || `새 호재 ${C.good ?? 0} · 새 악재 ${C.bad ?? 0} · 핵심 ${C.key ?? 0}`)}</span></div>
           <h1>오케스트라 조간</h1>${accountBox(D)}</div>
         <div class="ppmeta sub"><span>${esc(hm(D.since))} 뒤부터 ${esc(hm(P.cutoff))} 까지 모인 소식${D.after_break ? ` — <b>휴장일(${esc(md(D.after_break.days[0]))}${D.after_break.days.length > 1 ? `~${esc(md(D.after_break.days.at(-1)))}` : ""}) 동안의 소식 포함</b>` : ""}</span>
-          <span>호재 ${C.good ?? 0} · 악재 ${C.bad ?? 0} · 재탕으로 뺀 것 ${C.repeat ?? 0} · 내러티브 ${C.narratives ?? 0} · 사전 정리본 ${C.briefings ?? 0}/${C.briefings_all ?? 3} · 밤사이 사건 ${C.events ?? 0} · 전문가 의견 ${C.analysts ?? 0} · 장표 근거 ${C.chart_cards ?? 0} · 영상 ${C.videos ?? 0} · 방송 ${(D.shows?.items || []).length} · 장표 사진 ${C.pictures ?? 0}</span></div>
+          <span>호재 ${C.good ?? 0} · 악재 ${C.bad ?? 0} · 재탕으로 뺀 것 ${C.repeat ?? 0} · 내러티브 ${C.narratives ?? 0} · 사전 정리본 ${C.briefings ?? 0}/${C.briefings_all ?? 3} · 밤사이 사건 ${C.events ?? 0} · 본문에 녹인 발언 재료 ${C.analysts ?? 0} · 장표 근거 ${C.chart_cards ?? 0} · 영상 ${C.videos ?? 0} · 방송 ${(D.shows?.items || []).length} · 장표 사진 ${C.pictures ?? 0}</span></div>
       </div>
+      ${ibBar(D, S)}
       ${board(D)}
       ${hmap ? `<h3 class="ppsect"><span>시장 지도 — 오늘의 분위기</span></h3>${hmap}
         ${S?.market_map ? `<article class="ppart ppmapart">${S.market_map.title ? `<h4>${esc(S.market_map.title)}</h4>` : ""}<div class="ppbody ppcols">${paras(S.market_map.body)}</div></article>` : ""}` : ""}

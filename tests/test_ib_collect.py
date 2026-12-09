@@ -44,6 +44,9 @@ GEMINI_CHART = {"doc_type": "chart", "source_name": "Morgan Stanley", "published
 def setup(monkeypatch, tmp_path):
     monkeypatch.setattr(GS, "_READY", False)
     monkeypatch.setattr(IB, "INBOX_DIR", tmp_path / "inbox" / "ib_reports")
+    # v70 신선도 게이트 — 가짜 기사 날짜(2026-11-30~12-01)에 맞춘 시계 (화요일)
+    from datetime import datetime
+    monkeypatch.setattr(IB, "_clock", lambda: datetime(2026, 12, 1, 18, 0))
     monkeypatch.setenv("ORCHESTRA_IB_QUOTE_LLM", "0")
     monkeypatch.delenv("IB_INBOX_LANES", raising=False)
     monkeypatch.delenv("ENABLE_VERTEX", raising=False)

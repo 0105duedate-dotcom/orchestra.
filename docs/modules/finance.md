@@ -708,3 +708,18 @@
   collect.prospectus_quarters(): config/prospectus_quarters/<티커>.json(투자설명서 분기 표, 출처 주소 포함)을 XBRL 에 분기 매출이 없을 때만 씀, derived=3,
   store 메모 'prospectus'. ANT.json = 424B4(2026-11-19) 'Quarterly Results of Operations' 2025Q1~2026Q3 매출·영업손익·순손익·주식보상 + 상장 직후 전 종류 주식 수 13,219,642,276.
   순손실은 전환사채·SAFE 공정가치 변동(비현금)이 커서 PER 무의미 — PSR 기준. 10-Q 가 들어오면 같은 분기는 SEC 값으로 덮어씀.
+
+## v70 (2026-12-10, 병철 텔레그램 요청) — 아침 신문: 장표를 기사 본문에 바로 · 장표 해설 · IB 반영 바·출처 배지 · 발언 코너 제거
+- **본문 장표 (누르지 않아도 펼친 채로)** — paper_charts.py(새 파일). 기사마다 붙은 장표 근거(story.boxes)를 실제 장표로 바꿔 story.inline[자리]:
+  inbox/ib_reports 그림(PNG·JPG) · 검사를 통과한 유튜브 장표 → `<img>` (그림 주소 /api/evidence/cards/{id}/file — inbox 밖 경로는 거절) ·
+  IB 목표가·의견 변화 → 진짜 `<table>`(기관 | 종목 | 조치 | 의견 | 목표가 종전→새 | 변화) + 변화율 SVG 막대 · 그 밖 수치 → [항목|값] 표 · 수치 없음 → 주장 한 줄.
+  어느 기사에도 안 붙은 장표만 '장표 브리핑' 면에. 예전 [장표 근거 박스]는 v70 전 호에서만 보임.
+- **장표 해설** — 모든 본문 장표(+신문 그림 figures) 바로 아래 2~3문장(핵심 변화 → 투자 시사점). 한 번에 Vertex Gemini 4 Neon(→3.1 Pro, paper_desk.vertex_write — google_spend 상한 그대로)
+  → 막히면 무료 통로(Jev finance.paper) → 그것도 안 되면 규칙 요약. 해설도 재료 대조(fidelity), 사라·팔라 문장은 버림.
+- **IB 반영 바** — 신문 머리 아래 'IB 반영: Goldman Sachs(2) · Morgan Stanley(1) · JPMorgan(0) · BofA(0) · UBS · BlackRock …'(숫자 = 오늘 신문 본문 배지 문장 + 본문 장표에 실린 그 기관 근거).
+  최근 창(평일 24 · 월 72시간) 새 IB 자료가 0건이면 빨간 '⚠ 신규 유입 0건'. 재료 data.ib_intake(evidence/houses.intake), 결과 story.ib_bar.
+- **출처 배지** — 기사 본문에서 IB 이름이 나온 문장 끝에 [GS]·[MS]·[JPM]… (houses.badge_text, 화면은 작은 배지로). 기관 약호는 evidence/houses.py 한 곳.
+- **발언 코너 제거** — '밤 사이 애널리스트 & 금융전문가 의견' 면(PARTS desk 의 analysts 칸)·프롬프트·JSON 스키마·화면·클라우드 HTML 에서 뺌(옛 호에서도 안 보임).
+  밤사이 발언 재료(연준 인사 v70 추가 · IB 애널리스트 · 투자 대가 — paper_desk.analysts)는 1면·뉴욕·기업·경제 면 재료로 나눠 주고,
+  조판 프롬프트가 '그 이슈의 기사 본문 안에 근거·인용·반론으로 녹이고, 어느 기사에도 닿지 않는 말은 버리라'고 시킴. 숫자 data.counts.analysts 는 '본문에 녹인 발언 재료' 수.
+- 새 환경변수 없음. 테스트 tests/test_paper_v70.py. 한계: 방송가 면 장표(영상 장면)와 시장 지도는 예전 설명 그대로(Neon 해설 없음) · 모델이 기관 이름을 안 쓰면 배지도 없음.
