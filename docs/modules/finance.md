@@ -703,3 +703,8 @@
   store.RENAMED_TICKERS{ANTHROPIC: (ANT, 앤트로픽)} + migrate_renamed_tickers() — 서버 켤 때 관계도(fin_edges·fin_pairs·fin_edge_research)·이름·기업 분석 목록·4일 일정을 새 티커로(되풀이해도 같음).
   TICKER_ALIASES ANTHROPIC→ANT. company_search.EXTRA_NAMES_EN{ANT: Anthropic}(지수 편입 전 영어 이름). '(비상장)' 표시가 걸려도 웹에서 상장 종목을 한 번 더 찾고, 못 찾을 때만 막음.
   remove_pick 이 4일 일정(fin_pick_plans)도 지움 · add_pick 은 새로 더할 때 남은 옛 일정을 치움(예전엔 종목을 빼도 일정이 남았음).
+- v69.4(2026-12-10, 병철 '앤트로픽 기업분석이 막혀있어'): 이름·티커 문제는 v69.2 로 풀렸지만 ANT 는 SEC 재무가 0줄이었음 — 11-18 효력 발생 뒤 첫 10-Q 전(기한 2027-01 초)이라
+  companyfacts(XBRL)가 텅 빔(424B4·S-1 에는 XBRL 재무가 없음) → financials·배수 기준(/anchors 400)·심층 분석이 모두 막힘.
+  collect.prospectus_quarters(): config/prospectus_quarters/<티커>.json(투자설명서 분기 표, 출처 주소 포함)을 XBRL 에 분기 매출이 없을 때만 씀, derived=3,
+  store 메모 'prospectus'. ANT.json = 424B4(2026-11-19) 'Quarterly Results of Operations' 2025Q1~2026Q3 매출·영업손익·순손익·주식보상 + 상장 직후 전 종류 주식 수 13,219,642,276.
+  순손실은 전환사채·SAFE 공정가치 변동(비현금)이 커서 PER 무의미 — PSR 기준. 10-Q 가 들어오면 같은 분기는 SEC 값으로 덮어씀.

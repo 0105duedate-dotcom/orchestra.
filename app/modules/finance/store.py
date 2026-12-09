@@ -34,6 +34,7 @@ FILL_NOTE = {
     "rnd": "연구개발비 = Alpha Vantage 재무제표 값 (SEC 표준 자료에 연구개발비가 없음 — 아마존의 '기술·인프라 비용'처럼 "
            "연구개발보다 넓은 항목일 수 있음)",
     "nil": "자사주 매입·배당: 회사가 0 으로 공시한 뒤 서류에서 줄을 없앤 분기는 0 으로 이어 적음 (추정)",
+    "prospectus": "상장 직후 첫 10-Q 전이라 투자설명서(424B4) 분기 표의 값(미감사)을 씀 — config/prospectus_quarters, 10-Q 가 나오면 SEC 값으로 바뀜 (v69.4)",
 }
 BLANK_LABEL = {"gross_profit": "매출총이익", "op_income": "영업이익", "rnd": "연구개발비", "sga": "판관비", "da": "감가상각",
                "capex": "설비투자", "ocf": "영업현금흐름", "sbc": "주식보상", "buyback": "자사주 매입", "dividends": "배당",
@@ -360,6 +361,8 @@ def company_quarters(ticker: str, n: int = 8) -> dict:
                     table[p].setdefault("derived", []).append(r["metric"])
                     if r["derived"] == 2:   # 0 으로 이어 적은 자사주 매입·배당 (collect._fill_nil ⑤)
                         used.add("nil")
+                    elif r["derived"] == 3:   # v69.4 투자설명서 값
+                        used.add("prospectus")
                 if r["metric"] == "revenue" and "label" not in table[p]:
                     table[p]["label"] = f"FY{str(r['fy'])[-2:]} {r['fp']}" if r["fy"] else p[:7]
     out = []

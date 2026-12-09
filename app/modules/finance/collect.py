@@ -1141,6 +1141,28 @@ def cover_shares(cik: str, chunks: list[dict], have: list[dict], limit: int = 2)
     return out
 
 
+
+PROSPECTUS_DIR = ROOT_DIR / "config" / "prospectus_quarters"
+
+
+def prospectus_quarters(ticker: str) -> dict[str, list[dict]]:
+    """v69.4 (병철 '앤트로픽 기업분석이 막혀있어', 2026-12-10)
+    갓 상장한 회사는 첫 10-Q 를 내기 전까지 SEC XBRL(companyfacts)이 텅 비어 있다 — 분기 숫자는 투자설명서(424B4) 표에만 있다.
+    config/prospectus_quarters/<티커>.json 에 그 표를 출처와 함께 옮겨 두면, XBRL 에 분기 매출이 없을 때만 그 값을 쓴다.
+    derived=3 = '투자설명서 값'. 10-Q 가 들어오면 XBRL 값이 생겨 이 파일은 저절로 안 쓰인다(같은 분기는 다음 받기에서 덮어씀)."""
+    f = PROSPECTUS_DIR / f"{ticker.upper()}.json"
+    if not f.exists():
+        return {}
+    try:
+        d = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for m, lst in (d.get("metrics") or {}).items():
+        out[m] = [{"period_end": r["period_end"], "fy": r.get("fy"), "fp": r.get("fp"), "value": float(r["value"]), "derived": 3}
+                  for r in lst if r.get("period_end") and r.get("value") is not None]
+    return out
+
 def refresh_company(ticker: str, cik: Optional[str] = None, name: Optional[str] = None,
                     sector: Optional[str] = None) -> dict:
     ticker = ticker.upper().strip()
@@ -1161,6 +1183,9 @@ def refresh_company(ticker: str, cik: Optional[str] = None, name: Optional[str] 
     if extra:
         q["shares_out"] = sorted({r["period_end"]: r for r in [*(q.get("shares_out") or []), *extra]}.values(),
                                  key=lambda r: r["period_end"])
+    if not q.get("revenue"):              # v69.4 상장 직후 첫 10-Q 전(앤트로픽) — 투자설명서 분기 표로 임시로 메움
+        for m, lst in prospectus_quarters(ticker).items():
+            q.setdefault(m, lst)
     for old in _prior_ciks(ticker, cik):  # 옛 법인의 공시를 앞에 이어 붙인다
         try:
             time.sleep(0.15)
