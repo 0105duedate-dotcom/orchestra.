@@ -175,7 +175,7 @@ def _loop() -> None:
             state["last_error"] = f"아침 사전 정리: {type(e).__name__}: {e}"
         try:   # v44: 아침 신문 — 9시 (위 둘이 돌고 있으면 끝나기를 45분까지 기다림)
             if paper.due():
-                paper.run_background()
+                paper.run_background(gate=True)   # v74: 오늘 첫 호는 수집 완료 게이트(paper_gate)를 통과해야만 조판
         except Exception as e:
             state["last_error"] = f"아침 신문: {type(e).__name__}: {e}"
         try:   # v66: 다 쓴 아침 신문을 텔레그램으로 (PAPER_TELEGRAM — 기본은 클라우드 워커만, app/modules/cloud/delivery.py)

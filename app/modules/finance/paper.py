@@ -942,7 +942,21 @@ def _late_broadcast(data: dict, day: str) -> Optional[dict]:
         return None
 
 
-def run_background(force: bool = False) -> None:
+def _today_row() -> bool:
+    return bool(_q("SELECT 1 FROM fin_paper WHERE day = ?", (_kst().strftime("%Y-%m-%d"),)))
+
+
+def build_gated(force: bool = False, via: str = "auto") -> dict:
+    """v74 자동 신문: 오늘 호가 아직 없으면 수집 완료 게이트(paper_gate)를 통과해야만 조판한다.
+    이미 낸 호(기사 다시 쓰기·추가판)는 게이트를 이미 지난 것이라 그대로 build."""
+    from app.modules.finance import paper_gate
+    if _today_row():
+        return build(force)
+    return paper_gate.run_gated(lambda: build(force), via=via)
+
+
+def run_background(force: bool = False, gate: bool = False) -> None:
+    """gate=True = 자동 스케줄러(v74 게이트를 거침). 화면 [만들기]·API 는 gate=False (병철이 직접 누른 것)."""
     if STATE["running"]:
         raise FinanceError("아침 신문을 이미 만드는 중입니다")
 
@@ -951,10 +965,19 @@ def run_background(force: bool = False) -> None:
 
     def go():
         try:
-            build(force)
+            build_gated(force) if gate else build(force)
         except Exception:   # noqa: BLE001 — STATE 에 남음
             pass
     threading.Thread(target=go, name="fin-paper", daemon=True).start()
+
+
+def _gate_blocks() -> bool:
+    """v74: 게이트가 재시도를 기다리는 중이거나, 오늘 최종 HOLD 로 멈췄으면 자동 신문을 다시 시작하지 않는다."""
+    try:
+        from app.modules.finance import paper_gate
+        return paper_gate._lock.locked() or paper_gate.held_today()
+    except Exception:   # noqa: BLE001
+        return False
 
 
 def due() -> bool:
@@ -967,6 +990,8 @@ def due() -> bool:
         return False
     row = _q("SELECT story, tries, updated_at FROM fin_paper WHERE day = ?", (now.strftime("%Y-%m-%d"),))
     if not row and not closes.is_kr_trading_day(now):   # v48: 휴장일(토·일·공휴일)에는 신문을 내지 않는다 — 그 사이 소식은 다음 거래일 호가 모두 담음. 화면 [만들기]로는 낼 수 있음
+        return False
+    if not row and _gate_blocks():   # v74 수집 완료 게이트 — 재시도 대기 중 · 오늘 최종 보류
         return False
     if not row:
         # 호재·악재 정리(7시)·내러티브 살피기(8시)가 돌고 있거나 밀려 있으면 끝나기를 기다린다 (WAIT_MIN 분까지)
@@ -1024,7 +1049,7 @@ def waiting() -> bool:
     """신문 시각은 지났는데 오늘 호가 아직 없다(모으기가 끝나기를 기다리는 중) — scheduler 가 자주 확인하려고."""
     now = _kst()
     return ((now.hour, now.minute) >= paper_desk.paper_time() and not STATE["running"] and closes.is_kr_trading_day(now)
-            and not _q("SELECT 1 FROM fin_paper WHERE day = ?", (now.strftime("%Y-%m-%d"),)))
+            and not _q("SELECT 1 FROM fin_paper WHERE day = ?", (now.strftime("%Y-%m-%d"),)) and not _gate_blocks())
 
 
 # ---------------------------------------------------------------- 읽기 (화면)

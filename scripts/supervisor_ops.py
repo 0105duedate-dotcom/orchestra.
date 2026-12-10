@@ -3,6 +3,7 @@
 auto_supervisor.py 가 부른다. 명령마다 결과를 글 하나로 돌려준다 (보내기는 감독이 함).
   /ask <질문>     Gemini(Vertex 3.1 Pro → 3 Pro → 2.5 Pro, 불가 시 gemini -p CLI)가 근거 카드·헬스 로그·오늘 신문을 보고 답
   /news           IB 수집(근거 카드) → 아침 신문 다시 만들기(재료 → 면마다 기사) — 로컬 서버(127.0.0.1:8000)에 시킴, 화면에 바로 보임
+                  (v74) 조판 전에 수집 완료 게이트 — HOLD 면 만들지 않고 항목별 건수·누락 원인만 보냄. '/news --force' 면 게이트를 건너뜀
   /ingest         inbox/ib_reports 의 PDF·장표만 지금 판독 → 근거 카드
   /health         get_pipeline_health 와 같은 내용 + 재시도 큐 + 오늘 구글 지출
   /ticker <티커>  그 종목 근거 카드 요약
@@ -268,6 +269,11 @@ def health_report(hours: int = 24) -> str:
         lines.append(f"inbox 대기 파일 {len(waiting)}개" + (f": {', '.join(waiting[:5])}" if waiting else ""))
     except Exception:   # noqa: BLE001
         pass
+    try:   # v74: 최근 아침 신문 수집 완료 게이트 판정 (PASS/HOLD · 누락 사유)
+        from app.modules.finance import paper_gate as PG
+        lines.append(PG.status_line())
+    except Exception as e:   # noqa: BLE001
+        lines.append(f"🚦 신문 게이트 판정을 읽지 못함 ({type(e).__name__})")
     lines.append(spend_line())
     return "\n".join(lines)
 
@@ -373,7 +379,28 @@ def _ib_counts(last: Optional[dict]) -> tuple[int, int, str]:
     return made, errs, " · ".join(bits)
 
 
-def run_news(say: SayFn) -> str:
+def news_force(arg: str) -> bool:
+    """v74: '/news --force' (또는 -f · force) 만 수집 완료 게이트를 건너뛴다."""
+    return bool(re.search(r"(^|\s)(--force|-f|force)(\s|$)", (arg or "").strip(), re.I))
+
+
+def gate_check(force: bool = False) -> tuple[bool, str]:
+    """v74 수집 완료 게이트 — (조판해도 되나, 알림 글). force 면 검사·기록만 하고 통과."""
+    try:
+        from app.modules.finance import paper_gate as PG
+        res = PG.check_newspaper_readiness()
+    except Exception as e:   # noqa: BLE001 — 게이트를 못 보면 강제가 아닌 한 보류
+        return force, f"⚠ 수집 완료 게이트를 검사하지 못했습니다 ({type(e).__name__})" + (" — --force 라 그대로 발행합니다." if force else " — /news --force 로 강제 발행할 수 있습니다.")
+    if force:
+        PG.record({**res, "verdict": "FORCE", "gate_was": res["verdict"]}, 0, final=True, via="telegram")
+        return True, (f"⏩ --force: 게이트를 건너뜁니다 (지금 판정 {res['verdict']}" + (f" — 누락 {len(res['missing'])}건" if res["missing"] else "") + ")")
+    PG.record(res, 0, final=True, via="telegram")
+    if res["verdict"] == "PASS":
+        return True, "✅ 수집 완료 게이트 PASS — " + " · ".join(f"{c['label']} {c.get('count', 0)}" for c in res["checks"])
+    return False, PG.hold_text(res, 1)
+
+
+def run_news(say: SayFn, force: bool = False) -> str:
     if not server_up():
         return f"⚠ 로컬 서버({SERVER})가 꺼져 있어 신문을 만들 수 없습니다. C:\\orchestra\\start.bat 으로 켠 뒤 다시 /news."
     t0 = _now()
@@ -390,7 +417,11 @@ def run_news(say: SayFn) -> str:
     if not _wait(ib_done, IB_TIMEOUT, 10):
         say("⚠ IB 수집이 25분 안에 끝나지 않아 기다리지 않고 신문을 만듭니다.")
     made, errs, detail = _ib_counts(ib.get("last") if str(ib.get("last_at") or "") >= t0 else None)
-    say(f"① 수집 끝 — 근거 카드 +{made}장 · 실패 {errs}건{(' (' + detail + ')') if detail else ''}\n② 신문 조판(재료 → 면마다 기사)을 시작합니다.")
+    say(f"① 수집 끝 — 근거 카드 +{made}장 · 실패 {errs}건{(' (' + detail + ')') if detail else ''}")
+    ok, msg = gate_check(force)   # v74: 수집 완료 게이트 — HOLD 면 조판(Neon)을 부르지 않음
+    if not ok:
+        return msg
+    say(f"{msg}\n② 신문 조판(재료 → 면마다 기사)을 시작합니다.")
     # ② 신문
     st, j = http("POST", "/api/finance/paper/run", force="true")
     if st not in (200, 202):

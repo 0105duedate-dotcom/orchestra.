@@ -488,6 +488,16 @@ def paper_run(force: bool = False):
     return {"state": paper.STATE}
 
 
+@router.get("/paper/gate")
+def paper_gate_view(check: bool = False):
+    """v74 수집 완료 게이트 — 최근 판정(last) · 재시도 대기 상태 · check=true 면 지금 다시 검사(기록 안 함, DB 만 읽음)."""
+    from app.modules.finance import paper_gate
+    out = {"last": paper_gate.last(), "state": paper_gate.STATE, "config": paper_gate.config()}
+    if check:
+        out["now"] = _guard(paper_gate.check_newspaper_readiness)
+    return out
+
+
 @router.get("/macro-brief")
 def macro_brief_view(theme: str = "", days: int = Query(45, ge=7, le=400)):
     """v38 거시 분야별 주간 정리 · 공식 자료 · 리포트 · 지표 값 (⑥ 화면)."""

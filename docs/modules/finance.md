@@ -765,3 +765,20 @@
 - API (기존 그대로 + 더함): GET/PUT /popt/corr/track {symbols, reset, adjust, refresh} · GET /popt/corr …&adjust=raw|beta · PUT /popt/corr/baseline/{a}/{b} 에 adjust · GET /popt/corr/pair/{a}/{b}?adjust=.
 - 새 환경변수 없음 · 돈 드는 호출 없음. 테스트 tests/test_popt_corr_track.py (10개), 기존 test_portfolio_optimizer.py 는 '원래 수익률' 방식으로 고정해 그대로 통과.
 - 한계: 지수 보정의 β 는 창(60·252거래일) 안에서만 잼 — 창이 짧으면 흔들림. 국내·미국 종목 짝은 서로 다른 지수로 보정. 옛 스냅숏의 보정 전제는 '스냅숏 날' 값이 아니라 처음 채운 날 값(새로 [전제 상관 스냅숏 저장]하면 정확).
+
+## v74 (2026-12-10, 병철 텔레그램 요청 · 자동 감독 Step 26) — 아침 신문 수집 완료 게이트 (paper_gate.py)
+병철: "원하는 자료가 기준만큼 수집됐을 때만 조간신문을 자동 생성하고, 자료가 부족하면 신문을 만들지 않게."
+- **무엇을**: 자동 신문이 Gemini 4 Neon 조판을 부르기 **전에** `paper_gate.check_newspaper_readiness()` 로 자료를 센다 → PASS / HOLD + 누락 사유. DB 만 읽음(LLM·돈 안 듦).
+  1) 미국장 시황 스냅숏 — 마지막으로 끝난 미국 정규장(주말·NYSE 휴장일 건너뜀, 2026·2027 목록 내장 + `GATE_US_HOLIDAYS`)의 지수 종가가 DB(fin_daily, ETF 로 이은 추정 포함)에 있나
+  2) 근거 카드 — 최근 24시간(월요일은 72시간) 안에 모인 evidence_cards 수
+  3) 장표·IB — 그중 youtube(youtube.evidence)·ib_public(ib.public)·news_quote(ib.quote)·ib_report/chart(ib_inbox) 카드 + 유튜브 장표(yt_charts 완료)
+- **환경변수(기본값 — .env 에 넣으면 바뀜)**: `GATE_REQUIRE_MARKET_SNAPSHOT=true` · `GATE_MIN_EVIDENCE_CARDS=5` · `GATE_MIN_CHART_OR_IB_CARDS=1` · `GATE_RETRY_COUNT=2` · `GATE_RETRY_INTERVAL_MIN=20` · (선택) `GATE_US_HOLIDAYS=YYYY-MM-DD,...`
+- **흐름** `paper_gate.run_gated()`: 검사 → PASS 면 예전 그대로 조판(paper.build → 클라우드면 delivery 가 텔레그램 완료 알림) ·
+  HOLD 면 20분 쉬고 → 모자란 소스만 다시 모음(시세 → scheduler indices·candles / 근거·장표 → ib_collect.run_all) → 재검사, 최대 2번.
+  끝까지 HOLD 면 **조판을 부르지 않고**, fin_paper 줄(날짜별 완료 표시)도 안 쓰고, 텔레그램 `[YYYY-MM-DD 조간신문 발행 보류]` + 항목별 충족/미충족 건수·누락 원인. 그날은 자동으로 다시 시도 안 함.
+- **어디에 걸렸나**: 로컬 scheduler → `paper.run_background(gate=True)` → `paper.build_gated()` · 클라우드 runjob `_paper` → `build_gated(via='job')` (HOLD 면 `_deliver` 는 건너뜀, `RUNJOB_PAPER_FORCE=1` 이면 게이트 건너뜀).
+  이미 낸 호의 기사 다시 쓰기·추가판은 게이트를 이미 지난 것이라 그대로. 화면 [만들기]·`POST /paper/run` 은 병철이 직접 누른 것이라 게이트 없음(예전 그대로).
+- **텔레그램**: `/news` = IB 수집 → 게이트 → PASS 때만 조판(HOLD 면 보류 글만). `/news --force`(또는 -f) 만 게이트를 건너뛰고 지금 모인 자료로 발행(판정은 FORCE 로 기록). `/health` 에 최근 게이트 판정(PASS/HOLD·누락 사유·재시도 대기) 한 줄.
+- 표 `paper_gate_log`(CREATE IF NOT EXISTS, 판정마다 한 줄, 120일) · API `GET /api/finance/paper/gate[?check=true]` · health_log 'finance.paper_gate'.
+- 돈 안전장치 그대로(새 유료 호출 없음 — HOLD 면 오히려 Neon 호출이 줄어듦). 테스트 tests/test_paper_gate.py (17개: PASS · 재시도 후 PASS · 최종 HOLD 때 조판 미호출 · 월요일 72시간 · 휴장일 · /news --force · /health).
+- 한계: 미국 휴장일은 2026·2027 목록만(그 뒤는 GATE_US_HOLIDAYS). 재시도 대기(최대 40분) 동안 자동 신문은 그 스레드에서 기다림 — 클라우드 Job 은 RUNJOB_MAX_MIN(45분)과 겹치면 뒤의 덜 중요한 일(all·candles)을 건너뜀.

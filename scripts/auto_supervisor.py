@@ -752,12 +752,12 @@ class Supervisor:
             return self.queue_code_task(str(d.get("task") or text), text)
         return self.spawn("/ask", OPS.ask, str(d.get("question") or text))
 
-    def cmd_news(self) -> None:
+    def cmd_news(self, force: bool = False) -> None:
         import supervisor_ops as OPS
         if "/news" in self.ops:
             return self.say("ⓘ 신문을 이미 만들고 있습니다. 끝나면 1면을 보내 드립니다.")
-        self.say("📰 오늘자 신문 생성(수집 → 근거 카드 추출 → 2단계 조판)을 시작합니다.")
-        self.spawn("/news", OPS.run_news, self.say)
+        self.say("📰 오늘자 신문 생성(수집 → 근거 카드 추출 → " + ("게이트 건너뛰고 강제 " if force else "수집 완료 게이트 → ") + "2단계 조판)을 시작합니다.")
+        self.spawn("/news", OPS.run_news, self.say, force)
 
     def queue_code_task(self, task_text: str, original: str) -> None:
         import supervisor_ops as OPS
@@ -1032,7 +1032,7 @@ class Supervisor:
         if cmd in ("pong", "/pong"):
             return self.say("pong 받았습니다 — 연결 정상입니다.")
         if cmd in ("/help", "/start"):
-            return self.say("즉시 실행: /news 오늘 신문 생성 · /ask <질문> · /ingest inbox 리포트 판독 · /health 파이프라인·지출 · /ticker <티커>\n"
+            return self.say("즉시 실행: /news 오늘 신문 생성(수집 완료 게이트 PASS 때만 · /news --force 는 강제 발행) · /ask <질문> · /ingest inbox 리포트 판독 · /health 파이프라인·지출 · /ticker <티커>\n"
                             "에크먼: /ackman <티커> 렌즈 분석 · /ackman_add <URL|글> 코퍼스에 넣기 · /ingest_ackman 주주서한·덱 PDF 판독\n"
                             "코드 작업: /code <할 일> — 분류 없이 바로 Claude 구현 → Gemini 검수로 등록\n"
                             "빌드 관리: /status · /queue 작업 큐(진행·대기 목록) · /cancel <Step번호> 대기 작업 빼기 · /pause · /resume · /approve · /skip\n"
@@ -1043,7 +1043,7 @@ class Supervisor:
         if cmd == "/ask":
             return self.spawn("/ask", OPS.ask, arg)
         if cmd == "/news":
-            return self.cmd_news()
+            return self.cmd_news(OPS.news_force(arg))   # v74: '/news --force' 만 수집 완료 게이트를 건너뜀
         if cmd == "/ingest":
             return self.spawn("/ingest", OPS.run_ingest, self.say)
         if cmd == "/health":

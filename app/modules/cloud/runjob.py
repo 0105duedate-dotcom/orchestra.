@@ -94,13 +94,22 @@ def _briefing():
 
 def _paper():
     from app.modules.finance import paper
-    r = paper.build()
-    return {"day": r.get("day"), "story": r.get("story"), "model": r.get("model"), "error": r.get("error")}
+    if os.environ.get("RUNJOB_PAPER_FORCE", "0") == "1":   # 게이트 건너뛰기 (손으로 Job 을 돌릴 때만)
+        r = paper.build()
+        return {"day": r.get("day"), "story": r.get("story"), "model": r.get("model"), "error": r.get("error"), "gate": "FORCE"}
+    g = paper.build_gated(via="job")   # v74: 오늘 첫 호는 수집 완료 게이트를 통과해야만 조판 (HOLD 면 재시도 → 최종 보류 알림)
+    if "verdict" not in g:   # 이미 있는 호를 다시 쓴 것
+        return {"day": g.get("day"), "story": g.get("story"), "model": g.get("model"), "error": g.get("error")}
+    r = g.get("build") or {}
+    return {"gate": g["verdict"], "gate_attempts": g.get("attempts"), "missing": (g.get("gate") or {}).get("missing"),
+            "day": r.get("day"), "story": r.get("story"), "model": r.get("model"), "error": r.get("error")}
 
 
 def _deliver():
     from app.modules.cloud import delivery
-    from app.modules.finance import paper
+    from app.modules.finance import paper, paper_gate
+    if paper_gate.held_today() and not paper._today_row():   # v74: 게이트 최종 보류 — 보낼 신문이 없음 (보류 알림은 게이트가 이미 보냄)
+        return {"skip": "수집 완료 게이트 보류 — 오늘 신문 없음"}
     r = delivery.deliver(paper._kst().strftime("%Y-%m-%d"))
     if not r.get("ok"):
         raise RuntimeError(r.get("error") or r.get("why") or r.get("store_error") or "배달 실패")
