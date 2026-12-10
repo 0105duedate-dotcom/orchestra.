@@ -756,8 +756,16 @@ _LOCK = threading.Lock()
 state: dict = {"running": False, "last": None, "last_at": None, "inbox_last": None, "inbox_last_at": None}
 
 
+def _run_telegram(rid: str) -> dict:
+    """v75: 공개 금융 텔레그램 채널 갈래 — TG_COLLECT=0 이면 쉼. 채널마다 격리는 tg_channels.run 안에서."""
+    if (os.environ.get("TG_COLLECT") or "1").strip().lower() in ("0", "false", "off", "no"):
+        return {"skip": "TG_COLLECT=0"}
+    from app.modules.evidence import tg_channels
+    return tg_channels.run(run_id=rid)
+
+
 def run_all() -> dict:
-    """세 갈래 + 다시 돌리기. 갈래 하나가 통째로 무너져도 나머지는 돈다."""
+    """세 갈래 + 다시 돌리기 (+ v75 텔레그램 채널). 갈래 하나가 통째로 무너져도 나머지는 돈다."""
     if not _LOCK.acquire(blocking=False):
         return {"busy": True}
     state["running"] = True
@@ -765,7 +773,8 @@ def run_all() -> dict:
     out: dict = {"run_id": rid}
     try:
         for name, fn in (("retries", run_retries), ("public", lambda: run_public(run_id=rid)),
-                         ("quotes", lambda: run_quotes(run_id=rid)), ("inbox", lambda: run_inbox(run_id=rid))):
+                         ("quotes", lambda: run_quotes(run_id=rid)), ("inbox", lambda: run_inbox(run_id=rid)),
+                         ("telegram", lambda: _run_telegram(rid))):   # v75 공개 금융 텔레그램 채널 (telegram.channels)
             try:
                 out[name] = fn()
             except Exception as e:   # noqa: BLE001

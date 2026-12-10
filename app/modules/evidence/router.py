@@ -30,7 +30,57 @@ def health(hours: int = Query(24, ge=1, le=24 * 30)):
         out["ib_houses"] = houses.intake(hours=hours)
     except Exception:   # noqa: BLE001
         pass
+    try:   # v75 새 필드: 텔레그램 채널별 수집·실패 건수
+        from app.modules.evidence import tg_channels
+        out["telegram_channels"] = tg_channels.stats(hours)
+    except Exception:   # noqa: BLE001
+        pass
     return out
+
+
+# ---- v75 공개 금융 텔레그램 채널 (telegram.channels)
+@router.get("/tg/channels")
+def tg_channels_list(hours: int = Query(24, ge=1, le=24 * 30)):
+    """등록된 수집 채널 + 채널별 최근 hours 시간 수집·카드·홍보 버림·실패 건수."""
+    from app.modules.evidence import tg_channels
+    return {"channels": tg_channels.list_channels(), "stats": tg_channels.stats(hours)}
+
+
+@router.post("/tg/channels")
+def tg_channels_add(body: dict):
+    """{"channel": "@아이디 | t.me/링크", "name": "보일 이름(선택)"} → 설정 파일 config/telegram_channels.json 에 추가."""
+    from app.modules.evidence import tg_channels
+    r = tg_channels.add_channel(str((body or {}).get("channel") or ""), str((body or {}).get("name") or ""))
+    if not r.get("ok"):
+        raise HTTPException(400, r.get("error"))
+    return r
+
+
+@router.delete("/tg/channels/{username}")
+def tg_channels_remove(username: str):
+    from app.modules.evidence import tg_channels
+    r = tg_channels.remove_channel(username)
+    if not r.get("ok"):
+        raise HTTPException(400, r.get("error"))
+    return r
+
+
+@router.post("/tg/run")
+def tg_run():
+    """텔레그램 채널 수집만 지금 뒤에서 한 번 (돌고 있으면 started=false)."""
+    import threading
+    from app.modules.evidence import tg_channels
+    if tg_channels.state["running"]:
+        return {"started": False}
+    threading.Thread(target=tg_channels.run, daemon=True, name="tg-channels").start()
+    return {"started": True}
+
+
+@router.get("/tg/status")
+def tg_status():
+    from app.modules.evidence import tg_channels
+    s = tg_channels.state
+    return {"running": s["running"], "last_at": s["last_at"], "last": s["last"]}
 
 
 @router.get("/cards/{card_id}/file")

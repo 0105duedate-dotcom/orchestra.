@@ -1034,6 +1034,7 @@ class Supervisor:
         if cmd in ("/help", "/start"):
             return self.say("즉시 실행: /news 오늘 신문 생성(수집 완료 게이트 PASS 때만 · /news --force 는 강제 발행) · /ask <질문> · /ingest inbox 리포트 판독 · /health 파이프라인·지출 · /ticker <티커>\n"
                             "에크먼: /ackman <티커> 렌즈 분석 · /ackman_add <URL|글> 코퍼스에 넣기 · /ingest_ackman 주주서한·덱 PDF 판독\n"
+                            "텔레그램 채널 수집: /tg_add <채널아이디|t.me/링크> · /tg_remove <채널아이디> · /tg_list\n"
                             "코드 작업: /code <할 일> — 분류 없이 바로 Claude 구현 → Gemini 검수로 등록\n"
                             "빌드 관리: /status · /queue 작업 큐(진행·대기 목록) · /cancel <Step번호> 대기 작업 빼기 · /pause · /resume · /approve · /skip\n"
                             "작업자: /worker auto|claude|gemini — 자동 전환(기본: Claude 우선, 한도면 Gemini CLI) 또는 수동 고정\n"
@@ -1060,6 +1061,12 @@ class Supervisor:
             return self.spawn("/ackman_add", OPS.ackman_add, arg)
         if cmd == "/ingest_ackman":
             return self.spawn("/ingest_ackman", OPS.run_ingest_ackman, self.say)
+        if cmd == "/tg_add":   # v75: 공개 금융 텔레그램 수집 채널 관리 (config/telegram_channels.json)
+            return self.spawn("/tg_add", OPS.tg_add, arg)
+        if cmd == "/tg_remove":
+            return self.spawn("/tg_remove", OPS.tg_remove, arg)
+        if cmd == "/tg_list":
+            return self.spawn("/tg_list", OPS.tg_list, arg)
         if cmd == "/code":   # v66.1: 의도 분류 없이 바로 코드 작업
             if not arg:
                 return self.say("고칠 내용을 함께 보내 주세요. 예: /code 기업보고서 상단에 티커 검색창 추가")

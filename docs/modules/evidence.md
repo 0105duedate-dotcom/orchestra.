@@ -145,3 +145,35 @@ DB 를 보니 ① 공개 피드(구글 뉴스 검색)가 2023·2025년 옛 글�
 - 2026-12-10 실제 DB(읽기만): 최근 24시간 IB 카드 215장(인용 203 · 공개 피드 12) — GS 14 · MS 42 · JPM 17 · BofA 2 · UBS 19 · BLK 2 · Wells Fargo 71(헬스케어 커버리지 개시 묶음) …, 기관 모름 0.
 - `/api/evidence/cards/{id}/file`: inbox 리포트·장표 원본(신문 본문 그림용, inbox 밖 경로 거절).
 - 테스트 시계: ib_collect._clock 을 바꿔 끼움(tests/test_ib_collect.py · scripts/evidence_dryrun.py 는 가짜 기사 날짜 2026-12-01 에 맞춤).
+
+## v75 — 공개 금융 텔레그램 채널 수집 (telegram.channels, 2026-12-10, 병철 텔레그램 요청)
+코드 `app/modules/evidence/tg_channels.py` · 채널 목록 `config/telegram_channels.json` · 테스트 `tests/test_tg_channels.py`.
+- **수집**: 텔레그램 로그인 없이 공개 채널 웹 미리보기 `https://t.me/s/<채널아이디>` 를 읽는다(필요하면 `?before=` 로 3쪽까지).
+  최근 24시간(월요일 72시간) 글만 — 글 · 쓴 시각(한국 시각으로 바꿈) · 글 주소 `https://t.me/<채널>/<번호>` · 첨부 그림 주소(글마다 3장까지).
+  이미 처리한 (채널, 글 번호)는 표 `tg_channel_posts`(status carded·discarded·failed, 카드 수, 받은 그림 경로)로 건너뜀.
+- **4분류 사전 거르기 [분석 / 사실 / 전달 / 홍보]** — 규칙(낱말·수치·길이·전달 표시)이라 돈이 안 든다. [홍보](광고·리딩방·가입 권유·인사·짧은 잡담)는 카드로 만들지 않고 버림(개수만 기록).
+  ※ 요청에 '기존 4분류 필터'라고 했지만 코드에 같은 이름의 필터가 없어 이번에 같은 네 갈래로 새로 만들었다 (`tg_channels.classify`).
+- **장표 판독**: 그림은 `inbox/ib_reports/_telegram/<채널>/<번호>_<n>.jpg|png|webp` 에 받아 둔다(지우지 않음 · inbox 판독기는 `_` 폴더를 건너뜀).
+  판독은 IB inbox 와 같은 `ib_collect.read_document`(Gemini 멀티모달) — 통로 `TG_CHART_LANES`(기본 `vertex,paid`):
+  Vertex 먼저(ENABLE_VERTEX 스위치 · google_spend 하루 $6·전체 $270·2027-02-28) → 유료 키(google_spend `yt_paid` 매달 $10). 상한이면 그 통로는 건너뜀.
+  한 번 돌 때 최대 `TG_CHART_MAX`(기본 10)장 — 넘친 그림의 글은 표에 적지 않아 다음 차례(창 안이면)에 다시 읽음. `TG_CHART_READ=0` 이면 판독 끔(글 카드만).
+- **카드** `source_type='telegram_channel'` (근거 카드 표의 종류 CHECK 에 새로 넣음 — 옛 DB 는 처음 열 때 표를 다시 만들어 카드를 그대로 옮김, 개수가 다르면 되돌림):
+  - 글 카드: 주장 = 글 첫 줄(들) · 주소 = 글 주소 · metrics = channel·message_id·link·category·kind(text)·views · 확신도 분석 0.5 · 사실 0.55 · 전달 0.4.
+  - 장표 카드: 주장 = 판독한 핵심 논리 · 주소 = 로컬 그림 경로 · metrics = 수치들 + link·image_path·chart_table(columns, rows)·chart_title·as_of·origin·kind(chart).
+- **격리**: 채널 하나가 막히면 health_log(소스 `telegram.channels`, detail.channel) + retry_queue(kind channel) 하고 다음 채널. 그림 판독 실패는 글 카드는 남기고 kind post 로 다시 돌림.
+- **언제**: IB 수집 `ib_collect.run_all` 의 다섯째 갈래 `telegram` → 서버 정기 수집(IB_COLLECT_HOURS, 기본 6시간) · 텔레그램 `/news`(`POST /api/evidence/ib/run`) · 신문 게이트 재수집이 모두 포함.
+  Cloud Run Job(`app/modules/cloud/runjob.py`)은 차례 `telegram` 을 news 뒤·paper 앞에 넣음. 끄기 `TG_COLLECT=0`.
+  (요청 글의 `scripts/morning_autopilot.py` · `cloud/morning_newspaper_job.py` 는 이 저장소에 없다 — 실제 자리는 서버 정기 수집·paper_gate 재수집과 cloud/runjob.py.)
+- **신문**: `paper_desk.chart_cards` 가 텔레그램 카드를 장표 근거로(그림·수치·'분석' 글만) → 기사 본문 인라인 장표(`paper_charts.card_spec`: 그림이면 img + 판독 표, 그림이 없으면 진짜 표, 출처 링크 = 글 주소).
+  `paper_desk.analysts` 발언 재료에 '텔레그램 채널'(분석·사실 글, 한 호 최대 `TG_ANALYST_MAX`=8) — 조판 모델(Gemini 4 Neon)이 관련 기사 본문에 근거·인용으로 녹임. 따로 목록 코너는 없음.
+  `/api/evidence/cards/{id}/file` 이 텔레그램 그림도 돌려줌(inbox 밖 경로 거절은 그대로).
+- **/health**: '📡 telegram.channels (최근 24시간) 수집 · 카드 · 홍보 버림 · 실패' + 채널마다 한 줄 (`tg_channels.health_lines`). `/api/evidence/health` 에 `telegram_channels`(새 필드).
+- **채널 관리**: 텔레그램 `/tg_add <@아이디|t.me/링크> [보일 이름]` · `/tg_remove <아이디>` · `/tg_list` (scripts/supervisor_ops.tg_*) — 설정 파일만 고침(.env 는 읽기만).
+  API: `GET /api/evidence/tg/channels` · `POST /api/evidence/tg/channels` (channel, name) · `DELETE /api/evidence/tg/channels/{아이디}` · `POST /api/evidence/tg/run` · `GET /api/evidence/tg/status`.
+  비공개 초대 링크(`t.me/+…`, joinchat)는 받지 않는다(미리보기가 없음).
+
+새 환경변수 (모두 코드 기본값 — .env 에 안 넣어도 됨): `TELEGRAM_PUBLIC_CHANNELS`(쉼표, 선택) · `TG_COLLECT=1` · `TG_CHART_LANES=vertex,paid` · `TG_CHART_MAX=10` · `TG_CHART_READ=1`.
+코드 상수: `MAX_PAGES=3` · `IMG_PER_POST=3` · `IMG_MAX_BYTES=8MB` (tg_channels.py 맨 위).
+
+남은 한계: 처음 목록은 비어 있음(/tg_add 로 넣어야 모음) · 4분류는 규칙이라 애매한 글은 '전달'로 넘어가기 쉬움 · 웹 미리보기를 꺼 둔 채널은 못 읽음 ·
+Cloud Run Job 에서 받은 그림은 컨테이너가 꺼지면 사라짐(cloud/media.py 는 data/ 아래 그림만 동기화) · 화면(설정 칸)은 아직 없음(텔레그램 명령·API 만).

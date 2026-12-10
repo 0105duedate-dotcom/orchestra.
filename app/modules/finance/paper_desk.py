@@ -33,9 +33,10 @@ MIN_OUT = 8192
 CHART_MAX = 16          # 장표 근거 한 호 최대
 ANALYST_MAX = 24        # 의견표 한 호 최대
 BOX_MAX = 3             # 기사 하나의 장표 근거 박스 최대
-CHART_SOURCES = ("ib_report", "chart", "news_quote", "ib_public", "youtube")
+TG_ANALYST_MAX = 8      # v75: 발언 재료 가운데 텔레그램 채널 글 최대 (IB·대가 발언을 밀어내지 않게)
+CHART_SOURCES = ("ib_report", "chart", "news_quote", "ib_public", "youtube", "telegram_channel")   # v75 공개 금융 텔레그램 채널
 KIND_KO = {"ib_report": "IB 리포트 PDF", "chart": "장표 그림(inbox)", "news_quote": "IB 인용 레이더", "ib_public": "공개 IB 피드",
-           "youtube": "유튜브 근거 카드", "yt_chart": "유튜브 우선 채널 장표"}
+           "youtube": "유튜브 근거 카드", "yt_chart": "유튜브 우선 채널 장표", "telegram_channel": "금융 텔레그램 채널"}
 
 # 이름난 투자 대가·금융전문가 (영문·한글) — 이 이름이 나온 발언만 의견표에 (일반 커뮤니티·화제성 코멘트는 뺌)
 GURUS = {
@@ -209,19 +210,30 @@ def chart_cards(since: str, cutoff: str, holdings: set, now: Optional[datetime] 
                       % ",".join("?" * len(CHART_SOURCES)), (*CHART_SOURCES, floor, cutoff))
             for r in rows:
                 met = _j(r.get("metrics"), {})
+                tg = r["source_type"] == "telegram_channel"
+                tg_meta: dict = met if tg and isinstance(met, dict) else {}
+                if tg:   # v75: 텔레그램 카드 — 꼬리표(글 주소·분류·그림 경로·표)는 수치 칸에서 빼고, 표는 chart_table 로 따로
+                    from app.modules.evidence.tg_channels import META_KEYS as _TGM
+                    met = {k: v for k, v in tg_meta.items() if k not in _TGM and k != "lane"}
                 nums = _numbers(met)
                 if r["source_type"] == "youtube" and not nums:
                     continue   # 유튜브 카드는 수치가 있는 것만 (주장만 있는 것은 방송가 면에)
+                if tg and not nums and not (tg_meta.get("chart_table") or tg_meta.get("image_path")) and tg_meta.get("category") != "분석":
+                    continue   # 텔레그램 글 카드는 수치·장표가 있거나 '분석' 글만 장표 근거로 (나머지는 발언 재료로만)
                 items.append({"id": f"ev:{r['id']}", "kind": r["source_type"], "kind_ko": KIND_KO.get(r["source_type"], r["source_type"]),
                               "source": _clean(r.get("source_name") or (met.get("ib") if isinstance(met, dict) else "") or KIND_KO.get(r["source_type"]), 80),
                               "title": _clean(met.get("company") if isinstance(met, dict) and met.get("company") else "", 80),
                               "claim": _clean(r.get("claim"), 360), "numbers": nums, "tickers": _j(r.get("ticker_list"), [])[:6],
                               "stance": r.get("stance") or "neutral", "theme": None, "as_of": (r.get("published_at") or "")[:10] or None,
-                              "at": r.get("collected_at"), "url": r.get("source_url_or_path") if str(r.get("source_url_or_path") or "").startswith("http") else None,
+                              "at": r.get("collected_at"), "url": r.get("source_url_or_path") if str(r.get("source_url_or_path") or "").startswith("http")
+                              else (tg_meta.get("link") if tg else None),
                               # v70: 본문 장표(paper_charts) — 목표가 표·막대를 그릴 수치 · inbox 그림 파일 자리
                               "metrics": {k: v for k, v in met.items() if k not in ("publisher",)} if isinstance(met, dict) else {},
-                              "path": r.get("source_url_or_path") if r["source_type"] in ("ib_report", "chart") and not str(r.get("source_url_or_path") or "").startswith("http") else None,
-                              "_rank": {"ib_report": 1, "chart": 1, "news_quote": 2, "ib_public": 3, "youtube": 4}.get(r["source_type"], 5)})
+                              "path": r.get("source_url_or_path") if r["source_type"] in ("ib_report", "chart", "telegram_channel") and not str(r.get("source_url_or_path") or "").startswith("http") else None,
+                              **({"chart_table": tg_meta.get("chart_table") or {}, "title": _clean(tg_meta.get("chart_title") or "", 80),
+                                  "as_of": (tg_meta.get("as_of") or r.get("published_at") or "")[:10] or None} if tg else {}),
+                              "_rank": {"ib_report": 1, "chart": 1, "news_quote": 2, "ib_public": 3, "youtube": 4,
+                                        "telegram_channel": 2 if tg_meta.get("image_path") else 4}.get(r["source_type"], 5)})
     except Exception as e:   # noqa: BLE001
         _health("warn", f"장표 근거(근거 카드) 못 읽음: {type(e).__name__}: {e}")
     seen, out = set(), []
@@ -270,6 +282,23 @@ def analysts(cutoff: str, briefing_data: Optional[dict] = None, now: Optional[da
                              "url": r.get("source_url_or_path") if str(r.get("source_url_or_path") or "").startswith("http") else None})
     except Exception as e:   # noqa: BLE001
         _health("warn", f"의견표(IB 카드) 못 읽음: {type(e).__name__}: {e}")
+    try:   # v75: 공개 금융 텔레그램 채널 — 4분류에서 '분석'·'사실'로 남은 글·장표 판독 (홍보는 수집 때 이미 버림). 기사 본문에 녹일 재료
+        if _has("evidence_cards"):
+            for r in _q("SELECT * FROM evidence_cards WHERE source_type = 'telegram_channel' AND collected_at > ? AND collected_at <= ? "
+                        "ORDER BY collected_at DESC LIMIT 40", (since, cutoff)):
+                met = _j(r.get("metrics"), {}) or {}
+                if met.get("category") not in ("분석", "사실") or sum(1 for x in rows if x["kind"] == "텔레그램 채널") >= TG_ANALYST_MAX:
+                    continue
+                from app.modules.evidence.tg_channels import META_KEYS as _TGM
+                tick = _j(r.get("ticker_list"), [])
+                nums = _numbers({k: v for k, v in met.items() if k not in _TGM and k != "lane"})
+                rows.append({"who": _clean(r.get("source_name") or "텔레그램 채널", 60), "org": "", "kind": "텔레그램 채널",
+                             "target": ", ".join(tick[:3]) or "시장·거시", "view": view_of(r.get("stance")),
+                             "action": "장표" if met.get("kind") == "chart" else _clean(met.get("category"), 10),
+                             "numbers": " · ".join(nums) or "–", "logic": _clean(r.get("claim"), 300),
+                             "source": "금융 텔레그램 채널", "at": r.get("published_at") or r.get("collected_at"), "url": met.get("link")})
+    except Exception as e:   # noqa: BLE001
+        _health("warn", f"의견표(텔레그램 채널) 못 읽음: {type(e).__name__}: {e}")
     try:   # 애널리스트·기관 견해 (fin_views — 레포트 논리 찾기 등)
         if _has("fin_views"):
             for r in _q("SELECT scope, target, house, analyst, stance, summary, key_numbers, url, as_of, created_at FROM fin_views "
@@ -342,7 +371,7 @@ def brief_lines(data: dict) -> list[str]:
     L = []
     cc = data.get("chart_cards") or []
     if cc:
-        L.append("\n[장표 근거 — 유튜브 우선 채널 장표 판독 · IB 리포트 PDF · 공개 IB 피드 · IB 인용 레이더에서 뽑은 수치 (id 로 가리킴, 모두 그 출처의 '주장·자료')]")
+        L.append("\n[장표 근거 — 유튜브 우선 채널 장표 판독 · IB 리포트 PDF · 공개 IB 피드 · IB 인용 레이더 · 금융 텔레그램 채널 장표·글에서 뽑은 수치 (id 로 가리킴, 모두 그 출처의 '주장·자료')]")
         for x in cc:
             L.append(f"- id {x['id']} [{x['kind_ko']} · {x['source']}]" + (f" 「{x['title']}」" if x.get("title") else "") + f" {x['claim']}"
                      + (f" / 수치: {' · '.join(x['numbers'])}" if x.get("numbers") else "") + (f" / 종목 {', '.join(x['tickers'])}" if x.get("tickers") else "")
@@ -350,7 +379,7 @@ def brief_lines(data: dict) -> list[str]:
     an = (data.get("analysts") or {}).get("rows") or []
     if an:
         from app.modules.evidence.houses import house_of
-        L.append(f"\n[밤사이 발언 재료 — 최근 {(data.get('analysts') or {}).get('hours', 24)}시간 연준 인사 · IB 애널리스트 · 이름난 투자 대가가 한 말·의견 (모두 '주장'). "
+        L.append(f"\n[밤사이 발언 재료 — 최근 {(data.get('analysts') or {}).get('hours', 24)}시간 연준 인사 · IB 애널리스트 · 이름난 투자 대가 · 금융 텔레그램 채널이 한 말·의견 (모두 '주장'). "
                  "따로 목록·코너로 쓰지 말고, 그 이슈를 다루는 기사 본문 안에 근거·인용·반론으로 녹일 것 — 어느 기사에도 닿지 않는 말은 버릴 것]")
         for r in an:
             code = house_of(f"{r['who']} {r.get('org') or ''}")

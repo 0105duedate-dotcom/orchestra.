@@ -141,7 +141,8 @@ def run(workdir: Path, fail: str = "ib.public") -> dict:
     with contextlib.ExitStack() as st:
         P = lambda *a, **k: st.enter_context(mock.patch.object(*a, **k))   # noqa: E731
         st.enter_context(mock.patch.dict(os.environ, {"ORCHESTRA_IB_QUOTE_LLM": "0", "ORCHESTRA_YT_EVIDENCE_LLM": "0",
-                                                      "IB_INBOX_LANES": "free"}))
+                                                      "IB_INBOX_LANES": "free",
+                                                      "TG_COLLECT": "0"}))   # v75: 텔레그램 채널 갈래는 tests/test_tg_channels.py 가 따로 확인
         # 안전망: 어디서든 실제 인터넷·돈 드는 호출을 하면 바로 실패
         P(socket.socket, "connect", _no_network)
         P(socket, "create_connection", _no_network)

@@ -263,6 +263,11 @@ def health_report(hours: int = 24) -> str:
             lines.append("   종류별: " + ", ".join(f"{k} {v}" for k, v in sorted(ib["by_source"].items())))
     except Exception as e:   # noqa: BLE001
         lines.append(f"IB 기관별 집계 실패 ({type(e).__name__})")
+    try:   # v75: 공개 금융 텔레그램 채널 — 채널별 최근 수집·실패 건수
+        from app.modules.evidence import tg_channels as TG
+        lines += TG.health_lines(hours)
+    except Exception as e:   # noqa: BLE001
+        lines.append(f"📡 telegram.channels 집계 실패 ({type(e).__name__})")
     try:
         from app.modules.evidence import ib_collect as IB
         waiting = [p.name for p in IB.inbox_files()]
@@ -276,6 +281,41 @@ def health_report(hours: int = 24) -> str:
         lines.append(f"🚦 신문 게이트 판정을 읽지 못함 ({type(e).__name__})")
     lines.append(spend_line())
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- v75 /tg_add · /tg_remove · /tg_list (공개 텔레그램 수집 채널)
+def tg_add(arg: str) -> str:
+    from app.modules.evidence import tg_channels as TG
+    raw = (arg or "").split()
+    if not raw:
+        return "채널 아이디를 함께 보내 주세요. 예: /tg_add @채널아이디 또는 /tg_add https://t.me/채널아이디"
+    r = TG.add_channel(raw[0], " ".join(raw[1:]))
+    if not r.get("ok"):
+        return f"⚠ {r.get('error')}"
+    head = (f"✅ @{r['username']} 를 수집 채널에 넣었습니다." if r.get("created")
+            else f"ⓘ @{r['username']} 는 이미 있습니다" + (" — 다시 켰습니다." if r.get("re_enabled") else "."))
+    return f"{head} 다음 수집(6시간마다 · /news 전)부터 최근 24시간(월요일 72시간) 새 글을 모읍니다.\n미리보기: https://t.me/s/{r['username']}\n\n{TG.list_text()}"
+
+
+def tg_remove(arg: str) -> str:
+    from app.modules.evidence import tg_channels as TG
+    raw = (arg or "").split()
+    if not raw:
+        return "뺄 채널 아이디를 함께 보내 주세요. 예: /tg_remove 채널아이디 (목록은 /tg_list)"
+    r = TG.remove_channel(raw[0])
+    if not r.get("ok"):
+        return f"⚠ {r.get('error')}"
+    return f"🗑 @{r['username']} 를 수집 목록에서 뺐습니다 (이미 모은 근거 카드는 그대로).\n\n{TG.list_text()}"
+
+
+def tg_list(arg: str = "") -> str:
+    from app.modules.evidence import tg_channels as TG
+    out = [TG.list_text()]
+    try:
+        out += [""] + TG.health_lines(24)
+    except Exception as e:   # noqa: BLE001
+        out.append(f"(최근 수집 집계 실패: {type(e).__name__})")
+    return "\n".join(out)
 
 
 def spend_line() -> str:
@@ -362,8 +402,8 @@ def _ib_counts(last: Optional[dict]) -> tuple[int, int, str]:
         return 0, 0, ""
     made = errs = 0
     bits = []
-    ko = {"public": "공개 피드", "quotes": "IB 인용", "inbox": "inbox", "retries": "재시도"}
-    for k in ("public", "quotes", "inbox", "retries"):
+    ko = {"public": "공개 피드", "quotes": "IB 인용", "inbox": "inbox", "retries": "재시도", "telegram": "텔레그램 채널"}   # v75
+    for k in ("public", "quotes", "inbox", "retries", "telegram"):
         v = last.get(k)
         if not isinstance(v, dict):
             continue
@@ -374,7 +414,7 @@ def _ib_counts(last: Optional[dict]) -> tuple[int, int, str]:
         m = sum(int((x or {}).get("made") or 0) for x in v.get("ok") or [] if isinstance(x, dict))
         e = len(v.get("errors") or []) + int(v.get("failed") or 0)
         made, errs = made + m, errs + e
-        if k != "retries" or m or e:
+        if k not in ("retries", "telegram") or m or e or v.get("ok"):
             bits.append(f"{ko[k]} +{m}" + (f"/실패 {e}" if e else ""))
     return made, errs, " · ".join(bits)
 

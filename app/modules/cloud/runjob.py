@@ -6,7 +6,7 @@
 차례 (한 번 실행 = 아래를 순서대로, 다 하면 꺼짐 — 컨테이너 디스크는 매번 새것):
   1. 임대(lease) 확인 — 노트북(bridge)이나 VM 워커가 살아서 쥐고 있으면 아무것도 안 하고 끝 (그쪽이 신문을 만든다).
      비어 있거나 45분 넘게 소식이 없으면 'job' 이름으로 잡고 → DB 스냅숏 받기 → 최근 장표 그림 받기 (bridge.tick 그대로).
-  2. RUNJOB_STEPS (기본 indices,candles,news,narrative,briefing,paper,deliver,all) 를 차례로. 하나가 실패해도 다음으로 (health_log 'cloud.runjob').
+  2. RUNJOB_STEPS (기본 indices,candles,news,telegram,narrative,briefing,paper,deliver,all) 를 차례로. 하나가 실패해도 다음으로 (health_log 'cloud.runjob').
      차례 사이마다 임대를 다시 봐서 노트북이 돌려 달라고 했으면 멈추고 넘긴다. RUNJOB_MAX_MIN(기본 45)분이 지나면 남은 덜 중요한 일(all·candles)은 건너뜀.
      휴장일(한국 달력)에는 briefing·paper·deliver 를 쉰다 (노트북과 같은 규칙, RUNJOB_FORCE=1 이면 그래도 만듦).
   3. 끝 — DB 스냅숏·그림 올리고 임대 놓기 → 노트북이 켜지면 그 스냅숏을 받아 이어감(로컬 DB 동기화). 실행 기록은 저장소 runs/latest.json.
@@ -26,7 +26,7 @@ from dotenv import load_dotenv
 
 from app.core.db import ROOT_DIR, init_db
 
-DEFAULT_STEPS = ("indices", "candles", "news", "narrative", "briefing", "paper", "deliver", "all")
+DEFAULT_STEPS = ("indices", "candles", "news", "telegram", "narrative", "briefing", "paper", "deliver", "all")   # v75 telegram = 공개 금융 텔레그램 채널
 OPTIONAL = {"all", "candles"}                     # 시간이 모자라면 건너뛰는 일
 HOLIDAY_SKIP = {"briefing", "paper", "deliver"}   # 휴장일에 쉬는 일
 
@@ -76,6 +76,18 @@ def _news():
     return {k: r.get(k) for k in ("added", "done", "error") if k in r} if isinstance(r, dict) else {}
 
 
+def _telegram():
+    """v75: 공개 금융 텔레그램 채널 → 근거 카드 (신문 조판 전에 — 장표 판독은 노트북과 같은 google_spend 장부·상한)."""
+    if (os.environ.get("TG_COLLECT") or "1").strip().lower() in ("0", "false", "off", "no"):
+        return {"skip": "TG_COLLECT=0"}
+    from app.modules.evidence import tg_channels
+    r = tg_channels.run()
+    if r.get("busy"):
+        return {"busy": True}
+    return {"channels": len(r.get("ok") or []), "cards": sum(int(x.get("made") or 0) for x in r.get("ok") or []),
+            "errors": len(r.get("errors") or [])}
+
+
 def _narrative():
     from app.modules.finance import narrative
     r = narrative.run()
@@ -118,7 +130,7 @@ def _deliver():
 
 RUNNERS: dict[str, Callable[[], dict]] = {
     "indices": _fin("indices"), "candles": _fin("candles"), "all": _fin("all"),
-    "news": _news, "narrative": _narrative, "briefing": _briefing, "paper": _paper, "deliver": _deliver,
+    "news": _news, "telegram": _telegram, "narrative": _narrative, "briefing": _briefing, "paper": _paper, "deliver": _deliver,
 }
 
 

@@ -86,6 +86,7 @@ auto(기본): Claude 실행
 | `/ackman <티커>` | (v65) 에크먼 렌즈 — `POST /api/ackman/analyze/{티커}?wait=true` → 퍼싱 8대 원칙 Pass/Watch/Fail · Long/Pass/Short · 촉매 · 과거 사례 대조 · 킬 스위치. 24시간 안이면 저장된 결과. 자연어 '에크먼 + 티커 + 분석'도 바로 이것 |
 | `/ackman_add <URL 또는 글>` | (v65) 유튜브 주소(대기열 → 워터폴 판독) · 기사 주소(본문 → 추출) · 복사한 X 스레드 글 → 에크먼 코퍼스 |
 | `/ingest_ackman` | (v65) `inbox/ackman` 의 주주서한·발표 덱 PDF 판독 → 코퍼스, 원본은 `inbox/ackman/processed` 로 |
+| `/tg_add <채널아이디 또는 t.me/링크>` · `/tg_remove <채널아이디>` · `/tg_list` | (v75) 공개 금융 텔레그램 수집 채널 관리 — `config/telegram_channels.json` (docs/modules/evidence.md v75) |
 | `/code <할 일>` | (v66.1) 의도 분류 없이 바로 코드 작업 — build_tasks.json 에 `adhoc` 단계로 붙여 Claude 구현 → Gemini 검수. v66.2: 빌드 중이어도 지시로 섞지 않고 맨 뒤 새 단계로 줄 세움(지금 단계 다음 차례) |
 | `/queue` | (v67) 작업 큐 — 지나간 단계 수 · 지금 단계(Step 번호·상태 RUNNING/WAITING_RATE_LIMIT/WAITING_FOR_USER/PAUSED·재작업·연속 실패·경과 시간·내용 앞부분) · 남은 대기 단계 전부(순번·제목). 짧은 글 '작업 목록' · '대기열 보여줘' 도 같음(고쳐·추가 같은 말이 섞이면 코드 작업으로 둠). `/status` 끝에도 같은 큐가 붙음 |
 | `/cancel <Step번호>` | (v67) 대기 중인 단계만 build_tasks.json 에서 뺌 — 이미 끝난 단계·지금 도는 단계는 🔒 거절. 뒤 단계 번호가 하나씩 당겨짐 |

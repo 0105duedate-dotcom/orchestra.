@@ -14,7 +14,8 @@ from typing import Any, Optional
 
 from app.core import db
 
-SOURCE_TYPES = ("youtube", "ib_report", "ib_public", "news_quote", "chart", "manual")
+SOURCE_TYPES = ("youtube", "ib_report", "ib_public", "news_quote", "chart", "manual",
+                "telegram_channel")   # v75: 공개 금융 텔레그램 채널 (evidence/tg_channels.py)
 STANCES = ("bull", "bear", "neutral", "mixed")
 LEVELS = ("info", "warn", "error", "discard")
 RETRY_STATUS = ("pending", "done", "dead")
@@ -31,8 +32,9 @@ def _in(values: tuple) -> str:
     return ", ".join(f"'{v}'" for v in values)
 
 
-SCHEMA = f"""
-CREATE TABLE IF NOT EXISTS evidence_cards (
+def _cards_ddl(name: str = "evidence_cards") -> str:
+    return f"""
+CREATE TABLE IF NOT EXISTS {name} (
     id                 INTEGER PRIMARY KEY AUTOINCREMENT,
     ticker_list        TEXT NOT NULL DEFAULT '[]',          -- JSON 배열 ["NVDA","AMD"]
     source_type        TEXT NOT NULL CHECK (source_type IN ({_in(SOURCE_TYPES)})),
@@ -47,6 +49,10 @@ CREATE TABLE IF NOT EXISTS evidence_cards (
     dedup_key          TEXT NOT NULL UNIQUE,
     raw_excerpt        TEXT
 );
+"""
+
+
+SCHEMA = _cards_ddl() + f"""
 CREATE INDEX IF NOT EXISTS evidence_cards_src ON evidence_cards(source_type, collected_at);
 CREATE TABLE IF NOT EXISTS evidence_card_tickers (           -- 티커별 조회용 (JSON 을 LIKE 로 뒤지지 않게)
     card_id INTEGER NOT NULL REFERENCES evidence_cards(id) ON DELETE CASCADE,
@@ -85,8 +91,43 @@ def _conn():
     conn = db.get_conn()
     if path not in _READY:
         conn.executescript(SCHEMA)
+        _migrate_source_types(conn)
         _READY.add(path)
     return conn
+
+
+_CARD_COLS = ("id, ticker_list, source_type, source_name, published_at, collected_at, claim, metrics, stance, "
+              "source_url_or_path, confidence, dedup_key, raw_excerpt")
+
+
+def _migrate_source_types(conn) -> bool:
+    """v75: 옛 표의 source_type CHECK 에 새 종류(telegram_channel)가 없으면 표를 다시 만든다 (데이터는 그대로 옮김).
+    SQLite 는 CHECK 를 고칠 수 없어 새 표 → 그대로 복사 → 개수 확인 → 옛 표 자리에 바꿔 넣기 (db._migrate_to_2 와 같은 방식).
+    외래 키를 잠시 꺼서 evidence_card_tickers 가 지워지지 않게 한다. 개수가 다르면 되돌림."""
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'evidence_cards'").fetchone()
+    if not row or all(f"'{t}'" in (row[0] or "") for t in SOURCE_TYPES):
+        return False
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.execute("BEGIN")
+        try:
+            n = conn.execute("SELECT COUNT(*) FROM evidence_cards").fetchone()[0]
+            conn.execute("DROP TABLE IF EXISTS evidence_cards_v75")
+            conn.execute(_cards_ddl("evidence_cards_v75"))
+            conn.execute(f"INSERT INTO evidence_cards_v75 ({_CARD_COLS}) SELECT {_CARD_COLS} FROM evidence_cards")
+            if conn.execute("SELECT COUNT(*) FROM evidence_cards_v75").fetchone()[0] != n:
+                raise RuntimeError("근거 카드 옮기기 개수가 맞지 않음")
+            conn.execute("DROP TABLE evidence_cards")
+            conn.execute("ALTER TABLE evidence_cards_v75 RENAME TO evidence_cards")
+            conn.execute("CREATE INDEX IF NOT EXISTS evidence_cards_src ON evidence_cards(source_type, collected_at)")
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+    return True
 
 
 def _now() -> str:

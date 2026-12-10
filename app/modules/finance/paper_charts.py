@@ -26,8 +26,9 @@ from typing import Any, Optional
 
 from app.modules.evidence import houses as H
 
-MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".pdf": "application/pdf"}
-IMG_EXT = (".png", ".jpg", ".jpeg")
+MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".pdf": "application/pdf", ".webp": "image/webp"}
+IMG_EXT = (".png", ".jpg", ".jpeg", ".webp")
+FILE_KINDS = ("ib_report", "chart", "telegram_channel")   # v75: 텔레그램 채널 장표 그림 (inbox/ib_reports/_telegram/…)
 BRIEF_PLACE = "chart_brief"
 BRIEF_MAX = 10
 NOTE_MAX = 40            # 해설을 한 번에 맡길 장표 수 상한
@@ -76,7 +77,7 @@ def card_file_path(card_id: int) -> Optional[Path]:
         rows = _q("SELECT source_type, source_url_or_path FROM evidence_cards WHERE id = ?", (int(card_id),))
     except Exception:   # noqa: BLE001
         return None
-    if not rows or rows[0]["source_type"] not in ("ib_report", "chart"):
+    if not rows or rows[0]["source_type"] not in FILE_KINDS:
         return None
     return _resolve(rows[0]["source_url_or_path"])
 
@@ -156,7 +157,10 @@ def card_spec(x: dict) -> dict:
             ref = 0
         if ref and _yt_pic_ok(ref):
             return {**base, "type": "img", "img": f"/api/youtube/charts/{ref}/image", "img_ref": f"yt:{ref}"}
-    if kind in ("ib_report", "chart") and x.get("path"):
+    tg_table = x.get("chart_table") if kind == "telegram_channel" and isinstance(x.get("chart_table"), dict) else {}
+    if tg_table and tg_table.get("columns") and tg_table.get("rows"):   # v75: 텔레그램 장표를 Gemini 가 읽은 표 — 그림 아래에도 함께
+        base["table"] = {"columns": tg_table["columns"][:10], "rows": [r[:10] for r in tg_table["rows"][:12]]}
+    if kind in FILE_KINDS and x.get("path"):
         p = _resolve(x["path"])
         try:
             n = int(str(x["id"]).split(":", 1)[1])
@@ -168,6 +172,9 @@ def card_spec(x: dict) -> dict:
             base["file"] = f"/api/evidence/cards/{n}/file"
     if kind == "news_quote" and (_metrics(x).get("target") or _metrics(x).get("action")):
         return {**quote_spec([x]), "claim": x.get("claim") or ""}
+    if base.get("table"):   # v75: 그림 파일이 없는 텔레그램 장표 — 판독한 표를 진짜 표로
+        t = base.pop("table")
+        return {**base, "type": "table", "columns": t["columns"], "rows": t["rows"], "series": [], "unit": ""}
     m = _metrics(x)
     rows = [[str(k), str(v if not isinstance(v, (dict, list)) else json.dumps(v, ensure_ascii=False))[:80]]
             for k, v in m.items() if k not in ("ib", "publisher", "company") and v not in (None, "", [], {})]

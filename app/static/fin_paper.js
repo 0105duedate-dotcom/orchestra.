@@ -85,7 +85,10 @@
   // v70 본문 장표 한 장 (story.inline[자리] — 서버 paper_charts.build_inline): 그림 → <img> · 수치 → <table> + 막대 · 그 밖 → 주장 한 줄. 누르지 않아도 펼친 채로.
   function inlineChart(s) {
     let body = "";
-    if (s.type === "img") body = `<img src="${esc(s.img)}" alt="${esc(s.title || "장표")}" loading="lazy">`;
+    if (s.type === "img") body = `<img src="${esc(s.img)}" alt="${esc(s.title || "장표")}" loading="lazy">`
+      // v75: 텔레그램 채널 장표 — Gemini 가 읽은 표(chart_table)를 그림 아래에 함께
+      + (s.table && (s.table.rows || []).length ? `<div class="tscroll"><table class="ppquotes ppitable" data-nofold><thead><tr>${(s.table.columns || []).map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead>
+        <tbody>${s.table.rows.map(r => `<tr>${r.map(c => `<td>${esc(String(c ?? ""))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : "");
     else if (s.type === "table") body = `<div class="tscroll"><table class="ppquotes ppitable" data-nofold><thead><tr>${(s.columns || []).map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead>
         <tbody>${(s.rows || []).map(r => `<tr>${r.map((c, i) => { const v = String(c ?? ""), m = v.match(/^[+-]\d/);
           return `<td class="${i && m ? `n ${v.startsWith("-") ? "b" : "g"}` : ""}">${ibBadges(esc(v))}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>

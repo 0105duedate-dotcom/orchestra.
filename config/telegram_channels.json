@@ -1,0 +1,4 @@
+{
+  "_설명": "v75 공개 금융 텔레그램 채널 수집 목록 (t.me/s/<username> 웹 미리보기 — 로그인 없음). 텔레그램 리모컨 /tg_add @아이디 · /tg_remove 아이디 · /tg_list 로 고치거나 이 파일에 줄을 더함. enabled=false 면 쉼. .env TELEGRAM_PUBLIC_CHANNELS(쉼표)에 적은 채널도 함께 모음.",
+  "channels": []
+}
