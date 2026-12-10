@@ -15,7 +15,26 @@ LOG_DIR = ROOT / "logs"
 LOG_FILE = LOG_DIR / "server.log"
 PID_FILE = LOG_DIR / "server.pid"
 LOCK_FILE = LOG_DIR / "server.lock"
-HOST, PORT = "127.0.0.1", 8000
+# v75(2026-12-10, 병철 요청): 외부 네트워크(jbc 호스트)에서도 들어오게 0.0.0.0 에 묶는다.
+# 노트북 안에서는 예전처럼 http://127.0.0.1:8000 으로 열린다(0.0.0.0 은 '모든 주소'라 루프백도 포함).
+# 되돌리려면 환경변수 ORCHESTRA_HOST=127.0.0.1 (포트는 ORCHESTRA_PORT, 기본 8000).
+DEFAULT_HOST, DEFAULT_PORT = "0.0.0.0", 8000
+
+
+def bind_address(env=None) -> tuple[str, int]:
+    """서버가 묶일 (호스트, 포트). 환경변수가 비었거나 이상하면 기본값."""
+    env = os.environ if env is None else env
+    host = (env.get("ORCHESTRA_HOST") or "").strip() or DEFAULT_HOST
+    try:
+        port = int((env.get("ORCHESTRA_PORT") or "").strip() or DEFAULT_PORT)
+        if not 0 < port < 65536:
+            raise ValueError
+    except ValueError:
+        port = DEFAULT_PORT
+    return host, port
+
+
+HOST, PORT = bind_address()
 MAX_LOG_BYTES = 5 * 1024 * 1024
 
 LOG_CONFIG = {
