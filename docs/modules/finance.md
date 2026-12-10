@@ -790,3 +790,10 @@
 - **API** `DELETE /api/finance/portfolio/manual/{symbol}[?qty=&currency=KRW|USD]` → `portfolio.remove_manual()` — 바뀐 직접 적은 목록(portfolio_manual 설정)을 돌려줌. 없는 종목·0 이하 수량은 400/422.
 - 토스 계좌 보유는 증권사 기록이라 못 뺌(직접 더한 몫만 — 같은 종목이 토스에도 있으면 토스 몫은 타일에 남음). 기존 `PUT /portfolio/manual`(목록 통째 저장)·`POST /portfolio/manual/add` 그대로.
 - 새 환경변수·스키마 변경·돈 드는 호출 없음. 테스트 tests/test_portfolio_manual_remove.py (6개).
+
+## v76.1 (2026-12-10, 병철 텔레그램 · 자동 감독 Step 30) — '히트맵 빼기 AMZN → Not Found' 고침
+- **원인**: 빼기 기능(v76)을 텔레그램 /approve 로 승인하면 감독이 커밋만 하고 웹 서버를 다시 켜지 않았다. 화면 파일(js)은 새것인데 서버는 옛 코드라 `DELETE /portfolio/manual/{symbol}` 경로가 없어 404 "Not Found".
+- **고침**: scripts/auto_supervisor.py 의 /approve 도 PASS 와 똑같이 — 텔레그램 요청 단계(adhoc)가 app/·config/ 를 바꿨거나 묶음 마지막 단계(restart_on_done)면 커밋 뒤 `restart_server()` (판정 함수 `_touches_app` 하나를 둘이 같이 씀).
+- **화면**: 그래도 서버가 옛 코드면 'Not Found' 대신 "[업데이트 적용]으로 서버를 다시 켠 뒤 다시 눌러 주세요" 안내.
+- 참고: AMZN 이 토스 계좌 보유라면 여전히 못 뺌(400 "직접 더한 종목에 없습니다") — v76 규칙 그대로.
+- 테스트 tests/test_supervisor_approve_restart.py (5개). 새 환경변수·스키마·돈 드는 호출 없음.

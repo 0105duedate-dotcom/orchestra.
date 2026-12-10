@@ -422,7 +422,13 @@
     if (qty != null && !(qty > 0)) { $("pf-add-msg").textContent = "뺄 수량은 0 보다 큰 숫자여야 합니다"; return; }
     if (qty == null && !confirm(`${sym} 을(를) 히트맵에서 통째로 뺄까요? (직접 더한 몫만 — 토스 계좌 보유는 그대로)`)) return;
     try { await api(`/portfolio/manual/${encodeURIComponent(sym)}${qty != null ? `?qty=${qty}` : ""}`, { method: "DELETE" }); }
-    catch (er) { $("pf-add-msg").textContent = er.message; return; }
+    catch (er) {
+      // v76.1 'Not Found' = 서버가 아직 빼기 기능 전의 옛 코드로 떠 있음(새 API 가 없음) — 무엇을 하면 되는지 알려 줌
+      $("pf-add-msg").textContent = /^not found$/i.test(er.message)
+        ? "웹 서버가 아직 옛 코드로 떠 있어 빼기 기능이 없습니다 — [업데이트 적용](또는 업데이트.bat)으로 서버를 다시 켠 뒤 다시 눌러 주세요"
+        : er.message;
+      return;
+    }
     $("pf-add-msg").textContent = qty != null ? `${sym} ${qty}주 뺌` : `${sym} 뺌`;
     for (const id of ["pf-add-sym", "pf-add-qty", "pf-add-avg", "pf-add-fx"]) $(id).value = "";
     await loadPortfolio("no");

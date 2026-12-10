@@ -346,6 +346,11 @@ def git(*a: str, timeout: float = 120) -> str:
     return out
 
 
+def _touches_app(porcelain: str) -> bool:
+    """git status --porcelain 에 서버가 읽는 코드(app/·config/)가 있으면 True — 서버를 다시 켜야 반영된다."""
+    return any(l.split()[-1].startswith(("app/", "config/")) for l in (porcelain or "").splitlines() if l.strip())
+
+
 def venv_python() -> str:
     p = ROOT / ".venv" / ("Scripts/python.exe" if WIN else "bin/python")
     return str(p) if p.exists() else sys.executable
@@ -1105,8 +1110,19 @@ class Supervisor:
                 return self.say("작업 중이라 끝난 뒤 다시 보내 주세요.")
             if (d["pending"] or {}).get("kind") == "DONE":
                 return self.say("모든 단계가 끝났습니다.")
+            # v76.1 (병철 2026-12-10 'amzn 빼기 Not Found'): 승인 커밋도 PASS 처럼 서버를 새 코드로 다시 켠다.
+            # 전에는 커밋만 해서 서버가 옛 코드로 떠 있었고, 새로 만든 API(DELETE /portfolio/manual/{symbol})가 404 였다.
+            tasks = load_tasks()
+            task = tasks[d["step"]] if 0 <= d["step"] < len(tasks) else {}
+            try:
+                status = git("status", "--porcelain")
+            except RuntimeError:
+                status = ""
+            touched_app = _touches_app(status)
             sha = self.commit(f"[병철 승인] {self.task_name()}", d["last_summary"] or "텔레그램 /approve 로 승인")
             self.advance("승인")
+            if sha and ((task.get("adhoc") and touched_app) or task.get("restart_on_done")):
+                restart_server()
             return self.say(f"✅ 승인 — {'커밋 ' + sha[:8] if sha else '바뀐 것 없음'}. 다음: {self.task_name()}\n{self.next_line()}")
         if cmd == "/skip":
             if self.busy:
@@ -1291,7 +1307,7 @@ class Supervisor:
         log(f"판정 {v} ({reviewer})")
 
         if v == "PASS":
-            touched_app = any(l.split()[-1].startswith(("app/", "config/")) for l in status.splitlines() if l.strip())
+            touched_app = _touches_app(status)
             sha = self.commit(f"자동 감독 {self.task_name()}" + (" (Gemini CLI 작업)" if res.get("worker") == "gemini" else ""), summary)
             if task.get("adhoc") and touched_app and sha:
                 restart_server()
