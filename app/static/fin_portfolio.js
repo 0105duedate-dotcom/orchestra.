@@ -276,6 +276,7 @@
     $("pf-err").innerHTML = d.error ? `${esc(d.error)}${cur?.source === "manual" ? " — 아래는 직접 적은 보유 종목입니다." : ""}` : "";
     $("pf-manual").value = (d.manual ?? []).map(m => `${m.symbol} ${m.qty} ${m.avg}${m.currency && m.currency !== (/^\d/.test(m.symbol) ? "KRW" : "USD") ? " " + m.currency : ""}${m.buy_fx ? " " + m.buy_fx : ""}`).join("\n");
     if (!d.toss_ready && !(d.manual ?? []).length) $("pf-manualbox").open = true;
+    drawExtraList(d.manual ?? []);
     if (!cur || !cur.items?.length) {
       $("pf-src").textContent = d.toss_ready ? "토스증권 계좌" : "토스증권 키 없음";
       $("pf-cards").innerHTML = `<div class="panel empty"><b>보유 종목이 없습니다</b>${d.toss_ready ? "토스증권 계좌에 보유 종목이 없거나 아직 받지 못했습니다. [지금 받기]를 눌러 보세요." : "아래 '보유 종목 직접 적기'에 적어 주세요."}</div>`;
@@ -411,6 +412,27 @@
     $("pf-add-msg").textContent = `${body.symbol} ${body.qty}주 더함`;
     for (const id of ["pf-add-sym", "pf-add-qty", "pf-add-avg", "pf-add-fx"]) $(id).value = "";
     await loadPortfolio("no");
+  }
+
+  // v76 (병철 2026-12-10) 히트맵에서 빼기 — 직접 더한 종목만. 수량을 비우면 통째로, 적으면 그만큼만 줄임.
+  async function removeExtra(sym, qty) {
+    $("pf-add-msg").textContent = "";
+    sym = (sym || "").trim().toUpperCase();
+    if (!sym) { $("pf-add-msg").textContent = "뺄 종목의 티커를 적어 주세요"; return; }
+    if (qty != null && !(qty > 0)) { $("pf-add-msg").textContent = "뺄 수량은 0 보다 큰 숫자여야 합니다"; return; }
+    if (qty == null && !confirm(`${sym} 을(를) 히트맵에서 통째로 뺄까요? (직접 더한 몫만 — 토스 계좌 보유는 그대로)`)) return;
+    try { await api(`/portfolio/manual/${encodeURIComponent(sym)}${qty != null ? `?qty=${qty}` : ""}`, { method: "DELETE" }); }
+    catch (er) { $("pf-add-msg").textContent = er.message; return; }
+    $("pf-add-msg").textContent = qty != null ? `${sym} ${qty}주 뺌` : `${sym} 뺌`;
+    for (const id of ["pf-add-sym", "pf-add-qty", "pf-add-avg", "pf-add-fx"]) $(id).value = "";
+    await loadPortfolio("no");
+  }
+
+  function drawExtraList(manual) {
+    const box = $("pf-extra-list"); if (!box) return;
+    box.hidden = !manual.length;
+    box.innerHTML = manual.length ? `<span>직접 더한 종목:</span> ` + manual.map(m =>
+      `<span class="chip">${esc(m.symbol)} ${num(m.qty, m.qty % 1 ? 4 : 0)}주 <button type="button" class="mini" data-pfdel="${esc(m.symbol)}" title="${esc(m.symbol)} 을(를) 히트맵에서 통째로 빼기" aria-label="${esc(m.symbol)} 빼기">✕</button></span>`).join(" ") : "";
   }
 
   async function saveManual() {
@@ -1530,6 +1552,8 @@
     });
     $("pf-manual-save").addEventListener("click", saveManual);
     $("pf-add").addEventListener("submit", addExtra);
+    $("pf-del-btn").addEventListener("click", () => removeExtra($("pf-add-sym").value, $("pf-add-qty").value ? +$("pf-add-qty").value : null));
+    $("pf-extra-list").addEventListener("click", (e) => { const b = e.target.closest("[data-pfdel]"); if (b) removeExtra(b.dataset.pfdel, null); });
     if (window.ResizeObserver) {
       let w = 0;
       new ResizeObserver(() => { const nw = $("pf-heat").clientWidth; if (Math.abs(nw - w) > 8 && pf?.current?.items) { w = nw; drawHeat(pf.current.items); } }).observe($("pf-heat"));

@@ -782,3 +782,11 @@
 - 표 `paper_gate_log`(CREATE IF NOT EXISTS, 판정마다 한 줄, 120일) · API `GET /api/finance/paper/gate[?check=true]` · health_log 'finance.paper_gate'.
 - 돈 안전장치 그대로(새 유료 호출 없음 — HOLD 면 오히려 Neon 호출이 줄어듦). 테스트 tests/test_paper_gate.py (17개: PASS · 재시도 후 PASS · 최종 HOLD 때 조판 미호출 · 월요일 72시간 · 휴장일 · /news --force · /health).
 - 한계: 미국 휴장일은 2026·2027 목록만(그 뒤는 GATE_US_HOLIDAYS). 재시도 대기(최대 40분) 동안 자동 신문은 그 스레드에서 기다림 — 클라우드 Job 은 RUNJOB_MAX_MIN(45분)과 겹치면 뒤의 덜 중요한 일(all·candles)을 건너뜀.
+
+## v76 (2026-12-10, 병철 텔레그램 요청 · 자동 감독 Step 29) — 포트폴리오 히트맵에서 빼기
+병철: "포트폴리오에서 히트맵에 추가기능뿐 아니라 삭제기능도."
+- **화면**(② 내 계좌, '다른 계좌 종목 더하기' 줄): [히트맵에서 빼기] 버튼 — 티커만 적으면 그 종목 통째로(확인 창), 수량도 적으면 그만큼만 줄임(판 몫 — 평균 단가·살 때 환율은 그대로).
+  그 아래 '직접 더한 종목:' 목록에 종목마다 ✕ 버튼(통째로 빼기).
+- **API** `DELETE /api/finance/portfolio/manual/{symbol}[?qty=&currency=KRW|USD]` → `portfolio.remove_manual()` — 바뀐 직접 적은 목록(portfolio_manual 설정)을 돌려줌. 없는 종목·0 이하 수량은 400/422.
+- 토스 계좌 보유는 증권사 기록이라 못 뺌(직접 더한 몫만 — 같은 종목이 토스에도 있으면 토스 몫은 타일에 남음). 기존 `PUT /portfolio/manual`(목록 통째 저장)·`POST /portfolio/manual/add` 그대로.
+- 새 환경변수·스키마 변경·돈 드는 호출 없음. 테스트 tests/test_portfolio_manual_remove.py (6개).

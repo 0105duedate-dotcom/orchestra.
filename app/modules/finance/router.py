@@ -387,6 +387,12 @@ def portfolio_manual_add(r: ManualRow):
     return _guard(portfolio.add_manual, r.symbol, r.qty, r.avg, r.currency, r.buy_fx)
 
 
+@router.delete("/portfolio/manual/{symbol}")
+def portfolio_manual_remove(symbol: str, qty: Optional[float] = Query(None, gt=0), currency: Optional[Literal["KRW", "USD"]] = None):
+    """v76 다른 계좌 보유 한 종목 빼기 — qty 없으면 통째로, 있으면 그만큼 수량만 줄임 (토스 계좌 보유는 못 뺌)."""
+    return _guard(portfolio.remove_manual, symbol, qty, currency)
+
+
 @router.get("/corr")
 def corr(symbols: str, period: Literal["3m", "6m", "1y", "3y"] = "1y", cap: float = Query(1.0, ge=0.05, le=1.0),
          weights: Optional[str] = None, adjust: Literal["raw", "excess", "beta"] = "raw", bench: str = "auto"):

@@ -237,8 +237,10 @@
           <input id="pf-add-qty" type="number" step="any" min="0" placeholder="수량" style="width:80px" required>
           <input id="pf-add-avg" type="number" step="any" min="0" placeholder="평균 단가" style="width:100px" required>
           <input id="pf-add-fx" type="number" step="0.01" min="500" max="3000" placeholder="살 때 환율(선택)" style="width:120px">
-          <button type="submit" class="mini">히트맵에 더하기</button><span id="pf-add-msg" class="tiny"></span>
+          <button type="submit" class="mini">히트맵에 더하기</button>
+          <button type="button" class="mini" id="pf-del-btn" title="티커만 적으면 그 종목을 통째로, 수량도 적으면 그만큼만 뺍니다 (직접 더한 종목만 — 토스 계좌 보유는 못 뺌)">히트맵에서 빼기</button><span id="pf-add-msg" class="tiny"></span>
         </form>
+        <div class="row tiny" id="pf-extra-list" hidden></div>
         <p class="tiny" id="pf-legend"></p>
         <div class="tscroll"><table class="ftable" id="pf-table"></table></div>
         <div id="pf-histbox" hidden><div class="tiny" style="margin-top:8px">계좌 수익률 추이 (하루 한 줄 — 매입금액 대비, 사고팔면 원금도 바뀜)</div><div class="chartbox short"><canvas id="pf-hist"></canvas></div></div>

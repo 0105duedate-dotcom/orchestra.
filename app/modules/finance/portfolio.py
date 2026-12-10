@@ -672,7 +672,29 @@ def add_manual(symbol: str, qty: float, avg: float, currency: Optional[str] = No
     return rows
 
 
-_SUM_KEYS = ("qty", "cost", "value", "pl", "day_pl", "value_krw", "cost_krw", "pl_krw", "day_pl_krw", "cost_krw_buy", "pl_krw_buy",
+def remove_manual(symbol: str, qty: Optional[float] = None, currency: Optional[str] = None) -> list[dict]:
+    """v76 (병철 2026-12-10 '히트맵에 더하기뿐 아니라 삭제도'): 다른 계좌 보유 한 종목 빼기.
+    qty 를 비우면(또는 가진 수량 이상이면) 그 줄을 통째로 지우고, 적으면 그만큼만 수량을 줄인다(판 것 — 평균 단가·살 때 환율은 그대로).
+    토스 계좌 보유는 증권사 기록이라 여기서 지우지 않는다(직접 적은 줄만)."""
+    sym = clean_symbol(symbol)
+    rows = [dict(m) for m in (_setting("portfolio_manual") or [])]
+    cur = currency.upper() if currency else None
+    hit = [m for m in rows if m["symbol"] == sym and (cur is None or (m.get("currency") or cur) == cur)]
+    if not hit:
+        raise FinanceError(f"{sym}: 직접 더한 종목에 없습니다 (토스 계좌 보유는 여기서 뺄 수 없음)")
+    q = _f(qty)
+    if q is not None and q <= 0:
+        raise FinanceError("뺄 수량은 0 보다 큰 숫자여야 합니다")
+    m = hit[0]
+    if q is None or q >= m["qty"] - 1e-9:
+        rows.remove(m)
+    else:
+        m["qty"] = round(m["qty"] - q, 6)
+    _set_setting("portfolio_manual", rows)
+    return rows
+
+
+_SUM_KEYS =("qty", "cost", "value", "pl", "day_pl", "value_krw", "cost_krw", "pl_krw", "day_pl_krw", "cost_krw_buy", "pl_krw_buy",
              "fx_effect_krw", "value_usd", "cost_usd", "pl_usd", "day_pl_usd")
 
 
