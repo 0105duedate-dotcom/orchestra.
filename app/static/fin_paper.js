@@ -530,6 +530,36 @@
     if (res.state?.running || res.pre?.state?.running) poll = setTimeout(() => load(day === res.today ? "" : day), 4000);
   }
 
+  // v77: 넣은 자료 링크 (/api/evidence/links) — 메타 뮤즈가 밤새 찾은 기사·원문을 넣으면 서버가 읽고 정리해 다음 호의 '넣은 자료'로
+  async function evApi(path, opts = {}) {
+    const r = await fetch(`/api/evidence${path}`, opts);
+    const body = await r.json().catch(() => null);
+    if (!r.ok) throw new Error(typeof body?.detail === "string" ? body.detail : `오류 ${r.status}`);
+    return body;
+  }
+  const LK = { done: "✅ 정리", queued: "⏳ 대기", failed: "⚠ 실패" };
+  async function loadLinks() {
+    try {
+      const r = await evApi("/links?limit=20");
+      const c = r.counts || {};
+      $("pp-lk-count").textContent = `(대기 ${c.queued || 0} · 정리 ${c.done || 0} · 실패 ${c.failed || 0}${r.running ? " · 정리 중…" : ""})`;
+      $("pp-lk-list").innerHTML = (r.links || []).map(x => `<li>${LK[x.status] || esc(x.status)} <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title_ko || x.title || x.url)}</a>`
+        + ` <span class="tiny">${esc(x.site || "")} · ${esc(x.by || "")} · ${hm(x.submitted_at)}</span>`
+        + (x.summary ? `<br><span>${esc(x.summary)}</span>` : "") + (x.status !== "done" && x.error ? `<br><span class="error">${esc(x.error)}</span>` : "") + `</li>`).join("") || "<li>아직 넣은 링크가 없습니다</li>";
+      if (r.running) setTimeout(() => { if ($("pp-links").open) loadLinks(); }, 4000);
+    } catch (e) { $("pp-lk-msg").textContent = e.message; }
+  }
+  async function addLinks() {
+    $("pp-lk-msg").textContent = "";
+    try {
+      const r = await evApi("/links", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: $("pp-lk-urls").value, note: $("pp-lk-note").value, by: "byeong" }) });
+      $("pp-lk-msg").textContent = `넣음 ${r.added.length} · 이미 있음 ${r.duplicate.length}` + (r.bad.length ? ` · 주소 아님 ${r.bad.length}` : "") + (r.started ? " — 읽고 정리하는 중" : "");
+      $("pp-lk-urls").value = ""; $("pp-lk-note").value = "";
+    } catch (e) { $("pp-lk-msg").textContent = e.message; }
+    loadLinks();
+  }
+
   function init() {
     inited = true;
     $("fv-paper").innerHTML = `
@@ -546,9 +576,20 @@
           유튜브는 위폴 → 김단테 → 모건스탠리 순으로 먼저 보고, <b>위폴 아침 생방송</b>(7시대 시작 · 9시쯤 끝남)이 10시 15분까지 요약되면 신문에 실립니다(더 늦으면 추가판).
           시세판과 내 계좌는 끝난 지난 거래일 종가 기준이고, 숫자와 목록은 모은 그대로, 기사 글은 무료 LLM 이 그 재료만 보고 씁니다.</p>
         <div id="pp-err" class="error"></div>
+        <details class="pplinks" id="pp-links"><summary class="tiny"><b>📎 넣은 자료 링크</b> — 메타 뮤즈·내가 넣은 기사·원문 주소를 읽고 정리해 다음 신문에 반영 <span id="pp-lk-count"></span></summary>
+          <div class="row" style="margin-top:6px;gap:6px;align-items:flex-start">
+            <textarea id="pp-lk-urls" rows="3" style="flex:2;min-width:260px" placeholder="https://… (여러 개면 줄마다)"></textarea>
+            <textarea id="pp-lk-note" rows="3" style="flex:1;min-width:160px" placeholder="메모 (선택) — 왜 넣었나 · 원문을 못 열면 이 메모로 정리"></textarea>
+            <button type="button" class="mini" id="pp-lk-add">넣기</button>
+          </div>
+          <div id="pp-lk-msg" class="tiny"></div>
+          <ul id="pp-lk-list" class="tiny" style="margin:6px 0 0;padding-left:18px"></ul>
+        </details>
       </div>
       <div id="pp-paper"></div>`;
     $("pp-day").addEventListener("change", () => load($("pp-day").value));
+    $("pp-links").addEventListener("toggle", () => { if ($("pp-links").open) loadLinks(); });
+    $("pp-lk-add").addEventListener("click", addLinks);
     $("pp-paper").addEventListener("click", (e) => {   // v48: 이야기 이름 → 팝업 · 섹터 모두 펼치기/접기
       const nb = e.target.closest("[data-narr]"); if (nb) { narrPopup(nb.dataset.narr); return; }
       const all = e.target.closest("[data-secall]");

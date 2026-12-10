@@ -467,6 +467,12 @@ def gather(since: str, cutoff: str) -> dict:
     except Exception as e:   # noqa: BLE001
         data["analysts"] = {"hours": 24, "rows": []}
         data.setdefault("errors", []).append(f"발언 재료: {type(e).__name__} {e}"[:200])
+    try:   # v77: 넣은 자료 — 메타 뮤즈·병철이 넣은 기사·원문 링크를 읽고 정리한 것 (지난 호 뒤 정리된 것)
+        from app.modules.evidence import link_drop
+        data["links"] = link_drop.paper_items(since, cutoff)
+    except Exception as e:   # noqa: BLE001
+        data["links"] = []
+        data.setdefault("errors", []).append(f"넣은 자료: {type(e).__name__} {e}"[:200])
     try:   # v70: 기관별 IB 신규 유입 (신문 머리 아래 'IB 반영' 바 · 0건이면 경고)
         from app.modules.evidence import houses
         data["ib_intake"] = houses.intake(now=datetime.fromisoformat(str(cutoff)[:19]))
@@ -490,6 +496,7 @@ def gather(since: str, cutoff: str) -> dict:
                       "macro_items": len(data["macro"]["items"]), "videos": len(data["videos"]), "views": len(data["views"]),
                       "briefings": sum(1 for k, v in bf.items() if k in briefing.KINDS and v.get("body")), "briefings_all": len(briefing.KINDS),
                       "analysts": len((data.get("analysts") or {}).get("rows") or []),   # v70: 기사 본문에 녹이는 발언 재료 수
+                      "links": len(data.get("links") or []),   # v77 넣은 기사·원문 링크
                       "ib_new": int((data.get("ib_intake") or {}).get("total") or 0), "chart_cards": len(data.get("chart_cards") or []),
                       "events": len(((bf.get("events") or {}).get("body") or {}).get("events") or []),
                       "pictures": sum(1 for f in data["figures"] if f["kind"] != "own")}
@@ -624,6 +631,8 @@ BRIEF_CAPS = {   # v68: '발언 그대로'·'미국 전문가'(말말말 재료)
     "desk": {"시세판": 1200, "밤사이 사건": 2000, "보유 종목": 1500, "장표 근거": 9000},
 }
 BRIEF_CAPS["front"]["내러티브 수명"] = 1200
+for _p, _cap in {"front": 4000, "night": 3500, "biz": 4000, "econ": 4000, "desk": 1500}.items():   # v77: 넣은 자료(메타 뮤즈 링크)는 모든 면에
+    BRIEF_CAPS[_p]["넣은 자료"] = _cap
 
 
 def _trim(material: str, part: str) -> str:
@@ -893,6 +902,12 @@ def build(force: bool = False) -> dict:
                     STATE["progress"] = "사전 정리부터 (밤사이 시장 · 사건 · 발언 · 아침 방송)"
                     briefing.run(kinds=todo)
             except Exception:   # noqa: BLE001 — 정리본이 없어도 신문은 낸다
+                pass
+            try:   # v77: 메타 뮤즈·병철이 넣은 기사·원문 링크 가운데 아직 못 읽은 것을 조판 직전에 읽고 정리 (실패해도 신문은 냄)
+                from app.modules.evidence import link_drop
+                STATE["progress"] = "넣은 링크 읽고 정리하는 중"
+                link_drop.run()
+            except Exception:   # noqa: BLE001
                 pass
             now = _kst()
             cutoff = now.strftime("%Y-%m-%d %H:%M:%S")

@@ -44,7 +44,8 @@ def test_new_tools_registered_and_old_tools_unchanged():
         assert sorted((tools[name].input_schema or {}).get("properties", {})) == params, f"{name} 인자가 바뀜"
     # 결정·돈 쓰는 설정 변경 도구는 새로 만들지 않음 (v64 보험 레이더 · v65 에크먼 도구처럼 뒤에 더한 도구는 허용 목록으로)
     later = {"tech_insurance_list", "tech_insurance_scan", "add_tech_insurance_product", "set_tech_insurance_overview",
-             "set_tech_insurance_anatomy", "query_ackman_corpus", "run_ackman_analysis"}
+             "set_tech_insurance_anatomy", "query_ackman_corpus", "run_ackman_analysis",
+             "add_paper_links"}   # v77: 기사·원문 링크를 아침 신문 재료로 (돈 안 쓰는 무료 정리)
     extra = set(tools) - set(before)
     assert extra - later == NEW_TOOLS
     assert not [n for n in extra if "decision" in n or "spend" in n.replace("google_spend_status", "") or n.startswith("set_budget")]

@@ -116,3 +116,45 @@ def ib_inbox():
     """v60 (텔레그램 /ingest): inbox/ib_reports 의 PDF·장표만 지금 뒤에서 읽는다. 다른 IB 수집이 돌고 있으면 started=false."""
     from app.modules.evidence import ib_collect
     return {"started": ib_collect.run_inbox_background()}
+
+
+# ---- v77 넣은 기사·원문 링크 (links.drop) — 메타 뮤즈·병철이 넣으면 읽고 정리해 아침 신문 '넣은 자료' 구획으로
+@router.post("/links")
+def links_add(body: dict):
+    """{"urls": ["https://…", …] | "url": "https://…" | "text": "주소가 섞인 글", "note": "왜 넣었나(선택)", "by": "muse(기본)·byeong·에이전트 이름",
+    "process": true(기본 — 바로 뒤에서 읽기 시작)} → {added, duplicate, bad, started}"""
+    from app.modules.evidence import link_drop
+    b = body or {}
+    urls = b.get("urls") if b.get("urls") is not None else b.get("url")
+    r = link_drop.submit(urls, note=str(b.get("note") or ""), by=str(b.get("by") or "muse"), via="api", text=str(b.get("text") or ""))
+    if not r["added"] and not r["duplicate"]:
+        raise HTTPException(400, "http(s) 주소를 찾지 못했습니다" + (f" ({', '.join(r['bad'][:3])})" if r["bad"] else ""))
+    r["started"] = bool(r["added"]) and b.get("process", True) is not False and link_drop.enabled() and link_drop.run_background()
+    return r
+
+
+@router.get("/links")
+def links_list(status: Optional[str] = None, limit: int = Query(30, ge=1, le=500), full: bool = False):
+    from app.modules.evidence import link_drop
+    if status and status not in link_drop.STATUSES:
+        raise HTTPException(400, f"status 는 {', '.join(link_drop.STATUSES)} 중 하나")
+    s = link_drop.state
+    return {"links": link_drop.list_drops(status, limit, full), "counts": link_drop.counts(),
+            "running": s["running"], "last_at": s["last_at"], "last": s["last"]}
+
+
+@router.post("/links/run")
+def links_run():
+    """inbox/paper_links 파일 + 밀린 링크를 지금 뒤에서 처리 (돌고 있으면 started=false)."""
+    from app.modules.evidence import link_drop
+    return {"started": link_drop.run_background()}
+
+
+@router.post("/links/{drop_id}/retry")
+def links_retry(drop_id: int):
+    from app.modules.evidence import link_drop
+    r = link_drop.retry(drop_id)
+    if not r.get("ok"):
+        raise HTTPException(404, r.get("error"))
+    r["started"] = link_drop.run_background()
+    return r

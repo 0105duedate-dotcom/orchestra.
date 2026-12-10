@@ -764,8 +764,14 @@ def _run_telegram(rid: str) -> dict:
     return tg_channels.run(run_id=rid)
 
 
+def _run_links(rid: str) -> dict:
+    """v77: 넣은 기사·원문 링크 갈래 (links.drop) — LINK_DROP=0 이면 쉼. 링크마다 격리는 link_drop.run 안에서."""
+    from app.modules.evidence import link_drop
+    return link_drop.run(run_id=rid)
+
+
 def run_all() -> dict:
-    """세 갈래 + 다시 돌리기 (+ v75 텔레그램 채널). 갈래 하나가 통째로 무너져도 나머지는 돈다."""
+    """세 갈래 + 다시 돌리기 (+ v75 텔레그램 채널 · v77 넣은 링크). 갈래 하나가 통째로 무너져도 나머지는 돈다."""
     if not _LOCK.acquire(blocking=False):
         return {"busy": True}
     state["running"] = True
@@ -774,7 +780,8 @@ def run_all() -> dict:
     try:
         for name, fn in (("retries", run_retries), ("public", lambda: run_public(run_id=rid)),
                          ("quotes", lambda: run_quotes(run_id=rid)), ("inbox", lambda: run_inbox(run_id=rid)),
-                         ("telegram", lambda: _run_telegram(rid))):   # v75 공개 금융 텔레그램 채널 (telegram.channels)
+                         ("telegram", lambda: _run_telegram(rid)),   # v75 공개 금융 텔레그램 채널 (telegram.channels)
+                         ("links", lambda: _run_links(rid))):        # v77 넣은 기사·원문 링크 (links.drop)
             try:
                 out[name] = fn()
             except Exception as e:   # noqa: BLE001

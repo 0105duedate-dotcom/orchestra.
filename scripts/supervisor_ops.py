@@ -318,6 +318,35 @@ def tg_list(arg: str = "") -> str:
     return "\n".join(out)
 
 
+# ---------------------------------------------------------------- v77 /link · /links (넣은 기사·원문 링크 → 아침 신문)
+def link_add(arg: str, say=None) -> str:
+    """'/link <주소…> [메모]' — 주소는 모두 받고, 주소가 아닌 글은 메모로. 받은 뒤 바로 읽고 정리(무료)."""
+    from app.modules.evidence import link_drop as LD
+    urls = LD.extract_urls(arg or "")
+    if not urls:
+        return "기사·원문 주소를 함께 보내 주세요. 예: /link https://www.reuters.com/... 연준 발언 정리 부탁\n(여러 개면 띄어서 · 목록은 /links)"
+    note = LD._URL.sub(" ", arg or "")
+    note = " ".join(note.split())
+    r = LD.submit(urls, note=note, by="byeong", via="telegram")
+    head = f"🔗 링크 {len(r['added'])}개 받음" + (f" · 이미 있던 것 {len(r['duplicate'])}개" if r["duplicate"] else "") + (f" · 주소 아님 {len(r['bad'])}개" if r["bad"] else "")
+    if not r["added"]:
+        return head + "\n\n" + LD.status_text(5)
+    if say:
+        say(head + " — 지금 읽고 정리합니다 (다음 아침 신문의 '넣은 자료'에 실림).")
+    try:
+        res = LD.run()
+    except Exception as e:   # noqa: BLE001
+        return f"{head}\n⚠ 정리 중 오류 ({type(e).__name__}) — 신문 조판 직전에 다시 시도합니다."
+    if res.get("busy"):
+        return f"{head}\n다른 차례가 정리하는 중이라 그쪽이 이어서 처리합니다.\n\n{LD.status_text(5)}"
+    return f"{head}\n정리 {res.get('ok', 0)}/{res.get('processed', 0)}\n\n{LD.status_text(len(r['added']) + 3)}"
+
+
+def link_list(arg: str = "") -> str:
+    from app.modules.evidence import link_drop as LD
+    return LD.status_text(15)
+
+
 def spend_line() -> str:
     try:
         from app.core import google_spend as GS

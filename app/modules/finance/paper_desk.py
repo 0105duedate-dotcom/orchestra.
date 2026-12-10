@@ -369,6 +369,11 @@ def analysts(cutoff: str, briefing_data: Optional[dict] = None, now: Optional[da
 
 def brief_lines(data: dict) -> list[str]:
     L = []
+    try:   # v77: 넣은 자료 (메타 뮤즈·병철이 넣은 기사·원문 링크 정리) — 맨 앞에
+        from app.modules.evidence import link_drop
+        L += link_drop.brief_lines(data.get("links") or [])
+    except Exception as e:   # noqa: BLE001
+        _health("warn", f"넣은 자료 구획 못 만듦: {type(e).__name__}: {e}")
     cc = data.get("chart_cards") or []
     if cc:
         L.append("\n[장표 근거 — 유튜브 우선 채널 장표 판독 · IB 리포트 PDF · 공개 IB 피드 · IB 인용 레이더 · 금융 텔레그램 채널 장표·글에서 뽑은 수치 (id 로 가리킴, 모두 그 출처의 '주장·자료')]")

@@ -88,6 +88,9 @@ TASKS: dict[str, dict] = {
                          "desc": "Extract evidence cards (one claim each, tickers, numbers, bull/bear stance, confidence) from a finance video summary JSON. Short Korean JSON; cheap and fast is fine."},
     "evidence.ib_quote": {"ko": "IB 의견 기사 → 종목·목표가", "weight": "cheap", "claude": False,
                           "desc": "From short English news headlines about broker rating changes, extract ticker, company, price target, action and rating as JSON. Short; cheap and fast is fine."},
+    "evidence.link_drop": {"ko": "넣은 기사 링크 → 신문 재료 정리", "weight": "balanced", "claude": False,
+                           "desc": "Read one news article or source document the user dropped in, and write a Korean JSON summary plus a few key claims for the morning newspaper. "
+                                   "Numbers and quotes must be copied exactly from the text (a program checks them); never invent. Runs a few dozen times a night."},
     "insurance.tech_product": {"ko": "신기술 보험 기사 → 상품 정리", "weight": "cheap", "claude": False,
                                "desc": "From short news titles/snippets about insurance and new technology (AI, autonomous vehicles, drones, robots), decide which report a specific insurance product launch and extract product, insurer, coverage type, country and a one-line Korean summary as JSON. Names must be copied exactly from the text; never invent. Short; cheap and fast is fine."},
     "youtube.classify": {"ko": "유튜브 분야 판정", "weight": "cheap", "claude": False,

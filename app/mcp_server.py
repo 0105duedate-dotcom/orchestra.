@@ -1968,6 +1968,24 @@ def ingest_ib_inbox() -> dict:
 
 
 @mcp.tool()
+def add_paper_links(
+    urls: Annotated[list[str], Field(description="기사·원문 주소 (http/https) 하나 이상 — 글 속에 섞여 있어도 주소만 뽑음")],
+    note: Annotated[Optional[str], Field(description="왜 넣었나 · 에이전트가 읽은 요점 (원문을 못 열면 이 메모로 정리, 40자 이상일 때)")] = None,
+    by: Annotated[str, Field(description="넣은 쪽 (기본 muse = 메타 뮤즈, 병철이면 byeong)")] = "muse",
+) -> dict:
+    """[아침 신문 v77] 밤새 찾은 기사·원문 링크를 신문 재료로 넣는다. 서버가 주소를 열어 읽고(무료) 무료 LLM 이 한국어 요약·핵심 주장으로 정리
+    (숫자·인용은 원문 대조) → 근거 카드(link_drop) → 다음 아침 신문(MORNING_PAPER_TIME, 기본 11:00)의 '넣은 자료' 구획으로 모든 면에.
+    같은 주소는 한 번만. 처리는 뒤에서 — 결과는 GET /api/evidence/links."""
+    from app.modules.evidence import link_drop
+    try:
+        r = link_drop.submit(urls, note=note or "", by=by or "muse", via="mcp")
+        r["started"] = bool(r["added"]) and link_drop.enabled() and link_drop.run_background()
+        return r
+    except Exception as e:  # noqa: BLE001
+        _ev_fail("add_paper_links", e)
+
+
+@mcp.tool()
 def retry_failed_jobs(
     limit: Annotated[int, Field(ge=1, le=50, description="이번에 다시 돌릴 최대 개수")] = 10,
 ) -> dict:

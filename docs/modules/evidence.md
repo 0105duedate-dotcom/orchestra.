@@ -175,5 +175,31 @@ DB 를 보니 ① 공개 피드(구글 뉴스 검색)가 2023·2025년 옛 글�
 새 환경변수 (모두 코드 기본값 — .env 에 안 넣어도 됨): `TELEGRAM_PUBLIC_CHANNELS`(쉼표, 선택) · `TG_COLLECT=1` · `TG_CHART_LANES=vertex,paid` · `TG_CHART_MAX=10` · `TG_CHART_READ=1`.
 코드 상수: `MAX_PAGES=3` · `IMG_PER_POST=3` · `IMG_MAX_BYTES=8MB` (tg_channels.py 맨 위).
 
-남은 한계: 처음 목록은 비어 있음(/tg_add 로 넣어야 모음) · 4분류는 규칙이라 애매한 글은 '전달'로 넘어가기 쉬움 · 웹 미리보기를 꺼 둔 채널은 못 읽음 ·
+- 2026-12-10 22:40 병철 지시로 첫 채널 `@globaletfi`(https://t.me/s/globaletfi) 를 `add_channel` 로 넣음 (config/telegram_channels.json).
+
+남은 한계: 목록은 /tg_add 로 넣은 채널만 모음 · 4분류는 규칙이라 애매한 글은 '전달'로 넘어가기 쉬움 · 웹 미리보기를 꺼 둔 채널은 못 읽음 ·
 Cloud Run Job 에서 받은 그림은 컨테이너가 꺼지면 사라짐(cloud/media.py 는 data/ 아래 그림만 동기화) · 화면(설정 칸)은 아직 없음(텔레그램 명령·API 만).
+
+## v77 — 넣은 기사·원문 링크 → 아침 신문 (links.drop, 2026-12-10, 병철 텔레그램 요청)
+'메타 뮤즈'(밤새 자료를 찾는 에이전트)나 병철이 기사·원문 주소를 넣으면 읽고 정리해 다음 아침 신문에 싣는 통로.
+코드 `app/modules/evidence/link_drop.py` · 표 `link_drops` (CREATE TABLE IF NOT EXISTS) · 테스트 `tests/test_link_drop.py`.
+- **넣는 길 (모두 같은 함수 `submit`)** — 같은 주소(utm 꼬리·#조각 무시)는 한 번만, 메모(note)를 같이 넣을 수 있음:
+  - API `POST /api/evidence/links` `{"urls": [...] | "url": "…" | "text": "주소가 섞인 글", "note": "…", "by": "muse"}` → 바로 뒤에서 읽기 시작
+  - MCP `add_paper_links(urls, note, by)` · 텔레그램 `/link <주소…> [메모]` · `/links` 목록
+  - 파일: `inbox/paper_links/*.txt|md|url|json` (주소 없는 줄 = 메모) → 처리 뒤 `_done/` 으로 옮김 (지우지 않음)
+  - 화면: 금융 ① 아침 신문 위 '📎 넣은 자료 링크' 칸 (넣기 · 최근 20개 상태)
+  - 목록 `GET /api/evidence/links?status=queued|done|failed&full=` · 지금 처리 `POST /api/evidence/links/run` · 다시 `POST /api/evidence/links/{id}/retry`
+- **읽기**: 노트북이 주소를 열어 본문을 뽑음(reference/reading.fetch_web_text, 돈 안 듦). 못 열면(유료벽·PDF·자바스크립트 전용) 메모가 40자 이상이면 메모만으로 정리(확신도 0.35, 신문에 '메모로 정리' 표시), 아니면 다음 차례에 다시 — 3번(MAX_ATTEMPTS) 실패면 failed.
+- **정리**: 무료 LLM (Jev 배차 일 `evidence.link_drop` — Vertex·유료 키·Claude 구독을 쓰지 않음) → 한국어 제목·요약·핵심 주장(최대 6).
+  원문 대조: 주장 속 숫자가 원문에 없으면 그 주장을 버리고, 따옴표 인용은 원문에 글자 그대로 있을 때만 남김. LLM 이 모두 막히면 규칙 정리(원문 설명·첫 문단).
+- **카드** `source_type='link_drop'` (근거 카드 종류에 새로 넣음 — 옛 DB 는 v75 와 같은 방식으로 표를 다시 만들어 카드 그대로 옮김): 요약 카드 1장 + 주장 카드들. metrics = link·title·site·drop_id·by·kind(summary|point)·speaker·quote. ③·④·⑤ 의 종목 근거에도 자동으로 보임.
+- **신문**: 조판 직전 `paper.build` 가 밀린 링크를 처리 → `gather` 가 지난 호 뒤 정리된 링크(최대 15)를 `data.links` 로 → 재료 맨 앞 '[넣은 자료 …]' 구획이 **모든 면**에 들어가 "관련 기사 본문에 반드시 반영 · 매체 이름 밝히기" 지시. `counts.links`.
+  그 밖에 IB 수집 `ib_collect.run_all` 여섯째 갈래 `links`(6시간마다 · /news · 게이트 재수집)에서도 처리.
+- **실패 격리**: 링크·파일 하나가 실패해도 다음은 계속 — health_log 소스 `links.drop`.
+- 신문 시각은 그대로 `MORNING_PAPER_TIME` 코드 기본 **11:00** (finance.md v68 · 테스트로 확인).
+
+새 환경변수 (코드 기본값 — .env 에 안 넣어도 됨): `LINK_DROP=1`(0 이면 처리 쉼, 받기만) · `LINK_DROP_MAX=30`(한 번에 처리할 링크 수).
+코드 상수: `MAX_ATTEMPTS=3` · `TEXT_MAX=14000` · `NOTE_MIN_FALLBACK=40` · `POINTS_MAX=6` · `PAPER_MAX=15` (link_drop.py 맨 위).
+
+남은 한계: 로그인·자바스크립트로만 보이는 글과 PDF 는 본문을 못 읽음(메모가 있으면 메모로) · 메타 뮤즈가 노트북 서버에 닿으려면 API(같은 컴퓨터)·MCP·텔레그램·inbox 폴더 중 하나를 써야 함 ·
+Cloud Run Job 이 신문을 만드는 날은 그 DB 스냅숏에 든 링크만 실림 · 무료 LLM 이 모두 막히면 요약이 짧음(규칙 정리).
