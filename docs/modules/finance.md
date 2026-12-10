@@ -802,3 +802,8 @@
 - 넣은 기사·원문 링크(evidence/link_drop.py — 자세한 것은 evidence.md v77)를 조판 직전 처리하고, `paper.gather` 의 `data.links` → `paper_desk.brief_lines` 맨 앞 '[넣은 자료 …]' 구획 → BRIEF_CAPS 모든 면(1면 4000 · 밤사이 3500 · 기업 4000 · 산업 4000 · 장표 1500자).
 - 화면 ① 아침 신문 위 '📎 넣은 자료 링크' 칸 (fin_paper.js?v=76a).
 - 신문 시각은 이미 `MORNING_PAPER_TIME` 기본 11:00 (v68) — 바꾸지 않음. .env 에 다른 값을 넣었다면 그 값이 우선.
+
+## v78 — 뮤즈 채널 장표를 기사 본문에 (2026-12-11, 병철 텔레그램 요청)
+- 조판 직전 `muse.run()` → `gather` 의 `data.muse` → 재료 '[뮤즈 자료 …]' 구획(코너 금지 · 관련 기사 본문에 녹이기). `counts.muse`.
+- `chart_cards` 에 `muse_link`(맨 앞, 등록 24h·월 72h 안이면 수집 시각 무관) · `place_boxes` 가 뮤즈 장표를 꼭 기사 자리에 · `paper_charts.card_spec` badge 'Muse' · 화면 [Muse] 배지.
+- 게이트 `CHART_IB_TYPES` 에 `muse_link`. 자세한 것은 docs/modules/muse.md.

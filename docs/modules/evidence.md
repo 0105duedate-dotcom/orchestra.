@@ -203,3 +203,7 @@ Cloud Run Job 에서 받은 그림은 컨테이너가 꺼지면 사라짐(cloud/
 
 남은 한계: 로그인·자바스크립트로만 보이는 글과 PDF 는 본문을 못 읽음(메모가 있으면 메모로) · 메타 뮤즈가 노트북 서버에 닿으려면 API(같은 컴퓨터)·MCP·텔레그램·inbox 폴더 중 하나를 써야 함 ·
 Cloud Run Job 이 신문을 만드는 날은 그 DB 스냅숏에 든 링크만 실림 · 무료 LLM 이 모두 막히면 요약이 짧음(규칙 정리).
+
+## v78 — 근거 카드 종류 `muse_link` (뮤즈 채널, 2026-12-11)
+뮤즈가 남긴 기사의 본문·표·장표를 Gemini 로 판독한 카드 — 자세한 것은 docs/modules/muse.md. 옛 표는 v75 와 같은 방식(_migrate_source_types)으로 데이터 그대로 옮김.
+`ib_collect.run_all` 일곱째 갈래 `muse` · `/api/evidence/health` 에 `muse_links` 건수.

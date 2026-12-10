@@ -16,7 +16,8 @@ from app.core import db
 
 SOURCE_TYPES = ("youtube", "ib_report", "ib_public", "news_quote", "chart", "manual",
                 "telegram_channel",   # v75: 공개 금융 텔레그램 채널 (evidence/tg_channels.py)
-                "link_drop")          # v77: 넣은 기사·원문 링크 (evidence/link_drop.py) — 옛 표는 _migrate_source_types 가 데이터 그대로 옮김
+                "link_drop",          # v77: 넣은 기사·원문 링크 (evidence/link_drop.py) — 옛 표는 _migrate_source_types 가 데이터 그대로 옮김
+                "muse_link")          # v78: 뮤즈 채널 기사 링크 (muse/links.py) — 같은 방식으로 옮김
 STANCES = ("bull", "bear", "neutral", "mixed")
 LEVELS = ("info", "warn", "error", "discard")
 RETRY_STATUS = ("pending", "done", "dead")

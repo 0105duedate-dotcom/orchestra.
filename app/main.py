@@ -26,6 +26,7 @@ from app.modules.judgment.router import router as judgment_router
 from app.modules.finance import scheduler as finance_scheduler
 from app.modules.finance.router import router as finance_router
 from app.modules.insurance.router import router as insurance_router
+from app.modules.muse.router import router as muse_router
 from app.modules.problem.router import router as problem_router
 from app.modules.reference import essay_scheduler
 from app.modules.reference import watcher as inbox_watcher
@@ -89,6 +90,7 @@ app.include_router(evidence_router)  # 근거 카드·헬스 로그 (v59)
 app.include_router(cloud_router)  # 클라우드 워커 교대 (v62)
 app.include_router(insurance_router)  # 신기술 위험 보험 레이더 (v64)
 app.include_router(ackman_router)  # 빌 에크먼 애널리스트 (v65)
+app.include_router(muse_router)  # 뮤즈 채널 muse.links (v78)
 
 
 @app.middleware("http")

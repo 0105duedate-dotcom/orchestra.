@@ -268,6 +268,11 @@ def health_report(hours: int = 24) -> str:
         lines += TG.health_lines(hours)
     except Exception as e:   # noqa: BLE001
         lines.append(f"📡 telegram.channels 집계 실패 ({type(e).__name__})")
+    try:   # v78: 뮤즈 채널 — 대기·완료·실패 건수
+        from app.modules.muse import links as MU
+        lines.append(MU.health_line())
+    except Exception as e:   # noqa: BLE001
+        lines.append(f"🎙 muse.links 집계 실패 ({type(e).__name__})")
     try:
         from app.modules.evidence import ib_collect as IB
         waiting = [p.name for p in IB.inbox_files()]
@@ -345,6 +350,48 @@ def link_add(arg: str, say=None) -> str:
 def link_list(arg: str = "") -> str:
     from app.modules.evidence import link_drop as LD
     return LD.status_text(15)
+
+
+# ---------------------------------------------------------------- v78 /muse · /muse_list (뮤즈 채널 → 본문·장표 판독 → 신문 본문 인라인)
+MUSE_LATER = ("--later", "--나중", "나중에", "-l")
+
+
+def muse_add(arg: str, say=None, by: str = "byeong") -> str:
+    """'/muse <기사 URL> [메모] [--later]' — 링크를 뮤즈 채널에. 기본은 바로 판독(Gemini), --later 면 다음 정기 수집·신문 조판 때."""
+    from app.modules.evidence import link_drop as LD
+    from app.modules.muse import links as MU
+    words = (arg or "").split()
+    later = any(w.lower() in MUSE_LATER for w in words)
+    words = [w for w in words if w.lower() not in MUSE_LATER]
+    urls = LD.extract_urls(" ".join(words))
+    if not urls:
+        return ("기사 주소를 함께 보내 주세요. 예: /muse https://www.reuters.com/... 연준 장표 꼭 반영\n"
+                "바로 판독하지 않으려면 끝에 --later · 목록은 /muse_list")
+    note = " ".join(LD._URL.sub(" ", " ".join(words)).split())
+    out = []
+    for u in urls[:5]:
+        r = MU.submit(u, note=note, by=by, via="telegram")
+        if not r.get("ok"):
+            out.append(f"⚠ {u[:80]} — {r.get('error')}")
+            continue
+        out.append(f"{'🔁 이미 있음' if r['duplicate'] else '🎙 남김'} #{r['id']} ({r['status']}) {r['url'][:90]}")
+    head = "\n".join(out)
+    if later or not MU.enabled():
+        return head + "\n\n" + ("판독은 다음 정기 수집(6시간마다)·신문 조판 직전에 합니다." if later else "MUSE_LINKS=0 이라 판독은 쉽니다 (받기만).")
+    if say:
+        say(head + "\n— 지금 기사 본문·표·장표를 판독합니다 (Gemini: Vertex → 유료 키, 상한 그대로).")
+    try:
+        res = MU.run()
+    except Exception as e:   # noqa: BLE001
+        return f"{head}\n⚠ 판독 중 오류 ({type(e).__name__}) — 신문 조판 직전에 다시 시도합니다."
+    if res.get("busy"):
+        return f"{head}\n다른 차례가 판독하는 중이라 그쪽이 이어서 처리합니다.\n\n{MU.status_text(5)}"
+    return f"{head}\n판독 {res.get('ok', 0)}/{res.get('processed', 0)}\n\n{MU.status_text(len(urls) + 3)}"
+
+
+def muse_list(arg: str = "") -> str:
+    from app.modules.muse import links as MU
+    return MU.status_text(15)
 
 
 def spend_line() -> str:

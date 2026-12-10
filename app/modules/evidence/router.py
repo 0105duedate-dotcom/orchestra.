@@ -35,6 +35,11 @@ def health(hours: int = Query(24, ge=1, le=24 * 30)):
         out["telegram_channels"] = tg_channels.stats(hours)
     except Exception:   # noqa: BLE001
         pass
+    try:   # v78 새 필드: 뮤즈 채널 대기·판독 중·완료·실패 건수
+        from app.modules.muse import links as muse
+        out["muse_links"] = muse.counts()
+    except Exception:   # noqa: BLE001
+        pass
     return out
 
 

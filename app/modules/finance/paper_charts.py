@@ -28,7 +28,8 @@ from app.modules.evidence import houses as H
 
 MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".pdf": "application/pdf", ".webp": "image/webp"}
 IMG_EXT = (".png", ".jpg", ".jpeg", ".webp")
-FILE_KINDS = ("ib_report", "chart", "telegram_channel")   # v75: 텔레그램 채널 장표 그림 (inbox/ib_reports/_telegram/…)
+FILE_KINDS = ("ib_report", "chart", "telegram_channel",   # v75: 텔레그램 채널 장표 그림 (inbox/ib_reports/_telegram/…)
+              "muse_link")                               # v78: 뮤즈 기사 장표 그림 (data/muse_charts/…)
 BRIEF_PLACE = "chart_brief"
 BRIEF_MAX = 10
 NOTE_MAX = 40            # 해설을 한 번에 맡길 장표 수 상한
@@ -56,10 +57,13 @@ def _inbox_dir() -> Path:
 
 
 def _resolve(rel: str) -> Optional[Path]:
-    """카드에 적힌 'inbox/ib_reports/_done/파일' → 실제 파일 (inbox 밖이면 None)."""
+    """카드에 적힌 'inbox/ib_reports/_done/파일' → 실제 파일 (inbox 밖이면 None). v78: 'data/muse_charts/파일' 은 그 폴더 안만."""
     rel = str(rel or "").replace("\\", "/")
     if not rel or rel.startswith("http"):
         return None
+    if rel.startswith("data/muse_charts/"):
+        from app.modules.muse import links as muse
+        return muse.resolve(rel)
     base = _inbox_dir().resolve()
     name = rel.split("inbox/ib_reports/", 1)[-1]
     p = (base / name).resolve()
@@ -157,7 +161,12 @@ def card_spec(x: dict) -> dict:
             ref = 0
         if ref and _yt_pic_ok(ref):
             return {**base, "type": "img", "img": f"/api/youtube/charts/{ref}/image", "img_ref": f"yt:{ref}"}
-    tg_table = x.get("chart_table") if kind == "telegram_channel" and isinstance(x.get("chart_table"), dict) else {}
+    tg_table = x.get("chart_table") if kind in ("telegram_channel", "muse_link") and isinstance(x.get("chart_table"), dict) else {}
+    if kind == "muse_link":   # v78: 뮤즈 장표 — [Muse] 배지 · 판독한 해설을 해설 재료로 · 표는 {headers, rows} 모양
+        base["badge"] = "Muse"
+        base["reading"] = x.get("reading") or ""
+        if tg_table and tg_table.get("headers") and not tg_table.get("columns"):
+            tg_table = {"columns": tg_table["headers"], "rows": tg_table.get("rows") or []}
     if tg_table and tg_table.get("columns") and tg_table.get("rows"):   # v75: 텔레그램 장표를 Gemini 가 읽은 표 — 그림 아래에도 함께
         base["table"] = {"columns": tg_table["columns"][:10], "rows": [r[:10] for r in tg_table["rows"][:12]]}
     if kind in FILE_KINDS and x.get("path"):
@@ -248,6 +257,8 @@ def rule_note(s: dict) -> str:
             hi, lo = max(ser, key=lambda x: x["value"]), min(ser, key=lambda x: x["value"])
             return f"가장 높은 것은 {hi['label']} {hi['value']:+.2f}{s.get('unit') or ''}, 가장 낮은 것은 {lo['label']} {lo['value']:+.2f}{s.get('unit') or ''}입니다. {s.get('what') or ''}".strip()
         return s.get("what") or "orchestra 가 가진 숫자로 그린 장표입니다."
+    if s.get("badge") == "Muse" and len((s.get("reading") or "").strip()) >= 20:   # v78: 뮤즈 장표는 판독 때 받은 2~3줄 해설
+        return s["reading"].strip()[:NOTE_CHARS]
     claim = (s.get("reading") or s.get("claim") or s.get("what") or "").strip()
     src = s.get("source") or "출처"
     return (f"{src} 자료 — {claim[:220]}" if claim else f"{src} 자료입니다.") + " 자료가 말하는 방향이 내 종목·섹터와 이어지는지 본문과 함께 확인하세요."

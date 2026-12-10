@@ -6,7 +6,7 @@
 차례 (한 번 실행 = 아래를 순서대로, 다 하면 꺼짐 — 컨테이너 디스크는 매번 새것):
   1. 임대(lease) 확인 — 노트북(bridge)이나 VM 워커가 살아서 쥐고 있으면 아무것도 안 하고 끝 (그쪽이 신문을 만든다).
      비어 있거나 45분 넘게 소식이 없으면 'job' 이름으로 잡고 → DB 스냅숏 받기 → 최근 장표 그림 받기 (bridge.tick 그대로).
-  2. RUNJOB_STEPS (기본 indices,candles,news,telegram,narrative,briefing,paper,deliver,all) 를 차례로. 하나가 실패해도 다음으로 (health_log 'cloud.runjob').
+  2. RUNJOB_STEPS (기본 indices,candles,news,telegram,muse,narrative,briefing,paper,deliver,all) 를 차례로. 하나가 실패해도 다음으로 (health_log 'cloud.runjob').
      차례 사이마다 임대를 다시 봐서 노트북이 돌려 달라고 했으면 멈추고 넘긴다. RUNJOB_MAX_MIN(기본 45)분이 지나면 남은 덜 중요한 일(all·candles)은 건너뜀.
      휴장일(한국 달력)에는 briefing·paper·deliver 를 쉰다 (노트북과 같은 규칙, RUNJOB_FORCE=1 이면 그래도 만듦).
   3. 끝 — DB 스냅숏·그림 올리고 임대 놓기 → 노트북이 켜지면 그 스냅숏을 받아 이어감(로컬 DB 동기화). 실행 기록은 저장소 runs/latest.json.
@@ -26,7 +26,7 @@ from dotenv import load_dotenv
 
 from app.core.db import ROOT_DIR, init_db
 
-DEFAULT_STEPS = ("indices", "candles", "news", "telegram", "narrative", "briefing", "paper", "deliver", "all")   # v75 telegram = 공개 금융 텔레그램 채널
+DEFAULT_STEPS = ("indices", "candles", "news", "telegram", "muse", "narrative", "briefing", "paper", "deliver", "all")   # v75 telegram = 공개 금융 텔레그램 채널 · v78 muse = 뮤즈 채널 기사 링크
 OPTIONAL = {"all", "candles"}                     # 시간이 모자라면 건너뛰는 일
 HOLIDAY_SKIP = {"briefing", "paper", "deliver"}   # 휴장일에 쉬는 일
 
@@ -128,9 +128,18 @@ def _deliver():
     return {k: r.get(k) for k in ("day", "sent", "stored", "already")}
 
 
+def _muse():
+    """v78: 뮤즈 채널 — 스냅숏에 든 대기 링크의 본문·표·장표 판독 (그림은 data/muse_charts → cloud/media.py 가 GCS 로 올림)."""
+    from app.modules.muse import links as muse
+    r = muse.run()
+    if r.get("busy") or r.get("skip"):
+        return r
+    return {"processed": r.get("processed"), "ok": r.get("ok"), "failed": len(r.get("failed") or [])}
+
+
 RUNNERS: dict[str, Callable[[], dict]] = {
     "indices": _fin("indices"), "candles": _fin("candles"), "all": _fin("all"),
-    "news": _news, "telegram": _telegram, "narrative": _narrative, "briefing": _briefing, "paper": _paper, "deliver": _deliver,
+    "news": _news, "telegram": _telegram, "muse": _muse, "narrative": _narrative, "briefing": _briefing, "paper": _paper, "deliver": _deliver,
 }
 
 

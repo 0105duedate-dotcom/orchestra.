@@ -576,6 +576,22 @@
         "관련 pytest 를 추가·수정해 전체 테스트 통과",
         "돈 안전장치·비밀값 규칙 그대로"
       ]
+    },
+    {
+      "id": "tg_20261211_001149",
+      "adhoc": true,
+      "title": "텔레그램 요청 — orchestra`에 '뮤즈(Muse)가 기사 링크를 남겨놓을 수 있는…",
+      "goal": "병철이 텔레그램으로 요청한 코드 작업:\norchestra`에 '뮤즈(Muse)가 기사 링크를 남겨놓을 수 있는 전용 채널'을 추가하고, 해당 기사의 본문과 장표(차트 이미지·표)를 자동 판독해 조간신문 본문에 인라인 반영하는 `muse.links 파이프라인을 구축해 줘.\n\n1. 뮤즈 기사 링크 채널 DB·API·웹 UI 구축:\n   - SQLite에 muse_links 테이블(id, url UNIQUE, submitted_by 기본값 'muse', note, status[pending/processing/done/failed], title, published_at, evidence_card_id, error_message, created_at)을 추가해 줘.\n   - 백엔드 API를 만들어 줘:\n     * POST /api/muse/links (URL + 선택 메모 등록, 페이월 등으로 크롤링 불가 시 본문 텍스트·장표 이미지 수동 첨부 폴백 지원)\n     * GET /api/muse/links (상태별 목록 및 추출된 요약·장표 미리보기 조회)\n     * POST /api/muse/links/ingest (대기 중인 pending 링크 즉시 판독 실행)\n     * DELETE /api/muse/links/{id} (링크 삭제)\n   - 오케스트라 웹 UI(#finance 영역 내 탭 또는 전용 패널)에 `뮤즈 채널` 화면을 추가해, URL과 한 줄 메모를 간편하게 남기고 처리 상태(대기/완료/실패)와 추출된 장표를 바로 확인할 수 있게 해 줘.\n\n2. 기사 본문 & 장표(차트 이미지·표) 추출 및 멀티모달 판독 (muse.links):\n   - 등록된 기사 URL을 요청해 ① 정제된 기사 본문 텍스트, ② 본문 내 HTML <table> 데이터, ③ 기사 본문에 포함된 핵심 차트·그래프·인포그래픽 이미지(로고·광고·소형 아이콘 제외)를 로컬(data/muse_charts/)에 저장해 줘.\n   - 수집된 본문과 장표(이미지·HTML 표)를 기존 제미나이 멀티모달 워터폴(Vertex AI 우선 → 유료 키 폴백)로 판독해, 핵심 논리·관련 종목·수치 및 구조화된 표 데이터(chart_table: {title, headers, rows, source})와 로컬 이미지 경로(image_path)를 Evidence Card (source_type=\"muse_link\")로 저장해 줘.\n   - 뮤즈가 직접 큐레이션해 남긴 링크이므로 기존 [홍보] 자동 폐기 대상에서 제외하고, 최근 24시간(월요일 72시간) 이내 등록된 링크는 신선도 게이트를 통과하도록 우선 보존해 줘.\n   - URL 접속 실패·페이월 차단 시 전체 파이프라인이 멈추지 않도록 격리 실행하고 muse_links.status='failed' 및 `health_log`·`retry_queue`에 사유를 기록해 줘.\n\n3. 조간신문·스케줄러·게이트·텔레그램 리모컨 연동:\n   - /news, 로컬 자동 스케줄러(scripts/morning_autopilot.py), 클라우드 워커(cloud/morning_newspaper_job.py)의 수집 단계에 muse.links`를 편입해 `pending 상태 링크를 자동 판독하게 해 줘. (클라우드 워커 사용 시 GCS 동기화 경로도 함께 고려)\n   - 수집 완료 게이트(check_newspaper_readiness())의 GATE_MIN_EVIDENCE_CARDS 및 GATE_MIN_CHART_OR_IB_CARDS 집계에 muse_link 근거 카드를 포함해 줘.\n   - gemini-4-neon 조간신문 조판 시 muse_link`에서 추출된 기사 내용과 장표(<img> 또는 HTML <table>·차트)가 별도 목록 코너가 아니라 **관련 기사 본문 안에 기본 펼침 상태로 인라인 삽입**되고, 장표 바로 아래에 2~3줄 **'장표 해설'**과 [Muse] 출처 배지가 붙도록 프롬프트와 `#finance 렌더링 템플릿을 연결해 줘.\n   - /health 출력에 `muse.links`의 대기/완료/실패 건수를 표시해 줘.\n   - 텔레그램 리모컨(`scripts/auto_supervisor.py`)에 아래 명령을 추가해 줘:\n     * /muse <기사 URL> [메모] (뮤즈 채널에 링크 등록 및 즉시 판독 여부 선택)\n     * /muse_list (최근 등록된 뮤즈 기사 링크 및 처리 상태 조회)\n   - .env`에 선택적 허용 계정 변수(`MUSE_TELEGRAM_CHAT_ID)를 지원해, 값이 설정된 경우 뮤즈가 자신의 텔레그램 계정에서 직접 /muse <URL>`을 보내도 안전하게 등록되게 해 줘(단, /code` 등 시스템 제어 명령은 기존 TELEGRAM_CHAT_ID 관리자만 허용 유지).\n\n기존 안전장치(ENABLE_VERTEX, 일 $6 / 총 $270 / 2027-02-28 자동 종료, 유료 키 월 $10 상한, max_output_tokens >= 8192, git push 금지)를 유지하면서 `build_tasks.json`에 등록해 클로드 구현 → 제미나이 검수 순으로 진행하고, 단위 테스트 통과 후 서버·감독관 재시작 및 텔레그램 보고를 해 줘.",
+      "spec": [
+        "요청을 orchestra 의 기존 구조(CLAUDE.md · docs/modules/*.md)에 맞게 구현 — 새 모듈이면 app/modules/<이름>/router.py, main.py 에는 include 만",
+        "기존 API·화면·데이터를 깨지 않기 (옛 화면은 지우지 않음)",
+        "변경 내용을 해당 docs/modules/<모듈>.md 에 짧게 기록"
+      ],
+      "acceptance": [
+        "요청한 동작이 실제로 구현됨",
+        "관련 pytest 를 추가·수정해 전체 테스트 통과",
+        "돈 안전장치·비밀값 규칙 그대로"
+      ]
     }
   ]
 }

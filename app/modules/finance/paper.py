@@ -473,6 +473,12 @@ def gather(since: str, cutoff: str) -> dict:
     except Exception as e:   # noqa: BLE001
         data["links"] = []
         data.setdefault("errors", []).append(f"넣은 자료: {type(e).__name__} {e}"[:200])
+    try:   # v78: 뮤즈 자료 — 뮤즈가 남긴 기사(요약·논리·장표 id). 장표 카드는 chart_cards 에 [Muse] 로 먼저 들어감
+        from app.modules.muse import links as muse
+        data["muse"] = muse.paper_items(since, cutoff)
+    except Exception as e:   # noqa: BLE001
+        data["muse"] = []
+        data.setdefault("errors", []).append(f"뮤즈 자료: {type(e).__name__} {e}"[:200])
     try:   # v70: 기관별 IB 신규 유입 (신문 머리 아래 'IB 반영' 바 · 0건이면 경고)
         from app.modules.evidence import houses
         data["ib_intake"] = houses.intake(now=datetime.fromisoformat(str(cutoff)[:19]))
@@ -497,6 +503,7 @@ def gather(since: str, cutoff: str) -> dict:
                       "briefings": sum(1 for k, v in bf.items() if k in briefing.KINDS and v.get("body")), "briefings_all": len(briefing.KINDS),
                       "analysts": len((data.get("analysts") or {}).get("rows") or []),   # v70: 기사 본문에 녹이는 발언 재료 수
                       "links": len(data.get("links") or []),   # v77 넣은 기사·원문 링크
+                      "muse": len(data.get("muse") or []),     # v78 뮤즈 채널 기사
                       "ib_new": int((data.get("ib_intake") or {}).get("total") or 0), "chart_cards": len(data.get("chart_cards") or []),
                       "events": len(((bf.get("events") or {}).get("body") or {}).get("events") or []),
                       "pictures": sum(1 for f in data["figures"] if f["kind"] != "own")}
@@ -907,6 +914,12 @@ def build(force: bool = False) -> dict:
                 from app.modules.evidence import link_drop
                 STATE["progress"] = "넣은 링크 읽고 정리하는 중"
                 link_drop.run()
+            except Exception:   # noqa: BLE001
+                pass
+            try:   # v78: 뮤즈 채널 — 대기 링크의 본문·표·장표를 조판 직전에 판독 (실패해도 신문은 냄)
+                from app.modules.muse import links as muse
+                STATE["progress"] = "뮤즈 링크 판독하는 중"
+                muse.run()
             except Exception:   # noqa: BLE001
                 pass
             now = _kst()

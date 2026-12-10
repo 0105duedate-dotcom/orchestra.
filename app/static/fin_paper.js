@@ -80,7 +80,7 @@
   // v70 장표 해설 — 모든 본문 장표 바로 아래 (Gemini 4 Neon 이 쓴 2~3문장, 못 받으면 규칙 요약)
   function chartNote(n) {
     if (!n?.note) return "";
-    return `<div class="ppcnote"><b>장표 해설</b> ${ibBadges(esc(n.note))}<span class="tiny"> — ${esc(n.by || "")}</span></div>`;
+    return `<div class="ppcnote"><b>장표 해설</b> ${ibBadges(esc(n.note))}${n.muse ? ` <span class="ppib ppmuse">Muse</span>` : ""}<span class="tiny"> — ${esc(n.by || "")}</span></div>`;
   }
   // v70 본문 장표 한 장 (story.inline[자리] — 서버 paper_charts.build_inline): 그림 → <img> · 수치 → <table> + 막대 · 그 밖 → 주장 한 줄. 누르지 않아도 펼친 채로.
   function inlineChart(s) {
@@ -94,11 +94,12 @@
           return `<td class="${i && m ? `n ${v.startsWith("-") ? "b" : "g"}` : ""}">${ibBadges(esc(v))}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>
       ${(s.series || []).length >= 1 ? svgBars({ title: s.title, series: s.series, unit: s.unit || "" }) : ""}`;
     else body = `<blockquote class="ppiclaim">${ibBadges(esc(s.claim || ""))}</blockquote>`;
-    const hs = (s.houses || []).map(h => `<span class="ppib" title="${esc(IBN[h] || h)}">${esc(h)}</span>`).join("");
+    const hs = (s.houses || []).map(h => `<span class="ppib" title="${esc(IBN[h] || h)}">${esc(h)}</span>`).join("")
+      + (s.badge === "Muse" ? ` <span class="ppib ppmuse" title="뮤즈가 남긴 기사에서 뽑은 장표">Muse</span>` : "");   // v78
     return `<figure class="ppfig ppinline ${esc(s.type)}">
       <div class="ppfig-t">${esc(s.title || "장표")} ${hs}</div>${body}
       <figcaption>${s.type !== "fact" && s.claim && s.type !== "table" ? `${esc(s.claim)} ` : ""}<span class="ppsrc">자료: ${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.source || "")}</a>` : esc(s.source || "")}${s.kind_ko ? ` · ${esc(s.kind_ko)}` : ""}${s.as_of ? ` · ${esc(s.as_of)} 기준` : ""}${s.file ? ` · <a href="${esc(s.file)}" target="_blank" rel="noopener">리포트 원본</a>` : ""}</span></figcaption>
-      ${chartNote({ note: s.note, by: s.note_by })}
+      ${chartNote({ note: s.note, by: s.note_by, muse: s.badge === "Muse" })}
     </figure>`;
   }
 
@@ -560,6 +561,57 @@
     loadLinks();
   }
 
+  // v78: 뮤즈 채널 (/api/muse/links) — 뮤즈가 남긴 기사 링크 → 본문·표·장표 판독(Gemini) → 다음 신문 기사 본문에 장표째 [Muse]
+  async function museApi(path, opts = {}) {
+    const r = await fetch(`/api/muse${path}`, opts);
+    const body = await r.json().catch(() => null);
+    if (!r.ok) throw new Error(typeof body?.detail === "string" ? body.detail : `오류 ${r.status}`);
+    return body;
+  }
+  const MS = { pending: "⏳ 대기", processing: "🔄 판독 중", done: "✅ 완료", failed: "⚠ 실패" };
+  function museTable(t) {
+    if (!t || !(t.rows || []).length) return "";
+    return `<div class="tscroll"><table class="ppquotes ppitable" data-nofold>${t.title ? `<caption class="tiny">${esc(t.title)}</caption>` : ""}<thead><tr>${(t.headers || []).map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead>
+      <tbody>${t.rows.map(r => `<tr>${r.map(c => `<td>${esc(String(c ?? ""))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  }
+  async function loadMuse() {
+    try {
+      const st = $("pp-mu-status").value;
+      const r = await museApi(`/links?limit=30${st ? `&status=${st}` : ""}`);
+      const c = r.counts || {};
+      $("pp-mu-count").textContent = `(대기 ${c.pending || 0} · 판독 중 ${c.processing || 0} · 완료 ${c.done || 0} · 실패 ${c.failed || 0}${r.running ? " · 판독 중…" : ""})`;
+      $("pp-mu-list").innerHTML = (r.links || []).map(x => `<li><span class="mst">${MS[x.status] || esc(x.status)}</span> #${x.id}
+          <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title_ko || x.title || x.url)}</a>
+          <span class="tiny">${esc(x.site || "")} · ${esc(x.submitted_by || "")} · ${hm(x.created_at)}${x.lane ? ` · ${esc(x.lane)}` : ""}${x.manual ? " · 붙여 넣은 자료" : ""}</span>
+          <button type="button" class="mini" data-mudel="${x.id}" title="링크 지우기 (만든 근거 카드는 남음)">지우기</button>
+          ${x.status === "failed" ? `<button type="button" class="mini" data-muretry="${x.id}">다시</button>` : ""}
+          ${x.note ? `<br><span class="tiny">메모: ${esc(x.note)}</span>` : ""}
+          ${x.summary ? `<br><span>${esc(x.summary)}</span>` : ""}
+          ${x.status === "failed" && x.error_message ? `<br><span class="error">${esc(x.error_message)}</span>` : ""}
+          ${(x.charts || []).length ? `<div class="mcharts">${x.charts.map(ch => `<figure>${ch.image ? `<img src="${esc(ch.image)}" alt="${esc(ch.title || "장표")}" loading="lazy">` : ""}${museTable(ch.table)}
+            <figcaption class="tiny">${esc(ch.title || "")}${ch.note ? ` — ${esc(ch.note)}` : ""}</figcaption></figure>`).join("")}</div>` : ""}</li>`).join("") || "<li>아직 남긴 링크가 없습니다</li>";
+      if (r.running) setTimeout(() => { if ($("pp-muse").open) loadMuse(); }, 4000);
+    } catch (e) { $("pp-mu-msg").textContent = e.message; }
+  }
+  function readFiles(files) {
+    return Promise.all([...files].slice(0, 6).map(f => new Promise((ok, no) => {
+      const fr = new FileReader(); fr.onload = () => ok({ name: f.name, data: fr.result }); fr.onerror = no; fr.readAsDataURL(f);
+    })));
+  }
+  async function addMuse() {
+    $("pp-mu-msg").textContent = "";
+    try {
+      const images = await readFiles($("pp-mu-imgs").files || []);
+      const r = await museApi("/links", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: $("pp-mu-url").value, note: $("pp-mu-note").value, text: $("pp-mu-text").value, images,
+          by: "muse", via: "web", process: $("pp-mu-now").checked }) });
+      $("pp-mu-msg").textContent = (r.duplicate ? `이미 있는 링크 #${r.id}` : `남김 #${r.id}`) + (r.manual ? ` · 붙인 그림 ${r.manual.images}장` : "") + (r.started ? " — 판독 시작" : "");
+      for (const k of ["pp-mu-url", "pp-mu-note", "pp-mu-text"]) $(k).value = "";
+      $("pp-mu-imgs").value = "";
+    } catch (e) { $("pp-mu-msg").textContent = e.message; }
+    loadMuse();
+  }
+
   function init() {
     inited = true;
     $("fv-paper").innerHTML = `
@@ -585,11 +637,40 @@
           <div id="pp-lk-msg" class="tiny"></div>
           <ul id="pp-lk-list" class="tiny" style="margin:6px 0 0;padding-left:18px"></ul>
         </details>
+        <details class="pplinks ppmusebox" id="pp-muse"><summary class="tiny"><b>🎙 뮤즈 채널</b> — 뮤즈가 남긴 기사의 본문·표·장표를 판독해 다음 신문 기사 본문에 장표째 [Muse] 로 <span id="pp-mu-count"></span></summary>
+          <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap">
+            <input id="pp-mu-url" type="url" style="flex:2;min-width:260px" placeholder="기사 주소 https://…">
+            <input id="pp-mu-note" type="text" style="flex:1;min-width:160px" placeholder="한 줄 메모 (선택)">
+            <label class="tiny"><input type="checkbox" id="pp-mu-now" checked> 바로 판독</label>
+            <button type="button" class="mini" id="pp-mu-add">남기기</button>
+          </div>
+          <details class="tiny" style="margin-top:4px"><summary>유료벽이라 못 읽을 때 — 본문·장표 직접 붙이기</summary>
+            <textarea id="pp-mu-text" rows="4" style="width:100%" placeholder="기사 본문을 붙여 넣기 (선택)"></textarea>
+            <input id="pp-mu-imgs" type="file" accept="image/png,image/jpeg,image/webp" multiple> <span class="tiny">장표 그림 (png·jpg·webp, 최대 6장)</span>
+          </details>
+          <div class="row tiny" style="gap:6px;margin-top:4px"><span id="pp-mu-msg"></span>
+            <span style="margin-left:auto"><select id="pp-mu-status" aria-label="상태"><option value="">전체</option><option value="pending">대기</option><option value="processing">판독 중</option><option value="done">완료</option><option value="failed">실패</option></select>
+            <button type="button" class="mini" id="pp-mu-run" title="대기 중인 링크를 지금 판독">대기 링크 지금 판독</button></span></div>
+          <ul id="pp-mu-list" class="mlist tiny"></ul>
+        </details>
       </div>
       <div id="pp-paper"></div>`;
     $("pp-day").addEventListener("change", () => load($("pp-day").value));
     $("pp-links").addEventListener("toggle", () => { if ($("pp-links").open) loadLinks(); });
     $("pp-lk-add").addEventListener("click", addLinks);
+    $("pp-muse").addEventListener("toggle", () => { if ($("pp-muse").open) loadMuse(); });
+    $("pp-mu-add").addEventListener("click", addMuse);
+    $("pp-mu-status").addEventListener("change", loadMuse);
+    $("pp-mu-run").addEventListener("click", async () => { try { await museApi("/links/ingest", { method: "POST" }); } catch (e) { $("pp-mu-msg").textContent = e.message; } setTimeout(loadMuse, 600); });
+    $("pp-mu-list").addEventListener("click", async (e) => {
+      const d = e.target.closest("[data-mudel]"), t = e.target.closest("[data-muretry]");
+      try {
+        if (d && confirm(`뮤즈 링크 #${d.dataset.mudel} 를 지울까요? (만든 근거 카드는 남습니다)`)) await museApi(`/links/${d.dataset.mudel}`, { method: "DELETE" });
+        else if (t) await museApi(`/links/${t.dataset.muretry}/retry`, { method: "POST" });
+        else return;
+      } catch (err) { $("pp-mu-msg").textContent = err.message; }
+      loadMuse();
+    });
     $("pp-paper").addEventListener("click", (e) => {   // v48: 이야기 이름 → 팝업 · 섹터 모두 펼치기/접기
       const nb = e.target.closest("[data-narr]"); if (nb) { narrPopup(nb.dataset.narr); return; }
       const all = e.target.closest("[data-secall]");

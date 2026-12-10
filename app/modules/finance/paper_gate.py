@@ -6,6 +6,7 @@
     GATE_REQUIRE_MARKET_SNAPSHOT=true  미국장 시황 스냅숏: 마지막으로 끝난 미국 정규장(주말·미국 휴장일 건너뜀)의 지수 종가가 DB 에 있나
     GATE_MIN_EVIDENCE_CARDS=5          최근 24시간(월요일은 72시간) 안에 모인 근거 카드 수
     GATE_MIN_CHART_OR_IB_CARDS=1       그중 유튜브 근거(youtube.evidence)·IB(ib.public/ib.quote)·inbox 리포트·장표 카드 + 유튜브 장표(yt_charts 완료) 수
+                                       (v78: 뮤즈 링크 muse_link 카드도 둘 다에 — 창 안에 등록된 링크는 수집 시각이 창 밖이어도 셈)
     GATE_RETRY_COUNT=2                 HOLD 면 다시 모아 보는 횟수
     GATE_RETRY_INTERVAL_MIN=20         그 간격(분)
 흐름 run_gated(): 검사 → PASS 면 조판(paper.build) · HOLD 면 모자란 소스만 다시 모으고 간격 뒤 재검사 (최대 GATE_RETRY_COUNT 번)
@@ -27,7 +28,8 @@ from app.core.db import get_conn
 
 TS = "%Y-%m-%d %H:%M:%S"
 SRC = "finance.paper_gate"
-CHART_IB_TYPES = ("youtube", "ib_public", "news_quote", "ib_report", "chart")   # youtube.evidence · ib.public · ib.quote · ib.inbox
+CHART_IB_TYPES = ("youtube", "ib_public", "news_quote", "ib_report", "chart",   # youtube.evidence · ib.public · ib.quote · ib.inbox
+                  "muse_link")   # v78: 뮤즈가 남긴 기사 링크 (muse.links)
 DEFAULTS = {"require_market_snapshot": True, "min_evidence_cards": 5, "min_chart_or_ib_cards": 1, "retry_count": 2, "retry_interval_min": 20}
 # 뉴욕증권거래소 하루 종일 휴장일 (주말이 아닌 날만) — 미국장 스냅숏의 '기대 날짜'를 셀 때 건너뜀. 더 필요하면 GATE_US_HOLIDAYS=YYYY-MM-DD,...
 US_HOLIDAYS = {
@@ -164,6 +166,18 @@ def _evidence_checks(now: datetime, cfg: dict) -> list[dict]:
     yt = _count("SELECT COUNT(*) FROM yt_charts WHERE state = '완료' AND COALESCE(done_at, updated_at, created_at) >= ?", (since,))
     if yt:
         by["yt_charts"] = yt
+    # v78: 뮤즈 링크 — 창 안에 '등록된' 링크의 카드는 수집 시각이 창 밖이어도 신선한 것으로 (우선 보존)
+    try:
+        from app.modules.muse import links as muse
+        ids = muse.fresh_card_ids(since)
+        if ids:
+            ph2 = ",".join(str(int(i)) for i in ids)
+            old = _count(f"SELECT COUNT(*) FROM evidence_cards WHERE id IN ({ph2}) AND collected_at < ?", (since,))
+            if old:
+                total += old
+                by["muse_link"] = by.get("muse_link", 0) + old
+    except Exception as e:   # noqa: BLE001
+        _health("warn", f"뮤즈 링크 신선도 집계 실패: {type(e).__name__}: {e}")
     chart_ib = sum(by.values())
     ev_item = {"key": "evidence", "label": f"근거 카드 (최근 {hrs}시간)", "need": cfg["min_evidence_cards"], "have": total, "count": total,
                "required": True, "ok": total >= cfg["min_evidence_cards"]}

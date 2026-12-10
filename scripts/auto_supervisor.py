@@ -22,6 +22,8 @@
   /status /pause /resume /approve /skip /help · ping · 그 밖의 글 = 병철 지시(다음 Claude 실행의 최우선 지시)
   v65: /ackman <티커> · /ackman_add <URL|글> · /ingest_ackman (에크먼 렌즈 — supervisor_ops)
   v66.1: /code <할 일> = 분류 없이 바로 코드 작업 등록 · 개발 지시 낱말이나 100자 이상 지시는 코드 작업 우선(code_priority)
+  v78: /muse <기사 URL> [메모] [--later] · /muse_list (뮤즈 채널). .env MUSE_TELEGRAM_CHAT_ID(선택)를 넣으면 그 대화방(뮤즈)에서도
+       /muse · /muse_list · /help 만 받는다 — /code·/news 같은 시스템 제어는 TELEGRAM_CHAT_ID 관리자만 (Telegram.origin · handle_muse).
 
 v65 (2026-12-03) 단계 묶음 자동 시작 + '미리 구현된 단계' 검수:
   · 빌드가 끝난 상태(DONE)에서 build_tasks.json 에 단계가 새로 붙으면 감독이 알아서 RUNNING 으로 이어 간다 (base_head = 지금 HEAD).
@@ -101,6 +103,18 @@ NO_WINDOW = 0x08000000 if WIN else 0
 
 TG_TOKEN = (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
 TG_CHAT = (os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
+# v78: 뮤즈 전용 허용 대화방 (선택) — 이 대화방에서는 /muse · /muse_list · /help 만 받는다 (/code 등 시스템 제어는 TG_CHAT 관리자만)
+MUSE_CHAT = (os.environ.get("MUSE_TELEGRAM_CHAT_ID") or "").strip()
+MUSE_CMDS = ("/muse", "/muse_list", "/help", "/start")
+
+
+def muse_command(text: str) -> Optional[str]:
+    """뮤즈 대화방에서 허용된 명령이면 그 명령 이름, 아니면 None."""
+    t = (text or "").strip()
+    if not t.startswith("/"):
+        return None
+    cmd = t.split()[0].lower().split("@")[0]
+    return cmd if cmd in MUSE_CMDS else None
 
 # 무인 Claude 가 쓸 수 있는 도구 — 프로젝트 안 코드 고치기·로컬 테스트만
 ALLOWED_TOOLS = [
@@ -315,6 +329,28 @@ class Telegram:
                 self.api("deleteWebhook", drop_pending_updates=False)
                 return []
             raise
+
+    def origin(self, upd: dict, muse_chat: Optional[str] = None) -> tuple[Optional[str], Optional[str]]:
+        """v78: ('admin', 글) — 병철 대화방 · ('muse', 글) — MUSE_TELEGRAM_CHAT_ID 대화방 · (None, None) — 그 밖 (무시)."""
+        msg = upd.get("message") or {}
+        cid = str((msg.get("chat") or {}).get("id"))
+        text = (msg.get("text") or "").strip() or None
+        if cid == self.chat:
+            return "admin", text
+        mc = MUSE_CHAT if muse_chat is None else str(muse_chat)
+        if mc and cid == mc:
+            return "muse", text
+        log(f"허용되지 않은 대화방의 메시지 무시 (chat={cid}, from={(msg.get('from') or {}).get('id')})")
+        return None, None
+
+    def send_to(self, chat: str, text: str) -> None:
+        """v78: 다른 대화방(뮤즈)으로 답장."""
+        text = text or "(빈 메시지)"
+        for i in range(0, len(text), 3900):
+            try:
+                self.api("sendMessage", chat_id=str(chat), text=text[i:i + 3900], disable_web_page_preview=True)
+            except Exception as e:   # noqa: BLE001
+                log(f"뮤즈 대화방 보내기 실패: {e}")
 
     def mine(self, upd: dict) -> Optional[str]:
         """병철 대화방에서 온 글만 돌려줌. 다른 사람이면 None."""
@@ -1027,6 +1063,36 @@ class Supervisor:
         lines.append(self.spend_text())
         return "\n".join(lines)
 
+    # ----- v78 뮤즈 대화방 (MUSE_TELEGRAM_CHAT_ID) — 링크 등록·목록만, 시스템 제어 명령은 막음
+    def handle_muse(self, text: str, chat: Optional[str] = None) -> Optional[threading.Thread]:
+        chat = chat or MUSE_CHAT
+
+        def reply(m: str) -> None:
+            self.tg.send_to(chat, m)
+        cmd = muse_command(text)
+        log(f"📥 뮤즈: {text[:200]}")
+        if not cmd:
+            reply("이 대화방에서는 /muse <기사 URL> [메모] [--later] 와 /muse_list 만 쓸 수 있습니다.")
+            return None
+        if cmd in ("/help", "/start"):
+            reply("🎙 뮤즈 채널\n/muse <기사 URL> [메모] — 기사 본문·표·장표를 판독해 다음 아침 신문 기사 본문에 장표째 [Muse] 로 실음"
+                  " (끝에 --later 면 나중에 판독)\n/muse_list — 최근 링크와 처리 상태")
+            return None
+        import supervisor_ops as OPS
+        arg = text.split(maxsplit=1)[1].strip() if len(text.split(maxsplit=1)) > 1 else ""
+
+        def job() -> None:
+            try:
+                out = OPS.muse_add(arg, reply, by="muse") if cmd == "/muse" else OPS.muse_list(arg)
+            except Exception as e:   # noqa: BLE001
+                out = f"⚠ 처리 실패: {type(e).__name__}: {str(e)[:200]}"
+            reply(out)
+            if cmd == "/muse":   # 관리자에게도 짧게 알림
+                self.say(f"🎙 뮤즈가 링크를 남겼습니다: {arg[:200]}")
+        t = threading.Thread(target=job, daemon=True, name="muse-cmd")
+        t.start()
+        return t
+
     # ----- 텔레그램 명령
     def handle(self, text: str) -> None:
         cmd = text.split()[0].lower().split("@")[0]
@@ -1041,6 +1107,7 @@ class Supervisor:
                             "에크먼: /ackman <티커> 렌즈 분석 · /ackman_add <URL|글> 코퍼스에 넣기 · /ingest_ackman 주주서한·덱 PDF 판독\n"
                             "텔레그램 채널 수집: /tg_add <채널아이디|t.me/링크> · /tg_remove <채널아이디> · /tg_list\n"
                             "신문 재료 링크: /link <기사·원문 주소…> [메모] — 읽고 정리해 다음 아침 신문(11시)의 '넣은 자료'에 · /links 목록\n"
+                            "뮤즈 채널: /muse <기사 URL> [메모] [--later] — 본문·표·장표 판독 → 신문 기사 본문에 장표째 [Muse] · /muse_list 목록\n"
                             "코드 작업: /code <할 일> — 분류 없이 바로 Claude 구현 → Gemini 검수로 등록\n"
                             "빌드 관리: /status · /queue 작업 큐(진행·대기 목록) · /cancel <Step번호> 대기 작업 빼기 · /pause · /resume · /approve · /skip\n"
                             "작업자: /worker auto|claude|gemini — 자동 전환(기본: Claude 우선, 한도면 Gemini CLI) 또는 수동 고정\n"
@@ -1077,6 +1144,10 @@ class Supervisor:
             return self.spawn("/link", OPS.link_add, arg, self.say)
         if cmd == "/links":
             return self.spawn("/links", OPS.link_list, arg)
+        if cmd == "/muse":   # v78: 뮤즈 채널 (app/modules/muse/links.py)
+            return self.spawn("/muse", OPS.muse_add, arg, self.say)
+        if cmd == "/muse_list":
+            return self.spawn("/muse_list", OPS.muse_list, arg)
         if cmd == "/code":   # v66.1: 의도 분류 없이 바로 코드 작업
             if not arg:
                 return self.say("고칠 내용을 함께 보내 주세요. 예: /code 기업보고서 상단에 티커 검색창 추가")
@@ -1167,7 +1238,15 @@ class Supervisor:
                     self.st.set(tg_offset=self.tg.skip_backlog())
                 for u in self.tg.updates(self.st["tg_offset"]):
                     self.st.set(tg_offset=u["update_id"] + 1)
-                    text = self.tg.mine(u)
+                    who, text = self.tg.origin(u)
+                    if who == "muse":   # v78: 뮤즈 대화방 — /muse · /muse_list 만 (시스템 제어 명령은 관리자만)
+                        if text:
+                            try:
+                                self.handle_muse(text)
+                            except Exception as e:   # noqa: BLE001
+                                log("뮤즈 명령 처리 오류: " + traceback.format_exc())
+                                self.tg.send_to(MUSE_CHAT, f"명령 처리 중 오류: {type(e).__name__}")
+                        continue
                     if text:
                         try:
                             self.handle(text)

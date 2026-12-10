@@ -20,7 +20,8 @@ from app.modules.cloud import sync
 INDEX = "media/index.json"
 # (표, 그림 칸, 날짜 칸, data/ 아래 폴더)
 SOURCES = (("yt_charts", "image", "done_at", "yt_charts"),
-           ("macro_items", "image", "created_at", "macro_imgs"))
+           ("macro_items", "image", "created_at", "macro_imgs"),
+           ("muse_charts", "image", "created_at", "muse_charts"))   # v78 뮤즈 기사 장표 (data/muse_charts)
 MAX_FILES = 200            # 한 번에 오가는 그림 수 상한 (무료 쓰기 횟수 아끼기)
 MAX_BYTES = 3_000_000      # 이보다 큰 그림 파일은 건너뜀
 
