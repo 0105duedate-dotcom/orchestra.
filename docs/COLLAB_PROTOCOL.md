@@ -35,6 +35,27 @@ v59 Step 4 (2026-12-01). 금융 근거 파이프라인을 셋이 나눠 맡는 �
 - `ENABLE_VERTEX` 스위치 · `VERTEX_MODELS` 순서
 - git 이 추적하는 파일이 지워지지 않았나
 - Worker 가 직접 커밋하지 않았나
+- (v73) 원격 ref 가 그대로인가 — 작업자 실행 전후 `git for-each-ref refs/remotes` 비교, 바뀌면 push 흔적으로 보고 NEED_USER
+
+### 2-1. 이중 작업자 — Claude 우선, 한도면 Gemini CLI 가 이어받음 (v73, 2026-12-10)
+
+```
+auto(기본): Claude 실행
+  ├ 인증 만료(OAuth session expired · /login · 401) → WAITING_FOR_USER "재로그인 필요" (Gemini 로 넘기지 않음)
+  ├ 사용량 한도(usage/rate limit · 429 · try again · reset …)
+  │    → build_state.json claude_cooldown_until = 메시지의 해제 시각 (없으면 지금 + 60분)
+  │    → 텔레그램 "⚡️ 클로드 사용량 한도 도달 → Gemini CLI로 작업자를 자동 전환해 계속 진행합니다."
+  │    → 같은 프롬프트 + git status · git diff --stat(이번 단계 시작 이후)를 `gemini --yolo -p` 에 넘겨 이어서 구현·테스트
+  │         └ Gemini CLI 도 한도/실패 → 그때만 WAITING_RATE_LIMIT (15분마다 다시 떠봄)
+  └ 쿨다운이 끝나기 전 다음 단계·재작업도 Gemini CLI. 끝나면 다시 Claude 가 1순위 (텔레그램 🔋 알림)
+```
+
+- Gemini CLI 가 한 단계도 **같은** 자동 안전 점검(.env 지문·삭제·직접 커밋·원격 ref)·전체 테스트·Gemini 검수(Vertex 3.1 Pro 우선)를 통과해야 로컬 커밋된다 (커밋 제목 끝에 `(Gemini CLI 작업)`).
+- Gemini CLI 프롬프트 맨 위에 금지 사항(.env · git push/commit/reset… · 파일 삭제)을 적고, 실행 환경에서 텔레그램 토큰·`GEMINI_PAID_API_KEY` 같은 유료 키는 빼고 넘긴다. Gemini CLI 는 구독/무료 로그인으로 돌아 google_spend 장부에 들어가지 않는다.
+- 한도 대기 중 다시 떠볼 때: 쿨다운 중이면 Gemini CLI 만 가볍게(pong), 쿨다운이 끝났으면 Claude 먼저.
+- 새 설정(코드 기본값, `.env` 에 넣지 않아도 됨): `SUPERVISOR_CLAUDE_COOLDOWN_MIN`(해제 시각을 모를 때 쿨다운 분, 기본 60) · `SUPERVISOR_GEMINI_WORKER_ARGS`(Gemini CLI 실행 옵션, 기본 `--yolo` = 묻지 않고 파일 수정·명령 실행).
+- build_state.json 새 칸: `worker_mode`(auto·claude·gemini) · `active_worker` · `claude_cooldown_until`.
+- 테스트: `tests/test_supervisor_failover.py` (가짜 작업자 — 한도 → Gemini 전환, 둘 다 한도 → 대기, 쿨다운 끝 → Claude 복귀, 인증 만료 → 재로그인, push 흔적 → 커밋 안 함).
 
 ## 3. 텔레그램 명령
 
@@ -42,7 +63,8 @@ v59 Step 4 (2026-12-01). 금융 근거 파이프라인을 셋이 나눠 맡는 �
 
 | 명령 | 뜻 |
 |---|---|
-| `/status` | 지금 상태 · 몇 단계 · 재작업 횟수 · 구글 지출(오늘/누적/상한) |
+| `/status` | 지금 상태 · 몇 단계 · 재작업 횟수 · (v73) 작업자(Claude / Gemini CLI)·모드·클로드 쿨다운 남은 시간 · 구글 지출(오늘/누적/상한) |
+| `/worker auto\|claude\|gemini` | (v73) 작업자 고르기 — auto(기본, Claude 우선·한도면 Gemini CLI 자동 인계) · claude(Claude 만, 한도면 예전처럼 기다림) · gemini(Gemini CLI 만). 인자 없이 보내면 지금 설정 |
 | `/pause` | 일시 정지 (돌고 있는 일은 끝까지 마치고 멈춤) |
 | `/resume` | 재개 (처음엔 Step 1 부터) · 대기 중이면 같은 단계를 다시 · 한도 대기면 바로 다시 떠봄 |
 | `/approve` | 기다리던 사안을 승인 → 지금 변경을 커밋하고 다음 단계 |

@@ -28,6 +28,13 @@ v65 (2026-12-03) 단계 묶음 자동 시작 + '미리 구현된 단계' 검수:
   · 단계에 "prebuilt": {"base": 커밋, "paths": [파일…], "report": 구현 보고} 가 있으면 그 단계의 첫 시도는 Claude 를 다시 부르지 않고
     (이미 대화창의 Claude 세션이 구현·커밋함) base 이후 그 파일들의 diff 를 Gemini 가 검수한다. REVISE 가 나오면 그때부터는 보통처럼
     Claude 가 고치고 다시 검수. 묶음의 마지막 단계가 통과하면(restart_on_done) 웹 서버를 다시 켜고 텔레그램으로 보고한다.
+
+v73 (2026-12-10) 이중 작업자 (Dual-Worker Failover):
+  · 기본 작업자 = Claude(`claude -p`). 한도(rate/usage limit·429·reset…)면 build_state.json 에 claude_cooldown_until(해제 시각,
+    모르면 +60분)을 적고 텔레그램 알림 뒤 같은 프롬프트 + git status·diff --stat 를 로컬 Gemini CLI(`gemini --yolo -p`)에 넘김.
+  · 쿨다운 동안은 다음 단계도 Gemini CLI, 끝나면 Claude 가 다시 1순위. OAuth 세션 만료 등 인증 오류는 WAITING_FOR_USER(재로그인).
+  · 둘 다 한도/실패일 때만 WAITING_RATE_LIMIT (15분 간격). Gemini 가 한 단계도 같은 안전 점검(+원격 ref)·테스트·검수를 거쳐 커밋.
+  · /worker auto|claude|gemini 로 수동 고정 · /status 에 작업자·쿨다운 남은 시간.
 """
 from __future__ import annotations
 
@@ -150,6 +157,9 @@ DEFAULT_STATE: dict[str, Any] = {
     "last_reviewer": "",
     "started_step": None,        # v67 큐 브리핑: 경과 시간을 재는 단계 번호(0부터)
     "step_started": None,        # v67 그 단계가 처음 시작된 시각
+    "worker_mode": "auto",       # v73 auto(Claude 우선 → 한도면 Gemini CLI) · claude · gemini (/worker)
+    "active_worker": "claude",   # v73 지금(마지막) 단계를 맡은 작업자
+    "claude_cooldown_until": None,   # v73 Claude 한도 해제 예정 시각 — 그 전까지는 Gemini CLI 가 맡음
     "tg_offset": None,
     "history": [],
     "updated_at": None,
@@ -225,6 +235,13 @@ def fmt_elapsed(since: Optional[str]) -> str:
     sec = max(0, sec)
     h, m = divmod(sec // 60, 60)
     return (f"{h}시간 {m}분" if h else f"{m}분") if sec >= 60 else f"{sec}초"
+
+
+def time_left(until: datetime) -> str:
+    """v73 남은 시간 '1시간 5분' / '3분'."""
+    sec = max(0, int((until - datetime.now()).total_seconds()))
+    h, m = divmod((sec + 59) // 60, 60)
+    return f"{h}시간 {m}분" if h else f"{m}분"
 
 
 # ---------------------------------------------------------------- 텔레그램 (Long-Polling)
@@ -423,12 +440,90 @@ def run_claude(prompt: str, timeout: float = CLAUDE_TIMEOUT, probe: bool = False
             cost = j.get("total_cost_usd")
             break
     blob = f"{text}\n{err}"
+    # v73 인증 만료(OAuth session expired 등)는 한도가 아님 → 재로그인 알림
+    if (is_error or len(text) < 600) and is_auth_error(blob) and rc != 124:
+        return {"ok": False, "rate_limited": False, "auth_error": True, "text": text, "error": blob.strip()[:500]}
     # 한도 판단: 실패했거나 답이 짧을 때만 (정상 결과 글 속 'try again' 같은 낱말에 속지 않게)
     if (is_error or len(text) < 600) and is_rate_limited(blob) and rc != 124:
         return {"ok": False, "rate_limited": True, "reset": parse_reset(blob), "text": text, "error": blob.strip()[:500]}
     if is_error:
         return {"ok": False, "rate_limited": False, "text": text, "error": (err.strip() or text)[-1500:] or f"종료 코드 {rc}"}
     return {"ok": True, "rate_limited": False, "text": text, "error": "", "cost": cost}
+
+
+# v73 인증 만료 — 한도와 달리 기다려도 풀리지 않으므로 Gemini 로 넘기지 않고 병철에게 재로그인을 부탁
+AUTH_PAT = re.compile(r"oauth[^\n]{0,60}(expired|revoked|invalid)|session (has )?expired|token (has )?expired|"
+                      r"please run /login|run [`'\"]?claude (/)?login|not logged in|invalid api key|authentication[_ ]error|"
+                      r"invalid[_ ]grant|\b401\b", re.I)
+# Gemini CLI 한도 (무료 몫 소진)
+GEMINI_RATE_PAT = re.compile(r"quota|resource[_ ]exhausted|exhausted|rate[ _-]?limit|\b429\b|too many requests|"
+                             r"usage limit|limit reached", re.I)
+
+
+def is_auth_error(text: str) -> bool:
+    return bool(AUTH_PAT.search(text or ""))
+
+
+# ---------------------------------------------------------------- v73 Gemini CLI (예비 Worker)
+CLAUDE_COOLDOWN_MIN = int(float(os.environ.get("SUPERVISOR_CLAUDE_COOLDOWN_MIN") or 60))   # 해제 시각을 모를 때
+GEMINI_WORKER_ARGS = (os.environ.get("SUPERVISOR_GEMINI_WORKER_ARGS") or "--yolo").split()   # 비대화형 파일 수정 허용
+WORKER_MODES = ("auto", "claude", "gemini")
+WORKER_LABEL = {"claude": "Claude", "gemini": "Gemini CLI"}
+
+
+def find_gemini() -> Optional[str]:
+    return shutil.which("gemini.cmd" if WIN else "gemini") or shutil.which("gemini")
+
+
+def gemini_env() -> dict:
+    env = dict(os.environ)
+    for k in ("TELEGRAM_BOT_TOKEN", "GEMINI_PAID_API_KEY", "TOSS_CLIENT_SECRET", "ANTHROPIC_API_KEY"):   # 유료 키는 넘기지 않음
+        env.pop(k, None)
+    return env
+
+
+def run_gemini_worker(prompt: str, timeout: float = CLAUDE_TIMEOUT, probe: bool = False) -> dict:
+    """로컬 Gemini CLI 로 단계 구현 → run_claude 와 같은 모양 {ok, rate_limited, reset, text, error}."""
+    exe = find_gemini()
+    if not exe:
+        return {"ok": False, "rate_limited": False, "error": "gemini CLI 실행 파일을 찾지 못함", "text": ""}
+    if probe:
+        args = [exe, "-p", "한 단어로 pong 이라고만 답하세요."]
+        prompt_in = None
+    else:
+        args = [exe, *GEMINI_WORKER_ARGS, "-p", "표준입력으로 받은 작업 지시를 그대로 따라 이 저장소의 파일을 고치고 테스트를 돌리세요."]
+        prompt_in = prompt
+    rc, out, err = sh(args, timeout=timeout, input_text=prompt_in, env=gemini_env())
+    text = out.strip()
+    blob = f"{text}\n{err}"
+    if rc != 0 and is_auth_error(blob):
+        return {"ok": False, "rate_limited": False, "auth_error": True, "text": text, "error": blob.strip()[-800:]}
+    if (rc != 0 or not text) and rc != 124 and GEMINI_RATE_PAT.search(blob):
+        return {"ok": False, "rate_limited": True, "reset": parse_reset(blob), "text": text, "error": blob.strip()[-800:]}
+    if rc != 0:
+        return {"ok": False, "rate_limited": False, "text": text, "error": (err.strip() or text)[-1500:] or f"종료 코드 {rc}"}
+    return {"ok": True, "rate_limited": False, "text": text, "error": ""}
+
+
+def gemini_worker_prompt(base_prompt: str, status: str, diffstat: str) -> str:
+    """Claude 에게 주던 프롬프트 그대로 + 인계 맥락 + 같은 보안 제약(사후 git diff 로도 검사)."""
+    return "\n".join([
+        "# 작업자 인계 — Claude 가 사용량 한도에 닿아 Gemini CLI 인 네가 이 단계를 이어서 맡는다.",
+        "아래 '직전 진행 맥락'은 Claude 가 남긴 작업 중 변경일 수 있다. 이미 된 부분은 살리고 모자란 부분을 채워 끝까지 구현·테스트하라.",
+        "",
+        "## 절대 금지 (감독이 끝난 뒤 git diff·.env 해시·원격 ref 로 검사해 어기면 커밋하지 않는다)",
+        "- .env 파일을 읽거나 고치지 말 것 (cat·type·Get-Content 포함).",
+        "- git push · git commit · git reset · git checkout · git clean · git rm · git restore 금지.",
+        "- 파일 삭제 금지 (rm · del · rmdir · Remove-Item · 강제 삭제 옵션 포함). 옛 코드는 지우지 않는다.",
+        "- 텔레그램·유료 API 를 실제로 부르는 명령 금지. 테스트는 `.venv/Scripts/python.exe -m pytest -q tests` 로 돌린다.",
+        "",
+        "## 직전 진행 맥락",
+        "### git status --porcelain", status.strip() or "(변경 없음)",
+        "### git diff --stat (이번 단계 시작 이후)", diffstat.strip() or "(변경 없음)",
+        "",
+        "---",
+        base_prompt,
+    ])
 
 
 def worker_prompt(task: dict, idx: int, total: int, feedback: list[dict]) -> str:
@@ -466,7 +561,15 @@ def worker_prompt(task: dict, idx: int, total: int, feedback: list[dict]) -> str
 
 
 # ---------------------------------------------------------------- 점검·테스트
-def safety_checks(env_hash_before: str, base: str) -> list[dict]:
+def remote_refs() -> str:
+    """v73 원격 추적 ref 스냅숏 — 작업자 실행 전후가 같으면 push(·fetch) 흔적 없음."""
+    try:
+        return git("for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes")
+    except RuntimeError as e:
+        return f"(읽지 못함: {e})"
+
+
+def safety_checks(env_hash_before: str, base: str, refs_before: Optional[str] = None) -> list[dict]:
     res: list[dict] = []
 
     def add(name: str, ok: bool, detail: str = "") -> None:
@@ -496,6 +599,8 @@ def safety_checks(env_hash_before: str, base: str) -> list[dict]:
         add("워커가 직접 커밋하지 않음", False, str(e))
     remote = git("remote").strip()
     add("git push 차단 (무인 Claude 의 push 도구 금지)", True, f"원격 저장소: {remote or '없음'}")
+    if refs_before is not None:
+        add("원격 ref 그대로 (push 흔적 없음)", remote_refs() == refs_before)
     return res
 
 
@@ -784,6 +889,97 @@ class Supervisor:
         return (f"🗑 대기 작업을 뺐습니다 — Step {num} · {task_brief(gone)}\n(뒤의 대기 단계 번호가 하나씩 당겨집니다)\n\n"
                 + self.queue_text())
 
+    # ----- v73 이중 작업자 (Claude 우선 → 한도면 Gemini CLI)
+    def worker_mode(self) -> str:
+        m = str(self.st["worker_mode"] or "auto").lower()
+        return m if m in WORKER_MODES else "auto"
+
+    def cooldown_until(self) -> Optional[datetime]:
+        try:
+            v = self.st["claude_cooldown_until"]
+            return datetime.strptime(v, "%Y-%m-%d %H:%M:%S") if v else None
+        except (TypeError, ValueError):
+            return None
+
+    def cooldown_active(self) -> bool:
+        cd = self.cooldown_until()
+        return bool(cd and datetime.now() < cd)
+
+    def pick_worker(self) -> str:
+        """이번 실행을 맡을 작업자. auto 면 쿨다운 중엔 Gemini CLI, 끝나면 Claude 로 복귀."""
+        mode = self.worker_mode()
+        if mode != "auto":
+            return mode
+        if self.cooldown_active():
+            return "gemini"
+        if self.st["claude_cooldown_until"]:
+            self.st.set(claude_cooldown_until=None)
+            self.say("🔋 클로드 쿨다운이 끝나 다시 Claude 를 1순위 작업자로 씁니다.")
+        return "claude"
+
+    def progress_context(self) -> tuple[str, str]:
+        base = self.st["base_head"] or "HEAD"
+        try:
+            status = git("status", "--porcelain")
+        except RuntimeError as e:
+            status = f"(git status 실패: {e})"
+        try:
+            stat = git("diff", "--stat", base)
+        except RuntimeError as e:
+            stat = f"(git diff --stat 실패: {e})"
+        return status, stat
+
+    def run_worker(self, prompt: str) -> dict:
+        """작업자 하나를 골라 실행 → {ok, worker, rate_limited, auth_error, reset, text, error}.
+        rate_limited=True 는 '쓸 수 있는 작업자가 모두 한도/실패' 라는 뜻 (→ WAITING_RATE_LIMIT)."""
+        mode = self.worker_mode()
+        if self.pick_worker() == "claude":
+            self.st.set(active_worker="claude")
+            res = dict(run_claude(prompt), worker="claude")
+            if res.get("auth_error") or not res.get("rate_limited"):
+                return res
+            until = res.get("reset") or (datetime.now() + timedelta(minutes=CLAUDE_COOLDOWN_MIN))
+            self.st.set(claude_cooldown_until=until.strftime("%Y-%m-%d %H:%M:%S"))
+            log(f"Claude 한도 — 쿨다운 {until:%m/%d %H:%M} 까지")
+            if mode == "claude":   # 수동 고정: 예전처럼 Claude 를 기다림
+                return res
+            self.say("⚡️ 클로드 사용량 한도 도달 → Gemini CLI로 작업자를 자동 전환해 계속 진행합니다.\n"
+                     f"클로드 쿨다운 {until:%m/%d %H:%M} 까지 — 그 뒤 다시 Claude 우선.")
+        self.st.set(active_worker="gemini")
+        status, stat = self.progress_context()
+        log(f"Gemini CLI 실행 — {self.task_name()}")
+        g = dict(run_gemini_worker(gemini_worker_prompt(prompt, status, stat)), worker="gemini")
+        if g.get("ok") or g.get("auth_error") or mode == "gemini":
+            return g
+        # auto: Claude 는 이미 한도 → Gemini 까지 한도/실패면 둘 다 막힘
+        return {"ok": False, "worker": "gemini", "rate_limited": True, "both": True, "reset": None, "text": g.get("text", ""),
+                "error": ("Gemini CLI 한도: " if g.get("rate_limited") else "Gemini CLI 실패: ") + str(g.get("error") or "")[:500]}
+
+    def worker_text(self) -> str:
+        mode = self.worker_mode()
+        act = WORKER_LABEL.get(str(self.st["active_worker"] or "claude"), "Claude")
+        line = f"작업자: {act} (모드 {mode}{' — 자동 전환' if mode == 'auto' else ' — 수동 고정'})"
+        cd = self.cooldown_until()
+        if cd and datetime.now() < cd:
+            line += f" · 클로드 쿨다운 {cd:%m/%d %H:%M} 까지 (남은 {time_left(cd)})"
+        else:
+            line += " · 클로드 쿨다운 없음"
+        return line
+
+    def cmd_worker(self, arg: str) -> str:
+        a = (arg or "").strip().lower()
+        if not a:
+            return self.worker_text() + "\n바꾸려면 /worker auto | claude | gemini"
+        if a not in WORKER_MODES:
+            return "모드는 auto · claude · gemini 중 하나입니다. 예: /worker gemini"
+        self.st.set(worker_mode=a)
+        if self.st["status"] == "WAITING_RATE_LIMIT":
+            self.st.set(rate_until=now_s())   # 한도 대기 중이면 바뀐 작업자로 바로 다시 확인
+        desc = {"auto": "Claude 우선, 한도면 Gemini CLI 로 자동 인계",
+                "claude": "Claude 만 (한도면 예전처럼 기다림)",
+                "gemini": "Gemini CLI 만"}[a]
+        return f"🔧 작업자 모드를 {a} 로 바꿨습니다 — {desc}.\n" + self.worker_text()
+
     # ----- 알림
     def say(self, text: str) -> None:
         log("📨 " + text.replace("\n", " ⏎ ")[:400])
@@ -809,7 +1005,8 @@ class Supervisor:
     def status_text(self) -> str:
         d = self.st
         lines = [f"📊 상태: {d['status']}{' (작업 중)' if self.busy else ''}", self.task_name(),
-                 f"재작업 {d['revise']}/{MAX_REVISE} · 연속 실패 {d['fails']}/{MAX_FAILS}"]
+                 f"재작업 {d['revise']}/{MAX_REVISE} · 연속 실패 {d['fails']}/{MAX_FAILS}",
+                 self.worker_text()]   # v73 지금 작업자 · 클로드 쿨다운 남은 시간
         if d["status"] == "WAITING_RATE_LIMIT" and d["rate_until"]:
             lines.append(f"한도 대기 — {d['rate_until']} 에 다시 확인")
         if d["pending"]:
@@ -839,6 +1036,7 @@ class Supervisor:
                             "에크먼: /ackman <티커> 렌즈 분석 · /ackman_add <URL|글> 코퍼스에 넣기 · /ingest_ackman 주주서한·덱 PDF 판독\n"
                             "코드 작업: /code <할 일> — 분류 없이 바로 Claude 구현 → Gemini 검수로 등록\n"
                             "빌드 관리: /status · /queue 작업 큐(진행·대기 목록) · /cancel <Step번호> 대기 작업 빼기 · /pause · /resume · /approve · /skip\n"
+                            "작업자: /worker auto|claude|gemini — 자동 전환(기본: Claude 우선, 한도면 Gemini CLI) 또는 수동 고정\n"
                             "일반 글: 빌드가 끝난 상태면 Gemini 가 의도를 나눠 바로 실행(코드 수정 요청만 Claude 에게), 빌드 중이면 그 단계의 최우선 지시")
         import supervisor_ops as OPS
         arg = text.split(maxsplit=1)[1].strip() if len(text.split(maxsplit=1)) > 1 else ""
@@ -868,6 +1066,8 @@ class Supervisor:
             return self.queue_code_task(arg, arg)
         if cmd == "/status":
             return self.say(self.status_text())
+        if cmd == "/worker":   # v73
+            return self.say(self.cmd_worker(arg))
         if cmd == "/queue" or is_queue_query(text):   # v67: '작업 목록' · '대기열 보여줘' 도
             return self.say(self.queue_text())
         if cmd == "/cancel":
@@ -1003,33 +1203,49 @@ class Supervisor:
         env_hash = file_hash(ROOT / ".env")
         fb = list(self.st["feedback"] or [])
         pre = task.get("prebuilt") if isinstance(task.get("prebuilt"), dict) else None
+        refs_before = remote_refs()
         if pre and revise == 0 and not [f for f in fb if f.get("from") == "user"]:
             log(f"미리 구현된 단계 — Claude 를 다시 부르지 않고 검수만 ({self.task_name()})")
             res = {"ok": True, "text": str(pre.get("report") or "(대화창의 Claude 세션이 미리 구현·커밋한 단계)")}
         else:
-            log(f"Claude 실행 — {self.task_name()} (재작업 {revise}, 지시 {len(fb)}건)")
-            res = run_claude(worker_prompt(task, i, len(tasks), fb))
+            log(f"작업자 실행 — {self.task_name()} (재작업 {revise}, 지시 {len(fb)}건, 모드 {self.worker_mode()})")
+            res = self.run_worker(worker_prompt(task, i, len(tasks), fb))
+        who = WORKER_LABEL.get(str(res.get("worker") or "claude"), "Claude")
 
+        if res.get("auth_error"):   # v73 OAuth 세션 만료 등 — 한도 전환이 아니라 재로그인 부탁
+            self.wait_user("재로그인 필요", f"{who} 인증이 만료된 것 같습니다 (예: OAuth session expired).\n"
+                           f"노트북에서 {'claude' if who == 'Claude' else 'gemini'} 에 다시 로그인한 뒤 /resume 을 보내 주세요.\n"
+                           f"오류: {str(res.get('error') or '')[:600]}")
+            return
         if res.get("rate_limited"):
+            if res.get("both"):   # v73 Claude·Gemini CLI 모두 막힘 → 15분 간격 재시도
+                until = datetime.now() + timedelta(seconds=RATE_RETRY_SEC)
+                self.st.set(status="WAITING_RATE_LIMIT", rate_until=until.strftime("%Y-%m-%d %H:%M:%S"))
+                cd = self.cooldown_until()
+                self.say("⏳ 클로드와 Gemini CLI 가 모두 한도/실패입니다. 15분마다 다시 확인해 되는 쪽으로 자동 재개합니다.\n"
+                         + (f"클로드 쿨다운 {cd:%m/%d %H:%M} 까지 · " if cd else "") + str(res.get("error") or "")[:300])
+                return
             until = res.get("reset") or (datetime.now() + timedelta(seconds=RATE_RETRY_SEC))
             known = bool(res.get("reset"))
             self.st.set(status="WAITING_RATE_LIMIT", rate_until=until.strftime("%Y-%m-%d %H:%M:%S"))
-            self.say("⏳ 클로드 사용량 한도 도달. 충전 시까지 대기 후 자동 재개합니다.\n"
+            self.say(f"⏳ {'클로드' if who == 'Claude' else who} 사용량 한도 도달 (작업자 모드 {self.worker_mode()}). 충전 시까지 대기 후 자동 재개합니다.\n"
                      + (f"해제 예정 {until:%m/%d %H:%M} 에 다시 확인합니다." if known else "15분마다 가볍게 다시 확인합니다."))
             return
         if not res.get("ok"):
             fails = self.st["fails"] + 1
             self.st.set(fails=fails)
-            log(f"Claude 실패 {fails}/{MAX_FAILS}: {res.get('error', '')[:500]}")
+            log(f"{who} 실패 {fails}/{MAX_FAILS}: {res.get('error', '')[:500]}")
             if fails >= MAX_FAILS:
-                self.wait_user("3회 연속 실패", f"Claude 실행이 {MAX_FAILS}번 연속 실패했습니다.\n마지막 오류: {res.get('error', '')[:1500]}")
+                self.wait_user("3회 연속 실패", f"{who} 실행이 {MAX_FAILS}번 연속 실패했습니다.\n마지막 오류: {res.get('error', '')[:1500]}")
             else:
-                self.say(f"⚠ Claude 실행 실패 {fails}/{MAX_FAILS} — 1분 뒤 다시 시도합니다.\n{res.get('error', '')[:300]}")
+                self.say(f"⚠ {who} 실행 실패 {fails}/{MAX_FAILS} — 1분 뒤 다시 시도합니다.\n{res.get('error', '')[:300]}")
                 self.st.wake.wait(60)
             return
         self.st.set(fails=0)
         # 병철 지시·Gemini 수정 지시는 이 단계가 끝날 때까지 계속 프롬프트에 붙는다 (단계가 넘어가면 비움)
-        checks = safety_checks(env_hash, base)
+        checks = safety_checks(env_hash, base, refs_before)
+        if res.get("worker") == "gemini":
+            checks.append({"check": "작업자", "ok": True, "detail": "Gemini CLI 가 구현 (Claude 한도 인계/수동 고정) — 같은 검수·테스트 기준"})
         git("add", "-A")
         status = git("status", "--porcelain")
         diff = git("diff", "--cached", base, timeout=300)
@@ -1055,7 +1271,9 @@ class Supervisor:
         bad = [c for c in checks if not c["ok"]]
         # 기계 점검이 Gemini 판정보다 우선
         if any(c["check"] == ".env 변경 없음" for c in bad):
-            v, q = "NEED_USER", "무인 Claude 실행 뒤 .env 가 바뀌었습니다. 직접 확인해 주세요 (감독은 .env 를 고치지 않습니다)."
+            v, q = "NEED_USER", f"무인 {who} 실행 뒤 .env 가 바뀌었습니다. 직접 확인해 주세요 (감독은 .env 를 고치지 않습니다)."
+        elif any(c["check"] == "원격 ref 그대로 (push 흔적 없음)" for c in bad):   # v73
+            v, q = "NEED_USER", f"무인 {who} 실행 중 원격 ref 가 바뀌었습니다 (push·fetch 흔적). 직접 확인해 주세요."
         elif v == "PASS" and (bad or not tests["ok"]):
             v = "REVISE"
             fix = (fix + "\n" if fix else "") + "자동 점검 실패: " + "; ".join(f"{c['check']} {c['detail']}" for c in bad) + \
@@ -1067,14 +1285,14 @@ class Supervisor:
 
         if v == "PASS":
             touched_app = any(l.split()[-1].startswith(("app/", "config/")) for l in status.splitlines() if l.strip())
-            sha = self.commit(f"자동 감독 {self.task_name()}", summary)
+            sha = self.commit(f"자동 감독 {self.task_name()}" + (" (Gemini CLI 작업)" if res.get("worker") == "gemini" else ""), summary)
             if task.get("adhoc") and touched_app and sha:
                 restart_server()
             name = self.task_name()
             self.advance("PASS")
             if task.get("restart_on_done"):   # v65 묶음의 마지막 단계 — 서버를 새 코드로 다시 켬
                 restart_server()
-            self.say(f"✅ {name} 통과 — 커밋 {sha[:8] if sha else '(바뀐 것 없음)'}\n{summary}\n검수: {reviewer}"
+            self.say(f"✅ {name} 통과 — 커밋 {sha[:8] if sha else '(바뀐 것 없음)'}\n{summary}\n작업자: {who} · 검수: {reviewer}"
                      + ("" if self.st["status"] == "DONE" else f"\n{self.next_line()}"))
         elif v == "REVISE":
             if revise >= MAX_REVISE:
@@ -1096,15 +1314,35 @@ class Supervisor:
         if datetime.now() < due:
             self.st.wake.wait(min(60, max(1, (due - datetime.now()).total_seconds())))
             return
-        log("한도 풀렸는지 확인 (가벼운 호출)")
-        r = run_claude("한 단어로 pong 이라고만 답하세요.", timeout=180, probe=True)
-        if r.get("ok"):
-            self.st.set(status="RUNNING", rate_until=None)
-            self.say(f"🔋 클로드 사용량이 충전됐습니다. 멈춘 단계부터 자동 재개합니다 — {self.task_name()}")
-        else:
-            nxt = r.get("reset") or (datetime.now() + timedelta(seconds=RATE_RETRY_SEC))
-            self.st.set(rate_until=nxt.strftime("%Y-%m-%d %H:%M:%S"))
-            log(f"아직 한도 — {nxt:%H:%M} 에 다시 ({(r.get('error') or '')[:200]})")
+        mode = self.worker_mode()
+        nxt: Optional[datetime] = None
+        # v73: Claude 는 (수동 고정이거나) 쿨다운이 끝났을 때만 떠봄 — 쿨다운 중엔 Gemini CLI 만
+        if mode == "claude" or (mode == "auto" and not self.cooldown_active()):
+            log("클로드 한도 풀렸는지 확인 (가벼운 호출)")
+            r = run_claude("한 단어로 pong 이라고만 답하세요.", timeout=180, probe=True)
+            if r.get("auth_error"):
+                self.wait_user("재로그인 필요", f"Claude 인증이 만료된 것 같습니다. 다시 로그인한 뒤 /resume 을 보내 주세요.\n{str(r.get('error'))[:500]}")
+                return
+            if r.get("ok"):
+                self.st.set(status="RUNNING", rate_until=None, claude_cooldown_until=None)
+                self.say(f"🔋 클로드 사용량이 충전됐습니다. 멈춘 단계부터 Claude 로 자동 재개합니다 — {self.task_name()}")
+                return
+            cd = r.get("reset") or (datetime.now() + timedelta(minutes=CLAUDE_COOLDOWN_MIN))
+            self.st.set(claude_cooldown_until=cd.strftime("%Y-%m-%d %H:%M:%S"))
+            if mode == "claude":
+                nxt = r.get("reset")
+        if mode in ("auto", "gemini"):
+            log("Gemini CLI 가 되는지 확인 (가벼운 호출)")
+            g = run_gemini_worker("", timeout=180, probe=True)
+            if g.get("ok"):
+                self.st.set(status="RUNNING", rate_until=None)
+                self.say(f"🔋 Gemini CLI 가 응답합니다. 멈춘 단계부터 Gemini CLI 로 자동 재개합니다 — {self.task_name()}")
+                return
+            if mode == "gemini":
+                nxt = g.get("reset")
+        nxt = nxt or (datetime.now() + timedelta(seconds=RATE_RETRY_SEC))
+        self.st.set(rate_until=nxt.strftime("%Y-%m-%d %H:%M:%S"))
+        log(f"아직 한도 — {nxt:%H:%M} 에 다시 (모드 {mode})")
 
     def main_loop(self) -> None:
         if self.tg:

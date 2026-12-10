@@ -464,6 +464,38 @@
         "관련 pytest 를 추가·수정해 전체 테스트 통과",
         "돈 안전장치·비밀값 규칙 그대로"
       ]
+    },
+    {
+      "id": "tg_20261210_193129",
+      "adhoc": true,
+      "title": "텔레그램 요청 — `scripts/auto_supervisor.py`의 코드 수정 실행자…",
+      "goal": "병철이 텔레그램으로 요청한 코드 작업:\n`scripts/auto_supervisor.py`의 코드 수정 실행자(Worker)를 '클로드 우선 → 한도 초과 시 Gemini CLI 자동 인계(Dual-Worker Failover)' 구조로 업그레이드해 줘.\n\n1. 이중 실행자 자동 전환 로직 구현:\n   - 기본 실행자는 기존과 동일하게 `claude -p`를 사용해 줘.\n   - 클로드 실행 중 사용량 한도(`rate limit`, usage limit, 429, try again, reset 등)가 감지되면, 바로 `WAITING_RATE_LIMIT`으로 멈추지 말고:\n     1) `build_state.json`에 `claude_cooldown_until` (메시지의 해제 시각 파싱, 없으면 현재 시각 + 60분)을 기록해 줘.\n     2) 텔레그램으로 \"⚡️ 클로드 사용량 한도 도달 → Gemini CLI로 작업자를 자동 전환해 계속 진행합니다.\" 알림을 보내 줘.\n     3) 현재 단계의 프롬프트와 직전 진행 맥락(git status, git diff --stat)을 그대로 로컬 Gemini CLI (`gemini -p`)**에 넘겨 파일 수정 및 테스트를 이어서 수행하게 해 줘.\n   - `claude_cooldown_until`이 지나기 전까지는 다음 단계도 바로 Gemini CLI가 처리하고, 쿨다운이 끝나면 다시 클로드를 1순위로 시도하게 해 줘.\n   - 단, `OAuth session expired` 등 인증 만료 오류는 기존대로 한도 전환이 아닌 재로그인 알림(`WAITING_FOR_USER`)으로 처리해 줘.\n   - 클로드와 Gemini CLI가 **모두 한도 초과/실패한 경우에만 `WAITING_RATE_LIMIT`으로 전환해 15분 간격 재시도 대기하게 해 줘.\n\n2. Gemini CLI 실행 안전장치 및 검수:\n   - Gemini CLI가 비대화형으로 로컬 파일을 수정할 수 있도록 적절한 실행 옵션을 사용하되, 클로드와 동일한 보안 제약(.env 수정 금지, git push 금지, 강제 파일 삭제 금지)을 프롬프트와 사후 git diff 검사로 강제해 줘.\n   - Gemini CLI가 작업한 단계는 기존 검수 파이프라인(Vertex AI gemini-4-neon / 3.1 Pro 우선)과 전체 테스트 통과 여부를 반드시 검증한 뒤 로컬 커밋하게 해 줘.\n\n3. 텔레그램 제어 명령어 확장:\n   - /status 출력에 현재 활성 작업자(Claude / Gemini CLI)와 claude_cooldown_until 남은 시간을 표시해 줘.\n   - /worker auto|claude|gemini 명령어를 추가해 필요할 때 작업자를 수동 고정하거나 자동 전환(auto, 기본값)으로 돌릴 수 있게 해 줘.\n\n기존 안전장치(ENABLE_VERTEX, 일 $6 / 총 $270 / 2027-02-28 자동 종료, 유료 키 월 $10 상한, git push 금지)를 유지하면서 `build_tasks.json`에 등록해 구현·검수 및 단위 테스트(클로드 한도 → Gemini CLI 자동 전환, 양쪽 한도 → 대기, 쿨다운 종료 → 클로드 복귀) 통과 후 감독관 재시작 및 텔레그램 보고를 해 줘.",
+      "spec": [
+        "요청을 orchestra 의 기존 구조(CLAUDE.md · docs/modules/*.md)에 맞게 구현 — 새 모듈이면 app/modules/<이름>/router.py, main.py 에는 include 만",
+        "기존 API·화면·데이터를 깨지 않기 (옛 화면은 지우지 않음)",
+        "변경 내용을 해당 docs/modules/<모듈>.md 에 짧게 기록"
+      ],
+      "acceptance": [
+        "요청한 동작이 실제로 구현됨",
+        "관련 pytest 를 추가·수정해 전체 테스트 통과",
+        "돈 안전장치·비밀값 규칙 그대로"
+      ]
+    },
+    {
+      "id": "tg_20261210_193139",
+      "adhoc": true,
+      "title": "텔레그램 요청 — orchestra`의 자동 조간신문 스케줄러(로컬 `scripts/mo…",
+      "goal": "병철이 텔레그램으로 요청한 코드 작업:\norchestra`의 자동 조간신문 스케줄러(로컬 `scripts/morning_autopilot.py, 서버 스케줄러, 클라우드 워커 cloud/morning_newspaper_job.py 등)에 '수집 완료 게이트(Readiness Gate)'를 추가해 줘. 원하는 자료가 기준만큼 수집됐을 때만 조간신문을 자동 생성하고, 자료가 부족하면 신문을 만들지 않도록 변경해야 해.\n\n1. 수집 완료 게이트 (check_newspaper_readiness()) 구현:\n   - 자료 수집 단계가 끝난 직후, gemini-4-neon 조간신문 조판을 호출하기 전에 아래 필수 조건을 검사해 PASS / `HOLD`와 누락 사유 목록을 반환하게 해 줘.\n   - `.env`에서 기준치를 조절할 수 있게 기본값을 설정해 줘:\n     * `GATE_REQUIRE_MARKET_SNAPSHOT=true` (당일/전일 마감 미국장 시황 스냅샷 필수)\n     * GATE_MIN_EVIDENCE_CARDS=5 (최근 24시간, 월요일 72시간 내 유효 Evidence Card 최소 건수)\n     * GATE_MIN_CHART_OR_IB_CARDS=1 (유튜브 장표 youtube.evidence, IB ib.public/ib.quote, ib_inbox 중 최소 확보 건수)\n     * GATE_RETRY_COUNT=2 (미충족 시 재시도 횟수)\n     * GATE_RETRY_INTERVAL_MIN=20 (재시도 간격, 분)\n\n2. 조건부 발행 & 자동 재시도·보류 분기:\n   - PASS 시: 기존과 동일하게 gemini-4-neon`으로 조간신문을 조판하고 `#finance 반영 및 텔레그램 완료 알림 발송.\n   - HOLD 시 (자료 미충족): 조판을 절대 실행하지 말고(토큰·비용 절약), 부족한 소스만 대상으로 GATE_RETRY_INTERVAL_MIN 간격으로 최대 `GATE_RETRY_COUNT`회 재수집 후 게이트를 재검사해 줘.\n   - 재시도 후에도 끝내 `HOLD`이면 오늘자 신문을 생성하지 않고(날짜별 완료 플래그도 미기록) 텔레그램으로 [YYYY-MM-DD 조간신문 발행 보류] 알림과 함께 **충족/미충족 항목별 건수 및 누락 원인**을 발송해 줘.\n\n3. 수동 제어 및 텔레그램 연동:\n   - 자동 스케줄러는 항상 게이트를 통과해야만 신문을 만들게 하되, 사용자가 텔레그램에서 `/news --force`를 입력한 경우에만 게이트를 건너뛰고 현재 수집된 자료로 강제 발행할 수 있게 예외 옵션을 넣어 줘.\n   - /health 출력에도 최근 게이트 판정 결과(PASS/HOLD 및 누락 사유)가 함께 표시되게 해 줘.\n\n기존 안전장치(ENABLE_VERTEX, 일 $6 / 총 $270 / 2027-02-28 자동 종료, 유료 키 월 $10 상한, 날짜별 중복 발행 방지, git push 금지)를 유지하면서 `build_tasks.json`에 등록해 클로드 구현 → 제미나이 검수 순으로 진행하고, 단위 테스트(PASS / 재시도 후 PASS / 최종 HOLD 시 조판 미호출 검증) 통과 후 서버·감독관 재시작 및 텔레그램 보고를 해 줘.",
+      "spec": [
+        "요청을 orchestra 의 기존 구조(CLAUDE.md · docs/modules/*.md)에 맞게 구현 — 새 모듈이면 app/modules/<이름>/router.py, main.py 에는 include 만",
+        "기존 API·화면·데이터를 깨지 않기 (옛 화면은 지우지 않음)",
+        "변경 내용을 해당 docs/modules/<모듈>.md 에 짧게 기록"
+      ],
+      "acceptance": [
+        "요청한 동작이 실제로 구현됨",
+        "관련 pytest 를 추가·수정해 전체 테스트 통과",
+        "돈 안전장치·비밀값 규칙 그대로"
+      ]
     }
   ]
 }
